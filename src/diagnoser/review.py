@@ -521,14 +521,14 @@ def queue_items(root: Path, *, auto_read: bool = False) -> list[dict]:
     waiting = _waiting_items(root, auto_read=auto_read)
     inv = Inventory.load_or_empty(root / "private" / "inventory.json")
     facts_by_profile: dict[str, tuple[dict[str, str], dict[str, str]]] = {}
-    type_counts: dict[tuple[str, str, str], int] = {}
+    type_counts: dict[tuple[str, str, str], set[str]] = {}
     stem_counts: dict[tuple[str, str, str], int] = {}
     rows: list[tuple[dict, object, str]] = []
     for profile, doc_id, staging in waiting:
         rec = staging["record"]
         entry = inv.entries.get(doc_id)
         inv_name = Path(entry.path).name if entry and entry.path else ""
-        filename = inv_name or doc_id
+        filename = entry.name if inv_name else doc_id
         doc_date = normalize_valid_compact_date(str(rec.get("doc_date") or "").strip()) or ""
         doc_type = str(rec.get("doc_type") or "").strip()
         source_kind = str(rec.get("source_kind") or "").strip()
@@ -566,8 +566,8 @@ def queue_items(root: Path, *, auto_read: bool = False) -> list[dict]:
         }
         if profile and doc_date and doc_type:
             tk = (profile, doc_date, doc_type)
-            type_counts[tk] = type_counts.get(tk, 0) + 1
-        stem = Path(inv_name).stem.lower() if inv_name else ""
+            type_counts.setdefault(tk, set()).add(entry.file_sha256 if entry else doc_id)  # the parts of one text are no copies
+        stem = Path(inv_name).stem.lower() if inv_name and not entry.part else ""
         if profile and doc_date and stem:
             sk = (profile, doc_date, stem)
             stem_counts[sk] = stem_counts.get(sk, 0) + 1
@@ -577,7 +577,7 @@ def queue_items(root: Path, *, auto_read: bool = False) -> list[dict]:
     for item, entry, stem in rows:
         p, d, t = item["profile"], item["doc_date"], item["doc_type"]
         dup_copies = bool(entry and entry.copies)
-        dup_type = bool(p and d and t and type_counts.get((p, d, t), 0) >= 2)
+        dup_type = bool(p and d and t and len(type_counts.get((p, d, t), ())) >= 2)
         dup_stem = bool(p and d and stem and stem_counts.get((p, d, stem), 0) >= 2)
         item["possible_duplicate"] = dup_copies or dup_type or dup_stem or bool(item["new_copy_of"])
         out.append(item)
@@ -987,10 +987,10 @@ def source_document(cfg, doc_id: str, expected_sha256: str | None = None):
     if path is None or entry.kind != TEXT:
         return None, "The source file isn't where the inventory saw it, so its lines can't be shown.", None
     want = expected_sha256 or entry.sha256
-    if sha256_file(path) != want:
+    if (want != entry.sha256 or sha256_file(path) != entry.file_sha256) if entry.part else sha256_file(path) != want:
         return None, "The source file changed since the inventory saw it, so its lines aren't shown.", None
     try:
-        return textdoc.read_document(path, entry.format), None, entry.format
+        return textdoc.read_entry(path, entry), None, entry.format
     except (OSError, ValueError, UserError):
         return None, "The source file couldn't be read, so its lines can't be shown.", None
 
@@ -1207,7 +1207,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
                 offered = rec[group["table"]][row["i"]].get(field)
                 row["date_from_doc"] = bool(offered) and not staged.get(field) and row["values"][field] == offered
     reading = open_reading(staging)
-    from diagnoser import note_reading
+    from diagnoser import long_texts, note_reading
+    from diagnoser.inventory import Inventory
 
     auto_read = bool(cfg is not None and cfg.auto_read_digital_labs)
     q = queue(root, auto_read=auto_read)
@@ -1295,6 +1296,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
             "doc_type": dict(DOC_TYPES).get((reading.get("saw") or {}).get("doc_type"), (reading.get("saw") or {}).get("doc_type")),
         },
         "read_results": note_reading.held(root, profile, doc_id) is not None,
+        "place": long_texts.where(Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id)),
         "position": here + 1, "total": len(q),
         "next": q[here + 1] if 0 <= here < len(q) - 1 else None,
         "progress": progress_counts(root, auto_read=auto_read),
@@ -2278,7 +2280,7 @@ def dismissed_items(root: Path, limit: int = DISMISSED_SHOWN) -> list[dict]:
         out.append({
             "profile": profile,
             "doc_id": doc_id,
-            "filename": Path(e.path).name if (e := inv.entries.get(doc_id)) and e.path else doc_id,
+            "filename": e.name if (e := inv.entries.get(doc_id)) and e.path else doc_id,
             "doc_date": normalize_valid_compact_date(str(rec.get("doc_date") or "").strip()) or "",
             "dismissed_at": str(data.get("dismissed_at") or ""),
         })

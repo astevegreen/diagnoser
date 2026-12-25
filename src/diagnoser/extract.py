@@ -752,9 +752,11 @@ def extract_document(
     auto_read: bool = False,
     machine: str = "desktop",
     second: SecondReader | None = None,
+    reading=None,
 ) -> None:
     """A PDF or an image: its pages to the transcriber, its rows checked against them. `personal` masks one the owner or
-    an AI wrote, of which only what the owner approved is sent. `second` reads it again where auto-read needs that."""
+    an AI wrote, of which only what the owner approved is sent. `second` reads it again where auto-read needs that.
+    `reading` (note_reading.Reading) puts the rows onto its local note, which the owner always checks: no auto-read."""
     cleared = sending.require(entry, path, personal)
     read = read_pages(path, entry.page_kinds, engine, entry.picture_format, cleared.masked if cleared else None)
     if not read.inputs:
@@ -840,9 +842,11 @@ def extract_document(
     found += stage(
         staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=entry.source_kind or DIGITAL,
         pages=entry.pages or len(entry.page_kinds), extraction=ex, checks=found, scrub=scrub, model=transcriber.model,
-        quality="poor" if poor else "good", extra=extra, record=rec,
+        quality="poor" if poor else "good", extra=extra, record=rec, reading=reading,
     )
-    if auto_read and _maybe_auto_read(
+    if reading is not None:
+        reading.log()
+    if auto_read and reading is None and _maybe_auto_read(
         root, profile, entry.doc_id, staging_path,
         model=transcriber.model, unread=unread, candidates=candidates, wrong=wrong,
         scrub=scrub, machine=machine,
@@ -980,17 +984,19 @@ def extract_text_as_note(
     path: Path, entry, profile: str, root: Path, scrub: Scrubber, rep: ExtractReport
 ) -> None:
     """A route B document stored locally as one scrubbed note, without calling Gemini."""
-    lines, encoding = textdoc.read_lines(path, entry.format)
+    read = textdoc.read_entry(path, entry)
+    lines, encoding = read.lines, read.encoding
     wrong = _wrong_person(root, profile, "\n".join(lines))
     converter = textdoc.converter_version(entry.format)
-    if entry.format in doclines.VERSIONS or entry.author in PERSONAL:  # a converter's mark inside a listed name hides it from the scrubber
-        lines = textdoc.Masker.from_identities(root / "private" / "identities.json", entry.author in PERSONAL).lines(lines)
+    # A converter's mark inside a listed name, or a part's cut through one, hides it from the scrubber.
+    if entry.format in doclines.VERSIONS or entry.author in PERSONAL or entry.part:
+        lines = textdoc.masked_entry(path, entry, textdoc.Masker.from_identities(root / "private" / "identities.json", entry.author in PERSONAL))
     scrubbed = scrub("\n".join(lines))
     note: dict = {"line": 1, "section": "full_text", "text": scrubbed}
     if len(lines) > 1:
         note["line_end"] = len(lines)
     record: dict = {"doc_type": "other", "notes": [note]} | _authored(entry)
-    detected = detect_doc_date(entry.path, scrubbed.split("\n")[:15], scrub=scrub)
+    detected = detect_doc_date(None if entry.part else entry.path, scrubbed.split("\n")[:15], scrub=scrub)
     if detected:
         record["doc_date"] = detected
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
@@ -1020,15 +1026,19 @@ def _text_request(entry, masked: list[str], cleared: sending.Outgoing | None = N
 
 
 def kept_reply(root: Path, profile: str, entry, model: str, out: sending.Outgoing | None = None) -> str | None:
-    """What an earlier send of a text document left: "read" (a reply that is used again, free), "refused" (one that was
+    """What an earlier send of a document left: "read" (a reply that is used again, free), "refused" (one that was
     paid for and didn't fit) or None. Reads the staging file only. `out` is what a personal one would send now."""
     try:
         staging = json.loads((root / "staging" / profile / f"{entry.doc_id}.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if transcribe.has_reply(staging, _text_request(entry, [], out), model):
+    if entry.source_kind == TEXT:
+        request = _text_request(entry, [], out)
+    else:
+        request = TranscribeRequest(entry.sha256, (), **({"author": out.author, "approved": out.mark} if out else {}))
+    if transcribe.has_reply(staging, request, model):
         return "read"
-    return "refused" if rejected_slots(staging, entry.sha256, (TEXT_PROMPT_VERSION,), model, out.mark if out else None) else None
+    return "refused" if rejected_slots(staging, entry.sha256, (request.prompt_version,), model, out.mark if out else None) else None
 
 
 def extract_text_document(
@@ -1038,9 +1048,10 @@ def extract_text_document(
     """A route B document: its masked, numbered lines to the transcriber, its rows checked against them. `personal`
     masks one the owner or an AI wrote, of which only what the owner approved is sent."""
     cleared = sending.require(entry, path, personal)
-    lines, encoding = textdoc.read_lines(path, entry.format)
+    read = textdoc.read_entry(path, entry)
+    lines, encoding = read.lines, read.encoding
     wrong = _wrong_person(root, profile, "\n".join(lines))
-    masked = list(cleared.lines) if cleared else masker.lines(lines)
+    masked = list(cleared.lines) if cleared else textdoc.masked_entry(path, entry, masker)
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
     request = replace(_text_request(entry, masked, cleared), before=partial(sending.recheck, root, entry, path, masked))
     ex, cached = transcribe_cached(transcriber, request, staging_path)
@@ -1054,7 +1065,7 @@ def extract_text_document(
     rec = to_record(ex, scrub, reads) | _authored(entry)
     extra["date_reads"] = reads
     if not rec.get("doc_date"):
-        detected = detect_doc_date(entry.path, masked[:15], scrub=scrub)
+        detected = detect_doc_date(None if entry.part else entry.path, masked[:15], scrub=scrub)
         if detected:
             rec["doc_date"] = detected
     found += stage(
@@ -1318,7 +1329,7 @@ class Batch:
         if entry.kind == IMAGE and not entry.is_document and not entry.missing:
             return UNDECIDED_PICTURE if entry.undecided_picture else DECLINED_PICTURE
         if entry.problem == TOO_LARGE and not entry.missing:
-            return "a picture that is too large, or a file of too many pages; save it smaller, or split it"
+            return "a picture or a text that is too large, or a file of too many pages; save it smaller, or split it"
         if entry.missing or entry.problem or not entry.is_document:
             return "not a readable document"
         if entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):
@@ -1559,7 +1570,7 @@ def run_extract(
             path = locate(base, entry.path) if base else None
             if path is None:
                 rep.skip(doc_id, "file not found; run the inventory again")
-            elif sha256_file(path) != entry.sha256:
+            elif sha256_file(path) != entry.file_sha256:
                 rep.skip(doc_id, "file changed since the inventory; run the inventory again")
             else:
                 readers = [transcriber, *([second.transcriber] if second else [])]
@@ -1585,6 +1596,7 @@ def run_extract(
                             auto_read=bool(getattr(cfg, "auto_read_digital_labs", False)),
                             machine=str(getattr(cfg, "machine_id", "desktop")),
                             second=second,
+                            reading=reading,
                         )
                 except transcribe.Cancelled:
                     rep.cancelled = True

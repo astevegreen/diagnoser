@@ -315,11 +315,11 @@ def test_an_identity_in_a_lab_row_is_blanked_and_flagged(note):
     assert ("lab_results", 1, "identity_in_row") in _kinds(note)
 
 
-def test_a_long_text_is_skipped_with_split_it(note, monkeypatch):
+def test_a_long_text_not_split_by_a_scan_yet_is_skipped(note, monkeypatch):
     monkeypatch.setattr(textdoc, "MAX_LINES", 10)
     rep, fake = _run(note)
     assert rep.staged == 0 and fake.calls == []
-    assert list(rep.skipped) == ["over 10 lines or 300 KB; split it"]
+    assert list(rep.skipped) == ["over 10 lines or 300 KB; scan the record folders again to split it into parts"]
 
 
 def test_a_windows_1252_note_is_read_and_counted(fx):
@@ -385,7 +385,7 @@ def test_a_text_over_the_byte_limit_is_skipped(note, monkeypatch):
     monkeypatch.setattr(textdoc, "MAX_BYTES", 100)
     rep, fake = _run(note)
     assert rep.staged == 0 and fake.calls == []
-    assert list(rep.skipped) == ["over 3,000 lines or 0 KB; split it"]
+    assert list(rep.skipped) == ["over 3,000 lines or 0 KB; scan the record folders again to split it into parts"]
 
 
 def test_two_values_swapped_on_one_line_are_caught():

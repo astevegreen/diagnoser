@@ -100,7 +100,7 @@ def each_page(path: Path, kinds: list[str], picture: str | None):
 def outgoing(path: Path, entry: Entry, masker: textdoc.Masker) -> Outgoing:
     """What `path` would send, masked with a `personal` masker. Raises UserError for a text that can't be read."""
     if entry.source_kind == TEXT:
-        lines = masker.lines(textdoc.read_lines(path, entry.format)[0])
+        lines = textdoc.masked_entry(path, entry, masker)
         return Outgoing(entry.author, tuple(lines), (), _mark(entry, lines, []))
     out: list[OutPage] = []
     with contextlib.closing(each_page(path, entry.page_kinds, entry.picture_format)) as pages:
@@ -159,7 +159,7 @@ def recheck(root: Path, entry: Entry, path: Path, lines: list[str] | None = None
             masker = textdoc.Masker.from_identities(root / "private" / "identities.json", personal=personal)
             if personal:
                 require(now, path, masker)
-            elif masker.lines(textdoc.read_lines(path, entry.format)[0]) != lines:
+            elif textdoc.masked_entry(path, entry, masker) != lines:
                 raise UserError(CHANGED_MEANWHILE)
     except UserError as exc:
         if sent:
@@ -274,19 +274,28 @@ def keep_author(root: Path, doc_id: str, author: str | None) -> None:
 def decide(root: Path, doc_id: str, choice: str | None, mark: str | None = None, author: str | None = None) -> bool:
     """Keep the owner's word on one personal document: SEND with the mark of what they were shown, KEEP_NOTE, LEAVE_OUT,
     or None for undecided. `author` is set with it when given. Returns whether anything changed."""
-    if choice not in (None, SEND, KEEP_NOTE, LEAVE_OUT) or (choice == SEND) != bool(mark):
+    return bool(decide_each(root, {doc_id: mark}, choice, author))
+
+
+def decide_each(root: Path, marks: dict[str, str | None], choice: str | None, author: str | None = None) -> int:
+    """`decide` for documents looked through together, such as a long text's parts: each keeps its own mark, all in one
+    write. Returns how many changed."""
+    if choice not in (None, SEND, KEEP_NOTE, LEAVE_OUT) or any((choice == SEND) != bool(mark) for mark in marks.values()):
         raise UserError("pick what to do with this document")
     from diagnoser import review
 
     def change(inv: Inventory) -> int:
-        e = inv.entries.get(doc_id)
-        if e is None or not needs_author(e):
-            return 0
-        before = (e.author, e.sending, e.approved)
-        if author in AUTHORS and _set_author(e, author):
-            review.take_author(root, doc_id, author)
-        if e.author in PERSONAL:
-            e.sending, e.approved = choice, mark
-        return int((e.author, e.sending, e.approved) != before)
+        changed = 0
+        for doc_id, mark in marks.items():
+            e = inv.entries.get(doc_id)
+            if e is None or not needs_author(e):
+                continue
+            before = (e.author, e.sending, e.approved)
+            if author in AUTHORS and _set_author(e, author):
+                review.take_author(root, doc_id, author)
+            if e.author in PERSONAL:
+                e.sending, e.approved = choice, mark
+            changed += (e.author, e.sending, e.approved) != before
+        return changed
 
-    return bool(_change(root, change))
+    return _change(root, change)

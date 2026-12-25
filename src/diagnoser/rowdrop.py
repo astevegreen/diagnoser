@@ -207,12 +207,13 @@ def page_model(root: Path, profile: str, doc_id: str, *, auto_read: bool | None 
                 for i, item in enumerate(items)
             ],
         })
-    from diagnoser import history_form, note_reading, possibilities
+    from diagnoser import history_form, inventory, long_texts, note_reading, possibilities
 
     return {
         "issues": issues, "systems": history_form.SYSTEMS,
         "bases": possibilities.BASIS_LABELS,
         "read_results": note_reading.held(root, profile, doc_id) is not None,
+        "place": long_texts.where(inventory.Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id)),
         "profile": profile, "doc_id": doc_id, "doc_date": rec.get("doc_date"), "doc_type": rec.get("doc_type"),
         "revision": rec.get("revision", 1), "auto_read": trust.is_auto_read_doc(rec), "reopened": _reopened(root, profile, doc_id), "tables": tables,
     }

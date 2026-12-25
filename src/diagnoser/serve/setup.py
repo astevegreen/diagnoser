@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import backup, cli, extract, gates, inventory, keystore, review, sending, setup_page, transcribe
+from diagnoser import backup, cli, extract, gates, inventory, keystore, long_texts, review, sending, setup_page, transcribe
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.records import AUTHORS
@@ -26,6 +26,7 @@ _TASK_LABELS = {
 
 
 _AUTHOR_FIELD = re.compile(rf"author-({DOC_ID})")
+_MARK_FIELD = re.compile(rf"mark-({DOC_ID})")
 _SENDING_MSG = {inventory.SEND: "sending_send", inventory.KEEP_NOTE: "sending_note", inventory.LEAVE_OUT: "sending_leave"}
 
 
@@ -367,7 +368,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         try:
             preview = setup_page.preview_extract(cfg)
             copies = setup_page.new_copy_rows(cfg)
-            authors = setup_page.authors_model(cfg)
+            authors = _authors(cfg)
             doc_ids, _batch = setup_page.select_extract_candidates(
                 cfg, file_type=chosen_type, batch_limit=chosen_limit, text_as_note=chosen_note
             )
@@ -471,6 +472,30 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         """A reload or profile switch after one of the forms above lands back on the card."""
         return RedirectResponse("/setup#backup", status_code=303)
 
+    def _authors(cfg) -> dict:
+        """The Extract page's files and what the owner said of each, one row for a long text."""
+        return long_texts.by_file(setup_page.authors_model(cfg), inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json"))
+
+    def _for_whole_files(root: Path, choices: dict[str, str]) -> dict[str, str]:
+        """An answer for a long text's row goes for every part that the row stood for."""
+        inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
+        out = dict(choices)
+        for doc_id, author in choices.items():
+            e = inv.entries.get(doc_id)
+            if e is not None and e.part:
+                read = extract.is_staged(root, doc_id)
+                out |= {p.doc_id: author for p in inv.parts_of(doc_id) if p.author == e.author and extract.is_staged(root, p.doc_id) == read}
+        return out
+
+    def _next_check(cfg, choice: str, same: str = "", but: str = "") -> RedirectResponse:
+        """On to the next file that waits for the owner's look, the same long text's next parts (`same`) first."""
+        waiting = [r for r in _authors(cfg)["personal"] if r["state"] in ("check", "changed") and (r["doc_id"] != but or r.get("parts"))]
+        waiting.sort(key=lambda r: r.get("file") != same)
+        if not waiting:
+            return RedirectResponse(f"/setup/run/extract?msg={_SENDING_MSG[choice]}#authors", status_code=303)
+        return RedirectResponse(f"/setup/run/extract/check/{waiting[0]['doc_id']}{'/all' if waiting[0].get('parts') else ''}"
+                                f"?msg={_SENDING_MSG[choice]}", status_code=303)
+
     @router.post("/setup/run/extract/authors")
     async def setup_authors(request: Request):
         """Who wrote each file, for one folder at a time. Only this page and Review record it."""
@@ -487,6 +512,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             m = _AUTHOR_FIELD.fullmatch(key)
             if m and (author := value if value in AUTHORS else folder):
                 choices[m.group(1)] = author
+        choices = _for_whole_files(cfg.data_root, choices)
         try:
             changed = sending.set_authors(cfg.data_root, choices)
             if folder in AUTHORS and remember and root_token and folder_name:
@@ -541,7 +567,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             error = "the file couldn't be read, so there is nothing to show. Leave it out, or replace it and press Scan record folders on Setup"
         return render(
             "setup_sending.html", status, mode=state.mode, cfg=cfg, doc_id=doc_id, entry=entry, out=out, error=error,
-            filename=Path(entry.path).name if entry else doc_id, labels=setup_page.AUTHOR_LABELS, message=messages.get(msg),
+            filename=entry.name if entry else doc_id, place=long_texts.where(entry), labels=setup_page.AUTHOR_LABELS, message=messages.get(msg),
             nav=build_nav_context(state, request, cfg),
         )
 
@@ -586,9 +612,76 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         except Exception as exc:  # a damaged PDF or picture, which the page then says
             state.log(exc)
             return _check_page(request, cfg, doc_id, 422)
-        left = [r for r in setup_page.authors_model(cfg)["personal"] if r["state"] in ("check", "changed") and r["doc_id"] != doc_id]
-        target = f"/setup/run/extract/check/{left[0]['doc_id']}" if left else "/setup/run/extract"
-        return RedirectResponse(f"{target}?msg={_SENDING_MSG[choice]}" + ("" if left else "#authors"), status_code=303)
+        return _next_check(cfg, choice, entry.file_sha256, but=doc_id)
+
+    def _parts(cfg, doc_id: str) -> list[inventory.Entry]:
+        """The parts of a long text that are looked through together: the ones still to be read with the author of the
+        one named, in order."""
+        inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
+        e = inv.entries.get(doc_id)
+        if e is None or e.part is None or e.author not in inventory.PERSONAL:
+            return []
+        unread = {u.doc_id for staged in (False, True) for u in setup_page.unread_documents(cfg.data_root, inv, staged)}
+        return [p for p in inv.parts_of(doc_id) if p.author == e.author and p.doc_id in unread]
+
+    def _check_parts(request: Request, cfg, doc_id: str, status: int = 200, error: str | None = None, msg: str = ""):
+        """What a long text's next parts would send, exactly: the ones that wait for the owner, or all once none does."""
+        parts = _parts(cfg, doc_id)
+        if not parts:
+            return RedirectResponse("/setup/run/extract", status_code=303)
+        masker = setup_page.personal_masker(cfg.data_root)
+        shown, waiting = [], []
+        try:
+            path = setup_page.personal_file(cfg, parts[0].doc_id)[1]
+            waiting = [p for p in parts if sending.undecided(p) != sending.LEFT_OUT and not p.kept_as_note
+                       and sending.blocked(p, path, masker) is not None]
+            shown = [{"entry": p, "out": sending.outgoing(path, p, masker), "place": long_texts.where(p)}
+                     for p in (waiting or parts)[:long_texts.SHOWN_TOGETHER]]
+        except (UserError, OSError) as exc:
+            reason = str(exc) if isinstance(exc, UserError) else "the file couldn't be opened; close it in other programs and try again"
+            error = setup_page.redact_message(state.ctx, cfg, reason)
+        return render(
+            "setup_sending_parts.html", status, mode=state.mode, cfg=cfg, doc_id=doc_id, parts=parts, shown=shown, waiting=len(waiting),
+            error=error, filename=Path(parts[0].path).name, author=setup_page.AUTHOR_LABELS[parts[0].author],
+            estimate=extract.estimate(len(shown)), message=messages.get(msg), nav=build_nav_context(state, request, cfg),
+        )
+
+    @router.get("/setup/run/extract/check/{doc_id}/all")
+    def setup_check_parts(request: Request, doc_id: str, msg: str = ""):
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None or not re.fullmatch(DOC_ID, doc_id):
+            return RedirectResponse("/setup/run/extract", status_code=303)
+        return _check_parts(request, cfg, doc_id, msg=msg)
+
+    @router.post("/setup/run/extract/check/{doc_id}/all")
+    async def setup_check_parts_decide(request: Request, doc_id: str):
+        """One answer for the parts shown together. Each is approved by the mark of what this page showed of it, and one
+        that would send anything else now stops them all. A note and a part left out need no look, so those answers go for
+        every part that waits."""
+        form = await request.form(max_fields=MAX_FIELDS)
+        cfg, choice = load(state), str(form.get("choice") or "")
+        if cfg is None or cfg.data_root is None or not re.fullmatch(DOC_ID, doc_id) or choice not in _SENDING_MSG:
+            return RedirectResponse("/setup/run/extract", status_code=303)
+        marks = {m.group(1): str(v) for k, v in form.multi_items() if (m := _MARK_FIELD.fullmatch(k))}
+        file = ""
+        try:
+            parts = {p.doc_id: p for p in _parts(cfg, doc_id)}
+            if parts:
+                path = setup_page.personal_file(cfg, next(iter(parts)))[1]
+                file = parts[next(iter(parts))].file_sha256
+            if choice == inventory.SEND:
+                masker = setup_page.personal_masker(cfg.data_root)
+                if not marks or any(d not in parts or sending.outgoing(path, parts[d], masker).mark != mark for d, mark in marks.items()):
+                    return _check_parts(request, cfg, doc_id, 409, "What would be sent changed since you opened this page, so nothing was "
+                                                                   "approved. Look at it again below")
+                sending.decide_each(cfg.data_root, marks, choice)
+            else:
+                waiting = [d for d, p in parts.items() if p.sending is None or d in marks]
+                sending.decide_each(cfg.data_root, dict.fromkeys(waiting or parts), choice)
+        except (UserError, OSError) as exc:
+            reason = str(exc) if isinstance(exc, UserError) else "your choice couldn't be saved; try again"
+            return _check_parts(request, cfg, doc_id, 422, setup_page.redact_message(state.ctx, cfg, reason))
+        return _next_check(cfg, choice, file)
 
     @router.post("/setup/run/extract/new-copy")
     def setup_new_copy(doc_id: str = Form(""), choice: str = Form("")):

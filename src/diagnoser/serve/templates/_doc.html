@@ -7,3 +7,7 @@
 {% if url %}<div class="row-crop"><img src="{{ url }}" alt="Crop for {{ name }}"></div>
 {% else %}<p class="muted">No picture of this row could be made. {% if page %}<a href="/review/{{ profile }}/{{ doc_id }}/page/{{ page }}.png">Compare it with page {{ page }}</a>{% else %}Compare it with the document itself.{% endif %}</p>{% endif %}
 {%- endmacro %}
+{# Which lines of a long text this part is (long_texts.where), and how its own line numbers count. #}
+{% macro part_place(place) -%}
+<p class="muted part-place">Part {{ place.n }} of {{ place.total }} of <span class="path">{{ place.filename }}</span>: its lines {{ "{:,}".format(place.line) }} to {{ "{:,}".format(place.line_end) }}. {% if place.line > 1 %}Line numbers count from 1 here, so line 1 is line {{ "{:,}".format(place.line) }} of the file.{% endif %}</p>
+{%- endmacro %}

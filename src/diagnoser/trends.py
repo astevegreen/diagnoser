@@ -578,7 +578,7 @@ def timeline(conn: sqlite3.Connection, profile: str) -> list[dict]:
     rows = conn.execute(
         f"""
         SELECT d.doc_id, d.doc_date, d.doc_type, d.source_kind, d.status,
-               COALESCE(d.extractor_version LIKE 'text-note-%', 0) AS local_note,
+               COALESCE(d.extractor_version LIKE 'text-note-%' OR d.extractor_version LIKE 'page-note-%', 0) AS local_note,
                (SELECT COUNT(*) FROM lab_results r WHERE r.doc_id = d.doc_id AND r.duplicate_of IS NULL) AS labs,
                (SELECT COUNT(*) FROM lab_results r WHERE r.doc_id = d.doc_id AND r.duplicate_of IS NOT NULL) AS dups,
                {count("measurements")} AS measured, {happened["immunizations"]} AS vaccinations, {happened["procedures"]} AS procedures,

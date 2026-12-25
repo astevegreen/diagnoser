@@ -60,7 +60,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from diagnoser import cultures, doclines, family, ideas, questionnaires
+from diagnoser import cultures, doclines, family, ideas, questionnaires, text_parts
 from diagnoser.checks import (_DATE, EVENTS, Check, _bare, _has_phrase, _join_spaced, _next_name, _norm, _same_value, _value_spots, check_event_lines,
                               check_event_rows, check_family_line, check_family_rows, check_flags,
                               check_homes, check_measurement_flags, check_skin_allergies, parse_range, same_result, signed_number, to_number)
@@ -69,8 +69,10 @@ from diagnoser.scrub import DETECTORS, MASK, _is_name, capitalised, cover, edges
 from diagnoser.textfile import decode, normalize
 
 CONVERTER_VERSION = "text-1"  # of Markdown and plain text; doclines.VERSIONS has the others
-MAX_LINES = 3000  # a longer text is skipped with "split it" (PLAN §6.4)
+MAX_LINES = 3000  # a longer text is read in parts (long_texts.py, PLAN §6.6)
 MAX_BYTES = 300_000
+MAX_WHOLE = 20_000_000  # bytes of a text that is read to be split into parts (long_texts.py); a longer one is refused
+AROUND = 30  # lines with words, before and after a part, that are masked with it: a listed name can stand over the cut
 MIN_MASKED = 6  # identifiers and phones shorter than this would mask lab values
 FREE_TEXT_SHARE = 0.8  # of a free-text item's words that must be on its lines
 # The shapes masked in a personal or AI document besides the list. Not `zip`: it reads the dose in "Vitamin D3 IU 50000".
@@ -114,34 +116,93 @@ def read_lines(path: Path, fmt: str | None = None) -> tuple[list[str], str | Non
     return out.lines, out.encoding
 
 
-def read_document(path: Path, fmt: str | None = None) -> doclines.Converted:
+def read_document(path: Path, fmt: str | None = None, *, whole: bool = False) -> doclines.Converted:
     """The document's lines, how it was decoded and what was left out. `fmt` is the inventory's format; plain text
-    without one. Raises UserError for a file too large, empty or unreadable."""
+    without one. Raises UserError for a file too large, empty or unreadable. With `whole`, a text too long for one
+    document is read all the same, up to MAX_WHOLE, for its parts."""
     try:
         size = path.stat().st_size
     except OSError:
         raise UserError("the file can't be read; run the inventory again") from None
-    too_long = f"over {MAX_LINES:,} lines or {MAX_BYTES // 1000} KB; split it"
+    too_long = f"over {MAX_LINES:,} lines or {MAX_BYTES // 1000} KB; scan the record folders again to split it into parts"
+    max_bytes, max_lines = (MAX_WHOLE, MAX_WHOLE) if whole else (MAX_BYTES, MAX_LINES)
+    if whole:
+        too_long = f"over {MAX_WHOLE // 1_000_000} MB of text; split it"
     if fmt in doclines.VERSIONS:
-        out = doclines.convert(path, fmt, MAX_BYTES, too_long.replace("KB", "KB of text"))
-        if len(out.lines) > MAX_LINES:
-            raise UserError(too_long.replace("KB", "KB of text"))
+        out = doclines.convert(path, fmt, max_bytes, too_long.replace("KB", "KB of text"))
+        if len(out.lines) > max_lines:
+            raise doclines.TooLong(too_long.replace("KB", "KB of text"))
         if not out.lines:
             raise UserError("the text is empty")
         return out
-    if size > MAX_BYTES:
-        raise UserError(too_long)
+    if size > max_bytes:
+        raise doclines.TooLong(too_long)
     try:
         text, encoding = decode(path.read_bytes())
     except UnicodeDecodeError:
         raise UserError("its bytes don't decode as UTF-8, UTF-16 or Windows-1252") from None
     t = normalize(text)
     lines = (t[:-1] if t.endswith("\n") else t).split("\n") if t else []
-    if len(lines) > MAX_LINES:
-        raise UserError(too_long)
+    if len(lines) > max_lines:
+        raise doclines.TooLong(too_long)
     if not any(line.strip() for line in lines):
         raise UserError("the text is empty")
     return doclines.Converted(lines, encoding)
+
+
+FILE_CHANGED = "file changed since the inventory; run the inventory again"
+_last_whole: tuple[tuple, doclines.Converted] | None = None  # the parts of one long file are read one after another
+
+
+def _whole(path: Path, entry) -> doclines.Converted:
+    """All the lines of the long file a part is from, which must be the very file it was cut from."""
+    global _last_whole
+    from diagnoser.inventory import sha256_file
+
+    key = (entry.part.sha256, entry.format)
+    try:
+        if sha256_file(path) != entry.part.sha256:
+            raise UserError(FILE_CHANGED)
+    except OSError:
+        raise UserError("the file can't be read; run the inventory again") from None
+    if _last_whole is None or _last_whole[0] != key:
+        _last_whole = key, read_document(path, entry.format, whole=True)
+    held = _last_whole
+    return held[1] if held[0] == key else read_document(path, entry.format, whole=True)
+
+
+def _part_lines(whole: doclines.Converted, entry) -> list[str]:
+    lines = whole.lines[entry.part.line - 1 : entry.part.line_end]
+    if text_parts.digest(lines) != entry.sha256:
+        raise UserError(FILE_CHANGED)
+    return lines
+
+
+def read_entry(path: Path, entry) -> doclines.Converted:
+    """The lines of an inventory entry's document: the file's, or for a part of a long text its own, numbered from 1.
+    What a converter left out isn't placed, so it is said for each part as for the whole file."""
+    if entry.part is None:
+        return read_document(path, entry.format)
+    whole = _whole(path, entry)
+    return doclines.Converted(_part_lines(whole, entry), whole.encoding, whole.left_out)
+
+
+def masked_entry(path: Path, entry, masker: "Masker") -> list[str]:
+    """The lines of an inventory entry's document as they may leave this computer. A part is masked with the lines
+    around it, so that a listed name or address standing over a cut is masked on both sides of it."""
+    if entry.part is None:
+        return masker.lines(read_document(path, entry.format).lines)
+    whole = _whole(path, entry)
+    _part_lines(whole, entry)
+    first, end = entry.part.line - 1, entry.part.line_end
+    before, after = first, end
+    for step, seen in ((-1, 0), (1, 0)):
+        at = first - 1 if step < 0 else end
+        while 0 <= at < len(whole.lines) and seen < AROUND:
+            seen += bool(re.search(r"\w", whole.lines[at]))
+            before, after = (at, after) if step < 0 else (before, at + 1)
+            at += step
+    return masker.lines(whole.lines[before:after])[first - before : end - before]
 
 
 # A line ending in a word cut by a hyphen (a soft one too), as `scrub.fold` joins it to the next line.

@@ -1006,9 +1006,9 @@ def _source_lines(cfg, inventory, doc_id: str) -> list[str] | None:
     entry = inventory.entries.get(doc_id)
     base = cfg.raw_roots.get(entry.root) if entry else None
     path = locate(base, entry.path) if base else None
-    if path is None or entry.kind != TEXT or sha256_file(path) != entry.sha256:
+    if path is None or entry.kind != TEXT or sha256_file(path) != entry.file_sha256:
         return None
-    return textdoc.read_lines(path, entry.format)[0]
+    return textdoc.read_entry(path, entry).lines
 
 
 def _runs_label(runs: list[list[int]]) -> str:
