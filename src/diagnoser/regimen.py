@@ -338,6 +338,7 @@ class Log:
         self.plans: dict[int, tuple[tuple[str, str], ...]] = {}  # course -> its planned (first, last) days
         self.courses = 0
         self.skipped = 0
+        self.files_skipped = 0  # event files that couldn't be opened, so the log may lack entries (`events.read_counted`)
 
     def apply(self, profile, ev: dict) -> None:
         """Apply one event, or count it skipped."""
@@ -355,6 +356,7 @@ class Log:
         trial.open = {k: same.get(id(v)) or dict(v) for k, v in self.open.items()}
         trial.confirmed = dict(self.confirmed)
         trial.plans, trial.courses, trial.skipped = dict(self.plans), self.courses, self.skipped
+        trial.files_skipped = self.files_skipped
         return trial
 
     def check(self, profile, ev: dict) -> None:
@@ -385,6 +387,15 @@ class Log:
         else:
             wanted = open_course
         return [p for p in self.periods if p["course"] == wanted] if wanted is not None else []
+
+    def surely_untaken(self, course: int) -> bool:
+        """Whether a course surely had no day taken: it was stopped, and no day its dates can mean is a planned day. A
+        course still open, one without planned dates, one whose vague dates leave a day possible and one with no start
+        date (it may have begun before any plan) all may have had one."""
+        mine = [p for p in self.periods if p["course"] == course]
+        if not mine or mine[-1]["stop_precision"] is None or mine[0]["start_precision"] == "unknown":
+            return False
+        return not any(_cut(p, self.plans.get(course, ())) for p in mine)
 
     def never_taken(self) -> list[dict]:
         """The last period of each stopped course that surely ran on none of its planned days, in the logged order: it was

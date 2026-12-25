@@ -256,12 +256,21 @@ def find_issue(conn: sqlite3.Connection, issue_id: str, profile: str | None = No
     return rows[0][0], rows[0][1]
 
 
+_HELD_HINT = "try again in a moment, and if this stays, check that Google Drive has finished syncing"
+
+
+class FilesHeld(UserError):
+    """An event file couldn't be opened, so nothing can tell what is missing."""
+
+
 def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, kinds: tuple[str, ...] = WATCHED) -> None:
     """Refuse when the cache lacks (or no longer matches) an entry of these `kinds` in the event files. The brief leaves
     out the set-range decisions, which it checks itself, and the typed home readings, which it doesn't print (`brief.current`).
 
     Compared without the order: SQLite sorts a hand-typed event's missing, empty or numeric time differently from
-    `events.read`, and the mismatch would refuse for ever, whatever `rebuild` does."""
+    `events.read`, and the mismatch would refuse for ever, whatever `rebuild` does.
+
+    Refuses too (`FilesHeld`) while an event file can't be opened: the cache may have been built without it."""
     try:
         layout = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
     except sqlite3.Error:
@@ -271,7 +280,10 @@ def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile
     marks = ", ".join("?" * len(kinds))
     cached = [json.loads(p) for (p,) in conn.execute(
         f"SELECT payload FROM events WHERE profile_id = ? AND kind IN ({marks})", (profile_id, *kinds))]
-    written = [ev for _, ev in events.read(root, kinds, profile)]
+    logged, files_skipped = events.read_counted(root, kinds, profile)
+    if files_skipped:
+        raise FilesHeld(f"{events.files_said(files_skipped)}, so entries may be missing; {_HELD_HINT}")
+    written = [ev for _, ev in logged]
     if sorted(json.dumps(ev, sort_keys=True) for ev in cached) != sorted(json.dumps(ev, sort_keys=True) for ev in written):
         raise UserError("the cache doesn't match the owner's latest entries; run `uv run diagnoser rebuild` and try again")
 
@@ -294,14 +306,18 @@ def stale_log(root: Path, profile: str, today: str) -> str | None:
 
 
 def check_gates(root: Path, profile: str, issue_id: str, today: str) -> None:
-    """The stale-log gate and the red-flag hold. Only the page (or the Form) lifts either one."""
+    """The stale-log gate and the red-flag hold. Only the page (or the Form) lifts either one. While an event file can't be
+    opened, neither can be told: a red flag or a stop may be in it, so that refuses as well."""
+    book = issues.load(root, profile)
+    if book.files_skipped:
+        raise GateRefused(f"{events.files_said(book.files_skipped)}, so a red flag or a medicine may be missing; {_HELD_HINT}")
     stale = stale_log(root, profile, today)
     if stale:
         raise GateRefused(
             f"{stale}. "
             "The owner confirms it on the Medications page or the phone Form; no command does."
         )
-    if any(h["issue_id"] in (issue_id, None) for h in issues.load(root, profile).open_hits(profile)):
+    if any(h["issue_id"] in (issue_id, None) for h in book.open_hits(profile)):
         raise GateRefused("a red flag on this issue, or on a check-in without an issue, waits for the owner, "
                           "who acknowledges it on the Issues page; no command does.")
 

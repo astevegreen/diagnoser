@@ -201,12 +201,36 @@ def read(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> list
     return [(who, ev) for _key, who, ev in read_keyed(root, kinds, profile)]
 
 
+def read_counted(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> tuple[list[tuple[str, dict]], int]:
+    """As `read`, and how many event files (or folders of them) couldn't be opened. Above 0 the events aren't all there, so
+    what is made from them must say so, and must not be taken for the whole log. A count only: never which files."""
+    kept, skipped = _read(root, kinds, profile)
+    return [(who, ev) for _key, who, ev in kept], skipped
+
+
+def files_said(n: int) -> str:
+    """The files that couldn't be opened, in words that name none of them."""
+    return f"{n} file{'' if n == 1 else 's'} of saved entries couldn't be opened"
+
+
 def read_keyed(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> list[tuple[tuple, str, dict]]:
     """As `read`, with each event's sort key `(ts, day, machine, seq, profile)`, so a caller can place new events among them.
     A phone answer in both machines' files comes once (`once_per_answer`), as in the cache."""
+    return _read(root, kinds, profile)[0]
+
+
+def _read(root: Path, kinds: tuple[str, ...], profile: str | None) -> tuple[list[tuple[tuple, str, dict]], int]:
+    """(`read_keyed`'s events, how many files or folders couldn't be opened)."""
     out = []
-    base = root / "events"
-    for rel, path in iter_files(base / profile if profile else base):
+    skipped = 0
+    base = root / "events" / profile if profile else root / "events"
+
+    def unlisted(exc: OSError) -> None:
+        nonlocal skipped
+        if not (isinstance(exc, FileNotFoundError) and exc.filename is not None and Path(exc.filename) == base):
+            skipped += 1  # nobody has logged anything when the folder itself isn't there
+
+    for rel, path in iter_files(base, onerror=unlisted):
         rel = f"{profile}/{rel}" if profile else rel
         if not rel.endswith(".jsonl") or rel.count("/") != 2:
             continue
@@ -217,11 +241,12 @@ def read_keyed(root: Path, kinds: tuple[str, ...], profile: str | None = None) -
         try:
             data = path.read_bytes()
         except OSError:
-            continue  # a file Drive holds or hasn't fetched yet; rebuild reads it later
+            skipped += 1  # a file Drive holds or hasn't fetched yet; rebuild reads it later
+            continue
         for seq, _status, ev in scan(data):  # as rebuild reads them; a line it refuses is skipped here
             # phone answers of every kind: an event read here may name one of their dropped copies
             if isinstance(ev, dict) and (ev.get("kind") in kinds or ev.get("via") == "phone"):
                 out.append(((str(ev.get("ts") or ""), day, machine, seq, who), who, ev))
     out.sort(key=lambda o: o[0])
     kept = once_per_answer(out)[0]  # each key holds its kind and profile, so reading fewer of either keeps the same copy
-    return [o for o in kept if o[2].get("kind") in kinds]
+    return [o for o in kept if o[2].get("kind") in kinds], skipped

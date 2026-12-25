@@ -241,6 +241,23 @@ def test_a_later_culture_is_suggested_only_for_its_own_sample(fx, text, found):
     assert [(s["doc_id"], s["holds"]) for s in loop["suggested"] if s["score"]] == ([(LATER_REPORT, "1 culture")] if found else [])
 
 
+@pytest.mark.parametrize("clock", ["T09:30", " 09:30:00"])
+@pytest.mark.parametrize("same_day", [False, True])
+def test_a_culture_dated_with_a_time_is_suggested_by_its_day(fx, clock, same_day):
+    _save(fx, REPORT, doc_type="visit_note", follow_ups=[{"page": 1, "text": "Repeat culture."}])
+    own = json.loads((fx.data_root / "verified" / "pa" / f"{REPORT}.json").read_text(encoding="utf-8"))["doc_date"]
+    when = (own if same_day else "2024-08-01") + clock
+    _save(fx, LATER_REPORT, doc_type="lab_report", doc_date="2024-08-01", cultures=[_grew(None, when, result="No growth")])
+    run_rebuild(fx.ctx, fx.cfg)
+    conn = trends.open_cache(fx.ctx.cache_db)
+    try:
+        assert len(conn.execute("SELECT collected_at FROM cultures").fetchone()[0]) > 10, "the time is kept"
+        loop, = [f for f in followups.open_loops(conn, "pa", "2024-09-01") if f["doc_id"] == REPORT]
+    finally:
+        conn.close()
+    assert [s["doc_id"] for s in loop["suggested"] if s["score"]] == ([] if same_day else [LATER_REPORT])
+
+
 # ---- agents ------------------------------------------------------------------------------------------------------
 
 

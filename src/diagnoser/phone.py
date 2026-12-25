@@ -107,7 +107,8 @@ listed identifier or the shape of one is left out, a masked one too, and every
 word when `identities.json` can't be used (`_own_words`). Last, `reminders` holds the
 days a check-in reminder falls due, per profile, and nothing about what was started
 (`reminders.py`). An import writes the file, and so does a save on the Medications
-and Phone queue pages once an import has made it (`refresh_choices`).
+and Phone queue pages once an import has made it (`refresh_choices`), unless an
+event file can't be opened: then the file stays as it was.
 """
 
 from __future__ import annotations
@@ -161,6 +162,7 @@ class PhoneReport:
     problems: list[str] = field(default_factory=list)  # response IDs and reasons, for the log only
     folded: int = 0  # Drive's identical copies removed from the archive
     copies_differ: list[str] = field(default_factory=list)  # second copies with other contents, for the log and the page
+    choices_kept: bool = False  # the Form's lists were left as they were (`write_choices`)
 
 
 class _Bad(Exception):
@@ -609,8 +611,11 @@ def _own_words(root: Path, tokens: list[str]) -> dict[str, dict[str, list[str]]]
     return {p: v for p, v in active_words(root, keep=lambda w: not scrub.survivors(w, free_text=True)).items() if p in tokens}
 
 
-def write_choices(root: Path) -> Path:
-    """Refresh inbox/form_choices.json for the Form's dropdowns."""
+def write_choices(root: Path) -> Path | None:
+    """Refresh inbox/form_choices.json for the Form's dropdowns. None, with the file left as it was, while an event file
+    can't be opened: the Form's medication list is confirmed from it, and must not lack an item without a word."""
+    if events.read_counted(root, ())[1]:
+        return None
     path = root / "private" / "profiles.toml"
     profiles = tomllib.loads(path.read_text(encoding="utf-8")).get("profiles", {}) if path.exists() else {}
     tokens = sorted(t for t in profiles if re.fullmatch(PROFILE, t))
@@ -649,4 +654,6 @@ def summary(rep: PhoneReport) -> str:
         line += f" Removed {rep.folded} identical copy(ies) Google Drive had made in the archive."
     if rep.copies_differ:
         line += f" {len(rep.copies_differ)} second copy(ies) of a response differ from the first; both are kept and at most one is counted."
+    if rep.choices_kept:
+        line += " The Form's lists weren't updated: some saved entries couldn't be opened. The next import tries again."
     return line

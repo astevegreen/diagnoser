@@ -313,7 +313,7 @@ def _cache_ready(cache_db: Path) -> bool:
 
 def _cache_current(cache_db: Path, root: Path) -> str:
     """"current", "behind" (it doesn't match the event files, or a birth date or sex changed since: the checks `context` makes)
-    or "unchecked" (the check itself failed; nothing is logged, since a message may hold a path)."""
+    or "unchecked" (the check itself failed, or an event file can't be opened; nothing is logged, since a message may hold a path)."""
     conn = trends.open_cache(cache_db)
     if conn is None:
         return "unchecked"
@@ -322,6 +322,8 @@ def _cache_current(cache_db: Path, root: Path) -> str:
             evidence.check_current(conn, root, profile_id, token)
             evidence.check_verdicts(conn, root, token)
         return "current"
+    except evidence.FilesHeld:
+        return "unchecked"
     except UserError:
         return "behind"
     except Exception:

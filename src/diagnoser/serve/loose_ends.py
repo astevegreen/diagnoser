@@ -173,7 +173,9 @@ def _health(state, block: Block, root: Path, profile: str, events_ok: bool) -> N
         in_force = issues.safety_model(book, profile)["in_force"]
         if not in_force:
             block.notes.append("No red-flag rules are in force for this person, so red flags aren't checked.")
-        if book.skipped:  # it may have been an acceptance or a check-in
+        if book.files_skipped:
+            block.unchecked.append(f"Red flags: {events.files_said(book.files_skipped)}, so one may be missing")
+        elif book.skipped:  # it may have been an acceptance or a check-in
             block.unchecked.append("Red flags: some saved entries were skipped")
         elif in_force and events_ok:
             block.checked.append("open red flags")
@@ -196,7 +198,9 @@ def _health(state, block: Block, root: Path, profile: str, events_ok: bool) -> N
     cache = state.ctx.cache_db if block.database else None  # the entries to reconcile come from the database
     med = _attempt(state, block, "Medication list", lambda: medications.page_model(root, profile, cache_db=cache))
     if med is not None:
-        if med["stale"]:
+        if med["files_skipped"]:  # it can't be confirmed until they open, so it isn't listed as due either
+            block.unchecked.append(f"Medication list: {med['files_said']}, so it may lack something and can't be confirmed yet")
+        elif med["stale"]:
             block.health.append({"text": "Medication list is due for confirmation",
                                  "href": f"/medications?profile={profile}#confirm"})
         elif med["skipped"]:
