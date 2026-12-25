@@ -91,7 +91,7 @@ def test_grouped_nav_renders_on_all_primary_routes_with_strict_csp(fx):
     r_brief = c.get("/briefs/pa/2026-11-30")
     assert r_brief.status_code == 200 and "← Briefs" in r_brief.text
     r_ext = c.get("/setup/run/extract")
-    assert r_ext.status_code == 200 and "Back to Setup" in r_ext.text
+    assert r_ext.status_code == 200 and "Back to Home" in r_ext.text
 
 
 def test_closed_screens_omit_nav_and_never_leak_profiles(fx, monkeypatch):

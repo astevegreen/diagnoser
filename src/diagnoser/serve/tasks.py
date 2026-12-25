@@ -40,6 +40,8 @@ class TaskState:
     def progress_text(self) -> str:
         if self.unit == "percent":
             return f"{self.done}% done"
+        if self.total == 0:  # nothing counted yet, or it ended before there was anything to count
+            return {"running": "Starting\u2026", "completed": "Finished"}.get(self.status, "Stopped")
         unit_word = self.unit if self.total == 1 else f"{self.unit}s"
         return f"{self.done} of {self.total} {unit_word} done"
 
@@ -65,12 +67,13 @@ class TaskState:
         }
 
 
-def create_task(state: Any, kind: str, *, unit: str = "file", label: str = "", next_href: str = "", next_label: str = "") -> TaskState:
+def create_task(state: Any, kind: str, *, unit: str = "file", label: str = "", total: int = 0, next_href: str = "", next_label: str = "") -> TaskState:
     """Create and register a new TaskState under `state._lock`."""
     task = TaskState(
         task_id=secrets.token_hex(8),
         kind=kind,
         unit=unit,
+        total=total,
         label=label,
         next_href=next_href,
         next_label=next_label,
@@ -102,13 +105,16 @@ def update_progress(state: Any, task_id: str, done: int, total: int) -> None:
     state.touch()
 
 
-def finish_task(state: Any, task_id: str, *, status: str, summary: str = "", error: str = "") -> None:
+def finish_task(state: Any, task_id: str, *, status: str, summary: str = "", error: str = "", next_step: tuple[str, str] | None = None) -> None:
+    """`next_step`: (address, label) of the page to go on to, when how it ended decides that."""
     with state._lock:
         task = state.tasks.get(task_id)
         if task is not None:
             task.status = status
             task.summary = summary
             task.error = error
+            if next_step is not None:
+                task.next_href, task.next_label = next_step
             if status == "completed" and task.total > 0 and task.done < task.total:
                 task.done = task.total
     state.touch()

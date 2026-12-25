@@ -149,9 +149,9 @@ def test_extract_two_step_preview_and_confirm(fx, fake_keyring, monkeypatch):
     _, client = _make_client(fx)
     preview_resp = client.get("/setup/run/extract")
     assert preview_resp.status_code == 200
-    assert "Ready to extract" in preview_resp.text
+    assert "ready to read" in preview_resp.text
     assert "Gemini AI reader" in preview_resp.text
-    assert "Confirm &amp; Extract" in preview_resp.text
+    assert "Yes, read these papers" in preview_resp.text
     assert "without a column mapping yet" in preview_resp.text
 
     preview = setup_page.preview_extract(cfg)

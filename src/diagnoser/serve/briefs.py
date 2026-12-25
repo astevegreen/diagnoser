@@ -74,6 +74,11 @@ def pdf_path(root: Path, profile: str, day: str) -> Path | None:
     return brief.export_dir(root, profile, day) / brief.PDF if day in days(root, profile) else None
 
 
+def file_name(profile: str, day: str) -> str:
+    """What a downloaded brief is called."""
+    return f"{profile}-{day}-brief.pdf"
+
+
 def page_count(path: Path) -> int | None:
     """How many pages the PDF has; None when it can't be read (a Drive placeholder, or a broken file)."""
     from diagnoser.pdflib import pymupdf
@@ -338,6 +343,7 @@ def router(state) -> APIRouter:
             profile=profile,
             day=day,
             pages=page_count(path),
+            file_name=file_name(profile, day),
             saved=saved == "1",
             nav=build_nav_context(state, request, cfg, profile),
         )
@@ -360,7 +366,7 @@ def router(state) -> APIRouter:
         if not data:
             return missing()
         how = "attachment" if download == "1" else "inline"
-        return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'{how}; filename="{profile}-{day}-brief.pdf"'})
+        return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'{how}; filename="{file_name(profile, day)}"'})
 
     @r.get("/static/brief-preview.js")
     async def brief_preview_script():

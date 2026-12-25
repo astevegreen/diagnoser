@@ -493,7 +493,7 @@ def test_the_extract_page_asks_who_wrote_each_file_by_folder(home):
     assert "wait for you on Extract new files" in c.get("/setup").text
     scan, digital = home.key("scan"), home.key("digital")
     r = c.post("/setup/run/extract/authors", data={"folder": "provider", f"author-{home.note}": "self", f"author-{digital}": "", f"author-{scan}": "someone"}, headers=POST)
-    assert r.headers["location"] == "/setup/run/extract?msg=authors_saved#authors"
+    assert r.headers["location"] == "/setup/run/extract?msg=authors_saved#authors"  # two still wait
     assert [home.entry(d).author for d in (home.note, digital, scan)] == ["self", "provider", "provider"]
     page = c.get("/setup/run/extract").text
     assert f'href="/setup/run/extract/check/{home.note}"' in page and "wait for you to check" in page
@@ -514,7 +514,7 @@ def test_the_check_page_shows_what_goes_and_only_its_button_allows_it(home):
         assert c.post(url, data=form, headers=POST).status_code == status
         assert home.entry().sending is None
     r = c.post(url, data={"choice": "send", "mark": out.mark}, headers=POST)
-    assert r.headers["location"] == "/setup/run/extract?msg=sending_send#authors" and home.entry().approved == out.mark
+    assert r.headers["location"] == "/setup/run/extract?msg=sending_send" and home.entry().approved == out.mark
     assert "Sent at the next extract" in c.get("/setup/run/extract").text
     c.post(url, data={"choice": "leave", "mark": out.mark}, headers=POST)
     assert (home.entry().sending, home.entry().approved) == ("leave", None) and "Left out" in c.get("/setup/run/extract").text

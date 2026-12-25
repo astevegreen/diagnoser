@@ -36,6 +36,7 @@ PHRASES = {
     "sex is male on Setup": "/setup#profiles",
     "turned off on the Home page": "/#agent-data",
     "ready for your review": "/review",
+    "see why they wait": EXTRACT + "#waiting",
     "on Inventory": "/inventory#assign",
     "Open Inventory": "/inventory#assign",
     "Source map": "/sources",

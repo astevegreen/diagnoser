@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_add_papers.html" import add_papers %}
 {% block title %}Review queue · Diagnoser{% endblock %}
 {% block main_attrs %} class="wide"{% endblock %}
 {% block body %}
@@ -10,6 +11,7 @@
   {% endif %}
 </header>
 
+{% if scan_notice %}<p class="banner {{ scan_notice[0] }}" role="status">{{ scan_notice[1] | linked }}</p>{% endif %}
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
 {% include "_undo.html" %}
 {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
@@ -23,7 +25,10 @@
       <progress class="review-progress" value="{{ progress.verified }}" max="{{ progress.total }}">{{ progress.verified }} of {{ progress.total }}</progress>
     </div>
     {% endif %}
-    <a href="/review/next" class="btn-link">Start reviewing</a>
+    <div class="setup-btn-row">
+      <a href="/review/next" class="btn-link big">Start reviewing</a>
+      {% if people %}{{ add_papers("review", secondary=True) }}{% endif %}
+    </div>
   </div>
   <div class="scroll">
     <table class="queue-table">

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_signs.html" import sign_boxes %}
+{% from "_add_papers.html" import add_papers %}
 {% block main_attrs %} class="dashboard-main"{% endblock %}
 {% block body %}
 <header class="page-head">
@@ -15,6 +16,21 @@
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
 {% if home_notice %}<p class="banner {{ home_notice[0] }}" role="status">{{ home_notice[1] | linked }}</p>{% endif %}
 {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
+
+{% if cfg and profiles and not cfg_error %}
+<section class="add-papers" id="add-papers" aria-labelledby="add-papers-title">
+  <div>
+    <h2 id="add-papers-title">Got a new paper?</h2>
+    {% if setup and setup.unread %}
+    <p><strong>{{ setup.unread }} new paper{{ ' was' if setup.unread == 1 else 's were' }} found and not read yet.</strong> Press the button to go on.</p>
+    {% else %}
+    <p>Save it in your papers folder, then press the button. Diagnoser shows you what it found.</p>
+    {% endif %}
+    <p class="muted">Nothing is sent anywhere until you say so on the next page.</p>
+  </div>
+  {{ add_papers() }}
+</section>
+{% endif %}
 
 {% if tour_offer %}
 <section class="tour-offer" aria-labelledby="tour-offer-title">
@@ -388,9 +404,6 @@
       {% endif %}
     </div>
     <footer>
-      <form method="post" action="/home/scan-papers" class="inline">
-        <button type="submit" class="secondary">Check for new papers</button>
-      </form>
       <a href="/review" class="btn-link{% if not dash.review_waiting %} secondary{% endif %}">{{ 'Review records' if dash.review_waiting else 'Open review' }}</a>
       <a href="/spot-check">Spot-check{% if dash.spot_check_waiting %} ({{ dash.spot_check_waiting }}){% endif %}</a>
       {% if dash.inv_pending %}
@@ -448,7 +461,11 @@
 <ul class="attention" aria-label="Unfinished setup">
   <li class="setup-home-banner">
     <span class="attention-dot info" aria-hidden="true"></span>
+    {% if setup.next_step.optional %}
+    <span class="attention-text"><strong>Everything you need is set up</strong> <span>{% if setup.papers_next %}Next: read your new papers, at the top of this page. {% endif %}Optional, when you have time: {{ setup.next_step.title[0] | lower }}{{ setup.next_step.title[1:] }}.</span></span>
+    {% else %}
     <span class="attention-text"><strong>Setup progress: {{ setup.done_count }} of {{ setup.total_count }} done</strong> <span>Next: {{ setup.next_step.title }}.</span></span>
+    {% endif %}
     <progress class="attention-progress" max="{{ setup.total_count }}" value="{{ setup.done_count }}" aria-label="Setup progress">{{ setup.done_count }} of {{ setup.total_count }}</progress>
     <a class="attention-action" href="/setup">Open Setup</a>
   </li>

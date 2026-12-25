@@ -51,7 +51,9 @@
   {% if not folder_summary and mode != "fixtures" %}<p class="muted">Do you have a backup from another computer? <a href="/setup/restore">Restore it</a> instead of starting over.</p>{% endif %}
   <div class="setup-progress">
     <p><strong>{{ checklist.done_count }} of {{ checklist.total_count }} steps done</strong>
-      {% if checklist.next_step %}
+      {% if checklist.essentials_done and checklist.next_step %}
+      — Everything you need is set up.
+      {% elif checklist.next_step %}
       — Next step: {{ checklist.next_step.title }}
       {% else %}
       — All setup steps are complete!
@@ -60,11 +62,24 @@
     <progress value="{{ checklist.done_count }}" max="{{ checklist.total_count }}">{{ checklist.done_count }} of {{ checklist.total_count }}</progress>
   </div>
 
+  {% if checklist.papers_next %}
+  <div class="next-step-card" id="next-papers" aria-labelledby="next-papers-heading">
+    <div class="next-step-head">
+      <span class="badge warn">Next step</span>
+      <h3 id="next-papers-heading">Read your new papers</h3>
+    </div>
+    <p>{{ checklist.unread }} new paper(s) found and not read yet. You see which ones, and what it costs, before anything is sent.</p>
+    <div class="setup-btn-row"><a href="/setup/run/extract" class="btn-link">Go on to your new papers</a></div>
+  </div>
+  {% elif checklist.essentials_done and profiles %}
+  <p>Got a new paper? Save it in your papers folder, then press <strong>Add new papers</strong> at the top of <a href="/#add-papers">Home</a>.</p>
+  {% endif %}
+
   {% if checklist.next_step %}
   {% set ns = checklist.next_step %}
   <div class="next-step-card" aria-labelledby="next-step-heading">
     <div class="next-step-head">
-      <span class="badge warn">Next step</span>
+      {% if ns.optional %}<span class="badge calm">Optional, can wait</span>{% else %}<span class="badge warn">Next step</span>{% endif %}
       <h3 id="next-step-heading">{{ ns.number }}. {{ ns.title }}</h3>
     </div>
     <p>{{ ns.status_text }}</p>
@@ -81,7 +96,7 @@
         {% endfor %}
       {% endif %}
       {% if ns.action_href %}
-      <a href="{{ ns.action_href }}" class="btn-link{% if ns.buttons %} secondary{% endif %}">{{ ns.action_label }}</a>
+      <a href="{{ ns.action_href }}" class="btn-link{% if ns.buttons or ns.optional %} secondary{% endif %}">{{ ns.action_label }}</a>
       {% endif %}
       {% if ns.secondary_href %}
       <a href="{{ ns.secondary_href }}" class="btn-link secondary">{{ ns.secondary_label }}</a>
@@ -103,9 +118,9 @@
     <summary>All {{ checklist.total_count }} setup steps ({{ checklist.done_count }} done)</summary>
     <ol class="setup-list">
       {% for step in checklist.steps %}
-      <li id="step-{{ step.id }}" class="setup-step {% if step.done %}step-done{% elif step.is_next %}step-next{% else %}step-todo{% endif %}"{% if step.is_next %} aria-current="step"{% endif %}>
+      <li id="step-{{ step.id }}" class="setup-step {% if step.done %}step-done{% elif step.is_next and not step.optional %}step-next{% else %}step-todo{% endif %}"{% if step.is_next and not step.optional %} aria-current="step"{% endif %}>
         <div class="setup-step-head">
-          <span class="step-badge {% if step.done %}ok{% elif step.is_next %}warn{% endif %}" aria-hidden="true">
+          <span class="step-badge {% if step.done %}ok{% elif step.is_next and not step.optional %}warn{% endif %}" aria-hidden="true">
             {% if step.done %}&#10003;{% else %}{{ step.number }}{% endif %}
           </span>
           <div class="setup-step-body">
@@ -113,10 +128,10 @@
               <strong>{{ step.number }}. {{ step.title }}</strong>
               {% if step.done %}
               <span class="badge {% if step.optional %}calm{% else %}ok{% endif %}">{% if step.optional %}Optional — skipped for now{% else %}Done{% endif %}</span>
-              {% elif step.is_next %}
+              {% elif step.is_next and not step.optional %}
               <span class="badge warn">Next step</span>
               {% else %}
-              <span class="badge calm">{% if step.optional %}Optional{% else %}Later{% endif %}</span>
+              <span class="badge calm">{% if step.optional %}Optional, can wait{% else %}Later{% endif %}</span>
               {% endif %}
             </p>
             <p class="muted">{{ step.status_text }}</p>

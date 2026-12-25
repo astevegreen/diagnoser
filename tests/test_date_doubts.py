@@ -272,7 +272,7 @@ def test_setup_says_so_and_the_database_holds_them_at_once(auto):
 def run_adds(taught, monkeypatch):
     """Has the next `extract.run_extract` bring one more report, printed as given, and report what `rep` says."""
     assert _loaded(taught, taught.doc) == 2
-    preview = SimpleNamespace(ready_pdf=1, ready_text=0, second_pages=0)
+    preview = setup_page.ExtractPreview(ready_pdf=1)
     monkeypatch.setattr(setup_page, "select_extract_candidates", lambda *a, **k: ([], preview))
     monkeypatch.setattr(setup_page, "check_extract_pages", lambda *a, **k: None)
     real = extract.run_extract
