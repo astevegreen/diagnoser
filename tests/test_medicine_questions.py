@@ -535,3 +535,12 @@ def test_a_corrected_name_keeps_the_earlier_one_even_with_no_ingredient_listed()
     item = log.items[MET]
     assert item["former_names"] == ["Metfromin"]
     assert item["rxcui_ingredients"] == [{"name": "Metformin", "rxcui": None, "aka": ["Metfromin"]}]
+
+
+def test_a_start_after_the_name_was_corrected_still_raises_the_earlier_names_red_flag(paper):
+    _rule(paper.fx)
+    _item(paper.fx, MET, "Ciprofloxacin", start=None)
+    _put(paper.fx, regimen.RENAMED, "2026-01-06T09:00:00Z", item_id=MET, name="Zindlefloxin", ingredients=["Zindlefloxin"])
+    assert _hits(paper.fx) == []
+    _put(paper.fx, regimen.STARTED, "2026-01-07T09:00:00Z", item_id=MET, date="2026-01-07", precision="day")
+    assert _hits(paper.fx) == ["sr-fq-start.start"]
