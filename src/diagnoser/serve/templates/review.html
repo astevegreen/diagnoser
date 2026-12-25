@@ -89,6 +89,21 @@
       <button type="submit" name="action" value="draft" tabindex="-1" aria-hidden="true" hidden>Save draft</button>
       <input type="hidden" name="drawn_from" value="{{ drawn_from }}">
       {% if reading %}<input type="hidden" name="reading" value="{{ reading.at }}">{% endif %}
+      {% if unread_lines %}
+      <fieldset class="lab flagged" id="unread-lines">
+        <legend>Lines that weren't read</legend>
+        <p>These lines on the paper weren't read. Check whether any is a result.</p>
+        <ul class="unread-lines">
+          {% for u in unread_lines %}
+          <li><span class="muted">Page {{ u.page }}</span>
+            {% if u.line %}<q>{{ u.line }}</q>
+            {% if u.added %}<span class="badge ok">Added below</span>{% elif lab_adds %}<button type="submit" name="action" value="add_line-{{ u.key }}" class="secondary" formnovalidate aria-label="Add as a result: {{ u.line }}">Add as a result</button>{% endif %}
+            {% else %}A line with a name or an ID in it, so it isn't shown here. Look at the page.{% endif %}</li>
+          {% endfor %}
+        </ul>
+        <p class="muted">The button fills in a row below for you to check. If a line isn't a result, leave it: you can still verify.</p>
+      </fieldset>
+      {% endif %}
       {% if source_kind == "tabular" %}
       <p class="muted">Type: <code>{{ doc.doc_type }}</code> · Date: <code>{{ doc.doc_date }}</code></p>
       <h2>Lab results</h2>

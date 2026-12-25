@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from diagnoser import events, extract, inventory, issues, reading_testset, rebuild, regimen, review, setup_page
+from diagnoser import events, extract, inventory, issues, rebuild, regimen, review, setup_page
 from diagnoser.transcribe import FakeTranscriber
 from playtest import desk, run, signals, tester
 from playtest.people import PEOPLE, age, system_prompt, visit_prompt
@@ -137,25 +137,30 @@ def _person(world: World) -> str:
 
 
 @pytest.mark.parametrize("who", list(PEOPLE))
-def test_no_check_marks_a_row_left_out_or_a_range_read_wider(tmp_path, who):
-    """The gaps chosen from `KNOWN_GAPS`, proved on the round's own papers through the app's extraction."""
-    assert {("no_reference_ranges", "missing_row_no_range"), ("single_date_panel", "range_widened")} <= reading_testset.KNOWN_GAPS
+def test_the_app_marks_every_planted_mistake_and_nothing_else(tmp_path, who):
+    """Proved on the round's own papers through the app's extraction, since the report says which mistakes were marked."""
     world = build(tmp_path / "pc", who, FIRST)
     _person(world)
     for visit in (1, 2):
         arrive(world, visit)
     staged = _read_all(world)
-    unmarked = [k for k in staged if PAPERS[k].left_out or PAPERS[k].range_read]
-    assert bool(unmarked) == (who in ("linda", "ruth", "sam"))
-    for key in unmarked:
-        record, checks = staged[key]["record"], staged[key].get("checks", [])
-        assert checks == [], (key, checks)
-        rows = {r["analyte_raw"]: r for r in record["lab_results"]}
-        if PAPERS[key].left_out:
-            assert PAPERS[key].left_out not in rows and len(rows) == len(PAPERS[key].rows) - 1
+    planted = [k for k in staged if PAPERS[k].left_out or PAPERS[k].range_read]
+    assert bool(planted) == (who in ("linda", "ruth", "sam"))
+    for key, document in staged.items():
+        lines = [(u["name"], u["value"]) for u in document.get("unread_lines", [])]
+        left = PAPERS[key].left_out
+        assert lines == [(r[0], r[1]) for r in PAPERS[key].rows if r[0] == left], key
+        if key not in planted:
+            continue
+        rows, checks = [r["analyte_raw"] for r in document["record"]["lab_results"]], document.get("checks", [])
+        if left:
+            assert left not in rows and len(rows) == len(PAPERS[key].rows) - 1 and checks == []
         else:
             test, wrong = PAPERS[key].range_read
-            assert rows[test]["ref_text"] == wrong
+            at = rows.index(test)
+            assert document["record"]["lab_results"][at]["ref_text"] == wrong
+            assert [(c["table"], c["index"], c["kind"]) for c in checks] == [("lab_results", at, "range_not_as_printed")]
+    assert all(m["marked"] for m in signals.misreads(world, 2))
     for key, document in staged.items():  # and the wrong values are marked, as the report says
         if PAPERS[key].misread:
             at = [r["analyte_raw"] for r in document["record"]["lab_results"]].index(PAPERS[key].misread[0])

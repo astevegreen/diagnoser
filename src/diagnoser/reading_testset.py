@@ -21,7 +21,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 
-from diagnoser import date_order, trust
+from diagnoser import date_order, left_out, trust
 from diagnoser.checks import (
     Check,
     check_dates,
@@ -96,6 +96,7 @@ class CaseResult:
     case_id: str
     truth_checks: tuple[str, ...]
     truth_unread: int
+    truth_left_out: int  # lines `left_out` lists on a report that was read right
     truth_wrong_person: tuple[str, ...]
     candidate_dates: tuple[str, ...]
     scenarios: tuple[ScenarioResult, ...] = field(default_factory=tuple)
@@ -113,6 +114,8 @@ class EvaluationReport:
                 bad.append(f"{c.case_id}:checks={blocking}")
             if c.truth_unread:
                 bad.append(f"{c.case_id}:unread={c.truth_unread}")
+            if c.truth_left_out:
+                bad.append(f"{c.case_id}:left_out={c.truth_left_out}")
             if c.case_id != "wrong_person" and c.truth_wrong_person:
                 bad.append(f"{c.case_id}:wrong_person={c.truth_wrong_person}")
         return bad
@@ -270,8 +273,8 @@ CASES: tuple[TestCase, ...] = (
                 id="range_widened",
                 description="Glucose reference range read wider than printed",
                 rows=_but(_PANEL, 2, ref_range="60-109"),
-                expected_caught=False,
-                note="No check compares a lab row's range with the page, so a misread range can hide a high or low result.",
+                expected_caught=True,
+                expected_kind="range_not_as_printed",
             ),
             PlantedError(
                 id="collection_date_left_out",
@@ -308,7 +311,7 @@ CASES: tuple[TestCase, ...] = (
                 rows=_without(_THREE_DATES, 5),
                 expected_caught=False,
                 expected_kind="unread_result_row",
-                note="unread_result_rows counts printed rows, not cells: one result read from a row covers the whole row.",
+                note="One result read from a row stands for the row: neither unread_result_rows nor left_out.py counts its dates.",
             ),
         ),
     ),
@@ -429,9 +432,8 @@ CASES: tuple[TestCase, ...] = (
                 id="missing_row_no_range",
                 description="Sodium omitted when no reference range is printed",
                 rows=(_lab("Glucose", "91", "mg/dL", ""),),
-                expected_caught=False,
-                expected_kind="unread_result_row",
-                note="unread_result_rows requires a printed reference range to avoid prose false alarms.",
+                expected_caught=True,
+                expected_kind="line_left_out",
             ),
             PlantedError(
                 id="wrong_value_no_range",
@@ -469,9 +471,8 @@ CASES: tuple[TestCase, ...] = (
                     _lab("Hepatitis B Surface Ab", "Non-Reactive"),
                     _lab("Urine Protein", "Negative"),
                 ),
-                expected_caught=False,
-                expected_kind="unread_result_row",
-                note="unread_result_rows only counts printed numbers with reference ranges.",
+                expected_caught=True,
+                expected_kind="line_left_out",
             ),
             PlantedError(
                 id="negated_phrase_misread",
@@ -619,9 +620,8 @@ CASES: tuple[TestCase, ...] = (
                 id="right_column_test_left_out",
                 description="ALP omitted from the right-hand column",
                 rows=_without(_SIDE_BY_SIDE, 3),
-                expected_caught=False,
-                expected_kind="unread_result_row",
-                note="The left-hand test on the same line covers the whole line for unread_result_rows.",
+                expected_caught=True,
+                expected_kind="line_left_out",
             ),
         ),
         font="tiro",
@@ -686,9 +686,8 @@ CASES: tuple[TestCase, ...] = (
                 description="Pulse omitted from transcription",
                 rows=_VISIT_LABS,
                 measured=_without(_VISIT, 3),
-                expected_caught=False,
-                expected_kind="unread_result_row",
-                note="A measurement printed without a reference range isn't counted as a result row.",
+                expected_caught=True,
+                expected_kind="line_left_out",
             ),
         ),
         facility="Mockingbird Example Clinic",
@@ -697,19 +696,14 @@ CASES: tuple[TestCase, ...] = (
 
 KNOWN_GAPS: frozenset[tuple[str, str]] = frozenset({
     ("print_date_beside_collection", "print_date_used_as_collection"),
-    ("no_reference_ranges", "missing_row_no_range"),
-    ("word_results", "missing_word_result_row"),
     ("single_date_panel", "unit_left_out"),
     ("single_date_panel", "range_left_out"),
-    ("single_date_panel", "range_widened"),
     ("single_date_panel", "collection_date_left_out"),
     ("multi_date_cumulative", "earlier_draw_left_out"),
     ("detection_limit_and_flags", "flag_left_out"),
     ("detection_limit_and_flags", "test_name_shortened"),
-    ("side_by_side_panels", "right_column_test_left_out"),
     ("no_unit_printed", "unit_invented"),
     ("no_unit_printed", "row_doubled"),
-    ("visit_measurements", "measurement_left_out"),
 })
 
 
@@ -746,25 +740,28 @@ def _order(words: dict[int, list[Word]], stored: list[tuple[str, str]] = ()) -> 
 
 def _run_checks(
     case: TestCase, rows: list[dict], measured: list[dict], words: dict[int, list[Word]], order: dict | None
-) -> tuple[list[Check], list[dict], list[str], list[str]]:
-    """What `extract` runs on lab rows and measurements: (checks, unread rows by page, other people named, candidate dates)."""
+) -> tuple[list[Check], list[dict], list[dict], list[str], list[str]]:
+    """What `extract` runs on lab rows and measurements of a digital PDF: (checks, unread rows by page, lines left out,
+    other people named, candidate dates)."""
     checks = check_lab_rows(rows, words) + check_measurements(measured, words, rows)
+    checks += left_out.check_ranges("lab_results", rows, words) + left_out.check_ranges("measurements", measured, words)
     checks += check_flags(rows) + check_measurement_flags(measured)
     checks += [Check(t, i, {"measurements": measured, "lab_results": rows}[t][i]["page"], kind) for t, i, kind in check_homes(measured, rows)]
     date_checks, candidates = check_dates(
         rows, measured, words, skip_dates=set(case.skip_dates), day_first=date_order.day_first(order))
     all_lines = "\n".join(" ".join(line) for line in printed_lines(words))
     wrong = check_wrong_person(all_lines, case.profile, TEST_IDENTITIES)
-    return checks + date_checks, unread_result_rows(rows, measured, words), wrong, candidates
+    return checks + date_checks, unread_result_rows(rows, measured, words), left_out.left_out_lines(rows, measured, words), wrong, candidates
 
 
-def _kinds(checks: list[Check], unread: list[dict], wrong: list[str]) -> tuple[str, ...]:
-    return tuple(sorted({c.kind for c in checks} | ({"unread_result_row"} if unread else set()) | ({"wrong_person"} if wrong else set())))
+def _kinds(checks: list[Check], unread: list[dict], lines: list[dict], wrong: list[str]) -> tuple[str, ...]:
+    of_document = {"unread_result_row": unread, "line_left_out": lines, "wrong_person": wrong}
+    return tuple(sorted({c.kind for c in checks} | {kind for kind, found in of_document.items() if found}))
 
 
 def evaluate_case(case: TestCase) -> CaseResult:
     words = render_words(case)
-    checks, unread, wrong, candidates = _run_checks(case, list(case.truth), list(case.measured), words, _order(words))
+    checks, unread, lines, wrong, candidates = _run_checks(case, list(case.truth), list(case.measured), words, _order(words))
     scenarios: list[ScenarioResult] = []
     for err in case.planted_errors:
         measured = case.measured if err.measured is None else err.measured
@@ -783,8 +780,9 @@ def evaluate_case(case: TestCase) -> CaseResult:
         )
     return CaseResult(
         case_id=case.id,
-        truth_checks=_kinds(checks, unread, [] if case.id == "wrong_person" else wrong),
+        truth_checks=_kinds(checks, unread, lines, [] if case.id == "wrong_person" else wrong),
         truth_unread=sum(u["count"] for u in unread),
+        truth_left_out=len(lines),
         truth_wrong_person=tuple(wrong),
         candidate_dates=tuple(candidates),
         scenarios=tuple(scenarios),
@@ -867,21 +865,21 @@ def _says(sig: tuple[str, ...]) -> str:
 
 def _as_record(
     case: TestCase, reply: dict, request: TranscribeRequest, words: dict[int, list[Word]], first: dict | None = None
-) -> tuple[dict, list[Check], set[int], bool, bool]:
-    """A reply taken through extraction's own steps: (record, checks, pages with an unread row, whether it is the wrong
-    person's, whether the order of its dates is in doubt). `first` is the reply of a pair's first reader: the document
+) -> tuple[dict, list[Check], set[int], bool, bool, bool]:
+    """A reply taken through extraction's own steps: (record, checks, pages with an unread row, whether a printed line was
+    left out, whether it is the wrong person's, whether the order of its dates is in doubt). `first` is the reply of a pair's first reader: the document
     has one order, and it is worked out from that one."""
     extraction = validate(reply)
     rows, measured = ([r.model_dump() for r in t] for t in (extraction.lab_results, extraction.measurements))
     order = _order(words, date_order.stored_dates(extraction if first is None else validate(first)))
-    checks, unread, wrong, _candidates = _run_checks(case, rows, measured, words, order)
+    checks, unread, lines, wrong, _candidates = _run_checks(case, rows, measured, words, order)
     scrub = Scrubber([n for person in TEST_IDENTITIES["profiles"].values() for n in person["names"]])
     record = to_record(extraction, scrub, order=order)
     if not record.get("doc_date") and (found := detect_doc_date(None, request.pages[0].text_layer.splitlines(), scrub=scrub)):
         record["doc_date"] = found
     checks = split_pressures(record, checks, [])
     checks += blank_identity_rows(record, scrub)
-    return record, checks, {u["page"] for u in unread}, bool(wrong), bool(order and order["hold"])
+    return record, checks, {u["page"] for u in unread}, bool(lines), bool(wrong), bool(order and order["hold"])
 
 
 def _judge(
@@ -893,11 +891,12 @@ def _judge(
         "lab_results": list(case.truth), "measurements": list(case.measured),
     }, request, words)
     try:
-        record, checks, unread_pages, wrong, unsure = _as_record(case, reply, request, words, first)
+        record, checks, unread_pages, lines, wrong, unsure = _as_record(case, reply, request, words, first)
     except UserError as exc:
         return [], [f"{case.id}: {exc}"], []
     silent: list[str] = []
     caught: list[str] = []
+    all_held = wrong or lines  # auto-read lets nothing of the report through
     held = [c.as_dict() for c in checks] + ([{"kind": date_order.UNSURE}] if unsure else [])
     day_first = any(_DAY_FIRST_DATE.fullmatch(d) for d in case.doc_dates)
     for table, compared in _COMPARED.items():
@@ -910,13 +909,13 @@ def _judge(
                 missing[sig] -= 1
                 continue
             misread[sig[:2]] += 1
-            noticed = wrong or row["page"] in unread_pages or trust._row_has_blocking_check(held, table, i, row["page"])
+            noticed = all_held or row["page"] in unread_pages or trust._row_has_blocking_check(held, table, i, row["page"])
             (caught if noticed else silent).append(f"{case.id}: gave a row the page doesn't print ({_says(sig + extras)})")
         for sig in missing.elements():
             if misread[sig[:2]]:
                 misread[sig[:2]] -= 1
                 continue
-            noticed = wrong or int(sig[0]) in unread_pages
+            noticed = all_held or int(sig[0]) in unread_pages
             (caught if noticed else silent).append(f"{case.id}: left out a printed row ({_says(sig)})")
     lab = trust.lab_key(record)
     if not lab:
@@ -929,7 +928,8 @@ def _judge(
         silent.append(f"{case.id}: gave the wrong document date")
     if silent or caught:
         return silent, caught, []
-    alarms = sorted({c.kind for c in checks if c.kind != "out_of_range"} | ({"unread_result_row"} if unread_pages else set()) | ({date_order.UNSURE} if unsure else set()))
+    alarms = sorted({c.kind for c in checks if c.kind != "out_of_range"} | ({"unread_result_row"} if unread_pages else set())
+                    | ({"line_left_out"} if lines else set()) | ({date_order.UNSURE} if unsure else set()))
     return [], [], [f"{case.id}: read right, but held by {', '.join(alarms)}"] if alarms else []
 
 

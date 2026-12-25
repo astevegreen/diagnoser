@@ -390,11 +390,36 @@ def test_verifying_beside_rows_nobody_checked_teaches_nothing(reports):
     staging["checks"] = [{"table": "lab_results", "index": 0, "page": 1, "kind": "value_not_on_row"}]
     spath.write_text(json.dumps(staging), encoding="utf-8")
     assert not [k for k in reports.form(doc) if k.startswith("folded")]  # while its order is unsure, no row is folded away
-    form = reports.form(doc) | {"folded-lab_results": "1"}  # as a page from before that posts it
-    review.verify(reports.root, "pa", doc, form, "desktop")
-    rec = reports.verified(doc)
-    assert rec["not_checked"] and (rec["date_order"], rec["date_order_basis"]) == (MONTH_FIRST, "unset")
-    assert reports.verified(reports.add("06/04/2025")) is None
+    stale = {"folded-lab_results": "1"}  # as a page from before that posts it
+    page = TestClient(create_app(ServeState(ctx=reports.fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
+    sent = page.post(f"/review/pa/{doc}", data=reports.form(doc, **stale, **{"lab-0-value_raw": "92"}, action="verify"), headers={"origin": ORIGIN})
+    assert sent.status_code == 422 and "nothing was verified" in sent.text and "reload the page" in sent.text
+    assert reports.verified(doc) is None and reports.screen(doc)["labs"][0]["values"]["value_raw"] == "92"  # what was typed is kept
+    assert reports.verified(reports.add("06/04/2025")) is None  # and it taught nothing
+
+
+def test_a_page_from_before_its_dates_came_into_doubt_verifies_nothing(reports):
+    reports.setting(DAY_FIRST)
+    doc = reports.add()
+    staging = reports.staged(doc)
+    staging["checks"] = [{"table": "lab_results", "index": 0, "page": 1, "kind": "value_not_on_row"}]
+    review.staging_path(reports.root, "pa", doc).write_text(json.dumps(staging), encoding="utf-8")
+    review.save_draft(reports.root, "pa", doc, reports.form(doc))
+    form = reports.form(doc)
+    assert form["folded-lab_results"] == "1"  # nothing is in doubt yet, so the row that raised no warning is folded
+    reports.verify(reports.add("03/14/2025"))  # the lab prints the month first after all
+    with pytest.raises(UserError, match="nothing was verified"):
+        review.verify(reports.root, "pa", doc, form, "desktop", cfg=reports.fx.cfg)
+    assert reports.verified(doc) is None
+    # Ticked as checked, or with the order answered, the same post goes through.
+    review.verify(reports.root, "pa", doc, form | {"checked-lab_results": "on"}, "desktop", cfg=reports.fx.cfg)
+    assert not reports.verified(doc).get("not_checked")
+
+
+def test_rows_nobody_checked_go_through_once_a_person_gave_the_order(reports):
+    doc = reports.add()
+    review.verify(reports.root, "pa", doc, reports.form(doc, date_order_said="on", **{"folded-lab_results": "1"}), "desktop")
+    assert reports.verified(doc)["not_checked"] == {"lab_results": [1]}
 
 
 def test_a_page_that_said_nothing_of_the_order_confirms_nothing(reports):
