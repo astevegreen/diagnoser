@@ -572,7 +572,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - the person's setting on Setup, `date_order` in `profiles.toml`; month first while it isn't set.
   - A document is held for a person when the first three disagree, or when the setting isn't set and nothing settles a date that can be read both ways. A lab's first report is checked in full anyway, and that check gives the lab its order.
   - Review says how each such date was read and why, and one press reads the whole document the other way. The order and its reason are facts about the document (`date_order`, `date_order_basis`), never part of a row. A changed setting, or a lab's new order, is applied to documents still waiting, never to verified ones or a saved draft.
-  - A lab report that waited only for its order is decided on again once the setting, the lab's order or a person's one press settles it (`date_settle.py`). It uses the reading already made, with every other auto-read gate as it stands then. One somebody has begun to review is left alone.
+  - A lab report that waited only for its order is decided on again once the setting, the lab's order or a person's one press settles it (`date_settle.py`). It uses the reading already made, with every other auto-read gate as it stands then. If the privacy list or a birth date changed since the page was read, it waits for a person. One somebody has begun to review is left alone.
   - Both models of a pair are read in the document's one order, worked out from the first model's reply, so two that copied the same date agree.
   - ISO dates, FHIR and mapped tables (their mapping names the date format) aren't affected.
 - **M1.3 Scans, including those with a text layer:**

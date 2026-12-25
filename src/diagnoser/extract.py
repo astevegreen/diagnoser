@@ -646,7 +646,11 @@ def _maybe_auto_read(
     target.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(target, json.dumps(auto_rec, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     staging["status"] = "auto_read"
-    atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    try:
+        atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    except OSError:  # never one without the other: Review still has it as waiting
+        target.unlink(missing_ok=True)
+        raise
     return True
 
 
@@ -768,8 +772,9 @@ def extract_document(
 ) -> None:
     """A PDF or an image: its pages to the transcriber, its rows checked against them. `personal` masks one the owner or
     an AI wrote, of which only what the owner approved is sent. `second` reads it again where auto-read needs that."""
-    from diagnoser import trust
+    from diagnoser import date_settle, trust
 
+    checked_with = date_settle.known_people(root)  # before any of it is used: a change while the page is read counts as one
     cleared = sending.require(entry, path, personal)
     read = read_pages(path, entry.page_kinds, engine, entry.picture_format, cleared.masked if cleared else None)
     if not read.inputs:
@@ -804,7 +809,8 @@ def extract_document(
     extra: dict = {"poor_pages": poor, "speaker_marks": ideas.shows_speakers(all_lines)}
     if order:  # the dates Review offers in either order, for a person who switches it
         turned = {d.iso for ws in read.words.values() for d in page_dates(ws, skip_dates=births, day_first=not day_first)}
-        extra["checks_version"] = trust.CHECKS_VERSION  # these checks, should its order be settled later (date_settle.py)
+        # What these checks went by, should its order be settled later (date_settle.py).
+        extra |= {"checks_version": trust.CHECKS_VERSION, "checked_with": checked_with}
         extra["date_order"] = order | {"read_as": order["order"], "offered": {order["order"]: candidates, date_order.OTHER[order["order"]]: sorted(turned)}}
     if unread:
         extra["unread_rows"] = unread

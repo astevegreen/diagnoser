@@ -9,12 +9,29 @@ A document a person has begun to review is left alone, and with auto-read off th
 
 from __future__ import annotations
 
+import hashlib
 import json
+import tomllib
 from pathlib import Path
 
 from diagnoser import date_order
 
 _DATED = {"lab_results": "collected_at", "measurements": "measured_at"}  # the tables that can be read automatically
+
+
+def known_people(root: Path) -> str:
+    """A digest of what the checks of a page go by besides the page: the privacy list, and everybody's birth date. Kept in
+    the staging file (`checked_with`): once it differs, the order and the name checks would have to be made again on the page."""
+    try:
+        listed = (root / "private" / "identities.json").read_bytes()
+    except FileNotFoundError:
+        listed = b""
+    try:
+        people = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles") or {}
+        born = sorted((who, str(p.get("birth_date") or ""), str(p.get("birth_year") or "")) for who, p in people.items() if isinstance(p, dict))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, AttributeError):
+        born = []
+    return hashlib.sha256(listed + json.dumps(born).encode()).hexdigest()
 
 
 def rework(root: Path, profile: str, cfg=None) -> list[str]:
@@ -69,6 +86,8 @@ def decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None = No
     if not _dates_moved_together(staging):
         return False
     try:
+        if staging.get("checked_with") != known_people(root):  # a birth date or a name the page was never checked for
+            return False
         entry = Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id)
         if (entry is None or entry.left_out or entry.kept_as_note or entry.sha256 != staging.get("sha256")
                 or entry.author != record.get("authored_by") or profile_of(entry, root_owners(root)) != profile):

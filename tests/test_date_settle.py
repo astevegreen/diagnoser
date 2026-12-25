@@ -127,12 +127,46 @@ def _no_range(r):
     _rewrite(r, r.doc, record=record | {"lab_results": rows})
 
 
-@pytest.mark.parametrize("gate", [_off, _draft, _unqualified, _new_checks, _old_prompt, _checked_row, _unread, _wrong, _several_dates,
+def _name_listed_since(r):
+    path = r.root / "private" / "identities.json"
+    people = json.loads(path.read_text(encoding="utf-8"))
+    people["profiles"]["pb"]["names"].append("Quillon Testperson")
+    path.write_text(json.dumps(people), encoding="utf-8")
+
+
+def _never_said(r):
+    staging = r.staged(r.doc)
+    del staging["checked_with"]
+    review.staging_path(r.root, "pa", r.doc).write_text(json.dumps(staging), encoding="utf-8")
+
+
+@pytest.mark.parametrize("gate", [_name_listed_since, _never_said, _off, _draft, _unqualified, _new_checks, _old_prompt, _checked_row, _unread, _wrong, _several_dates,
                                   _another_author, _dismissed, _new_lab, _no_range])
 def test_every_other_gate_still_holds_it(held, gate):
     gate(held)
     assert _save(held) == [] and held.verified(held.doc) is None
     assert held.staged(held.doc)["status"] != "auto_read"
+
+
+def test_a_birth_date_saved_with_the_setting_holds_the_report(held):
+    """The page may print that birth date, which would prove its order: only a new look at the page can tell."""
+    read: list[str] = []
+    setup_page.save_profile(held.root, "pa", SAVED | {"date_order": MONTH_FIRST, "birth_date": "1980-07-04"}, held.fx.cfg, read)
+    assert read == [] and held.verified(held.doc) is None
+    assert date_settle.switch(held.root, "pa", held.doc, DAY_FIRST, held.fx.cfg) == []
+
+
+def test_a_staging_file_that_cant_be_written_leaves_nothing_behind(held, monkeypatch):
+    before, write = held.staged(held.doc), extract.atomic_write_text
+
+    def refuse(path, text):
+        if "staging" in path.parts:
+            raise PermissionError("locked")
+        write(path, text)
+
+    monkeypatch.setattr(extract, "atomic_write_text", refuse)
+    assert date_settle.switch(held.root, "pa", held.doc, DAY_FIRST, held.fx.cfg) == []
+    assert held.verified(held.doc) is None and held.staged(held.doc) == before
 
 
 def test_auto_read_off_only_works_the_dates_out_again(held):
