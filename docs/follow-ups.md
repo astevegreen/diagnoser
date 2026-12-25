@@ -660,10 +660,11 @@ Open checkpoints for v2:
 Bundled synthetic test set (`src/diagnoser/reading_testset.py`, `tests/test_reading_testset.py`):
 
 - **Caught by Step 1 checks (0 false alarms on ground truth):** swapped AST/ALT (`value_from_other_row`), reference bound read as result (`value_is_ref_bound`), fabricated value (`value_not_on_row`), swapped date columns (`date_from_other_column`), missing numeric rows with printed ranges (`unread_result_row`), unprinted collection date (`collection_date_not_printed`), another profile's name without this profile's (`wrong_person`), and negated word-result misread (`value_not_on_row`).
-- **Still missed by Step 1 row checks (`KNOWN_GAPS`, 15).** Auto-read holds a row with no range unless a qualified second reader agrees (connected in `feat/second-reader`: **Second model** on Setup, under Auto-read), and always holds a result in words and every row of a document with several possible dates. For the rest it relies on the reader having qualified:
-  1. Missing: a row that prints no reference range, a result in words, a measurement without a range, an earlier date's result in a multi-date table, and the right-hand test on a two-column line.
+- **Caught since 25 Dec 2026 (`feat/left-out-lines`, `checks-v3`), on digital PDFs only:** a printed line that looks like a result and matches no row (`line_left_out`: a row with no range, a result in words, a measurement, the right-hand test of a two-column line), and a range that differs from the printed one (`range_not_as_printed`). Review quotes the lines, and auto-read holds the whole report.
+- **Still missed by the checks (`KNOWN_GAPS`, 9).** Auto-read holds a row with no range unless a qualified second reader agrees (connected in `feat/second-reader`: **Second model** on Setup, under Auto-read), and always holds a result in words and every row of a document with several possible dates. For the rest it relies on the reader having qualified:
+  1. Missing: an earlier date's result in a multi-date table. On a scan, also every line without a printed range, and a misread range. On a digital page, a lone result in words, or a number with neither unit nor range, that stands outside the columns of the rows that were read.
   2. Left blank: the unit, the reference range, the collection date (the row then takes the document's date), and a printed H or L.
-  3. Misread: a range read wider than printed, a print date taken for the collection date (`candidate_dates` still flags the document), a date on a page that prints the day first, and a test name cut to part of itself.
+  3. Misread: a print date taken for the collection date (`candidate_dates` still flags the document), a date on a page that prints the day first, and a test name cut to part of itself.
   4. Added: a unit the row doesn't print, and a row returned twice.
 - **Qualifying a reader is stricter than the checks:** `qualify_transcriber` passes a reader only when all 14 reports come back complete and as printed, so a mistake a check caught fails it too. It also compares what no check looks at: the laboratory, the document date, the specimen, and a measurement's setting, position and method.
 
@@ -722,11 +723,12 @@ From the first combined batch (25 Dec 2026):
 - [x] **A culture or questionnaire dated with a time is never suggested** for a follow-up (technical, small). Done 25 Dec 2026 (`fix/flags-and-skipped-files`).
 - [ ] **A few separators still hide a split address or name from the mask** (technical, minor): an HTML comment between its words, or an address line ending in a full stop or semicolon the list doesn't have. In a clinic's document, so does a split address with a number and comma stuck to its front.
 - [ ] **One line of hundreds of thousands of hyphens masks slowly** (technical, minor; older than this work). In a personal document the time grows with the square of the line's length: 0.3 s at 10,000 hyphens, over 118 s at 290,000.
-- [ ] **Play a round with the later doctor's notes and the unmarked mistakes** (owner, uses the Claude subscription).
+- [ ] **Play a round with the later doctor's notes and the left-out row and widened range** (owner, uses the Claude subscription).
+- [ ] **Plant a mistake the app doesn't mark again** (technical, small). The left-out row and the widened range are both marked since `feat/left-out-lines`, so a round no longer shows whether a person notices one alone. A flag or a unit left blank is still in `KNOWN_GAPS`.
 
 From the second combined batch (25 Dec 2026):
 
-- [ ] **Run the reading test again** (owner, a paid Gemini run). The date rules changed the checks (`checks-v2`) and the test set, so no earlier pass counts and nothing is read automatically until a model passes.
+- [ ] **Run the reading test again** (owner, a paid Gemini run). The date rules and the left-out lines changed the checks (now `checks-v3`) and the test set, so no earlier pass counts and nothing is read automatically until a model passes.
 - [x] **Reports read automatically under an old date setting keep their dates when it changes** (technical). Done in `fix/recheck-auto-read-dates`: they come back to Review with the reason, and their unchecked results are held until a person verifies them.
 - [ ] **A report whose date order is settled while auto-read is off, or while its model isn't qualified, isn't decided on again when that changes** (technical). It waits in Review, or can be extracted again.
 - [ ] **Editing the privacy list or anyone's birth date makes every report then held for its date order wait for a person** (technical), and Setup doesn't say why. Redoing the order and name checks from the original file on this computer would lift that, with no model call.

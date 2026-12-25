@@ -148,6 +148,7 @@ MESSAGES = {
     "order_auto_read": ("ok", "Saved. Its dates were all that report waited for, so it was read automatically with the dates the way you said. Here is what is left."),
     "order_auto_read_part": ("ok", "Saved. The dates are read the way you said, and the rows that passed every check were read automatically. Check the rest below, then press Verify."),
     "date_applied": ("ok", "Collection date applied to the document and its rows; check them below, then press Verify."),
+    "line_added": ("ok", "The line is filled in as an added row below. Check it against the page, its date too, then press Verify."),
     "verified": ("ok", "Verified and saved. Here is the next one."),
     "dismissed": ("ok", "Dismissed from the review queue. The original file was left untouched."),
     "reading_set_aside": ("ok", "The reading is set aside: the note is as it was. Reading it again is free."),
@@ -1426,6 +1427,9 @@ def create_app(state: ServeState) -> FastAPI:
             if action == "apply_date":
                 review.apply_candidate_date(cfg.data_root, profile, doc_id, form, form.get("picked_doc_date", ""))
                 return RedirectResponse(f"/review/{profile}/{doc_id}?msg=date_applied", status_code=303)
+            if action and action.startswith("add_line-"):
+                table = review.add_line(cfg.data_root, profile, doc_id, form, action.removeprefix("add_line-"))
+                return RedirectResponse(f"/review/{profile}/{doc_id}?msg=line_added#add-{table}", status_code=303)
             if action in ("read_month_first", "read_day_first"):
                 order = action.removeprefix("read_")
                 if review.said_only_the_order(cfg.data_root, profile, doc_id, form) and date_settle.switch(cfg.data_root, profile, doc_id, order, cfg):

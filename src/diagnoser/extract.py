@@ -92,7 +92,7 @@ from pathlib import Path
 from diagnoser.config import EXTRACT_PAGE_CEILING
 from diagnoser.checks import (EVENTS, Check, check_dates, check_events, check_family, check_flags, check_homes, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, check_doubts,
                               check_skin_allergies, check_wrong_person, comparator, page_dates, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number, unread_result_rows)
-from diagnoser import cultures, date_order, doclines, family, ideas, questionnaires, sending, textdoc
+from diagnoser import cultures, date_order, doclines, family, ideas, left_out, questionnaires, sending, textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, is_iso_day, read_event_date
 from diagnoser.errors import UserError
@@ -158,6 +158,7 @@ class ExtractReport:
     idea_rows: int = 0  # causes, tests and treatments somebody only thought of
     poor_pages: int = 0
     uncited_lines: int = 0  # lines of text documents holding a number that no row cites
+    unread_lines: int = 0  # printed lines on digital pages that look like a result and match no row read (left_out.py)
     unread_rows: int = 0  # results-table rows on PDF or scan pages holding a number that no row read
     checks: dict[str, int] = field(default_factory=dict)
     skipped: dict[str, int] = field(default_factory=dict)  # reason -> count
@@ -519,8 +520,8 @@ def stage(
     } | ({"quality": quality} if quality else {})
     blanked = blank_identity_rows(full_record, scrub)
     checks = [*checks, *blanked]
-    staging.pop("date_reads", None)
-    staging.pop("date_order", None)
+    for k in ("date_reads", "date_order", "unread_rows", "unread_lines"):  # of the reading before this one
+        staging.pop(k, None)
     if extra.get("date_order") is None:
         extra.pop("date_order", None)
     staging |= {
@@ -588,6 +589,8 @@ def _maybe_auto_read(
     staging = json.loads(staging_path.read_text(encoding="utf-8")) if staging is None else staging
     rec = dict(staging.get("record") or {})
     if rec.get("source_kind") != DIGITAL or rec.get("authored_by") != "provider" or rec.get("doc_type") not in trust.LAB_TYPES:
+        return False
+    if staging.get("unread_lines"):  # a result may be missing: the whole report waits for a person to look (left_out.py)
         return False
     checks = list(staging.get("checks") or [])
     if wrong:
@@ -788,6 +791,13 @@ class SecondReader:
         return ex
 
 
+def _other_texts(ex: Extraction) -> list[tuple[int, str]]:
+    """What was read into the tables that hold no lab result or measurement, as (page, text)."""
+    return [(r["page"], " ".join(str(v) for v in r.values() if v is not None))
+            for table, items in ex.model_dump().items() if table not in ("lab_results", "measurements") and isinstance(items, list)
+            for r in items if isinstance(r, dict) and isinstance(r.get("page"), int)]
+
+
 def extract_document(
     path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, engine, rep: ExtractReport,
     personal: textdoc.Masker,
@@ -817,6 +827,8 @@ def extract_document(
     rows = [r.model_dump() for r in ex.lab_results]
     measured = [r.model_dump() for r in ex.measurements]
     found = scan_checks(check_lab_rows(rows, read.words) + check_measurements(measured, read.words, rows), read.scans)
+    digital = {p: ws for p, ws in read.words.items() if p not in read.scans}  # a local engine's words are too often wrong to go by
+    found += left_out.check_ranges("lab_results", rows, digital) + left_out.check_ranges("measurements", measured, digital)
     found += check_flags(rows) + check_measurement_flags(measured)
     found += [Check(t, i, {"measurements": measured, "lab_results": rows}[t][i]["page"], kind) for t, i, kind in check_homes(measured, rows)]
     found += [Check(t, i, getattr(ex, t)[i].page, "allergy_only_tested") for t, i in check_skin_allergies(
@@ -835,6 +847,11 @@ def extract_document(
     poor = poor_pages(read, found)
     unread = unread_result_rows(rows, measured, read.words, others)
     extra: dict = {"poor_pages": poor, "speaker_marks": ideas.shows_speakers(all_lines)}
+    lines_left: list[dict] = []
+    if ex.doc_type in trust.LAB_TYPES or rows:
+        lines_left = left_out.masked(left_out.left_out_lines(rows, measured, digital, _other_texts(ex)), scrub)
+    if lines_left:
+        extra["unread_lines"] = lines_left  # quoted on the Review screen only: never in a summary, a log or a verified file
     if order:  # the dates Review offers in either order, for a person who switches it
         turned = {d.iso for ws in read.words.values() for d in page_dates(ws, skip_dates=births, day_first=not day_first)}
         # What these checks went by, should its order be settled later (date_settle.py).
@@ -921,6 +938,9 @@ def extract_document(
     rep.symptom_rows += len(ex.symptoms)
     rep.idea_rows += len(ex.ideas)
     rep.poor_pages += len(poor)
+    rep.unread_lines += len(lines_left)
+    if lines_left:
+        rep.checks["line_left_out"] = rep.checks.get("line_left_out", 0) + len(lines_left)
     total_unread = sum(u["count"] for u in unread)
     rep.unread_rows += total_unread
     if total_unread:
@@ -1716,6 +1736,8 @@ def summary(rep: ExtractReport) -> list[str]:
         lines.append("  " + second_summary(rep))
     if rep.uncited_lines:
         lines.append(f"  {rep.uncited_lines} line(s) of text documents hold a number that no row cites.")
+    if rep.unread_lines:
+        lines.append(f"  {rep.unread_lines} printed line(s) that look like a result weren't read. Review shows them.")
     if rep.unread_rows:
         lines.append(f"  {rep.unread_rows} results-table row(s) on PDF or scan pages hold a number that no row read.")
     if rep.checks:

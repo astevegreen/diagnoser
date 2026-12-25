@@ -82,7 +82,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, measured_fields, parse_range, signed_number, to_number
-from diagnoser import cultures, date_order, doclines, family, ideas, markdown_view, measurements, pictures, questionnaires, rowkey
+from diagnoser import cultures, date_order, doclines, family, ideas, left_out, markdown_view, measurements, pictures, questionnaires, rowkey
 from diagnoser.dates import date_precision, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
@@ -235,6 +235,7 @@ CHECK_LABELS = {
     "passes_disagree": "the second reading of this poor page differs",
     "second_model_differs": "the second model read this row differently",
     "second_model_missed": "the second model didn't find this row on the page",
+    left_out.RANGE_DIFFERS: "the range printed on this test's line isn't the one read here; check the range",
     "flag_disagrees": "the printed flag disagrees with the range",
     "out_of_range": "outside the range with no printed flag",
     "name_not_on_page": "the name isn't on the page",
@@ -1250,6 +1251,12 @@ def _fact_settled_check(check: dict, rec: dict, known_conds: dict[str, str], kno
     return False
 
 
+def _order_unsure(staging: dict, doubt: str | None, said: bool) -> bool:
+    """Whether nothing settles if this document's dates are month first or day first. `said` is the person's own answer."""
+    return not said and bool(
+        doubt or (date_order.of(staging) or {}).get("hold") or any(c.get("kind") == date_order.UNSURE for c in staging.get("checks") or []))
+
+
 def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None = None, cfg=None) -> dict:
     """What the screen shows: document fields, one row per lab result with its checks, the queue position.
 
@@ -1382,8 +1389,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
             row["crop_url"] = f"/review/{profile}/{doc_id}/crop/{group['table']}/{row['i']}.png" if (group["table"], row["i"]) in crops else None
     flagged_count = sum(1 for lab in labs if lab["checks"]) + sum(1 for g in others for r in g["rows"] if r["checks"])
     total_rows = len(labs) + sum(len(g["rows"]) for g in others)
-    order_unsure = not said_order and bool(
-        doubt or (date_order.of(staging) or {}).get("hold") or any(c.get("kind") == date_order.UNSURE for c in staging.get("checks") or []))
+    order_unsure = _order_unsure(staging, doubt, said_order)
     # A correction shows every row: the person came to look at the document again. So does a document whose date order is
     # unsure: every row's date is in doubt then, and a row left folded would count with it.
     folded = {} if reopened or order_unsure or not flagged_count or rec.get("source_kind") == TABULAR else {
@@ -1413,7 +1419,9 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
                       "left_out": doclines.left_out_words(source.left_out)} if converted else None,
         "redacted_count": redacted_count,
         "uncited_lines": staging.get("uncited_lines") or [],
-        "unread_rows": staging.get("unread_rows") or [],
+        "unread_lines": (unread_lines := _left_out_lines(staging, draft)),
+        # The count alone, where no line of the page is quoted: on a scan, and for a report read before lines were kept.
+        "unread_rows": [u for u in staging.get("unread_rows") or [] if u.get("page") not in {x["page"] for x in unread_lines}],
         "doc_checks": ([here_waiting["_date_doubt_said"]] if doubt else [])
         + [DOC_CHECK_LABELS[k] for k in DOC_CHECK_LABELS if any(c.get("kind") == k for c in staging.get("checks") or [])],
         "wrong_person": staging.get("wrong_person") or [],
@@ -1503,7 +1511,7 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "pages": 1, "lines": 0, "tabular_full": False, "mapping": None,
         "page_images": False, "text_lines": None, "rendered_markdown": None, "source_issue": None,
         "redacted_count": 0,
-        "uncited_lines": [], "unread_rows": [], "doc_checks": [], "wrong_person": [], "candidate_dates": [], "encoding": None,
+        "uncited_lines": [], "unread_lines": [], "unread_rows": [], "doc_checks": [], "wrong_person": [], "candidate_dates": [], "encoding": None,
         "labs": labs, "first_check": None, "flagged": 0, "total_rows": len(labs) + sum(len(g["rows"]) for g in others),
         "folded": {}, "folded_total": 0, "focused_review": False, "focus": None,
         # Posted again as they came, so a row nobody checked doesn't become checked on the way through this page.
@@ -1621,6 +1629,59 @@ def _added(record: dict, form: dict[str, str], table: str = "measurements") -> l
     return out
 
 
+def _line_key(found: dict) -> str:
+    """Names one of `unread_lines` on the form, whatever else a new reading lists."""
+    return hashlib.sha256("|".join(str(found.get(k) or "") for k in ("page", "line", "name", "value")).encode("utf-8")).hexdigest()[:12]
+
+
+def _line_table(found: dict) -> tuple[str, dict[str, str]]:
+    """The add form a left-out line belongs in, and what it fills in there."""
+    if found.get("vital"):
+        fields = {"kind": "vital_sign", "name": found["name"]}
+        table = "measurements"
+    else:
+        fields, table = {"analyte_raw": found["name"]}, "lab_results"
+    return table, fields | {"at": str(found["page"]), "value_raw": found["value"], "unit_raw": found.get("unit") or "", "ref_text": found.get("range") or ""}
+
+
+def _line_added(found: dict, form: dict[str, str]) -> bool:
+    table, fields = _line_table(found)
+    return any(all(row.get(f, "") == " ".join(v.split()) for f, v in fields.items() if f in ("at", "name", "analyte_raw", "value_raw"))
+               for row in _added_rows(form, table).values())
+
+
+def _left_out_lines(staging: dict, draft: dict[str, str]) -> list[dict]:
+    """The printed lines no row was read from, as the screen lists them. A correction doesn't list them again: they were
+    in front of the person who verified the document."""
+    if staging.get("status") == REOPENED and open_reading(staging) is None:
+        return []
+    return [{"page": u.get("page"), "line": u.get("line"), "key": _line_key(u), "added": bool(u.get("line")) and _line_added(u, draft)}
+            for u in staging.get("unread_lines") or [] if isinstance(u, dict)]
+
+
+def add_line(root: Path, profile: str, doc_id: str, form: dict[str, str], key: str, now: str | None = None) -> str:
+    """Fill an added row in from one of the left-out lines, for the person to check, saved as a draft. Returns its table."""
+    staging = _load_for(root, profile, doc_id, form)
+    found = next((u for u in staging.get("unread_lines") or [] if isinstance(u, dict) and u.get("line") and _line_key(u) == key), None)
+    if found is None:
+        raise UserError("the list of lines changed after this page was opened; what you typed is kept as a draft, so look at the list below")
+    table, fields = _line_table(found)
+    updated = dict(form)
+    if not _line_added(found, form):
+        taken = _added_rows(form, table)
+        n = next((n for n in range(ADD_MAX) if n not in taken), None)
+        if n is None:
+            raise UserError(f"no more than {ADD_MAX} rows can be added to one document")
+        updated |= {f"{ADDED[table]}-{n}-{f}": v for f, v in fields.items()}
+        if table == "lab_results":  # an empty measurement date takes the document's by itself; an undated result is in no trend
+            labs = _prefilled(date_order.reread(staging, form.get("date_order"))).get("lab_results") or []
+            days = {form.get(f"lab-{i}-collected_at", r.get("collected_at") or "") for i, r in enumerate(labs)
+                    if r.get("page") == found["page"] and not _leaves(form, "lab", i)} or {form.get("doc_date", "")}
+            updated[f"{ADDED[table]}-{n}-collected_at"] = days.pop() if len(days) == 1 else ""
+    save_draft(root, profile, doc_id, updated, now=now)
+    return table
+
+
 def _form_values(form: dict[str, str], record: dict) -> dict[str, str]:
     keep = {f: form[f] for f in (*DOC_FIELDS, *_ORDER_KEYS) if f in form}
     keep |= {f"{prefix}-{n}-{f}": v for t, prefix in ADDED.items() for n, row in enumerate(_added_rows(form, t).values()) for f, v in row.items()}
@@ -1695,6 +1756,7 @@ def apply_candidate_date(root: Path, profile: str, doc_id: str, form: dict[str, 
             if table == "measurements" and (form.get(f"{prefix}-{i}-setting") or row.get("setting")) == "home":
                 continue
             updated[f"{prefix}-{i}-{field}"] = picked
+    updated |= {f"{ADDED['lab_results']}-{n}-collected_at": picked for n in _added_rows(form, "lab_results")}
     save_draft(root, profile, doc_id, updated, now=now)
 
 
@@ -1725,6 +1787,11 @@ def apply_date_order(root: Path, profile: str, doc_id: str, form: dict[str, str]
         for table, field in _DAY_FIELDS.items():
             for i, (old, new) in enumerate(zip(before.get(table) or [], after.get(table) or [], strict=True)):
                 turn(f"{_tables()[table][0]}-{i}-{field}", old.get(field), new.get(field), field in _ANY_PARTIAL.get(table, ()))
+        # An added row's date, when it is one the rows beside it were read with (`add_line` fills it in from them).
+        turns = {o.get("collected_at"): n.get("collected_at") for o, n in zip(before.get("lab_results") or [], after.get("lab_results") or [], strict=True)}
+        for n, row in _added_rows(form, "lab_results").items():
+            if new := turns.get(row.get("collected_at") or None):
+                updated[f"{ADDED['lab_results']}-{n}-collected_at"] = new
     save_draft(root, profile, doc_id, updated | {"date_order": order, "date_order_said": "on"}, now=now)
 
 
@@ -2236,6 +2303,15 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     if (form.get("reading") or "") != (open_reading(staging) or {}).get("at", ""):
         # The form was opened before the note's results were read, or before that reading was set aside.
         raise UserError("the rows of this document changed after this page was opened; what you typed is kept as a draft, so check the rows below, then verify")
+    if _not_checked(form, date_order.reread(staging, form.get("date_order"))):
+        # `screen` folds no row away while the date order is unsure, so this form was opened before that. Its folded rows
+        # would be saved with dates in doubt that the person was told raised no warning.
+        auto_read = bool(cfg is not None and cfg.auto_read_digital_labs)
+        doubt = next((data.get("_date_doubt") for p, d, data in _waiting_items(root, auto_read=auto_read) if (p, d) == (profile, doc_id)), None)
+        if _order_unsure(staging, doubt, form.get("date_order_said") == "on"):
+            raise UserError("after this page was opened, it became unsure whether this document's dates are month first or day first, so nothing was "
+                            "verified; what you typed is kept as a draft. The page below is up to date and shows every row: check each date, then "
+                            "verify. If you can't see the rows, reload the page")
     target = verified_path(root, profile, doc_id)
     reopened = staging.get("status") == REOPENED
     revising_auto = False
@@ -3053,6 +3129,9 @@ def mask_and_rescrub(
                 staging["checks"] = existing_checks
             staging["record"] = new_rec
             changed = _rescrub_before(staging, scrubber) or changed
+            if isinstance(kept_lines := staging.get("unread_lines"), list):
+                staging["unread_lines"] = left_out.masked([u for u in kept_lines if isinstance(u, dict) and "page" in u], scrubber)
+                changed = staging["unread_lines"] != kept_lines or changed
             # A dismissed document keeps its draft under "dismissed_review" so
             # Restore can bring it back; it must be rescrubbed like a live one.
             for rev_key in ("review", "dismissed_review"):

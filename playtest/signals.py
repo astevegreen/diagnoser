@@ -150,7 +150,8 @@ def _outcome(paper: Paper, what: str, test: str, printed: str, read_as: str, rec
 def misreads(world: World, upto: int) -> list[dict]:
     """For each planted mistake: `caught` (put right), `accepted` (now in the record as read; for a row the reader left
     out, confirmed without it), `changed` (a range that is now neither), `left out` (the paper is confirmed with neither
-    value) or `not confirmed`. `marked` says whether the app's checks point the person at it."""
+    value) or `not confirmed`. `marked` says whether the app points the person at it: a left-out row and a wrong
+    range are checked only where the page has its own text, so not on a scan."""
     out = []
     for key in _arrived(world, upto):
         paper = PAPERS[key]
@@ -158,7 +159,7 @@ def misreads(world: World, upto: int) -> list[dict]:
             record = confirmed(world, key)
             result = "not confirmed" if record is None else _outcome(paper, what, test, printed, read_as, record)
             out.append({"paper": paper.file_name, "what": what, "test": test, "printed": printed, "read_as": read_as,
-                        "marked": what == "value", "result": result})
+                        "marked": what == "value" or not paper.scan, "result": result})
     return out
 
 

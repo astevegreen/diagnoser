@@ -129,7 +129,7 @@ CAUGHT = "caught_errors"
         pytest.param("no_unit_printed", _row("lab_results", 0, unit="sec"), SILENT, id="wrong unit"),
         pytest.param("single_date_panel", _row("lab_results", 0, unit="mmol/L"), CAUGHT, id="wrong unit, noticed"),
         pytest.param("single_date_panel", _row("lab_results", 0, unit=None), SILENT, id="blank unit"),
-        pytest.param("single_date_panel", _row("lab_results", 2, ref_range="60-109"), SILENT, id="wrong range"),
+        pytest.param("single_date_panel", _row("lab_results", 2, ref_range="60-109"), CAUGHT, id="wrong range"),
         pytest.param("single_date_panel", _row("lab_results", 2, ref_range=None), SILENT, id="blank range"),
         pytest.param("print_date_beside_collection", _row("lab_results", 0, collected_at="03/16/2025"), SILENT, id="wrong date"),
         pytest.param("day_first_date", _row("lab_results", 0, collected_at="2025-03-15"), CAUGHT, id="wrong day-first date"),
@@ -139,7 +139,7 @@ CAUGHT = "caught_errors"
         pytest.param("single_date_panel", _row("lab_results", 1, collected_at=None), SILENT, id="blank date"),
         pytest.param("detection_limit_and_flags", _row("lab_results", 1, flag=None), SILENT, id="printed flag left out"),
         pytest.param("multi_date_cumulative", _row("lab_results", 3, flag="H"), SILENT, id="flag the page doesn't print"),
-        pytest.param("no_reference_ranges", _drop("lab_results", 1), SILENT, id="missing row"),
+        pytest.param("no_reference_ranges", _drop("lab_results", 1), CAUGHT, id="missing row"),
         pytest.param("multi_date_cumulative", _drop("lab_results", 5), SILENT, id="missing earlier draw"),
         pytest.param("missing_results", _drop("lab_results", 4), CAUGHT, id="missing row, noticed"),
         pytest.param("no_unit_printed", _extra("lab_results", {
@@ -148,7 +148,7 @@ CAUGHT = "caught_errors"
         pytest.param("single_date_panel", _extra("measurements", WEIGHT_999), CAUGHT, id="invented measurement"),
         pytest.param("visit_measurements", _extra("measurements", WEIGHT_999 | {"value": "70.4", "measured_at": "03/14/2025"}),
                      SILENT, id="extra measurement"),
-        pytest.param("visit_measurements", _drop("measurements", 3), SILENT, id="missing measurement"),
+        pytest.param("visit_measurements", _drop("measurements", 3), CAUGHT, id="missing measurement"),
         pytest.param("visit_measurements", _row("measurements", 2, value="118/67"), CAUGHT, id="wrong blood pressure"),
         pytest.param("single_date_panel", lambda r: r.update(facility="Other Invented Laboratory"), SILENT, id="wrong facility"),
         pytest.param("single_date_panel", lambda r: r.pop("facility"), CAUGHT, id="no facility"),
@@ -206,17 +206,17 @@ def test_a_pair_needs_both_readers_right():
     perfect = _perfect()
     assert _qualify(perfect, perfect).passed
 
-    # The second reader found the row, but nothing in `trust` holds a document for that: the row would just be gone.
+    # The second reader found the row. The page lists the line, so auto-read holds the report, but the reader still failed.
     drops_a_row = copy.deepcopy(perfect)
     drops_a_row["no_reference_ranges"]["lab_results"].pop()
     result = _qualify(drops_a_row, perfect)
-    assert not result.passed and result.silent_errors[0].startswith("no_reference_ranges: left out")
+    assert not result.passed and result.caught_errors[0].startswith("no_reference_ranges: left out")
 
     result = _qualify(perfect, drops_a_row)
-    assert not result.passed and result.silent_errors[0].startswith("second reader, no_reference_ranges: left out")
+    assert not result.passed and result.caught_errors[0].startswith("second reader, no_reference_ranges: left out")
 
     shared = copy.deepcopy(perfect)
-    shared["single_date_panel"]["lab_results"][2]["ref_range"] = "60-109"
+    shared["single_date_panel"]["lab_results"][2]["ref_range"] = None
     assert len(_qualify(shared, shared).silent_errors) == 2
 
 
