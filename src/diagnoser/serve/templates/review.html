@@ -229,6 +229,7 @@
         <label class="drop"><input type="checkbox" name="{{ group.prefix }}-{{ row.i }}-drop"{% if row.drop %} checked{% endif %}> Drop this row (not on the page)</label>
       </fieldset>
       {% endmacro %}
+      {% for name, value in kept_fields or [] %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
       <h2>Lab results</h2>
       {% if focused_review %}
       <p class="banner warn">{{ flagged }} row(s) need a look: they come first, with page crops where found. {{ folded_total }} other result(s) raised no warning{% if show_all %} and are shown too{% else %} and are folded away{% endif %}. If you check them, tick the box under them. Without the tick they are saved marked <strong>Not checked</strong>. {% if show_all %}<a href="/review/{{ profile }}/{{ doc_id }}">Show doubtful rows only</a>{% else %}<a href="/review/{{ profile }}/{{ doc_id }}?view=all">Open them all</a>{% endif %}.</p>

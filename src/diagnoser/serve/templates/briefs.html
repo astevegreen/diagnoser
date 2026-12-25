@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_doc.html" import row_picture %}
 {% block title %}Briefs · Diagnoser{% endblock %}
 {% block body %}
 <header class="page-head">
@@ -45,7 +46,7 @@
 {% if brief_confirm_rows %}
 <section id="confirm-brief-rows">
   <h2>Confirm these values before printing</h2>
-  <p class="muted">Nobody has checked these abnormal lab results against the report: they were read automatically, or saved from Review as not checked. Each stays out of the printed brief until you confirm it against its picture.</p>
+  <p class="muted">Nobody has checked these abnormal lab results against the report: they were read automatically, or saved from Review as not checked. Each stays out of the printed brief until you confirm it.</p>
   <ul class="dash-list">
     {% for item in brief_confirm_rows %}
     <li>
@@ -54,7 +55,7 @@
         {% if item.range %}<span class="muted">({{ item.range }})</span>{% endif %}
         {% if item.flag %}<span class="badge warn">{{ item.flag }}</span>{% endif %}
         {% if item.day %}<span class="muted">&middot; {{ item.day }}</span>{% endif %}{{ unchecked(item.mark) }}
-        {% if item.crop_url %}<div class="row-crop"><img src="{{ item.crop_url }}" alt="Crop for {{ item.name }}"></div>{% endif %}
+        {{ row_picture(item.crop_url, item.name, profile, item.doc_id, item.page) }}
       </div>
       <div class="setup-btn-row">
         <form method="post" action="/trust/{{ profile }}/confirm-row" class="inline">

@@ -424,6 +424,19 @@ def row_marks(root: Path, profile: str, doc_id: str, rec: dict, *, auto_read: bo
     return {t: ["Waiting in Review" if tier == trust.NEEDS_REVIEW else trust.mark(tier) for tier in row_tiers] for t, row_tiers in tiers.items()}
 
 
+def not_checked_rows(root: Path, profile: str, doc_id: str) -> dict[str, set[int]]:
+    """table -> the rows of a document a person verified that nobody has checked yet, on Review or since."""
+    from diagnoser import trust
+
+    try:
+        rec = _read_verified(verified_path(root, profile, doc_id), doc_id)
+    except UserError:
+        return {}
+    marks = row_marks(root, profile, doc_id, rec, auto_read=False)
+    found = {t: {i for i, m in enumerate(ms) if m == trust.MARKS[trust.NOT_CHECKED]} for t, ms in marks.items()}
+    return {t: rows for t, rows in found.items() if rows}
+
+
 def _waiting_items(root: Path, *, auto_read: bool = False) -> list[tuple[str, str, dict]]:
     """Waiting `(profile, doc_id, staging)` entries sorted newest-first, tie-broken by `(profile, doc_id)`.
 
@@ -592,8 +605,9 @@ def progress_counts(root: Path, *, auto_read: bool = False) -> dict[str, int]:
     }
 
 
-def sample_items(root: Path, *, auto_read: bool = False) -> list[dict]:
-    """Unconfirmed audit sample rows from auto-read docs (1 in 10 docs, up to 5 rows each)."""
+def sample_items(root: Path, *, auto_read: bool = False, cfg=None) -> list[dict]:
+    """Unconfirmed audit sample rows from auto-read docs (1 in 10 docs, up to 5 rows each), each with its picture's
+    address (`crop_url`) when `cfg` says where the documents are and the row is found on its page."""
     from diagnoser import trust
 
     vroot = root / "verified"
@@ -616,7 +630,9 @@ def sample_items(root: Path, *, auto_read: bool = False) -> list[dict]:
             if not isinstance(vrec, dict) or not trust.is_auto_read_doc(vrec):
                 continue
             _held, _promoted, tiers = _auto_read_tier_counts(profile, doc_id, vrec, auto_read=auto_read, trust_ctx=trust_ctx)
-            for table, idx, rk in trust.sample_rows(doc_id, vrec, tiers):
+            picked = trust.sample_rows(doc_id, vrec, tiers)
+            crops = crop_urls(cfg, profile, doc_id, [(t, i, (vrec.get(t) or [])[i]) for t, i, _rk in picked])
+            for table, idx, rk in picked:
                 row = (vrec.get(table) or [])[idx]
                 out.append({
                     "profile": profile,
@@ -625,6 +641,7 @@ def sample_items(root: Path, *, auto_read: bool = False) -> list[dict]:
                     "index": idx,
                     "row_key": rk,
                     "row": row,
+                    "crop_url": crops.get((table, idx)),
                 })
     return out
 
@@ -1228,7 +1245,9 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "redacted_count": 0,
         "uncited_lines": [], "unread_rows": [], "wrong_person": [], "candidate_dates": [], "encoding": None,
         "labs": labs, "first_check": None, "flagged": 0, "total_rows": len(labs) + sum(len(g["rows"]) for g in others),
-        "unflagged_total": len(labs) + sum(len(g["rows"]) for g in others), "focused_review": False, "focus": None,
+        "folded": {}, "folded_total": 0, "focused_review": False, "focus": None,
+        # Posted again as they came, so a row nobody checked doesn't become checked on the way through this page.
+        "kept_fields": [(k, form[k]) for t in FOLDED for k in (f"folded-{t}", f"checked-{t}") if k in form],
         "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
         "has_draft": False, "reopened": None, "position": 0, "total": 0, "next": None,
         "progress": {"verified": 0, "waiting": 0, "total": 0, "skipped": 0},
@@ -1360,20 +1379,27 @@ def _form_values(form: dict[str, str], record: dict) -> dict[str, str]:
 def _not_checked(form: dict[str, str], staging: dict) -> dict[str, set[int]]:
     """table -> the staged rows the page had folded away, whose list nobody ticked as checked.
 
-    A row the person changed or dropped is left out: they had it in front of them."""
+    A row the person changed or dropped is left out: they had it in front of them. A date the document prints more than
+    once over isn't such a change, since one press puts it on every row (`apply_candidate_date`)."""
     out = {}
     offered = _prefilled(staging)
+    for_all = set(staging.get("candidate_dates") or [])
     for t in FOLDED:
         if form.get(f"checked-{t}") == "on":
             continue
         rows, (prefix, fields) = offered.get(t) or [], _tables()[t]
         named = {int(x) for x in form.get(f"folded-{t}", "").split(",") if x.isdecimal()}
-        if left := {i for i in named if i < len(rows) and not _leaves(form, prefix, i) and not _typed_over(form, prefix, i, fields, rows[i])}:
+        left = set()
+        for i in named:
+            own = [f for f in fields if f != _DATED[t] or form.get(f"{prefix}-{i}-{f}") not in for_all]
+            if i < len(rows) and not _leaves(form, prefix, i) and not _typed_over(form, prefix, i, own, rows[i]):
+                left.add(i)
+        if left:
             out[t] = left
     return out
 
 
-def _typed_over(form: dict[str, str], prefix: str, i: int, fields: tuple[str, ...], row: dict) -> bool:
+def _typed_over(form: dict[str, str], prefix: str, i: int, fields: list[str], row: dict) -> bool:
     """Whether the form holds another value for any field of a row than the page first offered."""
     return any(_norm_compare_val(form[key]) != _norm_compare_val(row.get(f)) for f in fields if (key := f"{prefix}-{i}-{f}") in form)
 
@@ -2418,8 +2444,16 @@ def row_crop_boxes(
         return {}
 
 
+def crop_urls(cfg, profile: str, doc_id: str, rows: list[tuple[str, int, dict]]) -> dict[tuple[str, int], str]:
+    """(table, position) -> the address of a row's picture, for the rows that can be found on their page."""
+    boxes = row_crop_boxes(cfg, doc_id, [(table, i, row.get("page"), row) for table, i, row in rows])
+    return {(table, i): f"/review/{profile}/{doc_id}/crop/{table}/{i}.png" for table, i in boxes}
+
+
 def row_crop_png(cfg, root: Path, profile: str, doc_id: str, table: str, index: int, dpi: int = CROP_DPI) -> bytes:
-    """Render one row's cropped PNG band in memory; raises UserError when missing or unlocatable."""
+    """Render one row's cropped PNG band in memory; raises UserError when missing or unlocatable.
+
+    `index` is a place in the verified document, or on Review's screen while the document waits there."""
     from diagnoser import trust
     from diagnoser.extract import locate
     from diagnoser.inventory import Inventory, sha256_file
@@ -2427,7 +2461,7 @@ def row_crop_png(cfg, root: Path, profile: str, doc_id: str, table: str, index: 
 
     if table not in _tables():
         raise UserError("unknown table")
-    rows = None
+    rows = vrec = None
     vp = verified_path(root, profile, doc_id)
     if vp.is_file():
         try:
@@ -2437,8 +2471,12 @@ def row_crop_png(cfg, root: Path, profile: str, doc_id: str, table: str, index: 
         if isinstance(vrec, dict) and trust.is_auto_read_doc(vrec):
             rows = vrec.get(table) or []
     if rows is None:
-        staging = load(root, profile, doc_id)
-        rows = staging["record"].get(table) or []
+        try:
+            rows = load(root, profile, doc_id)["record"].get(table) or []
+        except UserError:  # nothing of it is open on Review
+            if not isinstance(vrec, dict):
+                raise
+            rows = vrec.get(table) or []
     if not (0 <= index < len(rows)):
         raise UserError("row not found")
     row = rows[index]

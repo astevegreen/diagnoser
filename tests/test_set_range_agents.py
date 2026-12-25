@@ -329,7 +329,7 @@ def test_every_set_ranges_column_is_readable_or_left_out_by_name(ax):
 # ---- versions and older caches -------------------------------------------------------------------------------
 
 
-def test_the_bundle_is_version_16_and_reads_the_layout_rebuild_writes():
+def test_the_bundle_version_and_the_layout_rebuild_writes_agree():
     assert evidence.VERSION == 17
     assert evidence.SCHEMA_VERSION == rebuild.SCHEMA_VERSION
 

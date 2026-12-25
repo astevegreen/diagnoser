@@ -1221,7 +1221,7 @@ def create_app(state: ServeState) -> FastAPI:
         items = review.queue_items(cfg.data_root, auto_read=auto_read) if cfg is not None and cfg.data_root else []
         dismissed = review.dismissed_items(cfg.data_root) if cfg is not None and cfg.data_root else []
         local_notes = note_reading.verified_notes(cfg.data_root) if cfg is not None and cfg.data_root else []
-        sample_rows = review.sample_items(cfg.data_root, auto_read=auto_read) if cfg is not None and cfg.data_root else []
+        sample_rows = review.sample_items(cfg.data_root, auto_read=auto_read, cfg=cfg) if cfg is not None and cfg.data_root else []
         progress = (
             review.progress_counts(cfg.data_root, auto_read=auto_read)
             if cfg is not None and cfg.data_root

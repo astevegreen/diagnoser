@@ -36,7 +36,7 @@ LOADED_TIERS = (CONFIRMED, IMPORTED, AUTO_READ, NOT_CHECKED)
 MARKS = {AUTO_READ: "Auto-read", NOT_CHECKED: "Not checked"}  # loaded, though nobody vouched for the value: what each page prints beside it
 UNCHECKED = tuple(MARKS)  # they never close a follow-up, and the brief asks for each before printing it
 AUTO_READ_TABLES = frozenset({"lab_results", "measurements"})
-LAB_TYPES = frozenset({"lab_report", "lab_panel"})  # digital lab PDFs only: a clinic letter quoting results isn't one
+LAB_TYPES = ("lab_report", "lab_panel")  # digital lab PDFs only: a clinic letter quoting results isn't one
 CHECKS_VERSION = "checks-v1"
 
 ROW_CONFIRMED = "row_confirmed"
@@ -452,7 +452,7 @@ def derive_document_tiers(
             if i in table_confirmed:
                 row_tiers.append(CONFIRMED)
                 continue
-            if not doc_ok or table not in AUTO_READ_TABLES:
+            if not doc_ok or table not in AUTO_READ_TABLES or not isinstance(row, dict):
                 row_tiers.append(NEEDS_REVIEW)
                 continue
             val = row.get("value_num")

@@ -459,7 +459,10 @@ def test_reject_row_validation_sample_search_hover_setup_and_measurements_follow
     r_rev = client.get("/review")
     assert r_rev.status_code == 200
     assert 'id="auto-read-sample"' in r_rev.text
-    assert f"/review/pa/{auto_id}/crop/lab_results/0.png" in r_rev.text
+    assert "No picture of this row could be made" in r_rev.text and "/crop/" not in r_rev.text  # there is no file behind it
+    with monkeypatch.context() as m:
+        m.setattr(review, "row_crop_boxes", lambda _cfg, _did, rows: {(t, i): (0.0, 0.0, 9.0, 9.0) for t, i, _page, _row in rows})
+        assert f'src="/review/pa/{auto_id}/crop/lab_results/0.png"' in client.get("/review").text
 
     # 6. Validation guards on /trust/{profile}/confirm-row and /reject-row
     r_trav = client.post(

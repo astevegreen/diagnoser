@@ -11,7 +11,7 @@ from html.parser import HTMLParser
 import pytest
 from test_trust_consumers import POST, _auto_doc, _client, _lab, _qualify, _reviewed_seed, _write_json
 
-from diagnoser import body_scans, brief, events, followups, ideas, issue_timeline, microbiome, rebuild, records, review, rowdrop, setup_page, test_numbers, trends, trust, vital_signs
+from diagnoser import body_scans, brief, events, followups, ideas, issue_timeline, microbiome, possibilities, rebuild, records, review, rowdrop, setup_page, test_numbers, trends, trust, vital_signs
 from diagnoser.errors import UserError
 from diagnoser.serve import search
 
@@ -71,7 +71,7 @@ class _Page(HTMLParser):
         elif not self._in_form:
             return
         elif tag == "input" and a.get("name"):
-            if a.get("type") != "checkbox" or "checked" in a:
+            if a.get("type") not in ("checkbox", "radio") or "checked" in a:
                 self.form[a["name"]] = a.get("value") or ("on" if a.get("type") == "checkbox" else "")
         elif tag == "select":
             self._select = a["name"]
@@ -179,6 +179,41 @@ def test_a_row_of_words_is_never_folded(fx):
     page = c.get(f"/review/pa/{DOC}").text
     folded = "".join(re.findall(r'<details class="unflagged-rows".*?</details>', page, re.DOTALL))
     assert "Sodium" in folded and "Asthma" not in folded and "Almonds" not in folded and "Asthma" in page
+
+
+def test_one_date_picked_for_all_rows_checks_none_of_them(fx):
+    """"Use this date for all rows" writes the day into every row: the person looked at a date, not at the values."""
+    root = fx.data_root
+    _three(root)
+    path = root / "staging" / "pa" / f"{DOC}.json"
+    path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | {"candidate_dates": ["2026-03-14", "2026-03-15"]}), encoding="utf-8")
+    _state, c = _client(fx)
+    form = _Page(c.get(f"/review/pa/{DOC}").text).form | {"action": "apply_date", "picked_doc_date": "2026-03-15"}
+    assert "msg=date_applied" in c.post(f"/review/pa/{DOC}", data=form, headers=POST).headers["location"]
+    form = _Page(c.get(f"/review/pa/{DOC}").text).form
+    assert form["lab-0-collected_at"] == "2026-03-15"
+    form |= {"lab-2-value_raw": "141.0"}  # this one the person did type over
+    assert c.post(f"/review/pa/{DOC}", data=form | {"action": "verify"}, headers=POST).status_code == 303
+    rec = json.loads(review.verified_path(root, "pa", DOC).read_text(encoding="utf-8"))
+    assert [r["collected_at"] for r in rec["lab_results"]] == ["2026-03-15"] * 3
+    assert rec["not_checked"] == {"lab_results": [0], "measurements": [0, 1, 2]}
+
+
+def test_a_form_whose_document_cannot_be_read_comes_back_as_typed(fx):
+    _three(fx.data_root)
+    _state, c = _client(fx)
+    form = _Page(c.get(f"/review/pa/{DOC}").text).form | {"lab-1-value_raw": "12.7", "checked-measurements": "on"}
+    path = fx.data_root / "staging" / "pa" / f"{DOC}.json"
+    kept = path.read_text(encoding="utf-8")
+    path.write_text("{", encoding="utf-8")
+    page = c.post(f"/review/pa/{DOC}", data=form | {"action": "verify"}, headers=POST)
+    assert page.status_code == 422 and "The staging file couldn&#39;t be read" in page.text
+    again = _Page(page.text).form
+    assert again["lab-1-value_raw"] == "12.7"
+    path.write_text(kept, encoding="utf-8")
+    assert c.post(f"/review/pa/{DOC}", data=again | {"action": "verify"}, headers=POST).status_code == 303
+    rec = json.loads(review.verified_path(fx.data_root, "pa", DOC).read_text(encoding="utf-8"))
+    assert rec["lab_results"][1]["value_raw"] == "12.7" and rec["not_checked"] == {"lab_results": [0, 2]}  # the measurements were ticked
 
 
 def test_a_correction_shows_every_row_and_clears_the_mark(fx):
@@ -298,6 +333,30 @@ def test_the_brief_asks_for_an_unchecked_abnormal_result_and_confirming_it_print
     assert "Glucose" not in _pending(skipped) and "Glucose" in {r["name"] for r in made["sections"]["labs"]["rows"]}
 
 
+def test_the_brief_shows_the_picture_of_an_unchecked_value(skipped):
+    import hashlib
+
+    from diagnoser import inventory
+    from diagnoser.pdflib import pymupdf
+
+    _state, c = _client(skipped)
+    address = f"/review/pa/{DOC}/crop/lab_results/1.png"  # where the glucose stands in the verified document
+    page = c.get("/briefs?profile=pa").text
+    assert "Confirm these values before printing" in page and "No picture of this row could be made" in page and "/crop/" not in page
+    cfg = skipped.ctx.load()
+    token, folder = next(iter(cfg.raw_roots.items()))
+    folder.mkdir(parents=True, exist_ok=True)
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((50, 120), "Glucose  250.0  mg/dL  70-99")
+        doc.save(folder / "synthetic_panel.pdf")
+    sha = hashlib.sha256((folder / "synthetic_panel.pdf").read_bytes()).hexdigest()
+    inventory.write(cfg, inventory.Inventory(entries={
+        DOC: inventory.Entry(doc_id=DOC, root=token, path="synthetic_panel.pdf", sha256=sha, kind="pdf", format="pdf", pages=1, page_kinds=["digital"])}))
+    assert f'src="{address}"' in c.get("/briefs?profile=pa").text
+    picture = c.get(address)
+    assert picture.status_code == 200 and picture.content.startswith(b"\x89PNG")
+
+
 def test_a_wrong_unchecked_value_opens_its_document_for_a_correction_and_suspends_nothing(skipped):
     root = skipped.data_root
     _state, c = _client(skipped)
@@ -397,6 +456,40 @@ def test_only_a_full_review_of_a_documents_results_opens_a_lab_for_auto_read(fx)
     for other in (note, seed | {"authored_by": "self"}, seed | {"source_kind": "fhir"}, seed | {"source_kind": "tabular"}, seed | {"verified_at": None},
                   seed | {"not_checked": {"lab_results": [0]}}):
         assert trust.first_doc_reviewed_labs({DOC: other}) == set()
+
+
+def test_an_unchecked_result_rules_nothing_out_until_it_is_checked(fx):
+    root = fx.data_root
+    _staged(root, lab_results=[_lab("Ferritin", 12.0, flag="", unit="ng/mL"), _lab("Glucose", 92.0, flag=""), _lab("Sodium", 140.0, flag="") | {"page": 2}],
+            checks=[("lab_results", 0, "out_of_range"), ("lab_results", 2, "low_confidence")])
+    path = root / "staging" / "pa" / f"{DOC}.json"
+    staging = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(staging | {"record": staging["record"] | {"pages": 2}}), encoding="utf-8")
+    rec, _ev = _verify(root)
+    assert rec["not_checked"] == {"lab_results": [1]}  # on page 1
+
+    def rule_out(**more):
+        form = {"action": "rule_out", "scope": "condition", "label": "Fakeitis", "basis": "test_result", "reason": "Synthetic.", "doc_id": DOC}
+        return possibilities.act(root, "pa", form | more, "desktop")
+
+    for where in ({}, {"page": "1"}):
+        with pytest.raises(UserError, match="nobody has checked 1 of the results there"):
+            rule_out(**where)
+    assert rule_out(page="2") == "exclusion_added"  # nothing on this page was left unchecked
+    assert rule_out(page="1", basis="clinician_statement", label="Fakeosis") == "exclusion_added"  # it rests on no result
+    review.reopen(root, "pa", DOC, "desktop")
+    _verify(root, now="2026-12-01T10:00:00Z")
+    assert rule_out(page="1", label="Fakealgia") == "exclusion_added"
+
+
+def test_a_damaged_document_does_not_break_the_tiers(fx):
+    _reviewed_seed(fx.data_root)
+    seed = json.loads(review.verified_path(fx.data_root, "pa", "0000111122223333").read_text(encoding="utf-8"))
+    assert trust.first_doc_reviewed_labs({DOC: seed | {"doc_type": ["lab_report"]}}) == set()
+    _qualify(fx.data_root)
+    auto = _auto_doc(fx.data_root, DOC, [_lab("Glucose", 92.0, flag="")])
+    marks = review.row_marks(fx.data_root, "pa", DOC, auto | {"lab_results": ["x", *auto["lab_results"]]}, auto_read=True)
+    assert marks["lab_results"] == ["Waiting in Review", "Auto-read"]
 
 
 def test_a_mapped_table_is_imported_not_confirmed(fx):
