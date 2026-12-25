@@ -37,7 +37,7 @@ def _stage_long_report(fx, doc):
 
 
 def _form(m, **changes):
-    form = {f: m["doc"][f] for f in review.DOC_FIELDS}
+    form = {"drawn_from": m["drawn_from"]} | {f: m["doc"][f] for f in review.DOC_FIELDS}
     for lab in m["labs"]:
         form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
     return form | changes

@@ -294,6 +294,8 @@
       </div>
       <span id="extract-confirm-hint" class="muted hint">The tick is for the file type and batch size chosen above when this page opened. Choose another and the batch over the limit stops before sending anything, and shows its own pages to confirm.</span>
     </div>
+    {% elif plan and (chosen_limit or chosen_type != "all" or chosen_note) %}
+    <p class="banner calm" id="extract-confirm"><strong>This batch:</strong> {% if plan.pages %}{% if plan.second_pages %}up to {% endif %}{{ plan.pages }} page(s) to Gemini, {{ plan.estimate }} (an estimate){% if plan.second_pages %}, {{ plan.second_pages }} of them to your second model{% endif %}{% else %}nothing goes to Gemini{% endif %}. Counted for the choices in this form when this page opened.</p>
     {% endif %}
     {% if preview.ready_text %}
     <div class="form-group">

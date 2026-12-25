@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import drawn
 from diagnoser import inventory, review, verifylock
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
@@ -85,7 +86,7 @@ def test_the_screen_warns_about_another_machine_and_a_save_takes_the_lock(rfx):
     page = c.get(f"/review/pa/{doc}").text
     assert "Verification may be running on <code>laptop</code>" in page and "less than a minute" in page
     assert json.loads(verifylock.lock_path(rfx.data_root).read_text(encoding="utf-8"))["machine"] == "laptop"  # a GET only reads
-    assert c.post(f"/review/pa/{doc}", data={"action": "draft"}, headers=POST).status_code == 303
+    assert c.post(f"/review/pa/{doc}", data={"action": "draft"} | drawn(rfx.data_root, doc), headers=POST).status_code == 303
     assert json.loads(verifylock.lock_path(rfx.data_root).read_text(encoding="utf-8"))["machine"] == rfx.cfg.machine_id
     assert "Verification may be running" not in c.get(f"/review/pa/{doc}").text  # now it is ours
 
@@ -115,7 +116,7 @@ def test_the_warning_never_blocks_a_verify(rfx):
     doc, c = _doc(rfx), _client(rfx)
     verifylock.hold(rfx.data_root, "laptop")
     m = review.screen(rfx.data_root, "pa", doc)
-    form = {f: m["doc"][f] for f in review.DOC_FIELDS}
+    form = {"drawn_from": m["drawn_from"]} | {f: m["doc"][f] for f in review.DOC_FIELDS}
     for lab in m["labs"]:
         form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
     verifylock.hold(rfx.data_root, "laptop")  # the other machine touches it again

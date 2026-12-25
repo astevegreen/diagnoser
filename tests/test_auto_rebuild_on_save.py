@@ -40,7 +40,7 @@ def _doc_id(fx, key: str) -> str:
 
 
 def _review_form(model, **changes):
-    form = {f: model["doc"][f] for f in review.DOC_FIELDS}
+    form = {"drawn_from": model["drawn_from"]} | {f: model["doc"][f] for f in review.DOC_FIELDS}
     for lab in model["labs"]:
         form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
     return form | changes

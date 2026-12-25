@@ -9,6 +9,7 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import drawn
 from diagnoser import brief, cli, extract, fixtures, inventory, note_reading, rebuild, review, sending, setup_page, textdoc, transcribe
 from diagnoser.errors import UserError
 from diagnoser.fixtures import ADDRESS, MRN, OWNER, PHONE, SPOUSE
@@ -629,7 +630,7 @@ def test_review_changes_the_author_and_a_later_send_goes_by_it(home):
     url = f"/review/pa/{home.note}"
     page = c.get(url).text
     assert 'value="ai" checked' in page and "can't be taken back" in page
-    form = {"doc_type": "other", "doc_date": "2025-03-14", "authored_by": "provider", "action": "verify",
+    form = drawn(home.root, home.note) | {"doc_type": "other", "doc_date": "2025-03-14", "authored_by": "provider", "action": "verify",
             "lab-0-analyte_raw": "TSH", "lab-0-value_num": "2.41", "lab-0-unit_raw": "mIU/L"}
     assert c.post(url, data=form, headers=POST).status_code == 303
     assert (home.entry().author, home.entry().sending, home.entry().approved) == ("provider", None, None)

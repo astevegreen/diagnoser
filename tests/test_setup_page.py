@@ -12,6 +12,7 @@ import types
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import drawn
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
 from diagnoser import inventory, issues, keystore, medications, rebuild, review, scrub, setup_page
@@ -362,7 +363,7 @@ def test_stale_setup_tab_cannot_drop_a_name_masked_from_review(fx, fake_keyring)
     id_path = fx.data_root / "private" / "identities.json"
     stale = _list_hash(client, "pa")  # the Setup tab, rendered before the mask
 
-    r = client.post(f"/review/pa/{doc}/mask", data={"term": term, "field": "names"}, headers=POST)
+    r = client.post(f"/review/pa/{doc}/mask", data={"term": term, "field": "names"} | drawn(fx.data_root, doc), headers=POST)
     assert r.status_code == 303
     assert term in scrub.load_identities(id_path)["profiles"]["pa"]["names"]
     before = id_path.read_bytes()

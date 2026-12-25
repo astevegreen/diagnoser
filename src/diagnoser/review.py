@@ -892,6 +892,48 @@ def record_hash(record: dict) -> str:
     return hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
 
+class RecordChanged(UserError):
+    """A page's form was drawn from another record than the one staged now. Its fields name rows by position, so they may
+    stand for other rows."""
+
+    def __init__(self):
+        super().__init__("This document changed since you opened this page, so nothing was written. What you typed is still below, "
+                         "to copy into the document as it is now")
+
+
+def _load_for(root: Path, profile: str, doc_id: str, form: dict[str, str]) -> dict:
+    """The staging file a form is about, for whatever goes by its rows. The page's forms say which record they were drawn
+    from, and the route puts an empty `drawn_from` in one that doesn't. Judged on the very read that is used."""
+    staging = load(root, profile, doc_id)
+    if "drawn_from" in form and form["drawn_from"] != record_hash(staging["record"]):
+        raise RecordChanged()
+    return staging
+
+
+def check_page(root: Path, profile: str, doc_id: str, form: dict[str, str]) -> None:
+    """Raise `RecordChanged` for an outdated page before anything is written. A document that can't be opened now passes:
+    the action says why, and judges the page itself on the read it uses."""
+    try:
+        _load_for(root, profile, doc_id, form)
+    except RecordChanged:
+        raise
+    except UserError:
+        pass
+
+
+def refused_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
+    """What a page refused by `RecordChanged` shows: the fields as typed, and in words what they can't hold."""
+    model, notes = fallback_screen(profile, doc_id, form), []
+    ticked = [lab["i"] for lab in model["labs"] if f"lab-{lab['i']}-analyte_raw" not in form]  # a table posts its Drop ticks alone
+    if ticked:
+        notes.append(f"You had ticked Drop for result {', '.join(str(i + 1) for i in ticked)} of the table, counted from its first.")
+        model["labs"] = [lab for lab in model["labs"] if lab["i"] not in ticked]
+        model["total_rows"] -= len(ticked)
+    if form.get("action") == "apply_date" and form.get("picked_doc_date"):
+        notes.append(f"You had picked {form['picked_doc_date']} as the date for all rows.")
+    return model | {"stale": True, "typed_notes": notes}
+
+
 def _prefilled(staging: dict) -> dict:
     """The staged record as the screen offers it: a row of a `_DATED` table with no date takes the document's date."""
     rec = dict(staging["record"])
@@ -1182,7 +1224,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     """What the screen shows: document fields, one row per lab result with its checks, the queue position.
 
     `typed` is a submitted form that couldn't be saved; its values are shown in place of the saved draft's."""
-    staging = load(root, profile, doc_id)
+    staging = load(root, profile, doc_id) if typed is None else _load_for(root, profile, doc_id, typed)
+    drawn_from = record_hash(staging["record"])
     draft = _draft(staging) if typed is None else _form_values(typed, staging["record"])
     staging, said_order = date_order.reread(staging, draft.get("date_order")), draft.get("date_order_said") == "on"
     rec = _prefilled(staging)
@@ -1311,7 +1354,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         if t in FOLDED and (quiet := [str(r["i"]) for r in shown if not r["checks"]])
     }
     return {
-        "profile": profile, "doc_id": doc_id,
+        "profile": profile, "doc_id": doc_id, "drawn_from": drawn_from,
         "doc": doc_vals, "doc_date_read": doc_date_read, "doc_date_how": date_order.how(staging, doc_date_read, said_order),
         "doc_date_check": CHECK_LABELS["date_unread"] if _date_refused("record", doc_vals["doc_date"]) else None,
         "doc_types": DOC_TYPES, "doc_type_codes": _DOC_TYPE_CODES,
@@ -1409,7 +1452,7 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
             ],
         })
     return {
-        "profile": profile, "doc_id": doc_id,
+        "profile": profile, "doc_id": doc_id, "drawn_from": form.get("drawn_from", ""),
         "doc": {f: form.get(f, "") for f in DOC_FIELDS},
         "doc_types": DOC_TYPES, "doc_type_codes": _DOC_TYPE_CODES,
         "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES, "kind_labels": KIND_LABELS,
@@ -1597,7 +1640,7 @@ def _shown_candidate_dates(staging: dict, labs: list[dict], others: list[dict]) 
 
 def apply_candidate_date(root: Path, profile: str, doc_id: str, form: dict[str, str], picked_date: str, now: str | None = None) -> None:
     """Apply one chosen candidate date to `doc_date` and every non-dropped dated row, saved as a draft."""
-    staging = date_order.reread(load(root, profile, doc_id), form.get("date_order"))
+    staging = date_order.reread(_load_for(root, profile, doc_id, form), form.get("date_order"))
     picked = (picked_date or "").strip()
     allowed = set(staging.get("candidate_dates") or [])
     if not is_iso_day(picked) or picked not in allowed:
@@ -1622,7 +1665,7 @@ def apply_date_order(root: Path, profile: str, doc_id: str, form: dict[str, str]
     A date they typed themselves stays; one they picked from the page's own list turns with the rest."""
     if order not in date_order.ORDERS:
         raise UserError("pick month first or day first")
-    staging = date_order.reread(load(root, profile, doc_id), form.get("date_order"))
+    staging = date_order.reread(_load_for(root, profile, doc_id, form), form.get("date_order"))
     then = date_order.reread(staging, order)
     before, after = _prefilled(staging), _prefilled(then)
     offered, offers = set(staging.get("candidate_dates") or []), set(then.get("candidate_dates") or [])
@@ -1649,7 +1692,7 @@ def apply_date_order(root: Path, profile: str, doc_id: str, form: dict[str, str]
 def said_only_the_order(root: Path, profile: str, doc_id: str, form: dict[str, str]) -> bool:
     """Whether a page posted by the date-order switch holds nothing else a person said: no draft, nothing typed, dropped,
     added or ticked. Only then may the document be read automatically in place of being reviewed (`date_settle.switch`)."""
-    staging = load(root, profile, doc_id)
+    staging = _load_for(root, profile, doc_id, form)
     if staging.get("status") != "staged" or staging.get("review") or form.get("date_order") != (date_order.of(staging) or {}).get("order"):
         return False
     offered = _prefilled(staging) | {"authored_by": _author(root, doc_id, staging)}
@@ -1682,7 +1725,7 @@ def _order_fields(staging: dict, form: dict[str, str], *, checked: bool) -> dict
 
 
 def save_draft(root: Path, profile: str, doc_id: str, form: dict[str, str], now: str | None = None) -> None:
-    staging = load(root, profile, doc_id)
+    staging = _load_for(root, profile, doc_id, form)
     staging["review"] = {
         "draft": _form_values(form, staging["record"]),
         "record": record_hash(staging["record"]), "saved_at": now or _now(),
@@ -2150,7 +2193,7 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     from diagnoser import date_settle, trust
 
     now = now or _now()
-    staging = load(root, profile, doc_id)
+    staging = _load_for(root, profile, doc_id, form)
     if (form.get("reading") or "") != (open_reading(staging) or {}).get("at", ""):
         # The form was opened before the note's results were read, or before that reading was set aside.
         raise UserError("the rows of this document changed after this page was opened; what you typed is kept as a draft, so check the rows below, then verify")

@@ -36,7 +36,7 @@ def _staged(root, doc_id: str = DOC, *, checks=(), source_kind: str = "digital",
 
 def _form(model: dict, *, ticked: bool = False, **changes: str) -> dict[str, str]:
     """What the page posts, with the box under each folded list left empty unless `ticked`."""
-    form = {f: str(v) for f, v in model["doc"].items()}
+    form = {"drawn_from": model["drawn_from"]} | {f: str(v) for f, v in model["doc"].items()}
     for lab in model["labs"]:
         form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
     for group in model["others"]:

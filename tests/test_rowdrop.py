@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, review, rowdrop, verifylock
+from diagnoser import events, review, rowdrop, rowkey, verifylock
 from diagnoser.errors import UserError
 from diagnoser.fixtures import write_demo_history
 from diagnoser.rebuild import dump_hash, run_rebuild
@@ -45,7 +45,11 @@ def _labs(fx, doc_id):
 
 
 def _post(fx, doc_id, action, table="lab_results", row=0, profile="pa", headers=POST):
-    return _client(fx).post(f"/review/{profile}/{doc_id}/rows", data={"action": action, "table": table, "row": str(row)}, headers=headers)
+    try:  # the row's own name, as the page sends it
+        key = rowkey.keys(json.loads(review.verified_path(fx.data_root, "pa", doc_id).read_text(encoding="utf-8")), table)[row]
+    except IndexError:
+        key = "none"
+    return _client(fx).post(f"/review/{profile}/{doc_id}/rows", data={"action": action, "table": table, "row": str(row), "row_key": key}, headers=headers)
 
 
 def _decide(fx, event):

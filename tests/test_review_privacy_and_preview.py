@@ -10,6 +10,7 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import drawn
 from diagnoser import events, extract, fixtures, inventory, rebuild, review, rowdrop, rowkey
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, SPOUSE, demo_fixtures, stage_review_demo
@@ -435,7 +436,7 @@ def test_post_mask_auto_rebuilds_unpinned_verified_doc_even_when_another_doc_hit
     assert _query_one(fx.ctx.cache_db, "SELECT text FROM notes WHERE doc_id = ?", (doc_a,)) == (f"Unpinned {alias}",)
 
     _, c = _client(fx, mode="fixtures")
-    r = c.post(f"/review/pa/{doc_staged}/mask", data={"term": alias, "field": "names"}, headers=POST)
+    r = c.post(f"/review/pa/{doc_staged}/mask", data={"term": alias, "field": "names"} | drawn(fx.data_root, doc_staged), headers=POST)
     assert r.status_code == 422
     assert "Reopen the record to correct it manually" in r.text
     assert alias not in r.text
@@ -471,7 +472,7 @@ def test_post_mask_route_security_auto_rebuild_and_zero_term_leak(fx):
     _, c = _client(fx, mode="fixtures")
     r = c.post(
         f"/review/pa/{doc1}/mask",
-        data={"term": secret_term, "field": "names"},
+        data={"term": secret_term, "field": "names"} | drawn(fx.data_root, doc1),
         headers=POST,
     )
     assert r.status_code == 303
@@ -488,7 +489,7 @@ def test_post_mask_route_security_auto_rebuild_and_zero_term_leak(fx):
     assert _query_one(fx.ctx.cache_db, "SELECT text FROM notes WHERE doc_id = ?", (doc_ver,)) == ("Verified [redacted]",)
 
     # Error responses also never leak term
-    r_bad = c.post(f"/review/pa/{doc1}/mask", data={"term": "X", "field": "names"}, headers=POST)
+    r_bad = c.post(f"/review/pa/{doc1}/mask", data={"term": "X", "field": "names"} | drawn(fx.data_root, doc1), headers=POST)
     assert r_bad.status_code == 422
     assert "at least 2 characters" in r_bad.text
     for log_file in fx.ctx.logs_dir.glob("*"):

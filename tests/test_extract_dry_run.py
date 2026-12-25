@@ -219,6 +219,20 @@ def test_the_confirm_screen_shows_pages_the_estimate_and_the_go_ahead_box(fx, fa
     assert '<option value="all" selected>' not in page and '<option value="" selected>' not in page
 
 
+def test_a_batch_under_the_limit_shows_its_own_pages_too(fx, fake_keyring):
+    efx = _inventoried(fx)
+    cfg = _set_ceiling(efx, 500)
+    _, client = _make_client(efx)
+    ids, _ = setup_page.select_extract_candidates(cfg, file_type="pdf", batch_limit=3)
+    batch, everything = (setup_page.extract_plan(cfg, d, text_as_note=False, model="gemini-any") for d in (ids, None))
+    assert 0 < batch.pages < everything.pages
+    page = client.get(setup_page.extract_batch_href("pdf", 3, False)).text
+    assert f'id="extract-confirm"><strong>This batch:</strong> {batch.pages} page(s) to Gemini, {batch.estimate}' in page
+    assert 'name="confirm_pages"' not in page
+    page = client.get(setup_page.extract_batch_href("csv", None, False)).text
+    assert "<strong>This batch:</strong> nothing goes to Gemini." in page
+
+
 def test_the_task_route_refuses_before_it_starts(fx, fake_keyring, monkeypatch):
     efx = _inventoried(fx)
     _set_ceiling(efx, 1)
