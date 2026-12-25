@@ -179,6 +179,10 @@ JANE = {"names": ["Jane Q Sample", "Jane Sample"], "addresses": ["12 Oak Lane, S
     (["JANE", "", "Q", "SAMPLE"], ["[redacted]", "", "[redacted]", "[redacted]"]),
     (["| Name | Jane | Sample | 5.4 |"], ["| Name | [redacted] | [redacted] | 5.4 |"]),
     (["| Sample |", "|---|", "| Jane | 41 |"], ["| [redacted] |", "|---|", "| [redacted] | 41 |"]),
+    (["| 12 Oak Lane |", "|:-:|", "| Springfield, IL 62704 |"], ["| [redacted] |", "|:-:|", "| [redacted] |"]),
+    (["Jane | Test", "-|-", "Sample | 5"], ["Jane | Test", "-|-", "Sample | 5"]),
+    (["| Jane |", "| - |", "| Sample |"], ["| [redacted] |", "| - |", "| [redacted] |"]),
+    (["\u2022 Jane", "\u2022 Sample", "==Jane==&#160;[Sample][1]"], ["\u2022 [redacted]", "\u2022 [redacted]", "==[redacted]==&#160;[[redacted]][1]"]),
     (["> - Jane", "> - Sample"], ["> - [redacted]", "> - [redacted]"]),
     (["1. Jane", "2. Sample"], ["1. [redacted]", "2. [redacted]"]),
     (["Jane **Sample** 5.4"], ["[redacted] **[redacted]** 5.4"]),
@@ -194,7 +198,7 @@ def test_a_name_or_address_split_by_lines_cells_or_marks_is_masked_and_the_rest_
     _masker(tmp_path, **JANE)
     # A personal document's masker also masks each word of a listed name, so "Jane" alone goes there.
     if personal and masked == lines:
-        masked = ["**[redacted]** _Q._ [redacted]"]
+        masked = [line.replace("Jane", "[redacted]").replace("Sample", "[redacted]") for line in lines]
     assert textdoc.Masker.from_identities(tmp_path / "identities.json", personal).lines(lines) == masked
 
 
@@ -222,9 +226,15 @@ def test_a_name_with_its_own_hyphen_broken_there_is_masked_over_three_lines(tmp_
     assert _masker(tmp_path, names=["Zoe Fern-Hollow"]).lines(["Zoe", "Fern-", "Hollow 5.4"]) == ["[redacted]", "[redacted]", "[redacted] 5.4"]
 
 
+def test_a_personal_document_masks_an_address_over_lines_even_after_a_decimal_comma(tmp_path):
+    _masker(tmp_path, **JANE)
+    masker = textdoc.Masker.from_identities(tmp_path / "identities.json", personal=True)
+    assert masker.lines(["5,12 Oak", "Lane, Springfield, IL 62704"]) == ["5,[redacted]", "[redacted]"]
+
+
 def test_a_long_document_of_marks_is_masked_quickly(tmp_path):
     masker = _masker(tmp_path, **JANE)
-    for piece in ("Jane ", "Jane<a ", "J*", "- - ", "|---", "12 Oak Lane\n", "Jane\n\n - "):
+    for piece in ("Jane ", "Jane<a ", "J*", "- - ", "|---", "|:- ", "\n|", "12 Oak Lane\n", "Jane\n\n - "):
         lines = (piece * (textdoc.MAX_BYTES // len(piece))).split("\n")
         start = time.perf_counter()
         assert len(masker.lines(lines)) == len(lines)

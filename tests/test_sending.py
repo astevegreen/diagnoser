@@ -558,7 +558,7 @@ def _kept(home):
 
 
 def test_an_approval_from_before_split_names_were_masked_is_asked_for_again(home, monkeypatch):
-    home.path.write_text("Address: 12 Oak Lane\nSpringfield, IL 62704\nTSH 2.1\n", encoding="utf-8")
+    home.path.write_text("Address: 12 Oak Lane\n- Springfield, IL 62704\nTSH 2.1\n", encoding="utf-8")
     inventory.write(home.fx.cfg, inventory.scan(home.fx.cfg).inventory)
     home.note = sha256_file(home.path)[:16]
     path = home.root / "private" / "identities.json"
@@ -570,7 +570,7 @@ def test_an_approval_from_before_split_names_were_masked_is_asked_for_again(home
         assert "Springfield" in home.allow().lines[1]
     assert home.run().skipped == {sending.CHANGED: 1} and home.fake.calls == []
     out = home.allow()
-    assert out.lines == ("Address: [redacted]", "[redacted]", "TSH 2.1")
+    assert out.lines == ("Address: [redacted]", "- [redacted]", "TSH 2.1")
     home.run()
     assert home.fake.calls[0].text == textdoc.numbered(list(out.lines))
 

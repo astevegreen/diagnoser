@@ -19,8 +19,8 @@
   so the lines, the cells and any value beside them do too.
   A document the owner or an AI chat wrote (sending.py) gets more: what looks
   like an email, a phone number, an SSN, a street address or a labelled ID is
-  masked too, any other listed text of several words also where a line breaks
-  it, and a listed name of one word, or one word of three letters or more of a longer
+  masked too, a listed text of several words also where a line breaks it, and a
+  listed name of one word, or one word of three letters or more of a longer
   name: as listed or with a capital letter in it, so "Will" is masked and "will"
   is not (`scrub.capitalised`). The owner sees the result before it goes.
 - **Checks.** Each row's cited lines are read as one run of words with
@@ -183,9 +183,9 @@ _INLINE = r"[*~`^_\\]|\[struck out: |\]|</?[A-Za-z][^<>\n]*>"
 # What can stand between two words besides blanks and commas and is no text itself: those marks, a cell's separator, a
 # line's end, and what Markdown writes where a line starts (a list's mark, a quote, a heading, a table's dividing row).
 _STRUCTURE = (
-    r"(?:(?<=\n)|(?<=>)|(?<=> ))[ \t]*(?:[-+*]|\d{1,3}[.)])(?=[ \t])"
-    r"|(?<=\n)[ \t]*(?:[|:][ \t:|]*)?[-=]{3,}[-=:| \t]*(?=\n)"
-    r"|\n|\[text box\] |\]\([^()\n]*\)|" + _INLINE + r"|[|>#\[]|&nbsp;"
+    r"(?<=\n)(?=[^\n]*[|:])[|: \t]*-[-:| \t]*(?=\n)|(?<=\n)[ \t]*[-=]{3,}[ \t]*(?=\n)"  # "|:-:|" has one dash
+    r"|(?:(?<=\n)|(?<=>)|(?<=> ))[ \t]*(?:[-+*]|\d{1,3}[.)])(?=[ \t])"
+    r"|\n|\[text box\] |\]\([^()\n]*\)|\]\[[^\[\]\n]*\]|" + _INLINE + r"|[|>#\[•◦▪●○■‣·]|==|&(?:nbsp|#160|#xa0);"
 )
 _STRUCTURE_RE = re.compile(_STRUCTURE)
 
@@ -212,8 +212,8 @@ def _split_patterns(terms: set[str]) -> list[re.Pattern]:
 class Masker:
     """Masks the listed identities a text document may hold before it is sent (PLAN §6.4). `split` are the listed texts
     also looked for across lines, cells and marks: the names and addresses, or every text when not given. With
-    `personal`, for a document the owner or an AI chat wrote, also the `PERSONAL_SHAPES`, any other listed text that a
-    line break splits, and the `single` names, those of one word and the words of the longer ones."""
+    `personal`, for a document the owner or an AI chat wrote, also the `PERSONAL_SHAPES`, a listed text of any kind that
+    a line break splits, and the `single` names, those of one word and the words of the longer ones."""
 
     def __init__(self, terms: list[str], personal: bool = False, single: list[str] | None = None, split: list[str] | None = None):
         self.terms = sorted({t.strip() for t in terms if t and t.strip()}, key=len, reverse=True)
@@ -227,7 +227,7 @@ class Masker:
         apart = plain if split is None else {unicodedata.normalize("NFC", t.strip()) for t in split if t and t.strip()}
         apart |= {f for f in (fold(t).strip() for t in apart) if f}
         self._split = [[rx] for rx in _split_patterns(apart)]
-        self._over_lines = _over_lines(plain - apart) if personal else None
+        self._over_lines = _over_lines(plain) if personal else None
         if personal:
             self._ways.append([DETECTORS[k] for k in PERSONAL_SHAPES])
             names = {unicodedata.normalize("NFC", n.strip()) for n in single or []}
@@ -279,7 +279,7 @@ class Masker:
         """Every line masked, still one for one. A listed text broken by a hyphen at a line's end is masked on both
         lines, whether the hyphen is its own ("Fern-Hollow") or only marks the break ("Fern-hollow" for "Fernhollow").
         A listed name or address is masked on every line and in every cell it is split over. A `personal` masker also
-        masks any other listed text of several words, a letter among them, where a line ends between two of them.
+        masks a listed text of any kind of several words, a letter among them, where a line ends between two of them.
         Nothing else is matched across lines: a run of values down a column could read as a listed number."""
         lines = [unicodedata.normalize("NFC", line) for line in lines]
         spans = [self._spans(line) for line in lines]
