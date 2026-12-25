@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import date_settle, extract, reading_testset, review, sending, setup_page, trust
+from diagnoser import date_settle, events, extract, reading_testset, review, sending, setup_page, trust
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.date_order import DAY_FIRST, MONTH_FIRST
 from diagnoser.serve.app import ServeState, create_app
@@ -21,7 +21,7 @@ SAVED = {"display_name": "Person", "date_order": DAY_FIRST}
 def held(reports, monkeypatch):  # noqa: F811
     """A report of a lab a person has checked before, held only because its dates can be read both ways."""
     reports.verify(reports.add("2025-03-01"))
-    reports.doc = reports.add()
+    reports.doc, reports.patch = reports.add(), monkeypatch
     assert reports.staged(reports.doc)["date_order"]["hold"] and reports.verified(reports.doc) is None
 
     def no_model(*a, **k):
@@ -114,6 +114,24 @@ def _read_from_a_note(r):
     _rewrite(r, r.doc, reading={"at": "2025-06-01T09:00:00Z", "machine": "desktop", "before": {}, "carried": 1, "saw": {}})
 
 
+def _hold_file(r, path):
+    """A file that is there and can't be opened, as one held by a sync program."""
+    real = type(path).read_text
+    r.patch.setattr(type(path), "read_text", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError(13, "held")) if self == path else real(self, *a, **k))
+
+
+def _a_verified_file_held(r):
+    """It may be the one that says the lab prints the other order."""
+    path = r.root / "verified" / "pa" / f"{'e' * 16}.json"
+    path.write_text("{}", encoding="utf-8")
+    _hold_file(r, path)
+
+
+def _an_event_file_held(r):
+    """It may hold the "Wrong value" that stopped the lab."""
+    r.patch.setattr(events, "read_counted", lambda *a, **k: ([], 1))
+
+
 def _another_author(r):
     assert sending.set_authors(r.root, {r.doc: "ai"}) == 1
 
@@ -146,7 +164,7 @@ def _never_said(r):
 
 
 @pytest.mark.parametrize("gate", [_name_listed_since, _never_said, _off, _draft, _unqualified, _new_checks, _old_prompt, _checked_row, _unread, _wrong, _several_dates,
-                                  _read_from_a_note, _another_author, _dismissed, _new_lab, _no_range])
+                                  _read_from_a_note, _a_verified_file_held, _an_event_file_held, _another_author, _dismissed, _new_lab, _no_range])
 def test_every_other_gate_still_holds_it(held, gate):
     gate(held)
     assert _save(held) == [] and held.verified(held.doc) is None

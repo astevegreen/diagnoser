@@ -636,3 +636,24 @@ def test_the_agents_deny_rules_follow_where_they_were_applied(made):
     for folder in (m.root, kept, papers):
         assert [r for r in deny if r.startswith("Read(") and folder.name in r], folder
     assert not [r for r in deny if "restoring-" in r]
+
+
+def test_a_papers_folder_on_a_disconnected_disk_stays_closed_to_agents(made):
+    from diagnoser.guard import rules
+
+    m = made
+    rules.apply_project(m.ctx, rules.generate(m.ctx, m.ctx.load()))
+
+    def denied():
+        said = json.loads((m.ctx.repo / ".claude" / "settings.local.json").read_text(encoding="utf-8"))["permissions"]["deny"]
+        return [r for r in said if m.mine.name in r]
+
+    before = denied()
+    assert before
+    away = m.mine.rename(m.base / "unplugged")
+    page = m.review()
+    task = _wait(m.state, m.run(page, papers="bring", papers_folder=str(m.home / "Back")))
+    assert task.status == "completed", task.error
+    cfg = m.ctx.load()
+    assert m.mine not in cfg.raw_roots.values() and m.mine in cfg.extra_denied and denied() == before
+    away.rename(m.mine)

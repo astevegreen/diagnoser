@@ -600,7 +600,8 @@ def verified_fields(staging: dict, asked: str | None, final: Callable[[str, int 
     button for that order, and `final` gives a date as it was verified (None for a row left out). The dates that can be
     two days decide: kept as the page read them, they confirm its order; retyped as the other order reads them, they
     confirm that one; some of each, and the document has no known order. An order nobody was shown, or that stands
-    beside rows nobody checked, isn't confirmed."""
+    beside rows nobody checked, isn't confirmed. A document that went against its lab's order keeps what it proves itself,
+    so a lab that has printed both orders stops teaching either."""
     fact = of(staging)
     if fact is None:
         return {}
@@ -620,6 +621,10 @@ def verified_fields(staging: dict, asked: str | None, final: Callable[[str, int 
         return {}
     if other:
         return {"date_order": OTHER[order], "date_order_basis": PERSON}
-    if said or (kept and checked and asked in ORDERS and fact["basis"] not in KNOWN):
+    # A page whose dates have one reading each has none to keep: what was checked is the order it goes against the lab with.
+    plain = fact["basis"] == CONFLICT and fact.get("numeric") and not any(either_way(r.get("printed")) for r in _reads(seen))
+    if said or ((kept or plain) and checked and asked in ORDERS and fact["basis"] not in KNOWN):
         return {"date_order": order, "date_order_basis": PERSON}
+    if fact["basis"] == CONFLICT and set(fact.get("proof") or ()) | {OTHER[o] for o in fact.get("ruled_out") or ()} == {order} and fact.get("proof"):
+        return {"date_order": order, "date_order_basis": PROOF}  # only the lab's other reports disagree, and now they no longer teach
     return fields(fact) or ({"date_order": order, "date_order_basis": fact["basis"]} if "date_order" in staging["record"] else {})

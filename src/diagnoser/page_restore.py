@@ -302,8 +302,11 @@ def _settle(ctx: Context, plan: dict) -> Outcome:
             shutil.rmtree(aside, ignore_errors=True)
         else:
             out.kept = aside.name
-    mine = [*_paths(plan, "aside", "extra", "raw_to"), *(Path(p) for p in plan["old_roots"])]
-    _deny(ctx, [p for p in mine if p.exists()], drop=[*mine, *_paths(plan, "staging", "raw_staging")])
+    made = _paths(plan, "aside", "extra", "raw_to")
+    # A papers folder this computer no longer reads stays closed to agents, there or not: its disk may only be unplugged.
+    closed = [Path(p) for p in plan["old_roots"]]
+    drop = [p for p in (*made, *_paths(plan, "staging", "raw_staging")) if p not in closed]
+    _deny(ctx, [*(p for p in made if p.exists()), *closed], drop=drop)
     shutil.rmtree(ctx.local / SCRATCH, ignore_errors=True)
     (ctx.local / JOURNAL).unlink(missing_ok=True)
     return out

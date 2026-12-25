@@ -665,7 +665,10 @@ def _maybe_auto_read(
 
 
 def _tiers_now(root: Path, profile: str, doc_id: str, auto_rec: dict) -> dict[str, list[str]]:
-    """The trust tier of each row of a document read automatically, by what is verified, qualified and stopped right now."""
+    """The trust tier of each row of a document read automatically, by what is verified, qualified and stopped right now.
+
+    None at all while a verified file or an event file can't be opened: it may be the one that says the lab prints its
+    dates the other way, or that stopped the lab."""
     import re as _re
 
     from diagnoser import records, trust
@@ -683,7 +686,7 @@ def _tiers_now(root: Path, profile: str, doc_id: str, auto_rec: dict) -> dict[st
                 try:
                     data = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
-                    continue
+                    return {}
                 if isinstance(data, dict):
                     existing_records[path.stem] = data
     from diagnoser import events
@@ -696,8 +699,10 @@ def _tiers_now(root: Path, profile: str, doc_id: str, auto_rec: dict) -> dict[st
             if prof_dir.is_dir():
                 profiles_seen.add(prof_dir.name)
     for pid, prof in enumerate(sorted(profiles_seen), 1):
-        for _who, ev in events.read(root, (*trust.EVENT_KINDS, "document_revised"), prof):
-            ev_list.append((pid, ev))
+        found, skipped = events.read_counted(root, (*trust.EVENT_KINDS, "document_revised"), prof)
+        if skipped:
+            return {}
+        ev_list += [(pid, ev) for _who, ev in found]
     all_records = dict(existing_records)
     all_records[doc_id] = auto_rec
     confirmed_pos, suspended, wrong_docs = trust.from_events(ev_list, all_records)

@@ -2,7 +2,9 @@
 
 import json
 import re
+import shutil
 import sqlite3
+import subprocess
 from datetime import timezone
 from html import unescape
 from zoneinfo import ZoneInfo
@@ -256,6 +258,30 @@ def test_the_page_switches_layout_with_the_windows_width(tfx):
     for said in ('"query": "(max-width: 500px)"', '"query": "(max-width: 1119px)"', "addEventListener('change', apply)",
                  "\napply();\n", "Plotly.newPlot(gd, next.data, next.layout"):
         assert said in html, said
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_script_draws_the_layout_for_each_width_it_is_turned_to(tfx, tmp_path):
+    """The page's own script, run with a stand-in for the window and for Plotly: phone, on its side, desktop, phone."""
+    html = issue_timeline.chart_html(_model(tfx))
+    code = html[html.index("var gd = "):]
+    code = code[:code.index("apply();", code.index("addEventListener")) + 8]
+    stage = """
+var width = 375, heard = [], drawn = [];
+var chart = {data: ['wide'], layout: {height: 1}, style: {}};
+var document = {getElementById: function () { return chart; }};
+var window = {matchMedia: function (q) {
+  return {matches: width <= Number(q.match(/[0-9]+/)[0]), addEventListener: function (kind, f) { heard.push(f); }};
+}};
+var Plotly = {newPlot: function (gd, data, layout) { drawn.push([data.length, layout.height, gd.style.height]); }};
+"""
+    turns = "\n[812, 1280, 375].forEach(function (w) { width = w; heard.forEach(function (f) { f(); }); });\nconsole.log(JSON.stringify(drawn));\n"
+    path = tmp_path / "chart.js"
+    path.write_text(stage + code + turns, encoding="utf-8")
+    ran = subprocess.run(["node", str(path)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert ran.returncode == 0, ran.stderr
+    phone, side = ([len(f["data"]), f["layout"]["height"], f'{f["layout"]["height"]:g}px'] for f in _figures(html)[1])
+    assert json.loads(ran.stdout) == [phone, side, [1, 1, "1px"], phone]
 
 
 def test_markers_on_neighbouring_days_take_their_own_lanes():
