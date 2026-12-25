@@ -1,5 +1,6 @@
 """The hand-confirmed LOINC map (PLAN §6 M1 Normalization): agents propose, the owner confirms on the page."""
 
+import html
 import json
 import sqlite3
 
@@ -92,7 +93,7 @@ def test_confirming_on_the_page_fills_loinc_after_a_rebuild(mfx):
     text = (mfx.data_root / "mappings" / "loinc_map.json").read_text(encoding="utf-8")
     assert normalize.read_map(text)["vitamin d"] == VITAMIN_D and text == normalize.dump_map(normalize.read_map(text))
     page = _client(mfx).get("/mappings").text
-    assert 'value="vitamin d"' not in page  # confirmed since the rebuild, so no longer waiting
+    assert 'value="vitamin d"' not in page.split('id="confirmed"')[0]  # confirmed since the rebuild, so no longer waiting
     assert f"<td><code>{VITAMIN_D}</code></td><td>ng/mL</td>" in page  # vitamin d's standard unit, from the unit table
     run_rebuild(mfx.ctx, mfx.cfg)
     assert _codes(mfx) == [VITAMIN_D, VITAMIN_D]
@@ -423,3 +424,128 @@ def test_clear_lab_names_auto_code_with_undo_and_map_override(fx, run):
         assert conn.execute("SELECT loinc, loinc_source FROM lab_results WHERE doc_id = ?", (doc_id,)).fetchall() == [(FERRITIN, "map")]
     finally:
         conn.close()
+
+
+# ---- the suggestions saved together, and a saved code changed or taken out ----------------
+
+HEMOGLOBIN, LDL = "718-7", "13457-7"
+DOC3 = "a" * 16
+
+
+@pytest.fixture
+def sfx(mfx):
+    """`mfx` plus a panel: a test with a suggestion per specimen, one for the bare name, and one with none."""
+    rows = [("Hemoglobin", "14", "g/dL", "Blood"), ("Total Cholesterol", "180", "mg/dL", None), ("Total Cholesterol", "182", "mg/dL", "Serum"),
+            ("Glucose", "90", "mg/dL", None)]
+    doc = {"doc_id": DOC3, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-08-01", "pages": 1,
+           "lab_results": [{"page": 1, "collected_at": f"2025-08-0{n}", "analyte_raw": name, "value_raw": v, "value_num": float(v), "unit_raw": unit}
+                           | ({"specimen": sp} if sp else {}) for n, (name, v, unit, sp) in enumerate(rows, 1)]}
+    (mfx.data_root / "verified" / "pa" / f"{DOC3}.json").write_text(json.dumps(doc), encoding="utf-8")
+    run_rebuild(mfx.ctx, mfx.cfg)
+    return mfx
+
+
+def _picks(fx):
+    return {s["key"]: f"{s['loinc']} {s['key']}" for s in _model(fx)["suggested"]}
+
+
+def _together(fx, picks):
+    return _client(fx).post("/mappings", data={"action": "confirm_suggested", "pick": picks}, headers=POST)
+
+
+def _by_name(fx):
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    try:
+        return conn.execute("SELECT analyte_raw, loinc, loinc_source FROM lab_results WHERE doc_id = ? ORDER BY id", (DOC3,)).fetchall()
+    finally:
+        conn.close()
+
+
+def test_the_page_lists_the_suggestions_ticked_with_their_notes(sfx):
+    suggested = {s["key"]: s for s in _model(sfx)["suggested"]}
+    assert {"hemoglobin|blood", "total cholesterol", "vitamin d"} <= set(suggested)
+    assert "total cholesterol|serum or plasma" not in suggested  # the name's own code covers it
+    assert not any(k.startswith("glucose") for k in suggested)  # no suggestion, so still one at a time
+    page = _client(sfx).get("/mappings").text
+    form = page[page.index('id="suggested"'):page.index("One at a time")]
+    for key, pick in _picks(sfx).items():
+        assert f'name="pick" value="{pick}" checked' in form
+        assert html.escape(suggested[key]["note"], quote=True).replace("&quot;", "&#34;").replace("&#x27;", "&#39;") in form
+    assert "autofocus" not in page  # the page opens on the list, not on the first name below it
+
+
+def test_one_button_saves_the_ticked_suggestions_and_updates_the_database(sfx):
+    before, picks = normalize.load_map(sfx.data_root), _picks(sfx)
+    left = picks.pop("vitamin d")  # unticked
+    r = _together(sfx, list(picks.values()))
+    assert r.status_code == 303 and r.headers["location"] == "/mappings?msg=mapped_all"
+    assert normalize.load_map(sfx.data_root) == before | {k: v.split(" ")[0] for k, v in picks.items()}
+    assert [(name, bool(code), src) for name, code, src in _by_name(sfx)] == [
+        ("Hemoglobin", True, "map"), ("Total Cholesterol", True, "map"), ("Total Cholesterol", True, "map"), ("Glucose", False, None)]
+    assert _by_name(sfx)[0][1] == HEMOGLOBIN
+    assert _codes(sfx) == [None, None]
+    assert list(_picks(sfx).values()) == [left]
+    page = _client(sfx).get("/mappings?msg=mapped_all").text
+    assert "The ticked codes are saved" in page and "The map has changed since" not in page
+
+
+def test_only_what_the_page_suggests_can_be_saved_together(sfx):
+    before = normalize.load_map(sfx.data_root)
+    for bad in ([], [f"{LDL} hemoglobin|blood"], [f"{HEMOGLOBIN} glucose"], ["nonsense"]):
+        r = _together(sfx, bad)
+        assert r.status_code == 422 and "Not saved" in r.text and normalize.load_map(sfx.data_root) == before
+    good = _picks(sfx)["hemoglobin|blood"]
+    r = _together(sfx, [good, f"{LDL} total cholesterol"])  # the second is from a page loaded before the suggestions changed
+    assert r.headers["location"] == "/mappings?msg=mapped_some"
+    assert normalize.load_map(sfx.data_root) == before | {"hemoglobin|blood": HEMOGLOBIN}
+
+
+def test_a_proposal_or_a_code_turned_down_before_stays_out_of_the_list(sfx, run):
+    code = _picks(sfx)["vitamin d"].split(" ")[0]
+    assert run(sfx.ctx, "map", "propose", "Vitamin D", code)[0] == 0
+    assert "vitamin d" not in _picks(sfx)  # answered on its own
+    r = _client(sfx).post("/mappings", data={"key": "vitamin d", "action": "reject"}, headers=POST)
+    assert r.headers["location"] == "/mappings?msg=rejected"
+    assert "vitamin d" not in _picks(sfx)  # the same code, turned down
+    assert next(w for w in _model(sfx)["waiting"] if w["key"] == "vitamin d")["every"]["suggestion"]  # still there one at a time
+
+
+def test_an_undone_automatic_match_isnt_offered_again_with_the_rest(sfx):
+    doc = {"doc_id": DOC2, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-05-01", "pages": 1,
+           "lab_results": [{"page": 1, "collected_at": "2025-05-01", "analyte_raw": "Ferritin", "value_raw": "40", "value_num": 40.0, "unit_raw": "ng/mL"}]}
+    (sfx.data_root / "verified" / "pa" / f"{DOC2}.json").write_text(json.dumps(doc), encoding="utf-8")
+    run_rebuild(sfx.ctx, sfx.cfg)
+    _client(sfx).post("/mappings", data={"key": "ferritin", "loinc": FERRITIN, "action": "undo_auto"}, headers=POST)
+    assert "ferritin" in {w["key"] for w in _model(sfx)["waiting"]} and "ferritin" not in _picks(sfx)
+
+
+def test_a_busy_database_still_saves_the_codes_and_says_so(sfx):
+    state = ServeState(ctx=sfx.ctx, port=PORT, mode="fixtures")
+    client = TestClient(create_app(state), base_url=ORIGIN, follow_redirects=False)
+    assert state.run_lock.acquire(blocking=False)
+    try:
+        r = client.post("/mappings", data={"action": "confirm_suggested", "pick": [_picks(sfx)["hemoglobin|blood"]]}, headers=POST)
+    finally:
+        state.run_lock.release()
+    assert r.status_code == 303 and normalize.load_map(sfx.data_root)["hemoglobin|blood"] == HEMOGLOBIN
+    page = client.get(r.headers["location"]).text
+    assert "the database refresh was skipped" in page and "The map has changed since" in page
+
+
+def test_a_saved_code_can_be_changed_or_taken_out_on_the_page(mfx):
+    before = normalize.load_map(mfx.data_root)
+    _save(mfx, "vitamin d", VITAMIN_D)
+    page = _client(mfx).get("/mappings").text
+    assert f'name="saved" value="{VITAMIN_D}"' in page and "Take out of the map" in page
+    assert _save(mfx, "vitamin d", "1989-3").headers["location"] == "/mappings?msg=mapped"
+    assert normalize.load_map(mfx.data_root) == before | {"vitamin d": "1989-3"}
+
+    def take_out(saved):
+        return _client(mfx).post("/mappings", data={"key": "vitamin d", "saved": saved, "loinc": "", "action": "remove"}, headers=POST).headers["location"]
+
+    assert take_out(VITAMIN_D) == "/mappings?msg=unchanged#confirmed"  # a page loaded before the change
+    assert normalize.load_map(mfx.data_root)["vitamin d"] == "1989-3"
+    assert take_out("1989-3") == "/mappings?msg=unmapped#confirmed"
+    assert normalize.load_map(mfx.data_root) == before
+    run_rebuild(mfx.ctx, mfx.cfg)
+    assert _codes(mfx) == [None, None]

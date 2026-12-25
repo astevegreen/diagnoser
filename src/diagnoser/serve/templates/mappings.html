@@ -38,6 +38,7 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
 </header>
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
+{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
 
 {% if model is none %}
 <section><p class="banner warn">This machine has no config yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
@@ -48,11 +49,28 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
   {% if not model.cache %}
   <p class="banner warn">There is no cache yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p>
   {% elif model.waiting %}
+  {% if model.suggested %}
+  <form method="post" action="/mappings" id="suggested">
+    <h3>Save the suggested codes together</h3>
+    <p>Diagnoser has a likely code for {{ model.suggested | length }} of these tests. Read what each group assumes, untick any that isn't your test, then save. Trends can draw the tests you save, and each code can be changed or taken out again under <a href="#confirmed">The map</a>.</p>
+    {% for note, tests in model.suggested | groupby("note") %}
+    <fieldset>
+      <legend>{{ tests | length }} test{{ "" if tests | length == 1 else "s" }}</legend>
+      <p class="muted">{{ note or "Nothing to look out for." }}</p>
+      {% for s in tests %}
+      <label class="checkbox-row"><input type="checkbox" name="pick" value="{{ s.loinc }} {{ s.key }}" checked> <span><strong>{{ s.name }}</strong>{% if s.label %}, specimen: {{ s.label }}{% endif %} <span class="muted">{{ s.count }} result(s){% for u in s.units if u.label %}{{ " in " if loop.first else ", " }}{{ u.label }}{% endfor %} · saved as <code>{{ s.loinc }}</code>, {{ s.long_name }}</span></span></label>
+      {% endfor %}
+    </fieldset>
+    {% endfor %}
+    <button type="submit" name="action" value="confirm_suggested">Save the ticked codes</button>
+  </form>
+  <h3>One at a time</h3>
+  {% endif %}
   <p class="muted">Each test name in the cache with no LOINC code, as of the last rebuild. Confirm the proposed code, type another in its place, or reject the proposal. A code you save fills in after <a href="/setup#update-database">Update database on Setup</a>.</p>
   <p class="muted">A code can be for a test name with one specimen (blood and urine of one name are different tests), or for the name whatever the specimen. The one with the specimen wins. Serum and plasma count as one specimen, because one code covers both. A result that came with its own code keeps it.</p>
   <p class="muted">A row in a unit the code has no conversion for gets no standard value and stays out of the trend charts; the page says so, and you can still save.</p>
   {% for w in model.waiting %}
-  {% set first = loop.first %}
+  {% set first = loop.first and not model.suggested %}
   {% for c in w.choices %}
   {% call choice(c, first and loop.first) %}
     <p><strong>{{ w.name }}</strong>, specimen: <strong>{{ c.label }}</strong> <span class="muted">{{ c.count }} result(s)</span></p>
@@ -93,7 +111,7 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
   {% if model.confirmed %}
   <div class="scroll">
   <table>
-    <tr><th>Test name</th><th>Specimen</th><th>LOINC</th><th>Standard unit</th>{% if model.cache %}<th>In the cache</th>{% endif %}</tr>
+    <tr><th>Test name</th><th>Specimen</th><th>LOINC</th><th>Standard unit</th>{% if model.cache %}<th>In the cache</th>{% endif %}<th>Change it</th></tr>
     {% for c in model.confirmed %}
     <tr><td>{{ c.name }}</td><td>{% if c.specimen %}{{ c.specimen }}{% else %}<span class="muted">any</span>{% endif %}</td><td><code>{{ c.loinc }}</code></td><td>{% if c.unit %}{{ c.unit }}{% else %}<span class="muted">no standard unit yet</span>{% endif %}</td>
       {%- if model.cache %}<td>{% if c.units %}<span class="muted">{{ printed(c) }}</span>{% for line in c.wont_convert %}<br><span class="tag warn">{{ line }}</span>{% endfor %}
@@ -104,7 +122,15 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
           <p>Specimen: <strong>{{ s.label }}</strong> <span class="muted">{{ s.count }} result(s)</span></p>
         {% endcall %}{% endfor %}
         </details>
-        {%- endif %}{% else %}<span class="muted">no rows</span>{% endif %}</td>{% endif %}</tr>
+        {%- endif %}{% else %}<span class="muted">no rows</span>{% endif %}</td>{% endif %}
+      <td><details class="sub"><summary>Change</summary>
+        <form method="post" action="/mappings" class="maprow">
+          <input type="hidden" name="key" value="{{ c.key }}"><input type="hidden" name="saved" value="{{ c.loinc }}">
+          <label>LOINC code <input name="loinc" value="{{ c.loinc }}" pattern="\d{1,7}-\d" size="10" required></label>
+          <button type="submit" name="action" value="confirm">Save to the map</button>
+          <button type="submit" name="action" value="remove" class="secondary" formnovalidate>Take out of the map</button>
+        </form>
+        </details></td></tr>
     {% endfor %}
   </table>
   </div>
