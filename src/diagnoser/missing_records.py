@@ -559,8 +559,18 @@ def _head(text: str) -> list[str]:
 def _load(conn: sqlite3.Connection, profile: str) -> dict[str, Doc]:
     docs = {r["doc_id"]: Doc(r["doc_id"], r["doc_type"] or "", r["doc_date"] or "", r["facility"] or "", r["clinician"] or "",
                              (r["extractor_version"] or "").startswith(NOTE_VERSION))
-            for r in conn.execute("SELECT d.* FROM documents d JOIN profiles p USING (profile_id) WHERE p.token = ? AND d.status = 'verified' ORDER BY d.doc_id", (profile,))}
-    own = "JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id) WHERE p.token = ? AND d.status = 'verified'"
+            for r in conn.execute(
+                "SELECT d.* FROM documents d JOIN profiles p USING (profile_id) "
+                "WHERE p.token = ? AND d.status = 'verified' "
+                "AND NOT (d.verified_at IS NULL AND (d.auto_read_rows > 0 OR d.held_rows > 0)) "
+                "ORDER BY d.doc_id",
+                (profile,),
+            )}
+    own = (
+        "JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id) "
+        "WHERE p.token = ? AND d.status = 'verified' "
+        "AND NOT (d.verified_at IS NULL AND (d.auto_read_rows > 0 OR d.held_rows > 0))"
+    )
     for r in conn.execute(f"SELECT i.* FROM imaging_studies i {own} ORDER BY i.doc_id, i.id", (profile,)):
         d = docs[r["doc_id"]]
         kind = _CODES.get(followups._words(r["modality"]).strip())
@@ -1029,9 +1039,10 @@ def coverage(conn: sqlite3.Connection, profile: str) -> dict[str, int]:
     """What the search can't see well: documents not read in yet, and those kept as a note's text alone."""
     row = conn.execute(
         """
-        SELECT COALESCE(SUM(d.status IN ('inventoried', 'staged') AND d.source_kind IS NOT NULL), 0) AS unread,
-               COALESCE(SUM(d.status = 'verified' AND (d.extractor_version LIKE 'text-note-%' OR d.extractor_version LIKE 'page-note-%')), 0) AS notes,
-               COALESCE(SUM(d.status = 'verified'), 0) AS documents
+        SELECT COALESCE(SUM((d.status IN ('inventoried', 'staged') AND d.source_kind IS NOT NULL)
+                            OR (d.status = 'verified' AND d.verified_at IS NULL AND d.held_rows > 0 AND d.auto_read_rows = 0)), 0) AS unread,
+               COALESCE(SUM(d.status = 'verified' AND NOT (d.verified_at IS NULL AND (d.auto_read_rows > 0 OR d.held_rows > 0)) AND (d.extractor_version LIKE 'text-note-%' OR d.extractor_version LIKE 'page-note-%')), 0) AS notes,
+               COALESCE(SUM(d.status = 'verified' AND NOT (d.verified_at IS NULL AND (d.auto_read_rows > 0 OR d.held_rows > 0))), 0) AS documents
         FROM documents d JOIN profiles p USING (profile_id) WHERE p.token = ?
         """, (profile,)).fetchone()
     return {k: row[k] for k in ("unread", "notes", "documents")}

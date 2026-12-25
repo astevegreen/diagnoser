@@ -699,7 +699,7 @@ def page_model(state: ServeState) -> dict:
             from diagnoser import review, setup_page
 
             try:
-                model["review_waiting"] = len(review.queue(cfg.data_root))
+                model["review_waiting"] = len(review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)))
                 model["setup"] = setup_page.build_checklist(state, cfg)
             except (UserError, OSError):
                 pass  # Home's first block (loose_ends.py) names what couldn't be checked
@@ -1208,11 +1208,12 @@ def create_app(state: ServeState) -> FastAPI:
         from diagnoser import note_reading, review
 
         cfg = _load(state)
-        items = review.queue_items(cfg.data_root) if cfg is not None and cfg.data_root else []
+        auto_read = bool(cfg.auto_read_digital_labs) if cfg is not None else False
+        items = review.queue_items(cfg.data_root, auto_read=auto_read) if cfg is not None and cfg.data_root else []
         dismissed = review.dismissed_items(cfg.data_root) if cfg is not None and cfg.data_root else []
         local_notes = note_reading.verified_notes(cfg.data_root) if cfg is not None and cfg.data_root else []
         progress = (
-            review.progress_counts(cfg.data_root)
+            review.progress_counts(cfg.data_root, auto_read=auto_read)
             if cfg is not None and cfg.data_root
             else {"verified": 0, "waiting": 0, "total": 0, "skipped": 0}
         )
@@ -1254,7 +1255,7 @@ def create_app(state: ServeState) -> FastAPI:
         from diagnoser import review
 
         cfg = _load(state)
-        q = review.queue(cfg.data_root) if cfg is not None and cfg.data_root else []
+        q = review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)) if cfg is not None and cfg.data_root else []
         suffix = f"?msg={msg}" if msg in MESSAGES else ""
         if suffix and msg == "dismissed" and _undo_doc(undo):
             suffix += f"&undo={undo}"
@@ -1310,14 +1311,14 @@ def create_app(state: ServeState) -> FastAPI:
                     state.log(exc)
                 _auto_rebuild(state, cfg)
                 msg_key = "revised" if ev["revision"] > 1 else "verified"
-                target = f"/review/next?msg={msg_key}" if review.queue(cfg.data_root) else f"/review?msg={msg_key}"
+                target = f"/review/next?msg={msg_key}" if review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)) else f"/review?msg={msg_key}"
                 if review.ruled_out(cfg.data_root, profile, doc_id):
                     target += f"&ruled={profile}/{doc_id}"
                 return RedirectResponse(target, status_code=303)
             if action == "dismiss":
                 review.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""))
                 _auto_rebuild(state, cfg)
-                target = "/review/next" if review.queue(cfg.data_root) else "/review"
+                target = "/review/next" if review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)) else "/review"
                 return RedirectResponse(f"{target}?msg=dismissed&undo={profile}/{doc_id}", status_code=303)
             if action == "apply_date":
                 review.apply_candidate_date(cfg.data_root, profile, doc_id, form, form.get("picked_doc_date", ""))
@@ -1468,8 +1469,8 @@ def create_app(state: ServeState) -> FastAPI:
             if isinstance(exc, OSError):
                 state.log(exc)
             reason = str(exc) if isinstance(exc, UserError) else "the staging file couldn't be updated; try again"
-            items = review.queue_items(cfg.data_root)
-            progress = review.progress_counts(cfg.data_root)
+            items = review.queue_items(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))
+            progress = review.progress_counts(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))
             tpl = "review_queue.html" if items else "review_done.html"
             return _render(
                 tpl,
@@ -1499,14 +1500,14 @@ def create_app(state: ServeState) -> FastAPI:
             if isinstance(exc, OSError):
                 state.log(exc)
             reason = str(exc) if isinstance(exc, UserError) else "the staging file couldn't be updated; try again"
-            items = review.queue_items(cfg.data_root)
+            items = review.queue_items(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))
             return _render(
                 "review_queue.html" if items else "review_done.html",
                 422,
                 mode=state.mode,
                 cfg=cfg,
                 items=items,
-                progress=review.progress_counts(cfg.data_root),
+                progress=review.progress_counts(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)),
                 message=None,
                 rebuild_notice=None,
                 error=reason,
