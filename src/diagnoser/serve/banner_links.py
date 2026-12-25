@@ -29,6 +29,8 @@ PHRASES = {
     "AI reader key on Setup": "/setup#gemini-key",
     "Privacy list section on Setup": "/setup#identities",
     "on Setup under Encrypted backup": "/setup#backup",
+    "on Setup under Auto-read": "/setup#auto-read",
+    "under Auto-read on Setup": "/setup#auto-read",
     "Open Setup, Encrypted backup": "/setup#backup",
     "sex is male on Setup": "/setup#profiles",
     "turned off on the Home page": "/#agent-data",

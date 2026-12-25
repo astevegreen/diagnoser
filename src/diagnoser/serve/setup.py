@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import backup, cli, gates, inventory, keystore, sending, setup_page, transcribe
+from diagnoser import backup, cli, gates, inventory, keystore, review, sending, setup_page, transcribe
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.records import AUTHORS
@@ -21,6 +21,7 @@ _TASK_LABELS = {
     "import": ("step", "Import inbox & Garmin"),
     "refs": ("step", "Look up medication names"),
     "backup": ("file", "Encrypted backup"),
+    "reading-test": ("report", "Reading test"),
 }
 
 
@@ -268,13 +269,45 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             return _page(request, 422, error=reason, error_fixes=fixes, active_section="excludes")
         return RedirectResponse("/setup?msg=excludes_saved#excludes", status_code=303)
 
-    @router.post("/setup/auto-read")
-    async def setup_auto_read(request: Request):
+    async def _refresh_database(cfg, saved: str) -> None:
+        """Update the database after a save here that changes which values count. The save stands when that can't run: a notice says so."""
         import sqlite3
         from starlette.concurrency import run_in_threadpool
-        from diagnoser import gates, rebuild
-        from diagnoser.errors import GateRefused
+        from diagnoser import rebuild
 
+        if not state.run_lock.acquire(blocking=False):
+            state.set_setup_notice("warn", f"{saved}, but another task is running. Press Update database on Setup when it finishes.")
+            return
+        try:
+            gates.check_encryption(state.ctx, cfg, what="Update database")
+            await run_in_threadpool(rebuild.run_rebuild, state.ctx, cfg)
+        except (UserError, GateRefused, OSError, sqlite3.DatabaseError) as exc:
+            if isinstance(exc, (OSError, sqlite3.DatabaseError)):
+                state.log(exc)
+            state.set_setup_notice(
+                "warn", f"{saved}, but the database couldn't be updated yet: {setup_page.redact_message(state.ctx, cfg, str(exc))}",
+            )
+        finally:
+            state.run_lock.release()
+
+    @router.post("/setup/auto-read/allow")
+    async def setup_auto_read_allow(request: Request):
+        """The owner lets a lab and model that a wrong value stopped be read automatically again."""
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/setup?msg=noconfig", status_code=303)
+        ids = [v for v in (await request.form()).getlist("stop") if isinstance(v, str)]
+        try:
+            msg = review.allow_again(cfg.data_root, ids, cfg.machine_id)
+        except OSError as exc:
+            state.log(exc)
+            return _page(request, 500, error="Not saved: a file couldn't be written. Try again.", active_section="auto_read")
+        if msg != "lab_not_stopped":
+            await _refresh_database(cfg, "Saved")
+        return RedirectResponse(f"/setup?msg={msg}#auto-read", status_code=303)
+
+    @router.post("/setup/auto-read")
+    async def setup_auto_read(request: Request):
         cfg = load(state)
         if cfg is None:
             return RedirectResponse("/setup?msg=noconfig", status_code=303)
@@ -283,24 +316,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         cfg.auto_read_digital_labs = enabled
         state.ctx.save(cfg)
         if cfg.data_root is not None:
-            if not state.run_lock.acquire(blocking=False):
-                state.set_setup_notice(
-                    "warn",
-                    "Setting saved, but another task is running. Press Update database on Setup when it finishes.",
-                )
-            else:
-                try:
-                    gates.check_encryption(state.ctx, cfg, what="Update database")
-                    await run_in_threadpool(rebuild.run_rebuild, state.ctx, cfg)
-                except (UserError, GateRefused, OSError, sqlite3.DatabaseError) as exc:
-                    if isinstance(exc, (OSError, sqlite3.DatabaseError)):
-                        state.log(exc)
-                    state.set_setup_notice(
-                        "warn",
-                        f"Setting saved, but the database couldn't be updated yet: {setup_page.redact_message(state.ctx, cfg, str(exc))}",
-                    )
-                finally:
-                    state.run_lock.release()
+            await _refresh_database(cfg, "Setting saved")
         msg_code = "auto_read_off"
         if enabled:
             usable = cfg.data_root is not None and setup_page._load_qualified_models(cfg.data_root)
@@ -622,7 +638,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 status_code,
                 error=message,
                 error_fixes=fixes,
-                active_section="backup" if action == "backup" else None,
+                active_section={"backup": "backup", "reading-test": "auto_read"}.get(action),
             )
 
         if not state.run_lock.acquire(blocking=False):
@@ -671,6 +687,16 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                     cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages,
                     model=transcribe.DEFAULT_MODEL, file_type=file_type, batch_limit=limit,
                 )
+            elif action == "reading-test":
+                if getattr(state, "mode", "real") == "fixtures":
+                    raise UserError(
+                        "Demo mode never calls the live Gemini API, so the reading test can't run here. "
+                        "Start Diagnoser normally when you're ready to run it."
+                    )
+                gates.check_encryption(state.ctx, cfg, what="Run the reading test")
+                tr = cli.make_transcriber()
+                if isinstance(tr, transcribe.GeminiTranscriber) and tr._client is None and not keystore.has_gemini_key():
+                    raise UserError("The reading test needs an AI reader (Gemini) key. Add your key under AI reader key on Setup.")
             elif action == "backup":
                 if getattr(state, "mode", "real") == "fixtures":
                     raise UserError(
@@ -740,6 +766,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                         on_progress=_on_progress,
                         cancel=task.cancel_event,
                     )
+                elif action == "reading-test":
+                    summary = setup_page.run_reading_test_action(state, cfg, tr, on_progress=_on_progress, cancel=task.cancel_event)
                 else:
                     summary = setup_page.run_backup_action(
                         state,

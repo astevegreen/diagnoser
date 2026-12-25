@@ -288,7 +288,7 @@ def test_verify_revises_auto_read_doc_preserving_row_confirmed_and_dismiss_works
     assert "reading" not in updated and updated.get("verified_at")
 
     # row_confirmed traces through document_revised lineage onto rev 2 row 0
-    confirmed, _ = trust.from_events([(1, ev_conf), (1, ev)], {doc_id: updated})
+    confirmed, _, _ = trust.from_events([(1, ev_conf), (1, ev)], {doc_id: updated})
     assert confirmed == {(1, doc_id, "lab_results"): {0}}
 
     # Already human-verified doc still refuses verify() and dismiss()
@@ -431,5 +431,5 @@ def test_a_row_is_read_automatically_only_with_a_real_day(fx, day, tier):
     _qualify(root)
     vrec, _ = _auto_pair(root, labs=[_lab() | {"collected_at": day}])
     tiers = trust.derive_document_tiers(vrec["doc_id"], vrec, enabled=True, confirmed_rows={}, qualifications=trust.load_qualifications(root),
-                                        reviewed_labs={"synthlab"}, suspended=set())
+                                        reviewed_labs={"synthlab"}, suspended=set(), wrong_docs=set())
     assert tiers["lab_results"] == [tier]

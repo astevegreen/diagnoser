@@ -349,6 +349,6 @@ def test_sample_rows_and_revision_lineage_in_from_events():
         "rows": rowkey.renames(doc, rev2, {}),
     }
     conf_ev = {"kind": trust.ROW_CONFIRMED, "doc_id": doc_id, "table": "lab_results", "row_key": old_key}
-    confirmed, suspended = trust.from_events([(1, conf_ev), (1, rev_ev)], {doc_id: rev2})
+    confirmed, suspended, wrong_docs = trust.from_events([(1, conf_ev), (1, rev_ev)], {doc_id: rev2})
     assert confirmed == {(1, doc_id, "lab_results"): {0}}
-    assert suspended == set()
+    assert suspended == wrong_docs == set()

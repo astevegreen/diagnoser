@@ -890,8 +890,10 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
             "disclosure_open": {},
             "section_badges": {},
             "auto_read_digital_labs": False,
-            "silent_errors": {"unchecked_rows": 0, "unchecked_edits": 0, "rows_added": 0},
+            "silent_errors": {"unchecked_rows": 0, "unchecked_edits": 0, "rows_added": 0, "skipped_rows": 0},
             "qualified_models": [],
+            "reading_test": None,
+            "stopped_labs": [],
             "active_section": active_section,
         }
 
@@ -951,6 +953,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
         "gemini_key": bool(key_err or active_section == "gemini_key" or (show_next and next_id == "gemini_key")),
         "excludes": bool(active_section == "excludes"),
         "backup": bool(active_section == "backup"),
+        "auto_read": bool(active_section == "auto_read"),
     }
 
     def _badge(level: str, label: str) -> dict[str, str]:
@@ -1018,6 +1021,8 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
         "auto_read_digital_labs": bool(cfg.auto_read_digital_labs),
         "silent_errors": silent_error_summary(root),
         "qualified_models": _load_qualified_models(root),
+        "reading_test": reading_test_model(root),
+        "stopped_labs": review.stopped_labs(root),
         "active_section": active_section,
     }
 
@@ -1029,6 +1034,64 @@ def _load_qualified_models(root: Path) -> list[dict]:
 
     return [e for e in trust.load_qualifications(root) if e.get("passed") is True and e.get("prompt_version") == PROMPT_VERSION
             and e.get("checks_version") == trust.CHECKS_VERSION]
+
+
+def reading_test_model(root: Path) -> dict[str, Any]:
+    """The reading test as Setup shows it: what a run sends and costs, and the last verdict on the model the app reads with."""
+    from diagnoser import reading_testset, trust
+    from diagnoser.contract import PROMPT_VERSION
+
+    mine = (transcribe.READER, transcribe.DEFAULT_MODEL, PROMPT_VERSION, trust.CHECKS_VERSION, None)
+    last = next((e for e in trust.load_qualifications(root) if tuple(
+        e.get(k) or None for k in ("reader", "model", "prompt_version", "checks_version", "second_reader")) == mine), None)
+    return {
+        "model": transcribe.DEFAULT_MODEL, "reports": len(reading_testset.CASES), "pages": reading_testset.PAGES,
+        "cost": extract.estimate(reading_testset.PAGES), "last": last,
+        "test_changed": last is not None and last.get("test_set") != reading_testset.TEST_SET,
+    }
+
+
+_TEST_STOPPED = {
+    transcribe.KEY_REJECTED: "Gemini rejected the key",
+    transcribe.QUOTA_REACHED: "the Gemini quota is used up",
+    transcribe.UNAVAILABLE: "Gemini is unavailable right now",
+    "timeout": "Gemini didn't answer in time",
+    "network": "Gemini couldn't be reached",
+}
+
+
+def run_reading_test_action(state: Any, cfg: MachineConfig, transcriber, *, on_progress=None, cancel=None) -> str:
+    """Send the invented lab reports to the reading model, keep the verdict, and say it in plain English.
+
+    Only the owner starts it, on Setup: it costs money. A run that stops early keeps nothing, so the verdict before it stands."""
+    from diagnoser import reading_testset, trust
+
+    kept = "Nothing was saved, so the result from before still counts. Reports already sent were still paid for."
+    if cancel is not None and hasattr(transcriber, "cancel"):
+        transcriber.cancel = cancel  # Gemini checks it between attempts too
+    try:
+        result = reading_testset.qualify_transcriber(transcriber, model=transcriber.model, on_progress=on_progress, cancel=cancel)
+    except transcribe.Cancelled:
+        raise TaskCancelled(f"The reading test was stopped. {kept}") from None
+    except transcribe.GeminiError as exc:
+        why = _TEST_STOPPED.get(exc.kind, "Gemini refused a request")
+        raise UserError(f"The reading test stopped: {why}{f' (HTTP {exc.code})' if exc.code else ''}. {kept}") from None
+    trust.record_qualification(
+        cfg.data_root, reader=transcribe.READER, model=result.model, prompt_version=result.prompt_version,
+        checks_version=result.checks_version, passed=result.passed, silent_errors=len(result.silent_errors),
+        caught_errors=len(result.caught_errors), false_alarms=len(result.false_alarms),
+        mistakes=(*result.silent_errors, *result.caught_errors, *result.false_alarms), test_set=reading_testset.TEST_SET,
+    )
+    said = f"{result.model}: {result.reason}"
+    if not cfg.auto_read_digital_labs:
+        return said + (" Auto-read is off; you can turn it on under Auto-read on Setup." if result.passed else " Every result still waits in Review.")
+    try:  # the verdict decides which values already read count
+        rebuild.run_rebuild(state.ctx, cfg)
+    except (UserError, OSError, sqlite3.DatabaseError) as exc:
+        if not isinstance(exc, UserError):
+            log_exception(state.ctx.logs_dir, exc)
+        return said + " The database couldn't be updated with this yet: press Update database on Setup."
+    return said + (" Auto-read uses it from now on." if result.passed else " Every result this model reads waits in Review.")
 
 
 def _clean_lines(raw: str) -> list[str]:
@@ -1465,10 +1528,8 @@ def suggest_fixes(
                 FixAction("Extract local notes or spreadsheets", "/setup/run/extract"),
                 FixAction("Back to Setup", "/setup"),
             ]
-        return [
-            FixAction("Add AI reader key", "/setup#gemini-key"),
-            FixAction("Extract local notes or spreadsheets", "/setup/run/extract"),
-        ]
+        add_key = FixAction("Add AI reader key", "/setup#gemini-key")
+        return [add_key] if action == "reading-test" else [add_key, FixAction("Extract local notes or spreadsheets", "/setup/run/extract")]
     if ("telemetry" in low and "model-training" in low) or ("agent" in low and ("privacy settings" in low or "confirmed" in low)):
         return [FixAction("Confirm AI privacy settings", "/#agent-data")]
     if "no record folders" in low or "no [raw_roots]" in low:

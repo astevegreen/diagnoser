@@ -211,10 +211,11 @@ def build(conn: sqlite3.Connection, root: Path, *, auto_read: bool = False) -> d
     trust_evs = [
         (pid, json.loads(payload))
         for pid, payload in conn.execute(
-            "SELECT profile_id, payload FROM events WHERE kind IN ('row_confirmed', 'row_rejected', 'document_revised') ORDER BY ts, day, machine, seq, id"
+            f"SELECT profile_id, payload FROM events WHERE kind IN ({', '.join('?' * len(trust.EVENT_KINDS))}, 'document_revised') ORDER BY ts, day, machine, seq, id",
+            trust.EVENT_KINDS,
         ).fetchall()
     ]
-    confirmed_pos, suspended_pairs = trust.from_events(trust_evs, records)
+    confirmed_pos, suspended_pairs, wrong_docs = trust.from_events(trust_evs, records)
     qualifications = trust.load_qualifications(root)
     reviewed_labs = trust.first_doc_reviewed_labs(records)
     doc_tiers: dict[str, dict[str, list[str]]] = {}
@@ -237,6 +238,7 @@ def build(conn: sqlite3.Connection, root: Path, *, auto_read: bool = False) -> d
             qualifications=qualifications,
             reviewed_labs=reviewed_labs,
             suspended=suspended_pairs,
+            wrong_docs=wrong_docs,
         )
         doc_tiers[doc_id] = tiers
         held_doc = 0

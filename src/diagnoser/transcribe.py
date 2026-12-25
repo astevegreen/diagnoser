@@ -46,6 +46,7 @@ from diagnoser.errors import UserError
 from diagnoser.paths import atomic_write_text
 
 DEFAULT_MODEL = "gemini-4-hydrogen"  # owner, 8 Dec 2026: both passes; a poor page is re-sent at a higher resolution
+READER = "gemini"  # how a reading, and a pass of the reading test, names this service
 REJECTED = "rejected:"  # the prefix of a kept, unusable reply's slot in the staging file's transcripts
 TOO_LONG = "this document is too long for one request: split it"
 
