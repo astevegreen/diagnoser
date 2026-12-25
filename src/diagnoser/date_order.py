@@ -353,6 +353,13 @@ def _waits(staging) -> bool:
     return isinstance(staging, dict) and staging.get("status") == "staged" and isinstance(staging.get("record"), dict)
 
 
+def _documents(folder: Path) -> list[Path]:
+    """The documents' own files in a folder: a sync program's copy or another stray file isn't one."""
+    from diagnoser.layout import DOC_ID
+
+    return sorted(p for p in folder.glob("*.json") if re.fullmatch(DOC_ID, p.stem))
+
+
 def _known(root: Path, profile: str, *, all_of_it: bool = False) -> list[tuple[str, str, str, bool]]:
     """(lab key, document, order, whether it teaches) of each document of a person whose order is known and whose lab is named.
 
@@ -362,7 +369,7 @@ def _known(root: Path, profile: str, *, all_of_it: bool = False) -> list[tuple[s
     from diagnoser import trust
 
     out = []
-    for path in sorted((root / "staging" / profile).glob("*.json")):
+    for path in _documents(root / "staging" / profile):
         try:
             text = path.read_text(encoding="utf-8")
             staging = json.loads(text) if all_of_it or ('"date_order"' in text and '"staged"' in text) else None
@@ -374,7 +381,7 @@ def _known(root: Path, profile: str, *, all_of_it: bool = False) -> list[tuple[s
             continue
         if (order := proves(staging)) and (lab := trust.lab_key(staging["record"])):
             out.append((lab, path.stem, order, False))
-    for path in sorted((root / "verified" / profile).glob("*.json")):
+    for path in _documents(root / "verified" / profile):
         try:
             text = path.read_text(encoding="utf-8")
             rec = json.loads(text) if all_of_it or '"date_order"' in text else None
