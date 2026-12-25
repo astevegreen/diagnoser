@@ -425,6 +425,25 @@ def test_a_restart_with_no_date_never_counts_before_the_last_stop():
     assert [h["ts"][:10] for h in run(*evs, checkin("2026-02-05", "tendon_new"), again).hits] == ["2026-02-05"]
 
 
+def test_vague_dates_and_planned_ranges_keep_the_limit_of_the_last_stop():
+    r = accepted(rule("sr-fq-tendon", TENDON, earlier=True))
+
+    def days(day, *log):
+        return [h["ts"][:10] for h in run(issue(), checkin(day, "tendon_new"), r, *log).hits]
+
+    changed = at(regimen.CHANGED, "2026-05-02T12:00:00Z", date="2026", precision="year", dose_amount=5)
+    again = at(regimen.STARTED, "2026-05-01T12:00:00Z", date="2026-04-28", precision="day")
+    course = [*drug("Cipro", "2026-01-15", logged="2026-02-20"), at(regimen.STOPPED, "2026-04-01T12:00:00Z", date="2026-03", precision="month")]
+    assert days("2026-01-01", course, again, changed) == []
+    assert days("2026-05-10", course, again, changed) == ["2026-05-10"]
+    planned = [*drug("Cipro", "2026", logged="2026-02-20", precision="year"),
+               plan("2026-02-20T12:00:00Z", ("2026-01-01", "2026-01-08"), ("2026-06-08", "2026-06-15")),
+               at(regimen.STOPPED, "2026-04-01T12:00:00Z", date="2026-03-08", precision="day")]
+    undated = at(regimen.STARTED, "2026-05-01T12:00:00Z", precision="unknown")
+    assert days("2026-01-15", planned, undated) == []
+    assert days("2026-01-05", planned, undated) == ["2026-01-05"] and days("2026-03-08", planned, undated) == ["2026-03-08"]
+
+
 def test_a_stop_saved_later_leaves_the_banner_until_it_is_acknowledged():
     evs = [issue(), accepted(rule("sr-fq-tendon", TENDON)), checkin("2026-02-05", "tendon_new"), *drug("Cipro", "2026-01-10", logged="2026-02-20")]
     stop = at(regimen.STOPPED, "2026-02-20T12:00:30Z", date="2026-01-20", precision="day")

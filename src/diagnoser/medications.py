@@ -199,7 +199,8 @@ def new_item(root: Path, profile: str, form: dict, own_alias: str | None = None)
 
 def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[dict], after: tuple[dict, ...] = ()) -> None:
     """Check each event against the log (in order), then append them all, then `after` (non-log events, such as an answer).
-    The log events share a `save_id`: they are one save, which the red flags read as a whole (`issues.replay`)."""
+    The log events share a `save_id`: they are one save, which the red flags read as a whole (`issues.replay`). One that
+    already has an id keeps it: the rest of a save that was cut short."""
     trial = log.copy()
     for ev in evs:
         try:
@@ -209,7 +210,7 @@ def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[d
         trial.apply(profile, ev)
     save_id = f"sv-{secrets.token_hex(8)}"
     for ev in evs:
-        ev["save_id"] = save_id
+        ev.setdefault("save_id", save_id)
     batch = [*evs, *after]
     for ev, ts in zip(batch, _stamps(root, profile, len(batch))):
         ev["ts"] = ts
@@ -283,6 +284,8 @@ def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key:
         evs = [ev | {"item_id": item_id} for ev in evs if ev["kind"] not in kinds] if last in done else []
     for ev in evs:
         ev["reconciles"] = key  # the replay ignores it; a retry finds the item by it
+        if done and done[-1].get("save_id"):
+            ev["save_id"] = done[-1]["save_id"]
     _write(root, log, profile, machine, evs, after=(events.new(reconcile.ANSWERED, key=key, action=action, item_id=item_id),))
 
 
