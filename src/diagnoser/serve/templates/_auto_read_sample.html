@@ -1,3 +1,4 @@
+{% from "_doc.html" import row_picture %}
 {% if sample_rows %}
 <section id="auto-read-sample">
   <h2>Spot-check auto-read values</h2>
@@ -8,7 +9,7 @@
       <div>
         <strong>{{ s.row.analyte_raw or s.row.name }}</strong>: <span class="tabular">{{ s.row.value_raw }} {{ s.row.unit_raw or '' }}</span>
         <span class="muted">&middot; <code>{{ s.doc_id }}</code></span>
-        <div class="row-crop"><img src="/review/{{ s.profile }}/{{ s.doc_id }}/crop/{{ s.table }}/{{ s.index }}.png" alt="Crop for {{ s.row.analyte_raw or s.row.name }}"></div>
+        {{ row_picture(s.crop_url, s.row.analyte_raw or s.row.name, s.profile, s.doc_id, s.row.page) }}
       </div>
       <div class="setup-btn-row">
         <form method="post" action="/trust/{{ s.profile }}/confirm-row" class="inline">

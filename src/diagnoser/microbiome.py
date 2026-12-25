@@ -25,6 +25,7 @@ from diagnoser.body_scans import _unit
 from diagnoser.checks import _MINUS
 from diagnoser.measured_chart import Line, Point, draw
 from diagnoser.scrub import MASK
+from diagnoser.trust import mark
 
 # Phylum names replaced by validly published ones (2021 on), and the interim names SILVA and GTDB used: old -> new.
 # Only pairs that name the same phylum are here. A split one (Desulfobacterota, out of Proteobacteria) is not a synonym.
@@ -88,7 +89,7 @@ def _method_key(method: str | None) -> tuple[str, ...]:
 @dataclass
 class Row:
     name: str
-    value: str  # as printed, with its unit
+    value: str  # as printed, with its unit, and `trust.mark` when nobody checked it
     range: str | None
     flag: str | None
     day: str | None  # its own date, when that isn't the report's
@@ -184,12 +185,12 @@ class Source:
 
 _ROWS = """
 SELECT m.id, m.doc_id, m.name, m.section, m.method, substr(m.measured_at, 1, 10) AS day, m.comparator, m.value_raw, m.value_num,
-       m.value_text, m.unit_raw, m.ref_low, m.ref_high, m.ref_text, m.flag, d.source_kind, d.doc_type, d.doc_date, d.facility
+       m.value_text, m.unit_raw, m.ref_low, m.ref_high, m.ref_text, m.flag, m.trust, d.source_kind, d.doc_type, d.doc_date, d.facility
 FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
 WHERE p.token = ? AND m.kind = 'microbiome' ORDER BY m.id
 """
 _LABS = """
-SELECT r.doc_id, r.analyte_raw, r.value_raw, r.value_num, r.value_text, r.unit_raw, r.ref_text, r.flag, substr(r.collected_at, 1, 10) AS day, d.doc_date
+SELECT r.doc_id, r.analyte_raw, r.value_raw, r.value_num, r.value_text, r.unit_raw, r.ref_text, r.flag, r.trust, substr(r.collected_at, 1, 10) AS day, d.doc_date
 FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
 WHERE p.token = ? AND r.doc_id IN (SELECT doc_id FROM measurements WHERE kind = 'microbiome') ORDER BY r.id
 """
@@ -203,6 +204,10 @@ def _printed(r) -> str:
     """The value and its unit as printed; a value in words ("not detected") has no use for the column's unit."""
     value = r["value_raw"] or r["value_text"] or ("" if r["value_num"] is None else f"{r['value_num']:.15g}")
     return f"{value} {r['unit_raw']}" if r["unit_raw"] and re.search(r"\d", value) else value
+
+
+def _marked(printed: str, said: str) -> str:
+    return f"{printed} · {said}" if said else printed
 
 
 def _two_ways(value: str, marks: set[str]) -> bool:
@@ -224,7 +229,7 @@ def _decimal_marks(rows) -> dict[str, set[str]]:
 
 
 def _row(r, name: str, *, method: str | None = None) -> Row:
-    return Row(name, _printed(r), r["ref_text"], r["flag"], r["day"] if r["day"] and r["day"] != (r["doc_date"] or "")[:10] else None, method)
+    return Row(name, _marked(_printed(r), mark(r["trust"])), r["ref_text"], r["flag"], r["day"] if r["day"] and r["day"] != (r["doc_date"] or "")[:10] else None, method)
 
 
 def microbiome(conn: sqlite3.Connection, profile: str) -> dict:
@@ -281,20 +286,22 @@ def _trend(at: tuple, rows: list, marks: dict[str, set[str]]) -> Trend | None:
     for r in sorted(rows, key=lambda r: (r["day"], r["id"])):
         value, printed = r["value_num"], _printed(r)
         if value is None or _two_ways(r["value_raw"] or "", marks[r["doc_id"]]):
-            words[r["day"], printed] = None
+            words[r["day"], _marked(printed, mark(r["trust"]))] = None
             continue
         held = points.get((r["day"], r["comparator"], value))
         if held is None:
             points[r["day"], r["comparator"], value] = Point(r["day"], value, r["comparator"], printed, r["name"], None,
-                                                             r["ref_low"], r["ref_high"], r["doc_id"], r["source_kind"])
-        elif r["doc_id"] != held.doc_id and r["doc_id"] not in held.also_in:
+                                                             r["ref_low"], r["ref_high"], r["doc_id"], r["source_kind"], mark=mark(r["trust"]))
+            continue
+        held.mark = held.mark and mark(r["trust"])
+        if r["doc_id"] != held.doc_id and r["doc_id"] not in held.also_in:
             held.also_in.append(r["doc_id"])
     drawn, days = list(points.values()), [p.day for p in points.values()] + [day for day, _ in words]
     last = max(rows, key=lambda r: (r["day"], r["doc_date"] or "", r["id"]))
     names = {_text(r["name"]): r["name"] for r in rows if _text(r["name"]) != _text(last["name"])}
     digest = hashlib.sha256("\x1f".join(str(part) for part in at).encode("utf-8")).hexdigest()[:16]
     return Trend(digest, last["section"], last["name"], list(names.values()), last["unit_raw"] or at[2], None if MASK in (last["facility"] or "") else last["facility"], last["method"],
-                 drawn, list(words), sorted([(p.day, p.printed) for p in drawn] + list(words), key=lambda x: x[0]), len(days) != len(set(days)))
+                 drawn, list(words), sorted([(p.day, _marked(p.printed, p.mark)) for p in drawn] + list(words), key=lambda x: x[0]), len(days) != len(set(days)))
 
 
 def _sources(trends: list[Trend]) -> list[Source]:

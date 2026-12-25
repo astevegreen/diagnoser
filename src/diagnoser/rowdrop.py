@@ -175,9 +175,14 @@ def _to_rule_out(root: Path, profile: str, doc_id: str, items: list) -> dict[int
     return out
 
 
-def page_model(root: Path, profile: str, doc_id: str) -> dict:
-    """What the rows screen shows: every row of the verified document, each marked dropped or not."""
+def page_model(root: Path, profile: str, doc_id: str, *, auto_read: bool | None = None) -> dict:
+    """What the rows screen shows: every row of the verified document, each marked dropped or not.
+
+    With `auto_read` (whether auto-read is on), each row also says when nobody has checked it (`review.row_marks`)."""
+    from diagnoser import trust
+
     rec = _verified(root, profile, doc_id)
+    marks = {} if auto_read is None else review.row_marks(root, profile, doc_id, rec, auto_read=auto_read)
     gone = dropped(root, profile, doc_id)
     tables, issues = [], []
     for table, (_prefix, fields) in review._tables().items():
@@ -197,7 +202,7 @@ def page_model(root: Path, profile: str, doc_id: str) -> dict:
                 {"i": i, "key": keys[i], "page": item.get("page") if isinstance(item, dict) else None,
                  "place": place(item) if isinstance(item, dict) else "",
                  "cells": [review.shown(table, f, item.get(f) if isinstance(item, dict) else None) for f in fields],
-                 "dropped": i in gone.get(table, set())}
+                 "dropped": i in gone.get(table, set()), "mark": marks[table][i] if table in marks else ""}
                 | (offers.get(i, {}) if i not in gone.get(table, set()) else {})
                 for i, item in enumerate(items)
             ],
@@ -209,7 +214,7 @@ def page_model(root: Path, profile: str, doc_id: str) -> dict:
         "bases": possibilities.BASIS_LABELS,
         "read_results": note_reading.held(root, profile, doc_id) is not None,
         "profile": profile, "doc_id": doc_id, "doc_date": rec.get("doc_date"), "doc_type": rec.get("doc_type"),
-        "revision": rec.get("revision", 1), "reopened": _reopened(root, profile, doc_id), "tables": tables,
+        "revision": rec.get("revision", 1), "auto_read": trust.is_auto_read_doc(rec), "reopened": _reopened(root, profile, doc_id), "tables": tables,
     }
 
 

@@ -202,7 +202,10 @@ CONTEXT_LABELS: tuple[tuple[str, str], ...] = (
 _CONTEXT_CODES = frozenset(_CONTEXTS)
 PAGE_DPI = 110
 REOPENED = "reopened"
-_META = ("revision", "machine", "verified_at", "reading")
+_META = ("revision", "machine", "verified_at", "reading", "not_checked", "answered")
+# The tables whose rows Review may fold away when nothing is doubtful about them: only numbers, which the checks read
+# against the page. A row of any other table is always shown, since no check says its words are right.
+FOLDED = ("lab_results", "measurements")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # A collection time may carry the time of day, as a FHIR export gives it: `2025-03-14T08:10:00Z`.
 _WHEN = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?")
@@ -411,6 +414,29 @@ def _auto_read_tier_counts(
     return held, promoted, tiers
 
 
+def row_marks(root: Path, profile: str, doc_id: str, rec: dict, *, auto_read: bool) -> dict[str, list[str]]:
+    """table -> what the Rows page says beside each row nobody checked, "" beside the others. Empty when every row was."""
+    from diagnoser import trust
+
+    if not trust.is_auto_read_doc(rec) and not rec.get(trust.NOT_CHECKED):
+        return {}
+    _held, _promoted, tiers = _auto_read_tier_counts(profile, doc_id, rec, auto_read=auto_read, trust_ctx=_load_trust_context(root))
+    return {t: ["Waiting in Review" if tier == trust.NEEDS_REVIEW else trust.mark(tier) for tier in row_tiers] for t, row_tiers in tiers.items()}
+
+
+def not_checked_rows(root: Path, profile: str, doc_id: str) -> dict[str, set[int]]:
+    """table -> the rows of a document a person verified that nobody has checked yet, on Review or since."""
+    from diagnoser import trust
+
+    try:
+        rec = _read_verified(verified_path(root, profile, doc_id), doc_id)
+    except UserError:
+        return {}
+    marks = row_marks(root, profile, doc_id, rec, auto_read=False)
+    found = {t: {i for i, m in enumerate(ms) if m == trust.MARKS[trust.NOT_CHECKED]} for t, ms in marks.items()}
+    return {t: rows for t, rows in found.items() if rows}
+
+
 def _waiting_items(root: Path, *, auto_read: bool = False) -> list[tuple[str, str, dict]]:
     """Waiting `(profile, doc_id, staging)` entries sorted newest-first, tie-broken by `(profile, doc_id)`.
 
@@ -579,12 +605,13 @@ def progress_counts(root: Path, *, auto_read: bool = False) -> dict[str, int]:
     }
 
 
-def sample_items(root: Path, *, auto_read: bool = False) -> list[dict]:
-    """Unconfirmed audit sample rows from auto-read docs (1 in 10 docs, up to 5 rows each)."""
+def sample_items(root: Path, *, auto_read: bool = False, cfg=None) -> list[dict]:
+    """Unconfirmed audit sample rows from auto-read docs (1 in 10 docs, up to 5 rows each), each with its picture's
+    address (`crop_url`) when `cfg` says where the documents are and the row is found on its page."""
     from diagnoser import trust
 
     vroot = root / "verified"
-    if not vroot.is_dir():
+    if not auto_read or not vroot.is_dir():  # switched off, every such row waits in Review instead
         return []
     trust_ctx = _load_trust_context(root)
     out: list[dict] = []
@@ -603,7 +630,9 @@ def sample_items(root: Path, *, auto_read: bool = False) -> list[dict]:
             if not isinstance(vrec, dict) or not trust.is_auto_read_doc(vrec):
                 continue
             _held, _promoted, tiers = _auto_read_tier_counts(profile, doc_id, vrec, auto_read=auto_read, trust_ctx=trust_ctx)
-            for table, idx, rk in trust.sample_rows(doc_id, vrec, tiers):
+            picked = trust.sample_rows(doc_id, vrec, tiers)
+            crops = crop_urls(cfg, profile, doc_id, [(t, i, (vrec.get(t) or [])[i]) for t, i, _rk in picked])
+            for table, idx, rk in picked:
                 row = (vrec.get(table) or [])[idx]
                 out.append({
                     "profile": profile,
@@ -612,8 +641,25 @@ def sample_items(root: Path, *, auto_read: bool = False) -> list[dict]:
                     "index": idx,
                     "row_key": rk,
                     "row": row,
+                    "crop_url": crops.get((table, idx)),
                 })
     return out
+
+
+def _unchecked_row(rec: dict, doc_id: str, table: str, row_key: str) -> None:
+    """Refuse a row that isn't waiting for a person's word: it must be on the current revision, and either of a document
+    read automatically or one Review saved as not checked."""
+    from diagnoser import trust
+
+    auto = trust.is_auto_read_doc(rec)
+    skipped = trust.listed_rows(rec, trust.NOT_CHECKED, table)
+    if not auto and not skipped:
+        raise UserError(f"document {doc_id} is not an auto-read document, and none of its rows are marked Not checked")
+    keys = rowkey.keys(rec, table)
+    if row_key not in keys:
+        raise UserError("that row is no longer on the current revision; reload the page")
+    if not auto and keys.index(row_key) not in skipped:
+        raise UserError("that row was already checked; reload the page")
 
 
 def confirm_row(
@@ -627,7 +673,7 @@ def confirm_row(
     source: str = "sample",
     now: str | None = None,
 ) -> dict:
-    """Confirm a single row of an auto-read document by row key."""
+    """Confirm a single row nobody has checked (auto-read, or left unticked on Review) by row key."""
     from diagnoser import trust
 
     if table not in trust.AUTO_READ_TABLES:
@@ -638,11 +684,7 @@ def confirm_row(
         raise UserError("invalid confirmation source")
     now = now or _now()
     rec = _read_verified(verified_path(root, profile, doc_id), doc_id)
-    if not trust.is_auto_read_doc(rec):
-        raise UserError(f"document {doc_id} is not an auto-read document")
-    keys = rowkey.keys(rec, table)
-    if row_key not in keys:
-        raise UserError("that row is no longer on the current revision; reload the page")
+    _unchecked_row(rec, doc_id, table, row_key)
     event = {
         "id": f"ev-{secrets.token_hex(8)}",
         "ts": now,
@@ -667,7 +709,10 @@ def reject_row(
     reason: str = "",
     now: str | None = None,
 ) -> dict:
-    """Reject a wrong row on an auto-read document, suspending auto-read for its ``(lab_key, model)``."""
+    """Reject a wrong row on an auto-read document, suspending auto-read for its ``(lab_key, model)``.
+
+    A wrong row nobody opened in a document a person verified says nothing about auto-read: that document is reopened
+    for a correction instead, and the event returned is `reopen`'s."""
     from diagnoser import normalize, trust
 
     if table not in trust.AUTO_READ_TABLES:
@@ -676,11 +721,9 @@ def reject_row(
         raise UserError("invalid profile or document id")
     now = now or _now()
     rec = _read_verified(verified_path(root, profile, doc_id), doc_id)
+    _unchecked_row(rec, doc_id, table, row_key)
     if not trust.is_auto_read_doc(rec):
-        raise UserError(f"document {doc_id} is not an auto-read document")
-    keys = rowkey.keys(rec, table)
-    if row_key not in keys:
-        raise UserError("that row is no longer on the current revision; reload the page")
+        return reopen(root, profile, doc_id, machine, now)
     clean_reason = " ".join((reason or "").split())[:200]
     if clean_reason:
         scrub = Scrubber.from_identities(root / "private" / "identities.json")
@@ -891,13 +934,16 @@ def _fact_key(text: str | None) -> str:
 
 
 def known_fact_decisions(root: Path, profile: str, *, exclude_doc: str | None = None) -> tuple[dict[str, str], dict[str, str]]:
-    """Prior owner-verified condition and allergy decisions for one profile (ask once per fact across documents).
+    """The conditions and allergies a doubt was raised about and a person settled, for one profile (ask once per fact).
+
+    A row counts only when the question was put on the document and answered there (`trust.ANSWERED`): one that was read
+    in, imported, or verified with no doubt on it settles nothing, so a later document that doubts it is still flagged.
 
     Returns `(conditions_map, allergies_map)`:
     - `conditions_map`: normalized label -> `DIAGNOSED` or `AN_IDEA` (`DIAGNOSED` wins over older `AN_IDEA`).
     - `allergies_map`: normalized substance -> `""` (stated) or `ideas.SUSPECTED` (stated wins over suspected).
     """
-    from diagnoser import rowdrop
+    from diagnoser import rowdrop, trust
 
     conds: dict[str, str] = {}
     allergies: dict[str, str] = {}
@@ -914,25 +960,26 @@ def known_fact_decisions(root: Path, profile: str, *, exclude_doc: str | None = 
             rec = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(rec, dict):
-            records.append((str(rec.get("verified_at") or ""), path.stem, rec))
+        if isinstance(rec, dict) and rec.get("verified_at") and rec.get(trust.ANSWERED):
+            records.append((str(rec["verified_at"]), path.stem, rec))
     records.sort(key=lambda item: (item[0], item[1]))
     for _at, d_id, rec in records:
         gone = rowdrop.dropped(root, profile, d_id)
+        asked = {t: trust.listed_rows(rec, trust.ANSWERED, t) - gone.get(t, set()) for t in ("conditions", "ideas", "allergies")}
         for i, row in enumerate(rec.get("conditions") or []):
-            if i in gone.get("conditions", set()) or not isinstance(row, dict):
+            if i not in asked["conditions"] or not isinstance(row, dict):
                 continue
             key = _fact_key(row.get("label"))
             if key:
                 conds[key] = DIAGNOSED
         for i, row in enumerate(rec.get("ideas") or []):
-            if i in gone.get("ideas", set()) or not isinstance(row, dict) or row.get("kind") != ideas.CAUSE:
+            if i not in asked["ideas"] or not isinstance(row, dict) or row.get("kind") != ideas.CAUSE:
                 continue
             key = _fact_key(row.get("label"))
             if key:
                 conds.setdefault(key, AN_IDEA)
         for i, row in enumerate(rec.get("allergies") or []):
-            if i in gone.get("allergies", set()) or not isinstance(row, dict):
+            if i not in asked["allergies"] or not isinstance(row, dict):
                 continue
             key = _fact_key(row.get("substance"))
             if not key:
@@ -1046,7 +1093,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     reading = open_reading(staging)
     from diagnoser import note_reading
 
-    q = queue(root)
+    auto_read = bool(cfg is not None and cfg.auto_read_digital_labs)
+    q = queue(root, auto_read=auto_read)
     here = q.index((profile, doc_id)) if (profile, doc_id) in q else -1
     tabular_full = False
     if rec.get("source_kind") == TABULAR:
@@ -1082,8 +1130,12 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
             row["crop_url"] = f"/review/{profile}/{doc_id}/crop/{group['table']}/{row['i']}.png" if (group["table"], row["i"]) in crops else None
     flagged_count = sum(1 for lab in labs if lab["checks"]) + sum(1 for g in others for r in g["rows"] if r["checks"])
     total_rows = len(labs) + sum(len(g["rows"]) for g in others)
-    unflagged_total = total_rows - flagged_count
-    focused_review = (rec.get("source_kind") != TABULAR) and flagged_count > 0 and unflagged_total > 0
+    # A correction shows every row: the person came to look at the document again.
+    folded = {} if reopened or not flagged_count or rec.get("source_kind") == TABULAR else {
+        t: {"rows": ",".join(quiet), "count": len(quiet), "checked": draft.get(f"checked-{t}") == "on"}
+        for t, shown in (("lab_results", labs), *((g["table"], g["rows"]) for g in others))
+        if t in FOLDED and (quiet := [str(r["i"]) for r in shown if not r["checks"]])
+    }
     return {
         "profile": profile, "doc_id": doc_id,
         "doc": doc_vals, "doc_date_read": doc_date_read,
@@ -1114,8 +1166,9 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "first_check": next((lab["i"] for lab in labs if lab["checks"]), None),
         "flagged": flagged_count,
         "total_rows": total_rows,
-        "unflagged_total": unflagged_total,
-        "focused_review": focused_review,
+        "folded": folded,
+        "folded_total": sum(f["count"] for f in folded.values()),
+        "focused_review": bool(folded),
         "focus": _focus(labs, others),
         "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
         "has_draft": bool(draft) and typed is None,
@@ -1127,7 +1180,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "read_results": note_reading.held(root, profile, doc_id) is not None,
         "position": here + 1, "total": len(q),
         "next": q[here + 1] if 0 <= here < len(q) - 1 else None,
-        "progress": progress_counts(root),
+        "progress": progress_counts(root, auto_read=auto_read),
     }
 
 
@@ -1192,7 +1245,9 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "redacted_count": 0,
         "uncited_lines": [], "unread_rows": [], "wrong_person": [], "candidate_dates": [], "encoding": None,
         "labs": labs, "first_check": None, "flagged": 0, "total_rows": len(labs) + sum(len(g["rows"]) for g in others),
-        "unflagged_total": len(labs) + sum(len(g["rows"]) for g in others), "focused_review": False, "focus": None,
+        "folded": {}, "folded_total": 0, "focused_review": False, "focus": None,
+        # Posted again as they came, so a row nobody checked doesn't become checked on the way through this page.
+        "kept_fields": [(k, form[k]) for t in FOLDED for k in (f"folded-{t}", f"checked-{t}") if k in form],
         "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
         "has_draft": False, "reopened": None, "position": 0, "total": 0, "next": None,
         "progress": {"verified": 0, "waiting": 0, "total": 0, "skipped": 0},
@@ -1317,7 +1372,36 @@ def _form_values(form: dict[str, str], record: dict) -> dict[str, str]:
                         keep[key] = resolve_date_form(form, key)
                 elif key in form:
                     keep[key] = form[key]
+    keep |= {f"checked-{t}": "on" for t in FOLDED if form.get(f"checked-{t}") == "on"}
     return keep
+
+
+def _not_checked(form: dict[str, str], staging: dict) -> dict[str, set[int]]:
+    """table -> the staged rows the page had folded away, whose list nobody ticked as checked.
+
+    A row the person changed or dropped is left out: they had it in front of them. A date the document prints more than
+    once over isn't such a change, since one press puts it on every row (`apply_candidate_date`)."""
+    out = {}
+    offered = _prefilled(staging)
+    for_all = set(staging.get("candidate_dates") or [])
+    for t in FOLDED:
+        if form.get(f"checked-{t}") == "on":
+            continue
+        rows, (prefix, fields) = offered.get(t) or [], _tables()[t]
+        named = {int(x) for x in form.get(f"folded-{t}", "").split(",") if x.isdecimal()}
+        left = set()
+        for i in named:
+            own = [f for f in fields if f != _DATED[t] or form.get(f"{prefix}-{i}-{f}") not in for_all]
+            if i < len(rows) and not _leaves(form, prefix, i) and not _typed_over(form, prefix, i, own, rows[i]):
+                left.add(i)
+        if left:
+            out[t] = left
+    return out
+
+
+def _typed_over(form: dict[str, str], prefix: str, i: int, fields: list[str], row: dict) -> bool:
+    """Whether the form holds another value for any field of a row than the page first offered."""
+    return any(_norm_compare_val(form[key]) != _norm_compare_val(row.get(f)) for f in fields if (key := f"{prefix}-{i}-{f}") in form)
 
 
 def _shown_candidate_dates(staging: dict, labs: list[dict], others: list[dict]) -> list[str]:
@@ -1601,9 +1685,13 @@ def verified_record(
     revision: int = 1,
     author: str | None = None,
     *,
-    known_conds: dict[str, str] | None = None,
+    known: tuple[dict[str, str], dict[str, str]] = ({}, {}),
+    current: dict | None = None,
 ) -> dict:
-    """`author` is who wrote it when the form doesn't say (`_author`)."""
+    """`author` is who wrote it when the form doesn't say (`_author`), `known` what earlier documents settled
+    (`known_fact_decisions`), and `current` the verified record a correction replaces."""
+    from diagnoser import trust
+
     rec = dict(staging["record"])
     for f in ("doc_type", "doc_date"):
         if f in form:
@@ -1626,19 +1714,29 @@ def verified_record(
         raise UserError("the document date isn't a real date")
     labs = [_lab_from_form(lab, form, i) for i, lab in enumerate(rec.get("lab_results", []))]
     rec["lab_results"] = [lab for lab in labs if lab is not None]
+    stays = {"lab_results": [i for i, lab in enumerate(labs) if lab is not None]}  # table -> the staged place of each row kept
     waiting = {c["index"] for c in _author_checks(staging, rec.get("authored_by")) if c["kind"] == ideas.WHO_DIAGNOSED}
     moved: list[dict] = []
+    moved_from: list[int] = []
     for table in OTHER_TABLES:
         items = [_item_from_form(table, item, form, i) for i, item in enumerate(rec.get(table, []))]
         if table == "measurements":
             _undate_home(items, staging)
         if table == "conditions":
-            moved = _diagnosed(items, waiting, form, rec.get("authored_by"), known_conds=known_conds)
+            kept = [i for i, item in enumerate(items) if item is not None]
+            moved = _diagnosed(items, waiting, form, rec.get("authored_by"), known_conds=known[0])
+            moved_from = [i for i in kept if items[i] is None]
         rec[table] = [item for item in items if item is not None]
+        stays[table] = [i for i, item in enumerate(items) if item is not None]
+    answered = _answered(staging, form, rec, stays, moved_from, moved, waiting, known, current or {})
     rec["ideas"] += moved  # after the ideas that were read, so none of those moves
     # A whole blood pressure, typed or corrected, is split as extract splits one. Its systolic row keeps the place and
     # the diastolic goes after the rows that were read, so every row stays where the decisions on it expect it.
     halves = [measurements.split_pressure(m) for m in rec["measurements"]]
+    unseen = {t: [n for n, i in enumerate(stays[t]) if i in rows] for t, rows in _not_checked(form, staging).items()}
+    if "measurements" in unseen:  # a second half is as unseen as the row it was split from
+        ends = [n for n, h in enumerate(halves) for _ in h[1:]]
+        unseen["measurements"] += [len(halves) + k for k, n in enumerate(ends) if n in unseen["measurements"]]
     rec["measurements"] = [h[0] for h in halves] + [m for h in halves for m in h[1:]]
     rec["measurements"] += [m for row in _added(rec, form) for m in measurements.split_pressure(row)]
     rec["lab_results"] += _added(rec, form, "lab_results")
@@ -1653,7 +1751,52 @@ def verified_record(
                 if item.get("basis") == "self":
                     item["basis"] = "clinician"
     rec |= {"revision": revision, "machine": machine, "verified_at": now}
-    return {k: v for k, v in rec.items() if v not in (None, "") and v != []}
+    rec |= {trust.NOT_CHECKED: {t: rows for t, rows in unseen.items() if rows}, trust.ANSWERED: answered}
+    return {k: v for k, v in rec.items() if v not in (None, "") and v != [] and v != {}}
+
+
+def _answered(
+    staging: dict,
+    form: dict[str, str],
+    rec: dict,
+    stays: dict[str, list[int]],
+    moved_from: list[int],
+    moved: list[dict],
+    waiting: set[int],
+    known: tuple[dict[str, str], dict[str, str]],
+    current: dict,
+) -> dict[str, list[int]]:
+    """table -> the rows of the new record whose doubt this form settles, for `trust.ANSWERED`.
+
+    An answer an earlier document gave, only repeated here, isn't a new one; one that changes it is. A correction keeps
+    the answers of the rows it keeps. `rec["ideas"]` doesn't hold the `moved` conditions yet."""
+    from diagnoser import trust
+
+    def doubted(table: str, kind: str) -> set[int]:
+        return {c.get("index") for c in staging.get("checks") or [] if isinstance(c, dict) and c.get("table") == table and c.get("kind") == kind}
+
+    out: dict[str, set[int]] = {t: set() for t in trust.ROW_LISTS[trust.ANSWERED]}
+    for t, rows in out.items():
+        before = trust.listed_rows(current, trust.ANSWERED, t)
+        rows |= {n for n, i in enumerate(stays[t]) if i in before}
+    before = trust.listed_rows(current, trust.ANSWERED, "conditions")
+    prefix = OTHER_TABLES["conditions"][0]
+    places = [("conditions", n, i, rec["conditions"][n]) for n, i in enumerate(stays["conditions"])]
+    places += [("ideas", len(rec["ideas"]) + k, i, moved[k]) for k, i in enumerate(moved_from)]
+    for table, n, i, row in places:
+        said = form.get(f"{prefix}-{i}-{SAID}")
+        if table == "ideas" and i in before:
+            out[table].add(n)
+        elif i in waiting | doubted("conditions", ideas.CONDITION_DOUBT) and said and said != known[0].get(_fact_key(row.get("label"))):
+            out[table].add(n)
+    prefix = OTHER_TABLES["allergies"][0]
+    asked = doubted("allergies", ideas.ALLERGY_DOUBT)
+    for n, i in enumerate(stays["allergies"]):
+        row = rec["allergies"][n]
+        said = ideas.SUSPECTED if row.get("certainty") == ideas.SUSPECTED else ""
+        if i in asked and f"{prefix}-{i}-certainty" in form and said != known[1].get(_fact_key(row.get("substance"))):
+            out["allergies"].add(n)
+    return {t: sorted(rows) for t, rows in out.items() if rows}
 
 
 # The owner's decisions that may name a row of a document by its position, `{doc_id, row}` (cache ids change on
@@ -1787,8 +1930,8 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         _check_pins(root, profile, doc_id, staging["record"], form)
     else:
         revision, current = 1, None
-    known_conds = {} if (reopened or revising_auto) else known_fact_decisions(root, profile, exclude_doc=doc_id)[0]
-    rec = verified_record(staging, form, machine, now, revision, _author(root, doc_id, staging), known_conds=known_conds)
+    known = ({}, {}) if reopened else known_fact_decisions(root, profile, exclude_doc=doc_id)  # as `screen` shows them
+    rec = verified_record(staging, form, machine, now, revision, _author(root, doc_id, staging), known=known, current=current if reopened else None)
     rec.pop("reading", None)
     check_document(doc_id, rec)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
@@ -1816,7 +1959,7 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         "doc_id": doc_id, "revision": revision, "edits": _edits(_prefilled(staging), rec),
     }
     if not reopened:
-        event |= silent_error_counts(_prefilled(staging), rec, staging.get("checks") or [])
+        event |= silent_error_counts(_prefilled(staging), rec, staging.get("checks") or [], _not_checked(form, staging))
     if is_rev:
         dropped = {t: {i for i in range(len(staging["record"].get(t, []))) if _leaves(form, prefix, i)}
                    for t, (prefix, _fields) in _tables().items()}
@@ -1855,9 +1998,15 @@ def _read_verified(path: Path, doc_id: str) -> dict:
 
 
 def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None = None) -> dict:
-    """Send a verified document back through the screen for a correction. Returns the event."""
+    """Send a verified document back through the screen for a correction. Returns the event.
+
+    One a person verified opens with no warnings: they were answered then. One read automatically keeps those of its rows,
+    since nobody has seen them."""
+    from diagnoser import trust
+
     now = now or _now()
     current = _read_verified(verified_path(root, profile, doc_id), doc_id)
+    unseen = current["reading"].get("checks") or [] if trust.is_auto_read_doc(current) else []
     path = staging_path(root, profile, doc_id)
     try:
         before = path.read_text(encoding="utf-8") if path.exists() else None
@@ -1875,7 +2024,8 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
     staging |= {
         "record": {k: v for k, v in current.items() if k not in _META},
         "status": REOPENED, "reopened": {"from_revision": revision, "at": now, "machine": machine},
-        "revisions": kept_revisions(staging, current), "checks": [],
+        "revisions": kept_revisions(staging, current),
+        "checks": [c for c in unseen if isinstance(c, dict) and "table" in c and "index" in c],
     }
     staging.pop("review", None)
     staging.pop("reading", None)  # one left by a correction made elsewhere since
@@ -2040,14 +2190,17 @@ def _row_identity_key(table: str, row: dict) -> tuple[str, ...]:
     )
 
 
-def silent_error_counts(before: dict, after: dict, checks: list[dict]) -> dict[str, int]:
+def silent_error_counts(before: dict, after: dict, checks: list[dict], skipped: dict[str, set[int]] | None = None) -> dict[str, int]:
     """Content-matched forward-only silent-error counts for `document_verified`: counts only, never values.
 
     Evaluates numeric `lab_results` and `measurements` rows:
     - `unchecked_rows`: staged numeric rows with no reading check (ignoring `out_of_range` alone) and a valid date.
     - `unchecked_edits`: those unchecked numeric rows that were changed, dropped, or re-dated.
     - `rows_added`: verified rows that matched no staged row (neither exactly nor as an in-place edit).
+    - `skipped_rows`: the rows folded away and not ticked as checked (`skipped`), which are in none of the others: an
+      error there would have gone uncounted. Its presence marks a count that allows for them.
     """
+    skipped = skipped or {}
     flagged: set[tuple[str, int]] = set()
     for c in checks:
         if not isinstance(c, dict) or c.get("kind") == "out_of_range":
@@ -2117,6 +2270,8 @@ def silent_error_counts(before: dict, after: dict, checks: list[dict]) -> dict[s
             edited_v.add(j)
 
         for i, r in enumerate(staged):
+            if i in skipped.get(table, ()):
+                continue
             is_checked = (table, i) in flagged or _date_refused(table, r.get(date_field))
             if _is_numeric_row(table, r) and not is_checked:
                 unchecked_rows += 1
@@ -2128,6 +2283,7 @@ def silent_error_counts(before: dict, after: dict, checks: list[dict]) -> dict[s
         "unchecked_rows": unchecked_rows,
         "unchecked_edits": unchecked_edits,
         "rows_added": rows_added,
+        "skipped_rows": sum(len(rows) for rows in skipped.values()),
     }
 
 
@@ -2288,8 +2444,16 @@ def row_crop_boxes(
         return {}
 
 
+def crop_urls(cfg, profile: str, doc_id: str, rows: list[tuple[str, int, dict]]) -> dict[tuple[str, int], str]:
+    """(table, position) -> the address of a row's picture, for the rows that can be found on their page."""
+    boxes = row_crop_boxes(cfg, doc_id, [(table, i, row.get("page"), row) for table, i, row in rows])
+    return {(table, i): f"/review/{profile}/{doc_id}/crop/{table}/{i}.png" for table, i in boxes}
+
+
 def row_crop_png(cfg, root: Path, profile: str, doc_id: str, table: str, index: int, dpi: int = CROP_DPI) -> bytes:
-    """Render one row's cropped PNG band in memory; raises UserError when missing or unlocatable."""
+    """Render one row's cropped PNG band in memory; raises UserError when missing or unlocatable.
+
+    `index` is a place in the verified document, or on Review's screen while the document waits there."""
     from diagnoser import trust
     from diagnoser.extract import locate
     from diagnoser.inventory import Inventory, sha256_file
@@ -2297,7 +2461,7 @@ def row_crop_png(cfg, root: Path, profile: str, doc_id: str, table: str, index: 
 
     if table not in _tables():
         raise UserError("unknown table")
-    rows = None
+    rows = vrec = None
     vp = verified_path(root, profile, doc_id)
     if vp.is_file():
         try:
@@ -2307,8 +2471,12 @@ def row_crop_png(cfg, root: Path, profile: str, doc_id: str, table: str, index: 
         if isinstance(vrec, dict) and trust.is_auto_read_doc(vrec):
             rows = vrec.get(table) or []
     if rows is None:
-        staging = load(root, profile, doc_id)
-        rows = staging["record"].get(table) or []
+        try:
+            rows = load(root, profile, doc_id)["record"].get(table) or []
+        except UserError:  # nothing of it is open on Review
+            if not isinstance(vrec, dict):
+                raise
+            rows = vrec.get(table) or []
     if not (0 <= index < len(rows)):
         raise UserError("row not found")
     row = rows[index]

@@ -45,7 +45,7 @@ import sqlite3
 from collections import Counter
 from datetime import date, datetime, timedelta
 
-from diagnoser import dates, history_form, measurements, regimen, trends
+from diagnoser import dates, history_form, measurements, regimen, trends, trust
 from diagnoser.home_readings import Log
 from diagnoser.issues import Book, day_of, onset_shape
 from diagnoser.records import HAPPENED
@@ -58,7 +58,7 @@ VACCINE_ROW, PROCEDURE_ROW = "vaccinations", "procedures"
 
 
 _LABS = """
-SELECT substr(r.collected_at, 1, 10) AS day, r.doc_id, COUNT(*) AS n
+SELECT substr(r.collected_at, 1, 10) AS day, r.doc_id, COUNT(*) AS n, SUM(r.trust = 'auto_read') AS auto_read, SUM(r.trust = 'not_checked') AS not_checked
 FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
 WHERE p.token = ? AND r.duplicate_of IS NULL AND substr(r.collected_at, 1, 10) BETWEEN ? AND ?
 GROUP BY day, r.doc_id ORDER BY day, r.doc_id
@@ -72,7 +72,8 @@ ORDER BY day, i.id
 # A size on an image is left to its study's own marker. An undated home reading was taken some other day than the
 # visit, so it has no day ({at_home} is false in a cache from before the column).
 _MEASURED = """
-SELECT substr(COALESCE(NULLIF(m.measured_at, ''), CASE WHEN {at_home} THEN NULL ELSE d.doc_date END), 1, 10) AS day, m.doc_id, m.kind, COUNT(*) AS n
+SELECT substr(COALESCE(NULLIF(m.measured_at, ''), CASE WHEN {at_home} THEN NULL ELSE d.doc_date END), 1, 10) AS day, m.doc_id, m.kind, COUNT(*) AS n,
+       SUM(m.trust = 'auto_read') AS auto_read, SUM(m.trust = 'not_checked') AS not_checked
 FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
 WHERE p.token = ? AND m.kind != 'imaging'
 GROUP BY day, m.doc_id, m.kind ORDER BY day, m.doc_id, m.kind
@@ -227,6 +228,11 @@ def _by_day(points: list[tuple[str, str]]) -> list[tuple[str, str]]:
     return [(day, "<br><br>".join(days[day])) for day in sorted(days)]
 
 
+def _unchecked(r: dict) -> str:
+    """How many of a marker's values nobody checked: ", 2 Auto-read"."""
+    return "".join(f", {r[tier]} {trust.mark(tier)}" for tier in trust.UNCHECKED if r[tier])
+
+
 def chart_html(m: dict, theme: str = "") -> str:
     """A standalone page with one Plotly figure; the route gives it the policy `trends.chart_csp` computes.
     `theme` is the Appearance pick (`trends.chart_css`)."""
@@ -236,9 +242,9 @@ def chart_html(m: dict, theme: str = "") -> str:
     rated = [c for c in m["checkins"] if c["severity_0_10"] is not None]
     unrated = [c for c in m["checkins"] if c["severity_0_10"] is None]
     records = [
-        (LAB_ROW, "circle", [(r["day"], f"{r['n']} result{'' if r['n'] == 1 else 's'} · {r['doc_id']}") for r in m["labs"]]),
+        (LAB_ROW, "circle", [(r["day"], f"{r['n']} result{'' if r['n'] == 1 else 's'}{_unchecked(r)} · {r['doc_id']}") for r in m["labs"]]),
         (IMAGING_ROW, "square", [(r["day"], trends.plain(" ".join(x for x in (r["modality"], r["region"]) if x)) + f" · {r['doc_id']}") for r in m["imaging"]]),
-        (MEASURED_ROW, "triangle-up", [(r["day"], f"{measurements.KIND_LABELS[r['kind']]}: {r['n']} value(s) · {r['doc_id']}") for r in m["measured"]]),
+        (MEASURED_ROW, "triangle-up", [(r["day"], f"{measurements.KIND_LABELS[r['kind']]}: {r['n']} value(s){_unchecked(r)} · {r['doc_id']}") for r in m["measured"]]),
         (TYPED_ROW, "triangle-up-open", _by_day([(r["day"], f"{r['sign']}: {r['n']} reading{'' if r['n'] == 1 else 's'} you typed") for r in m["typed"]])),
         *((label, symbol, _by_day([(r["day"], trends.plain(r["name"]) + f" · {r['doc_id']}") for r in m[table]]))
           for label, symbol, table in ((VACCINE_ROW, "cross", "immunizations"), (PROCEDURE_ROW, "star", "procedures"))),

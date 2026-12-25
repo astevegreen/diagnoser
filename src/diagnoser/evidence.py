@@ -125,8 +125,8 @@ from diagnoser.errors import GateRefused, UserError
 from diagnoser.measurements import VITAL
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 16  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`; 12: `questionnaires`, `cultures`, `susceptibilities`; 13: EEG, allergy skin, bladder, gut and balance tests in `measurements`; 14: `symptoms`, and an allergy's `certainty`; 15: `other_issues`, `other_symptoms`, an issue's `ended`, and in `symptoms` only this issue's; 16: `reading_trust` and row-level `trust`
-SCHEMA_VERSION = "m1.14-tiered-trust"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+VERSION = 17  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`; 12: `questionnaires`, `cultures`, `susceptibilities`; 13: EEG, allergy skin, bladder, gut and balance tests in `measurements`; 14: `symptoms`, and an allergy's `certainty`; 15: `other_issues`, `other_symptoms`, an issue's `ended`, and in `symptoms` only this issue's; 16: `reading_trust` and row-level `trust`; 17: a row's `trust` may be `not_checked`, and a mapped table's rows are `imported`
+SCHEMA_VERSION = "m1.15-not-checked-rows"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 MEASURED_PER_SERIES = 5  # the newest readings of one measure at one site by one method
 MEASURED_PER_DOC = 60  # of one kind from one document: a microbiome report can print hundreds of rows
 HOME_PER_SERIES = 30  # the newest typed readings of one sign, arm, position and device: about two weeks, morning and evening
@@ -648,9 +648,11 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
         "held_rows": int(held_row[0] or 0) if held_row else 0,
         "auto_read_rows": int(held_row[1] or 0) if held_row else 0,
         "note": (
-            "Each lab and measurement row carries `trust` ('confirmed', 'imported', or 'auto_read'). "
+            "Each lab and measurement row carries `trust`: 'confirmed' (a person checked it), 'imported' (structured data from a "
+            "portal or a mapped table), 'auto_read' (read by a model, not yet checked by a person) or 'not_checked' (in a document a "
+            "person verified without checking that row). "
             "Held rows are waiting for owner review and are omitted from this bundle. "
-            "Auto-read rows may raise safety signals but never provide an all-clear, close a follow-up, or rule out a possibility."
+            "Auto-read and not-checked rows may raise safety signals but never provide an all-clear, close a follow-up, or rule out a possibility."
         ),
     }
     bundle = _scrubbed(bundle, scrub)

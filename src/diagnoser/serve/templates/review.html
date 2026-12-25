@@ -229,25 +229,26 @@
         <label class="drop"><input type="checkbox" name="{{ group.prefix }}-{{ row.i }}-drop"{% if row.drop %} checked{% endif %}> Drop this row (not on the page)</label>
       </fieldset>
       {% endmacro %}
+      {% for name, value in kept_fields or [] %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
       <h2>Lab results</h2>
       {% if focused_review %}
-      <p class="banner warn">{{ flagged }} row(s) need a look (shown first with page crops where found). {{ unflagged_total }} other row(s) had no check fire &mdash; {% if show_all %}<a href="/review/{{ profile }}/{{ doc_id }}">Show doubtful rows only</a>{% else %}<a href="/review/{{ profile }}/{{ doc_id }}?view=all">Expand all rows</a>{% endif %}.</p>
+      <p class="banner warn">{{ flagged }} row(s) need a look: they come first, with page crops where found. {{ folded_total }} other result(s) raised no warning{% if show_all %} and are shown too{% else %} and are folded away{% endif %}. If you check them, tick the box under them. Without the tick they are saved marked <strong>Not checked</strong>. {% if show_all %}<a href="/review/{{ profile }}/{{ doc_id }}">Show doubtful rows only</a>{% else %}<a href="/review/{{ profile }}/{{ doc_id }}?view=all">Open them all</a>{% endif %}.</p>
       {% elif flagged %}
       <p class="banner warn">{{ flagged }} row(s) need a look: they are marked, and the first has the cursor.</p>
       {% endif %}
       {% if labs | selectattr("date_from_doc") | list %}
       <p class="muted" id="doc-date-note">Rows marked "document's date" had no collection date of their own, so Collected holds the document's date as it was read. Change or clear it if that isn't the day of the draw; changing the document's date above doesn't change it.</p>
       {% endif %}
-      {% if focused_review and labs %}
+      {% if folded.lab_results %}
       {% set flagged_labs = labs | selectattr("checks") | list %}
       {% set unflagged_labs = labs | rejectattr("checks") | list %}
       {% for lab in flagged_labs %}{{ render_lab_row(lab) }}{% endfor %}
-      {% if unflagged_labs %}
-      <details class="unflagged-rows" id="other-lab_results"{% if show_all %} open{% endif %}>
-        <summary>Show {{ unflagged_labs | length }} unchecked lab row(s)</summary>
+      <details class="unflagged-rows" id="other-lab_results"{% if show_all or folded.lab_results.checked %} open{% endif %}>
+        <summary>{{ unflagged_labs | length }} lab row(s) with no warning</summary>
+        <input type="hidden" name="folded-lab_results" value="{{ folded.lab_results.rows }}">
         {% for lab in unflagged_labs %}{{ render_lab_row(lab) }}{% endfor %}
+        <label class="checkbox-row"><input type="checkbox" name="checked-lab_results"{% if folded.lab_results.checked %} checked{% endif %}> I checked these {{ unflagged_labs | length }} row(s) against the document</label>
       </details>
-      {% endif %}
       {% else %}
       {% for lab in labs %}{{ render_lab_row(lab) }}{% else %}
       <p class="muted">No lab results were read from this document.</p>
@@ -279,26 +280,23 @@
       {% for group in others %}
       {% set g_flagged = group.rows | selectattr("checks") | list %}
       {% set g_unflagged = group.rows | rejectattr("checks") | list %}
-      {% if focused_review and not g_flagged %}
-      <details class="unflagged-rows" id="other-{{ group.table }}"{% if show_all %} open{% endif %}>
-        <summary>{{ group.heading }} ({{ group.rows | length }} unchecked)</summary>
-        {% if group.table == "ideas" %}<p class="muted">What somebody suspects or suggested, and nobody has established. These stay on this computer's pages: AI tools can't read them and no brief prints them.</p>{% endif %}
-        {% for row in group.rows %}{{ render_other_row(group, row) }}{% endfor %}
-      </details>
-      {% else %}
+      {% set fold = folded.get(group.table) %}
       <h2>{{ group.heading }}</h2>
       {% if group.table == "ideas" %}<p class="muted">What somebody suspects or suggested, and nobody has established. These stay on this computer's pages: AI tools can't read them and no brief prints them.</p>{% endif %}
       {% if focused_review %}
       {% for row in g_flagged %}{{ render_other_row(group, row) }}{% endfor %}
-      {% if g_unflagged %}
-      <details class="unflagged-rows" id="other-{{ group.table }}"{% if show_all %} open{% endif %}>
-        <summary>Show {{ g_unflagged | length }} unchecked {{ group.heading | lower }} row(s)</summary>
+      {% if fold %}
+      <details class="unflagged-rows" id="other-{{ group.table }}"{% if show_all or fold.checked %} open{% endif %}>
+        <summary>{{ g_unflagged | length }} {{ group.heading | lower }} row(s) with no warning</summary>
+        <input type="hidden" name="folded-{{ group.table }}" value="{{ fold.rows }}">
         {% for row in g_unflagged %}{{ render_other_row(group, row) }}{% endfor %}
+        <label class="checkbox-row"><input type="checkbox" name="checked-{{ group.table }}"{% if fold.checked %} checked{% endif %}> I checked these {{ g_unflagged | length }} row(s) against the document</label>
       </details>
+      {% else %}
+      {% for row in g_unflagged %}{{ render_other_row(group, row) }}{% endfor %}
       {% endif %}
       {% else %}
       {% for row in group.rows %}{{ render_other_row(group, row) }}{% endfor %}
-      {% endif %}
       {% endif %}
       {% if group.table == "symptoms" and group.rows %}<p class="muted">Once this document is verified, its Rows page can start an issue from a symptom, or add it to one you have.</p>{% endif %}
       {% endfor %}
@@ -335,7 +333,7 @@
       {% endif %}
       {% for add in event_adds %}
       <details class="sub" id="add-{{ add.table }}"{% if add.typed %} open{% endif %}>
-        <summary>Add a {{ add.what }} the page prints</summary>
+        <summary>Add {{ "an" if add.what[0] in "aeiou" else "a" }} {{ add.what }} the page prints</summary>
         {% if add.table == "family_history" %}
         <p class="muted">One row for one relative and one illness, never the person's own. Say who by relation only, as mother or maternal aunt: never a name, a birth date or a year. "No family history of" something is the relative family with Doesn't have it. Empty rows are ignored, and Save draft gives you more of them.</p>
         {% elif add.table == "questionnaires" %}

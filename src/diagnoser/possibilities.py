@@ -112,11 +112,37 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
             _rec = None
         if isinstance(_rec, dict) and trust.is_auto_read_doc(_rec):
             raise UserError("an auto-read document can't rule out a possibility until you review and confirm it")
+        if form.get("basis") == "test_result" and (left := _unchecked_results(root, profile, doc_id, page, line, line_end)):
+            raise UserError(f"nobody has checked {left} of the results there against the document, so they can't rule anything out yet. "
+                            "Press Correct beside it on the Trends timeline, check them and press Verify, then rule this out")
     at = {"page": page} if line is None else {"line": line} | ({"line_end": line_end} if line_end else {})
     ev = events.new(dx.EXCLUDED, excl_id=f"ex-{secrets.token_hex(8)}", scope=scope, basis=form.get("basis"), issue_id=issue_id, hyp_id=hid,
                     doc_id=doc_id, **at, **fields)
     _write(root, ledger, profile, machine, ev)
     return "exclusion_added"
+
+
+def _unchecked_results(root: Path, profile: str, doc_id: str, page: int | None, line: int | None, line_end: int | None) -> int:
+    """How many of the results in the cited place Review saved as not checked: of the page or lines, or of the whole document
+    when none is given. A result with no place of its own counts for any."""
+    from diagnoser import review
+
+    left = review.not_checked_rows(root, profile, doc_id)
+    if not left:
+        return 0
+    rec = json.loads((root / "verified" / profile / f"{doc_id}.json").read_text(encoding="utf-8"))
+    found = 0
+    for table, places in left.items():
+        for i in places:
+            row = rec[table][i]
+            first = row.get("line")
+            if page is not None:
+                found += row.get("page") in (None, page)
+            elif line is not None and first is not None:
+                found += first <= (line_end or line) and (row.get("line_end") or first) >= line
+            else:
+                found += 1
+    return found
 
 
 def _check_place(root: Path, profile: str, doc_id: str, page: int | None, line: int | None, line_end: int | None) -> None:
