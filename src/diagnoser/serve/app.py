@@ -1666,6 +1666,8 @@ def create_app(state: ServeState) -> FastAPI:
                 state.set_rebuild_notice("ok", f"{counts_msg} Database refreshed.")
         else:
             state.set_rebuild_notice("ok", counts_msg)
+        if note := review.emptied_note(res["emptied"]):
+            state.add_rebuild_notice("warn", note)
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=masked_saved", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}/ai-view")
