@@ -54,6 +54,7 @@ A check names a row by table, index and line, never by its text.
 from __future__ import annotations
 
 import bisect
+import hashlib
 import itertools
 import re
 import unicodedata
@@ -65,7 +66,7 @@ from diagnoser.checks import (_DATE, EVENTS, Check, _bare, _has_phrase, _join_sp
                               check_event_rows, check_family_line, check_family_rows, check_flags,
                               check_homes, check_measurement_flags, check_skin_allergies, parse_range, same_result, signed_number, to_number)
 from diagnoser.errors import UserError
-from diagnoser.scrub import DETECTORS, MASK, _is_name, capitalised, cover, edges, fold, load_identities, mask_spans, name_parts, term_pattern
+from diagnoser.scrub import DETECTORS, MASK, _is_name, capitalised, cover, edges, fold, in_views, load_identities, mask_spans, masked_by, may_start, name_parts, one_of_terms
 from diagnoser.textfile import decode, normalize
 
 CONVERTER_VERSION = "text-1"  # of Markdown and plain text; doclines.VERSIONS has the others
@@ -77,6 +78,7 @@ MIN_MASKED = 6  # identifiers and phones shorter than this would mask lab values
 FREE_TEXT_SHARE = 0.8  # of a free-text item's words that must be on its lines
 # The shapes masked in a personal or AI document besides the list. Not `zip`: it reads the dose in "Vitamin D3 IU 50000".
 PERSONAL_SHAPES = ("email", "phone", "ssn", "street", "labelled_id")
+_IN_EVERY_SHAPE = re.compile(r"[\d@]")  # a line without one holds none of them; keep it true of any shape added
 
 # The free-text fields of each table, checked against their lines.
 FREE_TEXT = {
@@ -159,16 +161,21 @@ def _whole(path: Path, entry) -> doclines.Converted:
     global _last_whole
     from diagnoser.inventory import sha256_file
 
+    def check() -> None:
+        try:
+            if sha256_file(path) != entry.part.sha256:
+                raise UserError(FILE_CHANGED)
+        except OSError:
+            raise UserError("the file can't be read; run the inventory again") from None
+
     key = (entry.part.sha256, entry.format)
-    try:
-        if sha256_file(path) != entry.part.sha256:
-            raise UserError(FILE_CHANGED)
-    except OSError:
-        raise UserError("the file can't be read; run the inventory again") from None
-    if _last_whole is None or _last_whole[0] != key:
-        _last_whole = key, read_document(path, entry.format, whole=True)
+    check()
     held = _last_whole
-    return held[1] if held[0] == key else read_document(path, entry.format, whole=True)
+    if held is None or held[0] != key:
+        held = key, read_document(path, entry.format, whole=True)
+        check()  # one saved again while it was read may have given the new lines
+        _last_whole = held
+    return held[1]
 
 
 def _part_lines(whole: doclines.Converted, entry) -> list[str]:
@@ -229,14 +236,15 @@ def _unmarked(line: str) -> tuple[str, list[int]] | None:
 
 def _over_lines(terms: set[str]) -> re.Pattern | None:
     """The listed texts of several words, a letter among them, with any break between their words: a line's end too."""
-    out = []
+    out, first = [], set()
     for term in sorted(terms, key=lambda t: (-len(t), t)):
         words = [w for w in re.split(r"[\s,]+", term) if w]
         if len(words) < 2 or not any(c.isalpha() for c in term):
             continue
         orders = [words] if any(c.isdigit() for c in term) else [words, [words[-1], *words[:-1]]]
         out += [rf"(?<!\w){r'[\s,>]+'.join(map(re.escape, order))}(?!\w)" for order in orders]
-    return re.compile("|".join(out), re.IGNORECASE) if out else None
+        first |= {order[0][0] for order in orders}
+    return re.compile(f"{may_start(first)}(?:{'|'.join(out)})", re.IGNORECASE) if out else None
 
 
 # Marks that can stand inside a word: Markdown's, a tag, and what doclines.py writes.
@@ -251,12 +259,12 @@ _STRUCTURE = (
 _STRUCTURE_RE = re.compile(_STRUCTURE)
 
 
-def _split_patterns(terms: set[str]) -> list[re.Pattern]:
+def _split_patterns(terms: set[str]) -> dict[re.Pattern, str]:
     """For each listed name or address of several words, the patterns that find it with only blanks, commas and
     `_STRUCTURE` between its words and only `_INLINE` marks inside them; a name also last word first. One pattern each,
     so that a match of one never uses up a word of another. All the words must be there: a number is masked only as
-    part of the whole address, and never one that a decimal goes on from."""
-    out = []
+    part of the whole address, and never one that a decimal goes on from. Each comes with the character it starts with."""
+    out = {}
     for term in sorted(terms):
         words = [w for w in (w.strip("*_`~^|>#[]\\") for w in re.split(r"[\s,]+", term)) if w]
         if len(words) < 2 or not any(c.isalpha() for c in term):
@@ -266,7 +274,7 @@ def _split_patterns(terms: set[str]) -> list[re.Pattern]:
             before, after = edges(order[0], order[-1], term) if name else (r"(?<!\w)(?<!\d[.,])", r"(?!\w)(?![.,]\d)")
             # A hyphen of the name's own may end a line.
             inside = [rf"(?:{_INLINE})*+".join(re.escape(c) + (r"(?:[ \t]*\n[ \t>]*)?" if c == "-" else "") for c in w) for w in order]
-            out.append(re.compile(before + rf"(?:{_STRUCTURE}|[\s,])++".join(inside) + after, re.IGNORECASE))
+            out[re.compile(before + rf"(?:{_STRUCTURE}|[\s,])++".join(inside) + after, re.IGNORECASE)] = order[0][0]
     return out
 
 
@@ -281,19 +289,27 @@ class Masker:
         listed = {unicodedata.normalize("NFC", t) for t in self.terms}
         plain = listed | {f for f in (fold(t).strip() for t in listed) if f}  # "Munoz" for a listed "Muñoz"
         # The list as written and the list with its plain spellings, each on its own: what either masks is masked.
-        self._ways = [
-            [re.compile("|".join(map(term_pattern, sorted(terms, key=lambda t: (-len(t), t)))), re.IGNORECASE)]
-            for terms in ((listed, plain) if plain != listed else (listed,))
-        ] if self.terms else []
+        # Each way comes with a pattern that is found wherever the way finds anything, when there is a quicker one to try
+        # first: the longer list holds all of the shorter one, so a line without it needs one pass.
+        self._ways: list[tuple[re.Pattern | None, list[re.Pattern]]] = []
+        if self.terms:
+            both = one_of_terms(plain)
+            self._ways = [(None, [both])] if plain == listed else [(both, [one_of_terms(listed)]), (None, [both])]
         apart = plain if split is None else {unicodedata.normalize("NFC", t.strip()) for t in split if t and t.strip()}
         apart |= {f for f in (fold(t).strip() for t in apart) if f}
-        self._split = [[rx] for rx in _split_patterns(apart)]
+        self._split = _split_patterns(apart)
+        # Every place where one of them matches, found in one pass over the text instead of one for each.
+        self._split_starts = re.compile(
+            f"{may_start(set(self._split.values()))}(?={'|'.join(rx.pattern for rx in self._split)})", re.IGNORECASE) if self._split else None
         self._over_lines = _over_lines(plain) if personal else None
         if personal:
-            self._ways.append([DETECTORS[k] for k in PERSONAL_SHAPES])
+            self._ways.append((_IN_EVERY_SHAPE, [DETECTORS[k] for k in PERSONAL_SHAPES]))
             names = {unicodedata.normalize("NFC", n.strip()) for n in single or []}
             names |= {fold(n).strip() for n in names}
-            self._ways += [[rx] for rx in capitalised({n for n in names if len(n) > 1})]
+            self._ways += [(None, [rx]) for rx in capitalised({n for n in names if len(n) > 1})]
+        used = [rx for first, way in self._ways for rx in (first, *way)] + [*self._split, self._split_starts, self._over_lines]
+        # A hash of every pattern it masks with: two maskers with the same one mask any text alike.
+        self.version = hashlib.sha256(repr([(rx.pattern, rx.flags) if rx else None for rx in used]).encode()).hexdigest()
 
     @classmethod
     def from_identities(cls, path: Path, personal: bool = False) -> "Masker":
@@ -307,11 +323,15 @@ class Masker:
             terms += [t for f in ("identifiers", "phones") for t in person.get(f, []) if len(t.strip()) >= MIN_MASKED]
         return cls(terms + split, personal, single, split)
 
+    def _listed(self, text: str) -> list[tuple[int, int]]:
+        """The parts of `text` that any of the ways masks, in its own spelling or its folded one."""
+        return in_views(text, lambda view: masked_by(view, [way for first, way in self._ways if first is None or first.search(view)]))
+
     def _spans(self, line: str) -> list[tuple[int, int]]:
-        found = mask_spans(line, self._ways)
+        found = self._listed(line)
         if (view := _unmarked(line)) is not None:
             text, kept = view
-            for s, e in mask_spans(text, self._ways):
+            for s, e in self._listed(text):
                 start = s
                 for i in range(s + 1, e + 1):  # around a strike mark, which stays: it says which value is crossed out
                     if i == e or line[kept[i - 1] + 1:kept[i]].strip("^"):
@@ -319,10 +339,22 @@ class Masker:
                         start = i
         return sorted(found)
 
+    def _split_matches(self, text: str) -> list[tuple[int, int]]:
+        """What each of the `_split` patterns finds in `text`, as its own `finditer` would."""
+        places = [m.start() for m in self._split_starts.finditer(text)] if self._split_starts else []
+        out = []
+        for rx in self._split if places else []:
+            at = 0
+            for place in places:
+                if place >= at and (m := rx.match(text, place)):
+                    out.append(m.span())
+                    at = m.end()
+        return out
+
     def _split_spans(self, text: str) -> list[tuple[int, int]]:
         """The words of each listed name or address that lines, cells or marks split, without what stands between."""
         out = []
-        for start, end in mask_spans(text, self._split):
+        for start, end in in_views(text, self._split_matches):
             at = start
             for s, e in [*(m.span() for m in _STRUCTURE_RE.finditer(text, start, end)), (end, end)]:
                 part = text[at:s]
@@ -350,7 +382,7 @@ class Masker:
                 continue
             indent = len(after) - len(tail)
             for left in (head, head[:-1]):
-                for start, end in mask_spans(left + tail, self._ways):
+                for start, end in self._listed(left + tail):
                     if start < len(left) < end:
                         spans[n].append((start, len(head)))
                         spans[n + 1].append((indent, indent + end - len(left)))

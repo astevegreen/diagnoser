@@ -382,7 +382,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         inv_err = str(exc)
 
     active_entries = [e for e in inv.entries.values() if not e.missing]
-    active_count = len(active_entries)
+    active_count = files_here(inv)
     pending_profiles = len(inventory.needs_profile(inv, owners)) if inv_err is None else 0
     ai_doc_count = sum(1 for e in active_entries if e.is_document and e.kind != pages.TABULAR)
     tabular_count = sum(1 for e in active_entries if e.kind == pages.TABULAR)
@@ -2035,6 +2035,11 @@ def backup_folder(ctx: Context, cfg: MachineConfig, raw_dest: str) -> Path:
     return dest
 
 
+def files_here(inv: inventory.Inventory) -> int:
+    """How many different files the last scan found: a long text read in parts is one."""
+    return len({e.file_sha256 for e in inv.entries.values() if not e.missing})
+
+
 def run_inventory_action(state: Any, cfg: MachineConfig, *, on_progress=None, cancel=None) -> str:
     """Run inventory scan and return a plain-English counts-only summary."""
     gates.check_encryption(state.ctx, cfg, what="Scan record folders")
@@ -2049,9 +2054,14 @@ def run_inventory_action(state: Any, cfg: MachineConfig, *, on_progress=None, ca
     inventory.write(cfg, rep.inventory)
     _write_action_log(state.ctx.logs_dir, "inventory", inventory.details(rep))
 
-    total = sum(1 for e in rep.inventory.entries.values() if not e.missing)
+    total = files_here(rep.inventory)
     pending = len(inventory.needs_profile(rep.inventory, rep.owners))
     parts = [f"Scanned {total} file(s) ({rep.new} new, {rep.newly_missing} missing)."]
+    if rep.long_texts:
+        parts.append(
+            f"{rep.long_texts} text(s) too long to read in one go were split into {rep.new_parts + rep.kept_parts} part(s): "
+            f"{rep.new_parts} new" + (f" and {rep.kept_parts} already known." if rep.kept_parts else ".")
+        )
     if pending:
         parts.append(f"{pending} file(s) from a shared folder need a person assigned.")
     return " ".join(parts)

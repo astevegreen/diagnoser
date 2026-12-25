@@ -17,13 +17,15 @@
 <section aria-labelledby="parts-heading">
   <h2 id="parts-heading">A long text, read in parts</h2>
   <p>This text is too long to be read in one go, so it was split into parts, each a document of its own. You look through them here and answer once for the ones on this page.</p>
-  {% if waiting %}<p><strong>{{ waiting }}</strong> of {{ parts | length }} unread part(s) wait for you{% if waiting > shown | length %}. This page shows the first {{ shown | length }}; the next ones follow once you answer{% endif %}.</p>
+  <p>It has {{ total }} part(s){% for n, why in apart %}{{ ": " if loop.first else ", " }}{{ n }} {{ why }}{% endfor %}{% if apart %}, and {{ parts | length }} listed here{% endif %}.
+  {% if shared %}{{ shared }} of those listed are also in another copy of this text, and the Extract page counts them there.{% endif %}</p>
+  {% if waiting %}<p><strong>{{ waiting }}</strong> of the {{ parts | length }} part(s) listed here wait for you{% if waiting > shown | length %}. This page shows the first {{ shown | length }}; the next ones follow once you answer{% endif %}.</p>
   {% elif shown %}<p class="banner ok">You have answered for every part. {% if parts | length > shown | length %}The first {{ shown | length }} are shown below. {% endif %}To change one, open it from the list.</p>{% endif %}
   <details{% if not waiting %} open{% endif %}>
-    <summary>All {{ parts | length }} unread part(s)</summary>
+    <summary>See the {{ parts | length }} part(s) listed</summary>
     <ul>
       {% for p in parts %}
-      <li><a href="/setup/run/extract/check/{{ p.doc_id }}">Part {{ p.part.n }}</a>, lines {{ "{:,}".format(p.part.line) }} to {{ "{:,}".format(p.part.line_end) }}: {% if p.kept_as_note %}kept as a local note{% elif p.left_out %}left out{% elif p.approved %}you allowed it{% else %}not checked yet{% endif %}</li>
+      <li><a href="/setup/run/extract/check/{{ p.doc_id }}">Part {{ places[p.doc_id].n }}</a>, lines {{ "{:,}".format(places[p.doc_id].line) }} to {{ "{:,}".format(places[p.doc_id].line_end) }}: {% if p.kept_as_note %}kept as a local note{% elif p.left_out %}left out{% elif p.approved %}you allowed it{% else %}not checked yet{% endif %}</li>
       {% endfor %}
     </ul>
   </details>

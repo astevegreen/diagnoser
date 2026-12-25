@@ -302,10 +302,14 @@ class Inventory:
                 return e
         return None
 
+    def whole_of(self, doc_id: str) -> Entry | None:
+        """The long text that this document is a part of; None for any other document."""
+        e = self.entries.get(doc_id)
+        return self.long_texts.get(doc_id_for(e.part.sha256)) if e is not None and e.part else None
+
     def parts_of(self, doc_id: str) -> list[Entry]:
         """The parts of the long text that this document is a part of, in their order; none for any other document."""
-        e = self.entries.get(doc_id)
-        whole = self.long_texts.get(doc_id_for(e.part.sha256)) if e is not None and e.part else None
+        whole = self.whole_of(doc_id)
         return [self.entries[d] for d in dict.fromkeys(d for d, _, _ in whole.parts) if d in self.entries] if whole else []
 
     def by_hash(self, sha256: str) -> Entry | None:

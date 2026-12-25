@@ -5,12 +5,14 @@ fake keyed by file hash. The checks run against the note's own lines.
 """
 
 import json
+import random
+import re
 import time
 from types import SimpleNamespace
 
 import pytest
 
-from diagnoser import contract, extract, inventory, review, textdoc
+from diagnoser import contract, extract, inventory, review, scrub, textdoc
 from diagnoser.contract import TEXT_PROMPT_VERSION, TextExtraction, validate_text
 from diagnoser.errors import UserError
 from diagnoser.fixtures import ADDRESS, EMAIL, MRN, OWNER, PHONE
@@ -469,3 +471,66 @@ def test_a_range_in_a_synonym_of_the_unit_is_compared_in_text():
     rows = {"lab_results": [{"line": 1, "analyte": "Zindle", "value": "12.0", "unit": "K/uL", "ref_range": "4.0-11.0 x10^3/uL"}]}
     found, _ = textdoc.check_text(rows, ["Zindle 12.0 K/uL (4.0-11.0 x10^3/uL)"])
     assert [(c.kind, c.line) for c in found] == [("out_of_range", 1)]
+
+
+# ---- the quicker search finds the same ------------------------------------------------
+
+LISTED = ["Testperson Quillon-Fernhollow", "Mu\u00f1oz, Jos\u00e9", "Ana", "S\u00f8ren \u00c5se", "\u0130pek T\u0131st", "\u017fam Kelvin", "[Brack] Et",
+          "^Hat Name", "-Dash Name", "TST-00012345", "12-345", "1-555-010-1234", "15550101234", "5550101234", "+15550109999", "(555) 010-9999",
+          "#4455667", "A1", "12 Fake Street, Faketown, ZZ 00000", "1-3 Test Way", "quillon@example.org"]
+BETWEEN = [" ", " ", ", ", "\n", "-\n", "|", "**", "_", "^", "", "\u00ad", "2", "7.", ".5 ", "[struck out: ", "\n> ", "\n- ", "<b>", "\t", "(", "+1 ", "x", "\u0301", "\u212a"]
+
+
+def _tried(rng, listed):
+    """Listed texts as people and exports write them: another case, another order, broken up, or something beside them."""
+    out = []
+    for _ in range(40):
+        t = rng.choice(listed)
+        t = rng.choice([t, t, t.upper(), t.lower(), scrub.fold(t)])
+        words = t.split()
+        if rng.random() < 0.3:
+            words = words[-1:] + words[:-1]
+        t = "".join(w + (rng.choice(BETWEEN) if rng.random() < 0.6 else " ") for w in words)
+        at = rng.randint(0, len(t))
+        out.append((t[:at] + rng.choice(BETWEEN) + t[at:] if rng.random() < 0.3 else t) + rng.choice(BETWEEN))
+    return "".join(out)
+
+
+def test_looking_at_the_first_character_first_changes_no_match():
+    rng = random.Random(7)
+    hits = 0
+    for _ in range(150):
+        listed = set(rng.sample(LISTED, 6))
+        text = _tried(rng, sorted(listed))
+        plain = re.compile("|".join(map(scrub.term_pattern, sorted(listed, key=lambda t: (-len(t), t)))), re.IGNORECASE)
+        found = [m.span() for m in scrub.one_of_terms(listed).finditer(text)]
+        assert found == [m.span() for m in plain.finditer(text)]
+        masker = textdoc.Masker(sorted(listed), personal=True)
+        split = [m.span() for rx in masker._split for m in rx.finditer(text)]
+        assert masker._split_matches(text) == split
+        for line in text.split("\n"):
+            assert masker._listed(line) == scrub.mask_spans(line, [way for _, way in masker._ways])
+        hits += len(found) + len(split)
+    assert hits > 1000
+
+
+@pytest.mark.parametrize("term", LISTED)
+def test_a_match_starts_with_a_character_it_is_looked_for_by(term):
+    start = re.compile(scrub.may_start(scrub.begins(term)), re.IGNORECASE)
+    rng = random.Random(3)
+    found = [(m, text) for text in (_tried(rng, [term]) for _ in range(20)) for m in re.finditer(scrub.term_pattern(term), text, re.IGNORECASE)]
+    assert found and all(start.match(text, m.start()) for m, text in found)
+
+
+def test_every_personal_shape_needs_a_digit_or_an_at_sign():
+    # `_IN_EVERY_SHAPE` lets a line without either skip them; look at it again when a shape is added.
+    assert textdoc.PERSONAL_SHAPES == ("email", "phone", "ssn", "street", "labelled_id")
+    line = "Account No. ABCD-EFGH, Policy: ABCDEF, Fake Street, quillon at example.org"
+    assert not any(scrub.DETECTORS[k].search(line) for k in textdoc.PERSONAL_SHAPES)
+
+
+def test_two_maskers_have_one_version_only_when_they_mask_alike():
+    made = [textdoc.Masker(["Testperson Quillon", *more], personal, single) for more, personal, single in (
+        ([], False, None), ([], True, None), ([], True, ["Quillon"]), (["Ana"], True, ["Quillon"]), (["12 Fake Street"], True, ["Quillon"]))]
+    assert len({m.version for m in made}) == len(made)
+    assert textdoc.Masker(["Testperson Quillon"], True).version == made[1].version
