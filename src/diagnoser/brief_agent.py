@@ -13,7 +13,7 @@ issue or a medication does print: no list knows it.
 
 **`questions <profile> --question "..." ...`** saves 3 to 5 questions, in
 priority order, as `exports/<profile>/<yyyy-mm-dd>-brief/draft-questions.json`.
-They are drafts: the next `render` prints the newest ones, with the day they
+They are drafts: a brief made that day prints the newest ones, with the day they
 were drafted, and the owner reads the brief before anyone else does. A second
 draft on one day replaces the first. The check (`check`) is the schema: a short
 list of one-line questions, each ending in a question mark, with nothing in
@@ -26,6 +26,13 @@ draft while there is room. The page lists the draft and can set it aside (kept
 in the owner's file; a different draft prints again). When the owner's list
 can't be read, nothing is saved over it, the page says so, and the brief says
 its questions are missing.
+
+**Questions from an earlier day never print by themselves** (owner, 25 Dec 2026).
+The owner's from a day before today, and a draft's, wait: the page and the
+preview ask "Still want to ask these?" and the owner keeps or removes each
+(`answer_earlier`). The kept ones print today and are asked about again on a
+later day. A list saved meanwhile carries the unanswered ones along (`earlier`,
+each with its day), and `draft_kept` holds which of a draft's were kept, and when.
 
 **`questions.json`** is what both were saved as before: a draft, or the owner's
 list (`"by": "owner"`). It is read and never written, so nothing in it can be
@@ -198,8 +205,36 @@ def save_owner_questions(root: Path, profile: str, lines: list[str], today: str 
     cleaned = [line for raw in lines if (line := " ".join(unicodedata.normalize("NFC", str(raw)).split()))]
     texts = check_owner_questions(cleaned)
     day = today or date.today().isoformat()
-    _save_owner(root, profile, day, texts, _owner(root, profile, day).get("set_aside"))
+    _save_owner(root, profile, day, _owner(root, profile, day), texts)
     return texts
+
+
+def answer_earlier(root: Path, profile: str, answers: dict[str, str], today: str | None = None) -> int:
+    """Keep or remove each question from an earlier day (`for_page`'s `waiting`): `answers` maps every one's key to
+    "keep" or "remove". Returns how many were kept."""
+    brief.check_profile(profile)
+    day = today or date.today().isoformat()
+    page = for_page(root, profile, day)
+    if page["unread"]:
+        raise Unreadable(page["unread"])
+    waiting = page["waiting"]
+    if not waiting or not set(answers) <= {w["key"] for w in waiting}:
+        raise UserError("these questions changed since the page was loaded; look at them again below")
+    if any(answers.get(w["key"]) not in ("keep", "remove") for w in waiting):
+        raise UserError("choose Keep or Remove for each question")
+    kept = [w for w in waiting if answers[w["key"]] == "keep"]
+    if (over := len(page["own"]) + len(kept) - MAX_QUESTIONS) > 0:
+        raise UserError(f"the brief holds {MAX_QUESTIONS} questions, counting the ones you wrote today; remove {over} more")
+    own = _owner(root, profile, day)
+    changes: dict = {"earlier": []}
+    if any(w["ai"] for w in waiting):
+        ident = _draft(root, profile, day)["id"]
+        if theirs := [w["text"] for w in kept if w["ai"]]:
+            changes["draft_kept"] = {"id": ident, "day": day, "questions": theirs}
+        else:
+            changes |= {"set_aside": ident, "draft_kept": None}
+    _save_owner(root, profile, day, own, [*own["questions"], *(w["text"] for w in kept if not w["ai"])], **changes)
+    return len(kept)
 
 
 def set_draft_aside(root: Path, profile: str, draft_id: str, today: str | None = None) -> None:
@@ -213,15 +248,18 @@ def set_draft_aside(root: Path, profile: str, draft_id: str, today: str | None =
     path = brief.export_dir(root, profile, day) / OWNER
     saved = _parse(_bytes(root, path), profile)
     if saved is None:
-        _save_owner(root, profile, day, own["questions"], draft_id)
+        _save_owner(root, profile, day, own, own["questions"], set_aside=draft_id)
     else:  # the rest of the file stays as it is: a list saved later in `questions.json` still counts, beside this one
         _write(path, saved | {"set_aside": draft_id})
 
 
-def _save_owner(root: Path, profile: str, day: str, texts: list[str], set_aside: str | None) -> None:
+def _save_owner(root: Path, profile: str, day: str, own: dict, texts: list[str], **changes) -> None:
+    """Save the owner's list of the day, with what `own` (`_owner`) keeps beside it unless `changes` says otherwise."""
     data = {"kind": "brief_questions", "profile": profile, "drafted": day, "by": "owner", "questions": texts}
-    if set_aside:
-        data["set_aside"] = set_aside
+    beside = {k: own[k] for k in ("set_aside", "earlier", "draft_kept")} | changes
+    have = {t.casefold() for t in texts}
+    beside["earlier"] = [e for e in beside["earlier"] if e["text"].casefold() not in have]
+    data |= {k: v for k, v in beside.items() if v}
     _save(root, profile, day, OWNER, data)
 
 
@@ -277,15 +315,28 @@ def _days(root: Path, profile: str, name: str, today: str) -> list[str]:
                    and d.name[:10] <= today and (d / name).is_file()), reverse=True) if base.is_dir() else []
 
 
-def _list(root: Path, path: Path, data: dict | None) -> dict:
+def _list(root: Path, path: Path, data: dict | None, day: str, today: str, beside: dict | None = None) -> dict:
+    """The list saved on `day` as `_owner` gives it; `beside` is the file with what is kept beside it (`data` itself)."""
+    beside = (data or {}) if beside is None else beside
     try:
-        return {"questions": check_owner_questions((data or {}).get("questions")), "set_aside": (data or {}).get("set_aside")}
+        texts = check_owner_questions((data or {}).get("questions"))
+        earlier = beside.get("earlier") or []
+        if not isinstance(earlier, list) or not all(
+                isinstance(e, dict) and isinstance(e.get("text"), str) and re.fullmatch(DATE, str(e.get("day"))) for e in earlier):
+            raise UserError("earlier")
     except UserError:
         raise _unreadable(root, path) from None
+    if day != today:
+        have = {t.casefold() for t in texts}
+        earlier, texts = [*(e for e in earlier if e["text"].casefold() not in have), *({"text": t, "day": day} for t in texts)], []
+    kept = beside.get("draft_kept")
+    return {"questions": texts, "earlier": earlier, "set_aside": beside.get("set_aside"),
+            "draft_kept": kept if isinstance(kept, dict) and isinstance(kept.get("questions"), list) else None}
 
 
 def _owner(root: Path, profile: str, today: str) -> dict:
-    """The owner's newest list, as {"questions", "set_aside"}, empty when they have saved none. Unreadable when the
+    """What the owner's newest file leaves, as {"questions", "earlier", "set_aside", "draft_kept"}: `questions` are those
+    saved today, `earlier` the unanswered ones from before ({"text", "day"}). Empty without a file. Unreadable when the
     newest one, or a file that may be a newer one, can't be read."""
     day = next(iter(_days(root, profile, OWNER, today)), None)
     mine = brief.export_dir(root, profile, day) / OWNER if day else None
@@ -301,8 +352,8 @@ def _owner(root: Path, profile: str, today: str) -> dict:
         if old is None or old.get("by") == "owner":  # a broken one may be the owner's
             if not _newer(old_day, raw, day, saved):
                 break
-            return _list(root, path, old) | {"set_aside": (saved or {}).get("set_aside")}
-    return _list(root, mine, saved) if mine else {"questions": [], "set_aside": None}
+            return _list(root, path, old, old_day, today, saved or {})
+    return _list(root, mine, saved, day, today) if mine else {"questions": [], "earlier": [], "set_aside": None, "draft_kept": None}
 
 
 def _draft(root: Path, profile: str, today: str) -> dict | None:
@@ -335,28 +386,38 @@ def _draft(root: Path, profile: str, today: str) -> dict | None:
 
 
 def for_page(root: Path, profile: str, today: str) -> dict:
-    """What the Briefs page shows: the owner's list (`own`), and the draft unless set aside (`draft`, or None): its
-    day, its id, and each question the owner doesn't already have, with whether there is room to print it. `unread`
-    says why when the owner's list can't be read; nothing is then listed, as neither their room nor what they set aside
-    is known."""
+    """What the Briefs page shows: the owner's list of today (`own`); the draft of today, or the questions kept today of
+    an earlier one, unless set aside (`draft`, or None): its day, its id, and each question the owner doesn't already
+    have, with whether there is room to print it; and the questions from an earlier day the owner hasn't answered for
+    today (`waiting`): each one's key, text, day, and whether an AI tool drafted it. `unread` says why when the owner's
+    list can't be read; nothing is then listed, as neither their room nor what they set aside is known."""
     try:
         own = _owner(root, profile, today)
     except Unreadable as exc:
-        return {"own": [], "draft": None, "unread": str(exc)}
-    out = {"own": own["questions"], "draft": None, "unread": None}
+        return {"own": [], "draft": None, "waiting": [], "unread": str(exc)}
+    waiting = [e | {"ai": False} for e in own["earlier"]]
+    mine = {q.casefold() for q in (*own["questions"], *(e["text"] for e in own["earlier"]))}
+    draft_ = None
     made = _draft(root, profile, today)
-    if made is None or made["id"] == own["set_aside"]:
-        return out
-    mine = {q.casefold() for q in own["questions"]}
-    room = MAX_QUESTIONS - len(own["questions"])
-    rows = [{"text": q, "prints": n < room} for n, q in enumerate(q for q in made["questions"] if q.casefold() not in mine)]
-    return out | {"draft": {"drafted": made["drafted"], "id": made["id"], "rows": rows} if rows else None}
+    if made is not None and made["id"] != own["set_aside"]:
+        kept = own["draft_kept"] if (own["draft_kept"] or {}).get("id") == made["id"] else None
+        texts = [q for q in made["questions"] if q.casefold() not in mine and (kept is None or q in kept["questions"])]
+        if made["drafted"] == today or (kept is not None and kept.get("day") == today):
+            room = MAX_QUESTIONS - len(own["questions"])
+            rows = [{"text": q, "prints": n < room} for n, q in enumerate(texts)]
+            draft_ = {"drafted": made["drafted"], "id": made["id"], "rows": rows} if rows else None
+        else:
+            waiting += [{"text": q, "day": made["drafted"], "ai": True} for q in texts]
+    for w in waiting:
+        w["key"] = hashlib.sha256(json.dumps([w["day"], w["ai"], w["text"]]).encode("utf-8")).hexdigest()[:16]
+    return {"own": own["questions"], "draft": draft_, "waiting": waiting, "unread": None}
 
 
 def latest(root: Path, profile: str, today: str) -> dict | None:
-    """What the brief prints up to `today`, as {"drafted", "questions"}: the owner's list, then the draft's while there
-    is room; None when there is neither. `drafted`, the day after the brief's heading, is the draft's when every question
-    is from it, None for the owner's alone, and None for a mix, where each drafted question carries its day."""
+    """What a brief of `today` prints, as {"drafted", "questions"}: the owner's list, then the draft's while there is
+    room; None when there is neither. `drafted`, the day after the brief's heading, is the draft's when every question is
+    from it, None for the owner's alone, and None for a mix, where each drafted question carries its day. `waiting`, only
+    when there are any, is how many from an earlier day are left out until the owner keeps or removes them."""
     made = for_page(root, profile, today)
     if made["unread"]:  # the brief says so, rather than printing fewer questions without a word
         return {"drafted": None, "questions": [NOT_READ]}
@@ -364,6 +425,7 @@ def latest(root: Path, profile: str, today: str) -> dict | None:
     theirs = [r["text"] for r in draft_["rows"] if r["prints"]] if draft_ else []
     if theirs and own:
         theirs = [f"{q} (drafted {draft_['drafted']})" for q in theirs]
-    if not own and not theirs:
+    waiting = {"waiting": len(made["waiting"])} if made["waiting"] else {}
+    if not own and not theirs and not waiting:
         return None
-    return {"drafted": draft_["drafted"] if theirs and not own else None, "questions": own + theirs}
+    return {"drafted": draft_["drafted"] if theirs and not own else None, "questions": own + theirs} | waiting

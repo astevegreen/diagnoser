@@ -80,11 +80,99 @@
 </section>
 {% endif %}
 
+<section id="allergies">
+  <h2>Allergies</h2>
+  {% if allergy.asks %}
+  <p><strong>Any allergies?</strong> To a medicine, a food or anything else. Until you answer, the brief says "Allergies: not recorded".</p>
+  <form method="post" action="/briefs/{{ profile }}/allergies">
+    <input type="hidden" name="action" value="none">
+    <div class="setup-btn-row"><button type="submit" class="secondary">No known allergies</button></div>
+  </form>
+  {% elif allergy.none %}
+  <div class="setup-btn-row">
+    <span>You said on {{ allergy.none.date }}: no known allergies.</span>
+    <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
+      <input type="hidden" name="action" value="undo_none">
+      <input type="hidden" name="answer" value="{{ allergy.none.id }}">
+      <button type="submit" class="secondary">Undo</button>
+    </form>
+  </div>
+  {% if allergy.nka %}<p class="muted">The brief prints it as NKA, short for "no known allergies". An allergy you add, or one on a paper you verify, ends this answer.</p>{% endif %}
+  {% endif %}
+  {% if allergy.waiting %}
+  <p class="banner warn">{{ "A paper that waits in Review names an allergy. Check that paper: until then the brief doesn't say that there are none." | linked }}</p>
+  {% elif allergy.recorded and not paper_allergies %}
+  <p class="banner warn">One of your papers names an allergy that isn't on the list the brief prints, so the brief doesn't say that there are none. If you have it, add it below.</p>
+  {% elif allergy.none and allergy.unread %}
+  <p class="banner warn">The brief can't print NKA now, because something that may name an allergy couldn't be read: {{ allergy.unread }}. It says "Allergies: not recorded" instead. Reload this page to try again.</p>
+  {% endif %}
+  {% if paper_allergies %}<p>From your papers: {{ paper_allergies | join(", ") }}.</p>{% endif %}
+  {% if allergy.added %}
+  <ul class="dash-list">
+    {% for a in allergy.added %}
+    <li><span><strong>{{ a.substance }}</strong>{% if a.reaction %}: {{ a.reaction }}{% endif %} <span class="muted">&middot; added {{ a.date }}</span></span>
+      <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
+        <input type="hidden" name="action" value="remove">
+        <input type="hidden" name="allergy" value="{{ a.id }}">
+        <button type="submit" class="secondary" aria-label="Take off {{ a.substance }}">Take off</button>
+      </form></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <details{% if allergy.asks or allergy_typed %} open{% endif %}>
+    <summary>Add an allergy</summary>
+    <form method="post" action="/briefs/{{ profile }}/allergies">
+      <input type="hidden" name="action" value="add">
+      <div class="form-group">
+        <label for="allergy-substance">Allergic to</label>
+        <input id="allergy-substance" name="substance" maxlength="120" required value="{{ allergy_typed.substance or '' }}">
+      </div>
+      <div class="form-group">
+        <label for="allergy-reaction">What happens (optional)</label>
+        <input id="allergy-reaction" name="reaction" maxlength="200" value="{{ allergy_typed.reaction or '' }}">
+      </div>
+      <button type="submit" class="secondary">Add allergy</button>
+    </form>
+  </details>
+  {% if allergy.removed %}
+  <details>
+    <summary>Taken off the list ({{ allergy.removed | length }})</summary>
+    <ul class="dash-list">
+      {% for a in allergy.removed %}
+      <li><span>{{ a.substance }}</span>
+        <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
+          <input type="hidden" name="action" value="restore">
+          <input type="hidden" name="allergy" value="{{ a.id }}">
+          <button type="submit" class="secondary" aria-label="Put back {{ a.substance }}">Put back</button>
+        </form></li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>
+
 <section id="questions">
   <h2>Questions for the doctor</h2>
-  <p class="muted">Write up to 5 questions or short points of your own to print in the brief's Questions box. They print first. AI tools you use can read these questions through <code>brief show</code>, with listed names masked.</p>
+  <p class="muted">Write up to 5 questions or short points of your own to print in the brief's Questions box. They print first. On a later day you are asked whether you still want them. AI tools you use can read these questions through <code>brief show</code>, with listed names masked.</p>
   {% if questions_unread %}
   <p class="banner warn" role="alert">Your saved questions aren't shown: {{ questions_unread }}. A brief made now says they are missing. Reload this page to try again. If this stays, restore that file from a backup, or move it out of its folder in the data folder and write your questions again.</p>
+  {% endif %}
+  {% if earlier %}
+  <h3>Still want to ask these?</h3>
+  <p class="muted">They are from an earlier day. Only the ones you keep print on today's brief.</p>
+  <form method="post" action="/briefs/{{ profile }}/questions">
+    <input type="hidden" name="action" value="earlier">
+    {% for q in earlier %}
+    <fieldset class="qa">
+      <legend>{{ q.text }} <span class="muted">({{ "drafted by an AI tool on" if q.ai else "yours, from" }} {{ q.day }})</span></legend>
+      <div class="qa-choices">
+        <label><input type="radio" name="q-{{ q.key }}" value="keep" required> Keep</label>
+        <label><input type="radio" name="q-{{ q.key }}" value="remove"> Remove</label>
+      </div>
+    </fieldset>
+    {% endfor %}
+    <div class="setup-btn-row"><button type="submit">Save answers</button></div>
+  </form>
   {% endif %}
   {% if not questions_unread or questions_text %}
   <form method="post" action="/briefs/{{ profile }}/questions">

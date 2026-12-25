@@ -386,7 +386,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
     - A row with no code or no standard value (a "Negative", say) joins another only within one table's cumulative exports: the same `mapping` (file and table), test name, printed value and unit, and the same non-empty collection time.
     - `rebuild` decides automatically; the owner's overrides are events.
 - **`conditions`**`(id, profile_id, label, icd10?, status, onset, doc_id, page)`: only what a clinician found. A possible, suspected or self-made diagnosis is an idea (§6.6).
-- **`allergies`**`(id, profile_id, substance, rxcui?, reaction, severity, basis[test|clinician|self], certainty?[suspected], doc_id?, page?)`: `suspected` is printed as "not confirmed" wherever the allergy shows, the brief included (owner, 24 Dec 2026).
+- **`allergies`**`(id, profile_id, substance, rxcui?, reaction, severity, basis[test|clinician|self], certainty?[suspected], doc_id?, page?)`: `suspected` is printed as "not confirmed" wherever the allergy shows, the brief included (owner, 24 Dec 2026). One the person adds on Briefs has `basis=self` and no document; "No known allergies" is an event, not a row (`allergy_log.py`; owner, 25 Dec 2026).
 - **`ideas`**`(id, profile_id, kind[cause|test|treatment|allergy], label, raised_by[clinician|self|ai|web|other_person], ruled_out_by?, detail?, doc_id, page, line, line_end)`: what somebody suspects or suggested, never a fact. It stays on the owner's page: no agent and no brief reads it (§6.6).
 - **`symptoms`**`(id, profile_id, title, body_site?, onset?, ended?, course?, triggers?, relief?, treatment_tried?, status[active|resolved|unknown], detail?, doc_id, page, line, line_end)`: what a document says the person felt, one row a document however often it says it, in its words and with its dates as written.
 - **`imaging_studies`**`(id, doc_id, page, modality, region, impression, incidental)`. There is no radiation-dose registry.
@@ -621,7 +621,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **Contents:**
   - active issues and their trajectory, each with its history answers under their clinical terms: a "no" is a pertinent negative; the "not sure" ones come last, in a group of their own (owner, 21 Dec 2026);
   - abnormal labs (no drift from the person's own baseline: owner, 23 Dec 2026);
-  - the reconciled medication and supplement list;
+  - the reconciled medication and supplement list, and apart from it the ones stopped in the last 6 months (owner, 25 Dec 2026);
   - allergies and test-confirmed negatives (owner, 13a); the stated allergies first, then the suspected ones, each marked "(not confirmed)" in full;
   - open possibilities: hypotheses marked "considering", each with its evidence for and against;
   - 3–5 prioritized questions, drafted through `brief questions`.

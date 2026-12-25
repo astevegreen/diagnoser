@@ -257,6 +257,10 @@ def _allergies(conn, profile: str, find: _Finder) -> None:
     for r in _rows(conn, "allergies", profile):
         find.add("conditions", r["substance"], [("", "Allergy"), ("", "Not confirmed" if r["certainty"] else ""), ("Reaction", r["reaction"]), ("Severity", r["severity"]), ("Basis", r["basis"])],
                  detail=", ".join(x for x in ("allergy", "not confirmed" if r["certainty"] else "", r["reaction"], r["severity"]) if x), **_at(profile, "allergies", r))
+    # The ones the person added on Briefs have no document (allergy_log.py).
+    for r in conn.execute("SELECT r.substance, r.reaction FROM allergies r JOIN profiles p USING (profile_id) WHERE p.token = ? AND r.doc_id IS NULL ORDER BY r.id", (profile,)):
+        find.add("conditions", r["substance"], [("", "Allergy"), ("Reaction", r["reaction"])],
+                 detail=", ".join(x for x in ("allergy", r["reaction"]) if x), source="added on Briefs", href=f"/briefs?profile={profile}#allergies")
 
 
 def _symptoms(conn, profile: str, find: _Finder) -> None:

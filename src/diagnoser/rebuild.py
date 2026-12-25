@@ -16,7 +16,7 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from diagnoser import (biometrics, date_order, differentials, events, followups, garmin, genome, genome_reports, home_readings, issues, measurements, normalize, reconcile,
+from diagnoser import (allergy_log, biometrics, date_order, differentials, events, followups, garmin, genome, genome_reports, home_readings, issues, measurements, normalize, reconcile,
                        regimen, regimen_propose, rowdrop, rowkey, rxnorm, set_ranges, skipped, trust, untraced, wearables)
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
@@ -298,6 +298,7 @@ def build(conn: sqlite3.Connection, root: Path, *, auto_read: bool = False) -> d
     refs = rxnorm.apply(conn, root)  # after the tables it fills
     queue = reconcile.apply(conn)  # after the log, the mentions and their RxCUIs, which it reads
     tracked = issues.apply(conn)  # issues, check-ins and red-flag hits; it replays the log itself
+    allergy_log.apply(conn)  # the allergies added on Briefs, after the documents', so those keep their ids
     typed = home_readings.apply(conn)  # the readings typed on Trends, for agents; the page replays the files
     runs = differentials.apply(conn, root, ids)  # the run files, then the page's rulings on them
     lost = {"decisions_untraced": untraced.count(conn, records, drops)}
