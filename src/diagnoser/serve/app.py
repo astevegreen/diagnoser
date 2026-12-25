@@ -180,6 +180,7 @@ MESSAGES = {
     "med_added": ("ok", "Added to the log."),
     "med_started": ("ok", "Started. It is on the current list."),
     "med_start_corrected": ("ok", "Start date corrected."),
+    "med_start_corrected_flag": ("warn", "Start date corrected. With the new date, a safety rule you accepted raises a red flag: read it on the Issues page."),
     "med_start_corrected_planned": ("ok", "Start date saved. The list still shows a planned first day, because an item with planned dates counts only inside them. If that day is wrong, change its planned dates."),
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),

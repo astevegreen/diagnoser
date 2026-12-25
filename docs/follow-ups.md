@@ -699,7 +699,9 @@ Left by the review (25 Dec 2026):
 - [ ] **A date printed day first, with a day up to the 12th, is read month first** (owner decision D-4 stands; safety note). 05/03/2025 meaning 5 March is stored as 3 May even by a perfect reader, so a lab that prints days first shouldn't be read automatically. Review says how each such date was read.
 - [ ] **A document read automatically whose staging file is gone never reaches the queue** (technical). `review._waiting_items` walks the staging folder, so its held rows are counted on Trends but can't be opened.
 - [ ] **Held rows of a pregnancy scan or score aren't in the held counts** (technical, low). `rebuild` leaves withheld tables out, since agents read `documents.held_rows`. The owner's pages would need a count of their own.
-- [ ] **Red flags aren't worked out again after a start date is corrected, and a stopped medication's start date can't be corrected** (#327). The first is a safety question for the owner; the second is a gap in the ticked item above.
+- [x] **Red flags aren't worked out again after a start date is corrected** (#327; owner, a safety question). Decided 25 Dec 2026, the owner: check them again with the new date. Built in `fix/red-flags-corrected-start`: the accepted rules that ask about that medicine read the check-ins again (`Book._reread_checkins`), and the page says when that raises a red flag. A banner the old date raised stays until it is acknowledged, and an acknowledged one doesn't come back.
+- [ ] **A stopped medication's start date can't be corrected** (technical; a gap in the correct-start-date item above).
+- [ ] **A medicine added late doesn't check earlier check-ins** (owner, a safety question). A medicine added today with a first day last month runs only the rules about starting it. The check-ins made in between aren't read again by the rules that ask whether it was being taken that day, though correcting its start date now does that. Options: read them again then too, or leave it as it is.
 
 Still to check:
 
