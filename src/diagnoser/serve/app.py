@@ -2249,7 +2249,7 @@ def create_app(state: ServeState) -> FastAPI:
                 _auto_rebuild(state, cfg)
                 return RedirectResponse(f"/mappings?msg={'mapped_all' if whole else 'mapped_some'}", status_code=303)
             if action == "remove":
-                done = mappings.remove(cfg.data_root, key, str(form.get("saved") or ""))
+                done = mappings.remove(cfg.data_root, key, str(form.get("saved") or ""), cfg.machine_id)
                 return RedirectResponse(f"/mappings?msg={'unmapped' if done else 'unchanged'}#confirmed", status_code=303)
             if action == "reject":
                 done = mappings.reject(cfg.data_root, key, cfg.machine_id)

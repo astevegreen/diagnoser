@@ -52,13 +52,13 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
   {% if model.suggested %}
   <form method="post" action="/mappings" id="suggested">
     <h3>Save the suggested codes together</h3>
-    <p>Diagnoser has a likely code for {{ model.suggested | length }} of these tests. Read what each group assumes, untick any that isn't your test, then save. Trends can draw the tests you save, and each code can be changed or taken out again under <a href="#confirmed">The map</a>.</p>
+    <p>Diagnoser has a likely code for {{ model.suggested | length }} of these tests. Read what each group assumes, untick any that isn't your test, then save. Trends can then draw each result that has a date and a unit it knows, and each code can be changed or taken out again under <a href="#confirmed">The map</a>.</p>
     {% for note, tests in model.suggested | groupby("note") %}
     <fieldset>
       <legend>{{ tests | length }} test{{ "" if tests | length == 1 else "s" }}</legend>
       <p class="muted">{{ note or "Nothing to look out for." }}</p>
       {% for s in tests %}
-      <label class="checkbox-row"><input type="checkbox" name="pick" value="{{ s.loinc }} {{ s.key }}" checked> <span><strong>{{ s.name }}</strong>{% if s.label %}, specimen: {{ s.label }}{% endif %} <span class="muted">{{ s.count }} result(s){% for u in s.units if u.label %}{{ " in " if loop.first else ", " }}{{ u.label }}{% endfor %} · saved as <code>{{ s.loinc }}</code>, {{ s.long_name }}</span></span></label>
+      <label class="checkbox-row"><input type="checkbox" name="pick" value="{{ s.loinc }} {{ s.key }}" checked> <span><strong>{{ s.name }}</strong>{% if s.label %}, specimen: {{ s.label }}{% endif %} <span class="muted">{{ s.count }} result(s){% for u in s.units if u.label %}{{ " in " if loop.first else ", " }}{{ u.label }}{% endfor %} · saved as <code>{{ s.loinc }}</code>, {{ s.long_name }}</span>{% if s.mix %} <span class="tag">One code for different specimens: {{ s.mix | join(", ") }}</span>{% endif %}</span></label>
       {% endfor %}
     </fieldset>
     {% endfor %}

@@ -519,6 +519,66 @@ def test_an_undone_automatic_match_isnt_offered_again_with_the_rest(sfx):
     assert "ferritin" in {w["key"] for w in _model(sfx)["waiting"]} and "ferritin" not in _picks(sfx)
 
 
+def _take_out(fx, key, saved):
+    return _client(fx).post("/mappings", data={"key": key, "saved": saved, "loinc": "", "action": "remove"}, headers=POST).headers["location"]
+
+
+def test_a_code_taken_out_isnt_offered_again_with_the_rest(sfx):
+    pick = _picks(sfx)["hemoglobin|blood"]
+    _together(sfx, [pick])
+    assert _take_out(sfx, "hemoglobin|blood", HEMOGLOBIN) == "/mappings?msg=unmapped#confirmed"
+    assert "hemoglobin|blood" not in _picks(sfx)  # before the database is updated, and after
+    run_rebuild(sfx.ctx, sfx.cfg)
+    assert "hemoglobin|blood" not in _picks(sfx) and "total cholesterol" in _picks(sfx)
+    assert _together(sfx, [pick]).status_code == 422
+    assert "hemoglobin" in {w["key"] for w in _model(sfx)["waiting"]}  # still there, one at a time
+
+
+def test_another_specimens_code_taken_out_counts_before_the_database_is_updated(mfx):
+    """Its rows wait again, so one code for the name can't be saved over them as if they weren't there."""
+    rows = [("14", "g/dL", "Blood"), ("0.1", "g/dL", "Urine"), ("13", "g/dL", None)]
+    doc = {"doc_id": DOC3, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-08-01", "pages": 1,
+           "lab_results": [{"page": 1, "collected_at": f"2025-08-0{n}", "analyte_raw": "Hemoglobin", "value_raw": v, "value_num": float(v), "unit_raw": u}
+                           | ({"specimen": sp} if sp else {}) for n, (v, u, sp) in enumerate(rows, 1)]}
+    (mfx.data_root / "verified" / "pa" / f"{DOC3}.json").write_text(json.dumps(doc), encoding="utf-8")
+    run_rebuild(mfx.ctx, mfx.cfg)  # the page lists the name once its document is in the database
+    assert _save(mfx, "hemoglobin|urine", "725-2").status_code == 303
+    run_rebuild(mfx.ctx, mfx.cfg)
+    assert "hemoglobin" in _picks(mfx)  # the urine row has its own code, so one for the rest is safe
+    assert _by_name(mfx)[1] == ("Hemoglobin", "725-2", "map")
+    _take_out(mfx, "hemoglobin|urine", "725-2")
+    assert next(w for w in _model(mfx)["waiting"] if w["key"] == "hemoglobin")["count"] == 3
+    assert "hemoglobin" not in _picks(mfx)
+    _together(mfx, list(_picks(mfx).values()))
+    assert _by_name(mfx)[1] == ("Hemoglobin", None, None)
+
+
+def test_a_changed_code_shows_its_rows_and_their_units_before_the_database_is_updated(sfx):
+    _together(sfx, [_picks(sfx)["total cholesterol"]])
+    r = _save(sfx, "total cholesterol", HEMOGLOBIN)
+    assert r.headers["location"] == "/mappings?msg=mapped_warn#confirmed"
+    entry = next(c for c in _model(sfx)["confirmed"] if c["key"] == "total cholesterol")
+    assert entry["wont_convert"] == [f"2 rows in mg/dL won't convert under {HEMOGLOBIN}"]
+
+
+def test_pressing_the_button_twice_is_no_error(sfx):
+    picks = list(_picks(sfx).values())
+    assert _together(sfx, picks).headers["location"] == _together(sfx, picks).headers["location"] == "/mappings?msg=mapped_all"
+
+
+def test_a_name_that_mixes_specimens_says_so_in_the_list(sfx):
+    doc = {"doc_id": DOC2, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-05-01", "pages": 1,
+           "lab_results": [{"page": 1, "collected_at": "2025-05-01", "analyte_raw": "Total Cholesterol", "value_raw": "180", "value_num": 180.0,
+                            "unit_raw": "mg/dL", "specimen": "Blood"}]}
+    (sfx.data_root / "verified" / "pa" / f"{DOC2}.json").write_text(json.dumps(doc), encoding="utf-8")
+    run_rebuild(sfx.ctx, sfx.cfg)
+    offered = {s["key"]: s["mix"] for s in _model(sfx)["suggested"]}
+    page = _client(sfx).get("/mappings").text
+    form = page[page.index('id="suggested"'):page.index("One at a time")]
+    assert offered["total cholesterol"] and "One code for different specimens: " in form
+    assert not offered["hemoglobin|blood"]
+
+
 def test_a_busy_database_still_saves_the_codes_and_says_so(sfx):
     state = ServeState(ctx=sfx.ctx, port=PORT, mode="fixtures")
     client = TestClient(create_app(state), base_url=ORIGIN, follow_redirects=False)
