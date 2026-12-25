@@ -36,7 +36,8 @@ transcriber returned:
 vaccination or a procedure read as given or done when the page says otherwise, and
 `check_family` for a relative's illness read as there when the page says no.
 `check_skin_allergies` looks for an allergy that is only a skin test's result, and
-`check_homes` for a result in the wrong one of the two lists.
+`check_homes` for a result in the wrong one of the two lists. `check_dates` compares each
+row's date with the dates the document prints, and doubts them all when it prints days first.
 
 A check names the row by table, index, page and kind, never by value, so
 check lists can be printed as counts and shown on the page.
@@ -47,6 +48,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from datetime import date
 
 from diagnoser import family, ideas, scrub
 from diagnoser.dates import _DOB_RE, _LABELLED, date_precision, is_ahead, is_iso_day, read_event_date
@@ -1145,14 +1147,65 @@ def page_dates(words: list[Word], *, skip_dates: set[str] = frozenset()) -> list
                 i += span
                 continue
             prefix = " ".join(w.text for w in line[:i])[-40:]
-            dob_match = list(_DOB_RE.finditer(prefix))
-            if dob_match and not _COLLECTED_OR_REPORTED.search(prefix[dob_match[-1].end():]):
+            if _labelled_birth(prefix):
                 i += span
                 continue
             labelled_collected = bool(_LABELLED[0].search(prefix))
             out.append(PrintedDate(iso=iso, box=_date_box(line, i, i + span), row=r_idx, labelled_collected=labelled_collected))
             i += span
     return out
+
+
+def _labelled_birth(before: str) -> bool:
+    """Whether a date is a birth date by the words before it on its row."""
+    found = list(_DOB_RE.finditer(before[-40:]))
+    return bool(found) and not _COLLECTED_OR_REPORTED.search(before[-40:][found[-1].end():])
+
+
+# A date in numbers, its parts joined alike: 14/03/2025, 14.03.2025, 14-03-2025. A two-digit year with slashes only, as
+# `dates.read_printed_date` reads them. Never a piece of a longer number or a version ("1.10.03.2025").
+_NUMERIC_DATE = re.compile(r"(?<![\w/.-])(\d{1,2})(?:(/)(\d{1,2})/(\d{4}|\d{2})|([.-])(\d{1,2})\5(\d{4}))(?:(?=T\d)|(?![\w/-]|\.\d))")
+
+
+def _on_calendar(year: int, month: int, day: int) -> str | None:
+    try:
+        return date(year, month, day).isoformat()
+    except ValueError:
+        return None
+
+
+def prints_days_first(words_by_page: dict[int, list[Word]], *, birth_dates: set[str] = frozenset()) -> bool:
+    """Whether the document shows that it prints the day first, and has a date that would then be read wrongly.
+
+    Dates are read month first (owner, D-4), so 05/03/2025 becomes 3 May. What shows the day comes first is another date
+    in numbers that is a day only that way (14/03/2025, a birth date included), or a labelled birth date that is one of
+    `birth_dates` only that way. A date that fits month first alone (03/14/2025) speaks against it for the dates written
+    with the same mark, so an odd number shaped like a date (24-10-2011) doesn't make a month-first report doubtful.
+    A document whose dates all fit both ways shows nothing, and one with no such date has none to misread."""
+    shown: dict[str, set[str]] = {}  # the mark between the parts -> which orders its dates show
+    unsure: set[str] = set()  # the marks of the dates that fit both ways
+    for words in words_by_page.values():
+        for line in rows(words):
+            text = re.sub(r"\s*/\s*", "/", " ".join(w.text for w in line))
+            for m in _NUMERIC_DATE.finditer(text):
+                mark = m.group(2) or m.group(5)
+                a, b, y = (int(p) for p in (m.group(1), m.group(3) or m.group(6), m.group(4) or m.group(7)))
+                if y > 99 and not 1900 <= y <= date.today().year + 1:  # a number, not a date
+                    continue
+                year = y if y > 99 else 2000 + y
+                month_first, day_first = _on_calendar(year, a, b), _on_calendar(year, b, a)
+                if month_first and day_first and _labelled_birth(text[: m.start()]):
+                    if (month_first in birth_dates) == (day_first in birth_dates):
+                        continue
+                    month_first = month_first if month_first in birth_dates else None
+                    day_first = day_first if day_first in birth_dates else None
+                if month_first and day_first:
+                    if a != b:
+                        unsure.add(mark)
+                elif month_first or day_first:
+                    shown.setdefault(mark, set()).add("month" if month_first else "day")
+    anywhere = any("day" in orders for orders in shown.values())
+    return any("day" in shown.get(mark, ()) or (anywhere and "month" not in shown.get(mark, ())) for mark in unsure)
 
 
 def _row_day(value: str | None) -> str | None:
@@ -1175,6 +1228,9 @@ def check_dates(
     skip_dates: set[str] = frozenset(),
 ) -> tuple[list[Check], list[str]]:
     """Check collection/measured dates against dates printed on the document and multi-date column headers.
+
+    When the document prints days first (`prints_days_first`), every row is doubted: `day_first_dates`. `skip_dates` are
+    the household's birth dates.
 
     Returns `(checks, sorted_candidate_dates)`.
     """
@@ -1244,6 +1300,8 @@ def check_dates(
                 for vx in val_xs
             ):
                 found.append(Check(table, i, page, "date_from_other_column"))
+    if prints_days_first(words_by_page, birth_dates=skip_dates):
+        found += [Check(t, i, item["page"], "day_first_dates") for t, items in (("lab_results", lab_rows), ("measurements", measured_rows)) for i, item in enumerate(items)]
     return found, candidates
 
 

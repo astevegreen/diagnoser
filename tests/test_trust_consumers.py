@@ -521,7 +521,7 @@ def test_reject_row_validation_sample_search_hover_setup_and_measurements_follow
         conn.close()
 
 
-def test_row_crop_png_reads_auto_read_verified_doc(fx, monkeypatch):
+def test_row_crop_png_reads_auto_read_verified_doc(fx):
     import pymupdf
     from diagnoser import inventory, review
     from diagnoser.inventory import Entry, Inventory, sha256_file
@@ -562,7 +562,6 @@ def test_row_crop_png_reads_auto_read_verified_doc(fx, monkeypatch):
     fx.ctx.save(cfg)
     inventory.write(cfg, inv)
 
-    monkeypatch.setattr(review, "row_crop_boxes", lambda _cfg, _did, rows: {("lab_results", 0): (50.0, 50.0, 300.0, 100.0)})
     png = review.row_crop_png(cfg, root, "pa", auto_id, "lab_results", 0)
     assert png.startswith(b"\x89PNG")
 
