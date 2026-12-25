@@ -233,6 +233,8 @@ CHECK_LABELS = {
     "date_unread": "the date can't be read as year, month and day (it may be printed in the other order); type it as YYYY-MM-DD",
     "engines_disagree": "the local OCR reads a different value on this row",
     "passes_disagree": "the second reading of this poor page differs",
+    "second_model_differs": "the second model read this row differently",
+    "second_model_missed": "the second model didn't find this row on the page",
     "flag_disagrees": "the printed flag disagrees with the range",
     "out_of_range": "outside the range with no printed flag",
     "name_not_on_page": "the name isn't on the page",
@@ -907,6 +909,57 @@ def _prefilled(staging: dict) -> dict:
         table: [r if r.get(field) or r.get("setting") == "home" else r | {field: day} for r in rec[table]] for table, field in _DATED.items() if rec.get(table)}
 
 
+def _second_words(staging: dict) -> tuple[dict[tuple, str], list[str]]:
+    """What a second model read otherwise (`trust.second_checks`), in words: by (table, row, check kind) for the rows of
+    the record, and a list of what stands on none of them. Shown for comparison only: nothing fills it in."""
+    from diagnoser import trust
+
+    def words(table: str, row: dict) -> str:
+        name = "analyte_raw" if table == "lab_results" else "name"
+        lead = " ".join(str(row[f]) for f in (name, "value_raw", "unit_raw") if row.get(f)) or "a row with a name or ID in it, not shown"
+        more = ("ref_text", "flag", "specimen", "section", "site", "method", "kind", "setting", "position", _DATED[table])
+        return ", ".join([lead, *(f"{FIELD_LABELS[f].lower()} {row[f]}" for f in more if row.get(f))])
+
+    on_rows: dict[tuple, str] = {}
+    notes: list[str] = []
+    for c in staging.get("checks") or []:
+        if not isinstance(c, dict) or not str(c.get("kind")).startswith("second_model_"):
+            continue
+        second, table = c.get("second") if isinstance(c.get("second"), dict) else {}, c.get("table")
+        read = "; ".join(words(table, r) for r in second.get(table) or [] if isinstance(r, dict)) if table in FOLDED else ""
+        if c["kind"] == trust.SECOND_ALSO:
+            notes.append(f"a result that isn't below, on page {c.get('page')}: {read or 'one with a name or ID in it, not shown'}")
+        elif c["kind"] == trust.SECOND_DOCUMENT:
+            if "facility" in second:
+                notes.append(f"the laboratory as {second['facility']}" if second["facility"] else "no laboratory")
+            if "doc_date" in second:
+                notes.append(f"the document's date as {second['doc_date']}")
+            if "doc_type" in second:
+                notes.append(f"the kind of document as {dict(DOC_TYPES).get(second['doc_type'], second['doc_type'] or 'unknown')}")
+            if not second:
+                notes.append("the laboratory, the date or the kind of document differently")
+        elif read:
+            on_rows[table, c.get("index"), c["kind"]] = f": {read}"
+    return on_rows, notes
+
+
+def _scrub_seconds(checks, scrubber: Scrubber) -> bool:
+    """Mask what a second model read, kept in `checks`, as the record's own rows are. Returns whether anything changed."""
+    from diagnoser import extract
+
+    changed = False
+    for c in checks if isinstance(checks, list) else ():
+        if isinstance(c, dict) and isinstance(c.get("second"), dict):
+            new = _scrub_record_fields(c["second"], scrubber)
+            extract.blank_identity_rows(new, scrubber)
+            for t, day in _DATED.items():
+                for row in new.get(t) or []:
+                    if not row.get(day):  # blanked: what it was read from goes too
+                        row.pop("date_read", None)
+            changed, c["second"] = changed or new != c["second"], new
+    return changed
+
+
 def _date_refused(table: str, value) -> bool:
     """Whether verify would refuse this date, so the screen marks it first: "14/03/2025" left as printed, 30 February."""
     text = normalize_compact_date(value) if isinstance(value, str) else None
@@ -1142,6 +1195,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     known_conds, known_allergies = ({}, {}) if reopened else known_fact_decisions(root, profile, exclude_doc=doc_id)
     author = _author(root, doc_id, staging)
     checks: dict[tuple[str, int], list[str]] = {}
+    seconds, second_notes = _second_words(staging)
     for c in [*staging.get("checks", []), *_author_checks(staging, draft.get("authored_by", author))]:
         try:
             checks.setdefault((str(c.get("table")), int(c["index"])), []).append(c["kind"])
@@ -1188,7 +1242,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
             out.append({
                 "only_date": kinds in (["date_unread"], ["event_date_unread"]),
                 "i": i, "page": item.get("page"), "place": place(item), "values": values, "drop": draft.get(f"{prefix}-{i}-drop") == "on",
-                "checks": [CHECK_LABELS.get(k, k.replace("_", " ")) for k in kinds],
+                "checks": [CHECK_LABELS.get(k, k.replace("_", " ")) + seconds.get((table, i, k), "") for k in kinds],
                 "said": said,
                 "remembered_fact": remembered_fact,
                 "page_dropped": i in gone.get(table, set()),
@@ -1281,6 +1335,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "unread_rows": staging.get("unread_rows") or [],
         "doc_checks": [DOC_CHECK_LABELS[k] for k in DOC_CHECK_LABELS if any(c.get("kind") == k for c in staging.get("checks") or [])],
         "wrong_person": staging.get("wrong_person") or [],
+        "second_notes": second_notes,
         "candidate_dates": _shown_candidate_dates(staging, labs, others),
         "date_order": date_order.shown(staging, said_order),
         "encoding": staging.get("encoding"),
@@ -2229,7 +2284,7 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
         "record": {k: v for k, v in current.items() if k not in _META},
         "status": REOPENED, "reopened": {"from_revision": revision, "at": now, "machine": machine},
         "revisions": kept_revisions(staging, current),
-        "checks": [c for c in unseen if isinstance(c, dict) and "table" in c and "index" in c],
+        "checks": [c for c in unseen if isinstance(c, dict) and ("table" in c and "index" in c or c.get("kind") in trust.SECOND_NO_ROW)],
     }
     staging.pop("review", None)
     staging.pop("reading", None)  # one left by a correction made elsewhere since
@@ -2744,6 +2799,8 @@ def _remap_draft(draft: dict, prefix: str, drop_indices: set[int]) -> dict:
 def _scrub_record_fields(record: dict, scrubber: Scrubber) -> dict:
     """Return a deep copy of `record` with all free-text fields re-scrubbed via `scrubber`."""
     out = copy.deepcopy(record)
+    if isinstance(out.get("reading"), dict):
+        _scrub_seconds(out["reading"].get("checks"), scrubber)
     for key in ("facility", "clinician"):
         if isinstance(out.get(key), str):
             out[key] = scrubber(out[key])
@@ -2826,7 +2883,7 @@ def mask_and_rescrub(
     root: Path, profile: str, term: str, field: str, machine: str, now: str | None = None
 ) -> dict[str, int]:
     """Add `term` under `profile`/`field` in `private/identities.json` and re-scrub staged and verified records."""
-    from diagnoser import extract
+    from diagnoser import extract, trust
 
     now = now or _now()
     if not re.fullmatch(PROFILE, profile or ""):
@@ -2888,7 +2945,7 @@ def mask_and_rescrub(
             new_rec = _scrub_record_fields(staging["record"], scrubber)
             blanked_checks = extract.blank_identity_rows(new_rec, scrubber)
             blanked_keys = {f"{_tables()[c.table][0]}-{c.index}-{f}" for c in blanked_checks for f in extract.UNSCRUBBED_FIELDS[c.table]}
-            changed = new_rec != staging["record"]
+            changed = _scrub_seconds(staging.get("checks"), scrubber) or new_rec != staging["record"]
             if blanked_checks:
                 existing_checks = list(staging.get("checks") or [])
                 existing_keys = {
@@ -2970,7 +3027,11 @@ def mask_and_rescrub(
             prev_rev = before.get("revision", 1)
             revision = (prev_rev if isinstance(prev_rev, int) and not isinstance(prev_rev, bool) else 1) + 1
             after = {k: v for k, v in after_base.items() if v not in (None, "") and v != []}
-            after |= {"revision": revision, "machine": machine, "verified_at": now}
+            after |= {"revision": revision, "machine": machine}
+            if trust.is_auto_read_doc(before):  # still read by nobody: masking a word checks no value
+                after["reading"] = trust.without_rows(after["reading"], to_drop)
+            else:
+                after["verified_at"] = now
             check_document(d, after)
             before_text = vpath.read_text(encoding="utf-8")
             atomic_write_text(vpath, json.dumps(after, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
@@ -3003,8 +3064,6 @@ def mask_and_rescrub(
                     if not any(r.get("revision", 1) == before.get("revision", 1) for r in kept):
                         kept.append(before)
                     st["revisions"] = sorted(kept, key=lambda r: r.get("revision", 1))
-                    if to_drop and isinstance(st.get("date_reads"), list):
-                        st["date_reads"] = date_order.moved(st["date_reads"], to_drop)
                     if st.get("status") == REOPENED and isinstance(st.get("reopened"), dict):
                         st["reopened"]["from_revision"] = revision
                         under = (open_reading(st) or {}).get("before", {})  # the note under a reading keeps its history too
@@ -3013,14 +3072,18 @@ def mask_and_rescrub(
                         mark = under.get("reopened")
                         if isinstance(mark, dict):  # the correction a reading was put onto
                             mark["from_revision"] = revision
-                        if to_drop:
-                            had_draft = bool(_draft(st))
-                            st["record"] = {k: v for k, v in after.items() if k not in _META}
-                            st["checks"] = []
-                            if had_draft and isinstance(st.get("review"), dict) and isinstance(st["review"].get("draft"), dict):
-                                for t, rows in to_drop.items():
-                                    st["review"]["draft"] = _remap_draft(st["review"]["draft"], _tables()[t][0], rows)
-                                st["review"]["record"] = record_hash(st["record"])
+                    # Review shows an automatic reading's own staged rows: they keep the places the verified file gives them.
+                    if to_drop and (st.get("status") == REOPENED and isinstance(st.get("reopened"), dict)
+                                    or st.get("status") == "auto_read" and trust.is_auto_read_doc(after)):
+                        had_draft = bool(_draft(st))
+                        st = trust.without_rows(st, to_drop)
+                        st["record"] = {k: v for k, v in after.items() if k not in _META}
+                        if had_draft and isinstance(st.get("review"), dict) and isinstance(st["review"].get("draft"), dict):
+                            for t, rows in to_drop.items():
+                                st["review"]["draft"] = _remap_draft(st["review"]["draft"], _tables()[t][0], rows)
+                            st["review"]["record"] = record_hash(st["record"])
+                    elif to_drop and isinstance(st.get("date_reads"), list):
+                        st["date_reads"] = date_order.moved(st["date_reads"], to_drop)
                     atomic_write_text(spath, json.dumps(st, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
             verified_updated += 1
 

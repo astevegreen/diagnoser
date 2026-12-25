@@ -50,7 +50,9 @@ from diagnoser import (
     transcribe,
     trends,
 )
-from diagnoser.config import EXTRACT_PAGE_CEILING, SECOND_MODEL_RE, ConfigError, Context, MachineConfig, validate_exclude_pattern
+from diagnoser.config import (
+    EXTRACT_PAGE_CEILING, SECOND_MODEL_RE, ConfigError, Context, MachineConfig, same_model, validate_exclude_pattern,
+)
 from diagnoser.dates import normalize_compact_date, normalize_valid_compact_date
 from diagnoser.errors import UserError, log_exception, redact
 from diagnoser.paths import _canon, atomic_write_text, is_exclude_pattern, is_within, nfc
@@ -1054,8 +1056,8 @@ def parse_second_model(raw: str) -> str:
         return ""
     if not SECOND_MODEL_RE.fullmatch(name):
         raise UserError("Not saved: the second model has to be another Gemini model, by the exact name Google lists it under. The name starts with gemini-.")
-    if name == transcribe.DEFAULT_MODEL:
-        raise UserError("Not saved: that is the model Diagnoser already reads with. A second opinion needs a different model.")
+    if same_model(name, transcribe.DEFAULT_MODEL):
+        raise UserError("Not saved: that is the model Diagnoser already reads with, or could be under another name. A second opinion needs a different model.")
     return name
 
 
@@ -1112,6 +1114,9 @@ def run_reading_test_action(state: Any, cfg: MachineConfig, transcriber, *, seco
         both = reading_testset.qualify_transcriber(transcriber, model=transcriber.model, on_progress=on_progress, cancel=cancel, **pair)
     except transcribe.Cancelled:
         raise TaskCancelled(f"The reading test was stopped. {kept}") from None
+    except reading_testset.SameModel as exc:
+        raise UserError(f"The reading test stopped: {exc}. Name a different model under Second model, or empty the box. "
+                        "Nothing was saved. Reports already sent were still paid for.") from None
     except transcribe.GeminiError as exc:
         why = _TEST_STOPPED.get(exc.kind, "Gemini refused a request")
         whose = f", reading with {exc.model}" if pair and exc.model else ""
@@ -2162,6 +2167,23 @@ class PagesOverCeiling(UserError):
         self.href = href
 
 
+class PagesChanged(PagesOverCeiling):
+    """A batch that would send more than the Extract page showed when the owner pressed its button."""
+
+
+@dataclass(frozen=True)
+class ShownPages:
+    """What the Extract page said it would send at most: its pages in all, and the second model it named."""
+
+    pages: int
+    second_model: str = ""
+
+
+def parse_shown(pages: str | None, second_model: str | None) -> ShownPages | None:
+    """The page's own counts from its hidden fields, or None for a form without them. A garbled count is none shown."""
+    return None if pages is None else ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""))
+
+
 def model_of(transcriber) -> str:
     """The model the page checks refused replies under: the transcriber's, or the one a run makes by default."""
     return getattr(transcriber, "model", None) or transcribe.DEFAULT_MODEL
@@ -2197,13 +2219,28 @@ def check_extract_pages(
     model: str,
     file_type: str = "all",
     batch_limit: int | None = None,
+    shown: ShownPages | None = None,
 ) -> None:
-    """Refuse a batch over the machine's page ceiling unless the owner's go-ahead was given for its own page count.
+    """Refuse a batch over the machine's page ceiling unless the owner's go-ahead was given for its own page count, and
+    any batch that would send more than the page it was started from had `shown`.
 
     The confirm screen sends the count it showed; a different batch, or one that changed since, asks again."""
     plan = extract_plan(cfg, doc_ids, text_as_note=text_as_note, model=model)
     if not plan.over or confirmed_pages == plan.pages:
-        return
+        if shown is None:
+            return
+        new_second = bool(plan.second_pages) and plan.second_model != shown.second_model
+        if plan.pages <= shown.pages and not new_second:
+            return
+        most = "up to " if plan.second_pages else ""
+        raise PagesChanged(
+            f"Nothing was sent: what waits for Gemini changed since this page was opened. This batch would now send {most}"
+            f"{plan.pages} pages, {plan.estimate} (an estimate)"
+            + (f", {plan.second_pages} of them to the second model" if plan.second_pages else "")
+            + f". The page had shown {shown.pages} pages in all{', and not that model' if new_second else ''}. "
+            "Look at the new count, then start it.",
+            extract_batch_href(file_type, batch_limit, text_as_note),
+        )
     asked = (f"The go-ahead was for {confirmed_pages} pages, but this batch" if confirmed_pages is not None
              else "This batch")
     raise PagesOverCeiling(
@@ -2222,12 +2259,14 @@ def run_extract_action(
     file_type: str = "all",
     batch_limit: int | None = None,
     confirm_pages: int | None = None,
+    shown: ShownPages | None = None,
     on_progress=None,
     cancel=None,
 ) -> str:
     """Extract pending documents (optionally filtered/limited) and return plain-English counts.
 
-    A run over the page ceiling needs `confirm_pages`: the confirm screen's go-ahead, for this batch's page count."""
+    A run over the page ceiling needs `confirm_pages`: the confirm screen's go-ahead, for this batch's page count.
+    `shown` is what the page it was started from said it would send; a run never sends more."""
     gates.check_encryption(state.ctx, cfg, what="Extract new files")
     model = model_of(transcriber)  # one model for the candidates and the page count, as the run uses
     doc_ids, preview = select_extract_candidates(
@@ -2248,7 +2287,7 @@ def run_extract_action(
     else:
         tr = transcriber
     check_extract_pages(cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages, model=model,
-                        file_type=file_type, batch_limit=batch_limit)
+                        file_type=file_type, batch_limit=batch_limit, shown=shown)
     extra: dict[str, Any] = {}
     if text_as_note:
         extra["text_as_note"] = True
@@ -2276,8 +2315,8 @@ def run_extract_action(
     skipped_count = sum(rep.skipped.values())
     msg = (f"Extracted {rep.staged} file(s) ({rep.rows_read()}) ready for your review." if rep.staged
            else "No new files were read, so there is nothing new to review.")
-    if rep.second_read or rep.second_failed:
-        msg += " " + extract.second_summary(rep)
+    if said := extract.second_summary(rep):
+        msg += " " + said
     if skipped_count:
         msg += f" {skipped_count} file(s) skipped."
         hints: list[str] = []

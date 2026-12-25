@@ -264,6 +264,8 @@
 
   {% if preview.total_ready %}
   <form method="post" action="/setup/run/extract" data-async-task-action="/setup/tasks/extract" class="setup-form fields" aria-labelledby="extract-preview-heading">
+    <input type="hidden" name="shown_pages" value="{{ preview.pages }}">
+    <input type="hidden" name="shown_second_model" value="{% if preview.second_pages %}{{ preview.second_model }}{% endif %}">
     <div class="form-group">
       <label for="extract-file-type">File type to extract</label>
       <select id="extract-file-type" name="file_type" aria-describedby="extract-file-type-hint">

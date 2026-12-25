@@ -41,7 +41,7 @@ from diagnoser.extract import DIGITAL_DPI, blank_identity_rows, page_words, spli
 from diagnoser.ocr import Word
 from diagnoser.pdflib import pymupdf
 from diagnoser.scrub import Scrubber
-from diagnoser.transcribe import Cancelled, GeminiError, PageInput, RejectedReply, TranscribeRequest
+from diagnoser.transcribe import Cancelled, GeminiError, PageInput, RejectedReply, TranscribeRequest, one_model
 
 TEST_IDENTITIES: dict = {
     "profiles": {
@@ -951,6 +951,10 @@ def _request(case: TestCase, prompt_version: str) -> tuple[TranscribeRequest, di
     return TranscribeRequest(hashlib.sha256(pdf).hexdigest(), pages, prompt_version), words
 
 
+class SameModel(UserError):
+    """Both readers of a pair are one model, so the pair can't be tested."""
+
+
 def qualify_transcriber(
     transcriber,
     *,
@@ -971,6 +975,8 @@ def qualify_transcriber(
     A pair passes when each reader passes. ``trust`` asks for the first reader's own pass before it looks at a pair, and
     the pair then only promotes rows both returned alike: a row the first reader missed holds nothing back, whatever the
     second one found.
+
+    A pair Gemini answers with one model is no pair: `SameModel` stops it after the first report.
 
     One call per report and reader. An API failure is raised, not judged; a reply that can't be used counts as a mistake.
     ``on_progress`` gets the reports done and their number; ``cancel`` is an event that stops the run with `Cancelled`.
@@ -999,6 +1005,10 @@ def qualify_transcriber(
                 raise
             for total, new in zip(found, judged):
                 total += [who + text for text in new]
+        if second_transcriber is not None and one_model(
+            (model, getattr(transcriber, "answered_by", "")), (second_model, getattr(second_transcriber, "answered_by", ""))
+        ):
+            raise SameModel("Gemini answered for the second model with the one Diagnoser already reads with")
     if cancel is not None and cancel.is_set():  # stopped while the last report was being read
         raise Cancelled()
     silent, caught, alarms = map(tuple, found)

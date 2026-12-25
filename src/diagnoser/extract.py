@@ -167,6 +167,7 @@ class ExtractReport:
     cancelled: bool = False
     second_read: int = 0  # documents a second model read too, for auto-read
     second_failed: int = 0  # ... and those it should have read and didn't: their rows wait in Review
+    second_same: bool = False  # Gemini said the second model is the first one under another name
     stopped: str = ""  # why the run stopped early on Gemini errors: a key, a quota, or Gemini unavailable
     left: int = 0  # documents the stop left unread (a key or quota stop counts the one it hit); they wait for the next run
 
@@ -574,7 +575,8 @@ def _maybe_auto_read(
     ``Scrubber``, and ``trust.derive_document_tiers`` against existing verified docs, qualifications, and events.
 
     ``read_again`` has ``second_model`` read the document too, and returns its record, or None when that failed. It is
-    called, and paid for, only when a row waits for nothing but a second reading that agrees.
+    called, and paid for, only when a row waits for nothing but a second reading that agrees. What it read otherwise is
+    kept as checks in the staging file, even when no row qualifies, so Review shows it.
 
     ``staging`` is the staging file as it would be with a date order a person just gave (`date_settle.py`).
     """
@@ -639,7 +641,15 @@ def _maybe_auto_read(
             if target.exists() or untouched(staging) != before:
                 return False
             if again is not None:
+                differs = trust.second_checks(auto_rec, again)
+                for c in differs:
+                    if scrub.survivors(json.dumps(c, ensure_ascii=False)):  # its reason stays, without what it read
+                        c.pop("second", None)
                 auto_rec = with_second(trust.agreed_rows(auto_rec, again))
+                if differs:  # for Review, whether or not a row of it counts
+                    auto_rec["reading"]["checks"] = [*checks, *differs]
+                    staging["checks"] = [*(staging.get("checks") or []), *differs]
+                    atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
             tiers = tiers_of(auto_rec)
     if not any(tier == trust.AUTO_READ for row_tiers in tiers.values() for tier in row_tiers):
         return False
@@ -731,9 +741,12 @@ class SecondReader:
     on_error: Callable | None = None
     off: bool = False  # Gemini refused the key or the quota, or was unavailable too often: not asked again in this run
     in_a_row: int = 0
+    same: bool = False  # Gemini said the first model answered under this name too: not asked again in this run
 
     def read(self, request: TranscribeRequest, staging_path: Path, doc_id: str, rep: ExtractReport) -> Extraction | None:
         if self.cancel is not None and self.cancel.is_set():
+            return None
+        if self.same:
             return None
         if self.off:
             rep.second_failed += 1
@@ -758,6 +771,10 @@ class SecondReader:
                 raise
             return None
         self.in_a_row = 0
+        if transcribe.read_by_one_model(staging_path):
+            self.same = rep.second_same = True
+            rep.problems.append(f"{doc_id}: second model: Gemini answered both readings with the same model, so the second one doesn't count")
+            return None
         rep.second_read += 1
         return ex
 
@@ -860,9 +877,11 @@ def extract_document(
         ex = second.read(TranscribeRequest(entry.sha256, tuple(read.inputs), before=before_second, **said), staging_path, entry.doc_id, rep)
         if ex is None:
             return None
-        rec = as_record(ex, [])
-        split_pressures(rec, [], [])
-        return rec
+        printed: list[dict] = []
+        rec = as_record(ex, printed)
+        split_pressures(rec, [], printed)
+        blank_identity_rows(rec, scrub)  # as the first record's are: Review shows what this one read
+        return rec | {"date_reads": printed}
 
     reads: list[dict] = []
     rec = as_record(ex, reads)
@@ -1581,6 +1600,8 @@ def run_extract(
         second = SecondReader(second_transcriber, cancel, on_error)
         if cancel is not None and hasattr(second_transcriber, "cancel"):
             second_transcriber.cancel = cancel
+    # Counted for the second model when the run began. One whose author changes to a clinic later isn't in the estimate.
+    counted_twice = {d for d in to_read if batch.second_pages(d)}
     in_a_row = 0  # documents in a row that Gemini was unavailable for (500/503 after retries, a timeout, the network)
     logged: set[tuple[str, int | None]] = set()  # one traceback per kind of Gemini error, not one per document
 
@@ -1626,7 +1647,7 @@ def run_extract(
                             path, entry, profile, root, transcriber, scrub, engine, rep, batch.personal,
                             auto_read=bool(getattr(cfg, "auto_read_digital_labs", False)),
                             machine=str(getattr(cfg, "machine_id", "desktop")),
-                            second=second,
+                            second=second if doc_id in counted_twice else None,
                             reading=reading,
                         )
                 except transcribe.Cancelled:
@@ -1668,6 +1689,9 @@ def second_summary(rep: ExtractReport) -> str:
     said = [f"{rep.second_read} document(s) also read by the second model."] if rep.second_read else []
     if rep.second_failed:
         said.append(f"The second model couldn't read {rep.second_failed} document(s), so the results that needed it wait in Review.")
+    if rep.second_same:
+        said.append("Gemini answered for the second model with the one Diagnoser already reads with, so the results that needed "
+                    "a second opinion wait in Review. Name a different model on Setup, under Auto-read.")
     return " ".join(said)
 
 
@@ -1679,7 +1703,7 @@ def summary(rep: ExtractReport) -> list[str]:
         lines.append(f"  By route: {pdf_n} PDF or image, {rep.text_staged} text, Word or web page{tail}.")
     if rep.poor_pages:
         lines.append(f"  {rep.poor_pages} poor scan page(s) extracted twice.")
-    if rep.second_read or rep.second_failed:
+    if second_summary(rep):
         lines.append("  " + second_summary(rep))
     if rep.uncited_lines:
         lines.append(f"  {rep.uncited_lines} line(s) of text documents hold a number that no row cites.")

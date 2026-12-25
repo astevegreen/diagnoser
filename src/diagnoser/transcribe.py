@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from diagnoser.config import same_model
 from diagnoser.contract import (
     AUTHOR_LINES, PROMPT, PROMPT_VERSION, TEXT_PROMPT, TEXT_PROMPT_VERSION, Extraction, TextExtraction, validate, validate_text,
 )
@@ -54,9 +55,10 @@ TOO_LONG = "this document is too long for one request: split it"
 
 
 def second_model(cfg, first: str | None = DEFAULT_MODEL) -> str:
-    """The owner's second reading model, or "" when there is none, or it is the first one: a model can't vouch for itself."""
+    """The owner's second reading model, or "" when there is none, or it is the first one under any name (`same_model`):
+    a model can't vouch for itself."""
     name = getattr(cfg, "second_model", "") or ""
-    return "" if name == first else name
+    return "" if same_model(name, first) else name
 
 
 class RejectedReply(UserError):
@@ -237,6 +239,7 @@ class GeminiTranscriber:
         self._sleep = sleep  # tests hand in one that doesn't wait
         self.cancel = None  # a threading.Event `extract` sets: checked between attempts
         self.usage: list[dict[str, int]] = []  # token counts per call, read by `extract` for its log
+        self.answered_by = ""  # the model version Gemini says wrote the last reply
 
     def _get_client(self):
         if self._client is None:
@@ -321,7 +324,9 @@ class GeminiTranscriber:
     def transcribe(self, request: TranscribeRequest) -> dict:
         if request.prompt_version != request.expected_version:
             raise UserError(f"this build sends prompt {request.expected_version}, not {request.prompt_version}")
+        self.answered_by = ""
         resp = self._send(request)
+        self.answered_by = str(getattr(resp, "model_version", None) or "")[:100]
         meta = getattr(resp, "usage_metadata", None)
         self.usage.append({
             "prompt": _count(meta, "prompt_token_count"),
@@ -363,6 +368,19 @@ def _matches(entry, key: dict) -> bool:
 def _cached(staging: dict, request: TranscribeRequest, model: str, slot: str, pages: list[int] | None) -> dict | None:
     entry = staging.get("transcripts", {}).get(slot)
     return entry["reply"] if _matches(entry, _key(request, model, pages)) else None
+
+
+def one_model(first: tuple[str, str], second: tuple[str, str]) -> bool:
+    """Whether two readings came from one model, each given as the name asked for and the version Gemini says answered."""
+    return any(same_model(a, b) for a in first for b in second)
+
+
+def read_by_one_model(staging_path: Path) -> bool:
+    """`one_model` for a document's kept replies: the first reading's and the second model's."""
+    kept = json.loads(staging_path.read_text(encoding="utf-8")).get("transcripts", {})
+    entries = (kept.get("main") or {}, kept.get(SECOND_READER_SLOT) or {})  # gone if the file was deleted meanwhile: nothing then counts
+    first, second = ((e.get("model") or "", e.get("model_version") or "") for e in entries)
+    return one_model(first, second)
 
 
 def has_reply(staging: dict, request: TranscribeRequest, model: str) -> bool:
@@ -417,7 +435,7 @@ def transcribe_cached(
         except UserError:
             pass
         else:  # this build accepts what it refused before: no second payment
-            _keep(staging_path, staging, slot, key | {"reply": kept["reply"]}, drop=REJECTED + slot)
+            _keep(staging_path, staging, slot, key | _version(kept.get("model_version")) | {"reply": kept["reply"]}, drop=REJECTED + slot)
             return extraction, True
     if request.before is not None:
         request.before()
@@ -425,15 +443,24 @@ def transcribe_cached(
         reply = transcriber.transcribe(request)
         extraction = check(reply)
     except RejectedReply as exc:
-        _reject(staging_path, staging, slot, key, exc.raw, str(exc))
+        _reject(staging_path, staging, slot, key | _answered(transcriber), exc.raw, str(exc))
         raise UserError(f"{exc} (Gemini was paid once; the reply is kept; name the doc_id to send it again)") from None
     except UserError as exc:
         if reply is None:  # the transcriber refused before sending: nothing was paid
             raise
-        _reject(staging_path, staging, slot, key, reply, str(exc))
+        _reject(staging_path, staging, slot, key | _answered(transcriber), reply, str(exc))
         raise UserError("Gemini was paid once; its reply didn't fit the contract (kept; name the doc_id to send it again)") from None
-    _keep(staging_path, staging, slot, key | {"reply": reply}, drop=REJECTED + slot)
+    _keep(staging_path, staging, slot, key | _answered(transcriber) | {"reply": reply}, drop=REJECTED + slot)
     return extraction, False
+
+
+def _version(version: str | None) -> dict:
+    """What is kept beside a reply about who wrote it. It isn't part of the reply's key: nobody asks for a version."""
+    return {"model_version": version} if version else {}
+
+
+def _answered(transcriber: Transcriber) -> dict:
+    return _version(getattr(transcriber, "answered_by", ""))
 
 
 def _reject(staging_path: Path, staging: dict, slot: str, key: dict, reply, error: str) -> None:

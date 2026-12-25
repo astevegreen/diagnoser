@@ -501,7 +501,7 @@ def reread(staging: dict, order: str | None) -> dict:
                 reads.append({"table": table, "i": i, "field": field, "printed": printed, "iso": item[field]})
     if "date_order" in record:
         record["date_order"] = order
-    checks = [c for c in staging.get("checks") or [] if not (isinstance(c, dict) and c.get("kind") == "date_ahead")]
+    checks = [_second_in(c, order, on) for c in staging.get("checks") or [] if not (isinstance(c, dict) and c.get("kind") == "date_ahead")]
     checks += [{"table": t, "index": i, "page": row.get("page") or 0, "kind": "date_ahead"}
                for t in _HAPPENED for i, row in enumerate(record.get(t) or []) if isinstance(row, dict) and dates.is_ahead(row.get(FIELDS[t]))]
     fact = now | {"order": order}
@@ -511,6 +511,22 @@ def reread(staging: dict, order: str | None) -> dict:
         if len(offered.get(order) or []) >= 2:
             out["candidate_dates"] = offered[order]
     return out
+
+
+def _second_in(check, order: str, on: date | None):
+    """A check with what a second model read (`trust.second_checks`), its dates in `order` like the record's own."""
+    second = check.get("second") if isinstance(check, dict) else None
+    if not isinstance(second, dict):
+        return check
+
+    def turn(row, table: str, field: str):
+        if not isinstance(row, dict) or not (day := row.get("date_read") or row.get(field)):
+            return row
+        iso, printed = read(table, day, order, on)
+        return row | {field: iso} | ({"date_read": printed} if printed is not None else {})
+
+    rows = {t: [turn(r, t, FIELDS[t]) for r in said] for t, said in second.items() if t in FIELDS and isinstance(said, list)}
+    return check | {"second": turn(second, "record", "doc_date") | rows}
 
 
 def moved(reads: list, gone: dict[str, set[int]]) -> list[dict]:

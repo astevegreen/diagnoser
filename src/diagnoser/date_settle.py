@@ -74,6 +74,7 @@ def decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None = No
     from diagnoser.errors import UserError
     from diagnoser.inventory import Inventory, profile_of, root_owners
     from diagnoser.scrub import Scrubber
+    from diagnoser.transcribe import SECOND_READER_SLOT
 
     if cfg is None or not getattr(cfg, "auto_read_digital_labs", False) or (now := _waiting(root, profile, doc_id)) is None:
         return False
@@ -86,6 +87,11 @@ def decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None = No
     if not isinstance(fact, dict) or fact.get("hold") or version != PROMPT_VERSION or not model or staging.get("checks_version") != trust.CHECKS_VERSION:
         return False
     if not _dates_moved_together(staging):
+        return False
+    # What a second model said of it was weighed in the run that asked for it. Nothing of that is asked for again here,
+    # so a report the two read differently in any way waits for a person. So does one with a second model's reply and no
+    # comparison: reading the document again while its order was unsettled drops what the two were found to differ on.
+    if SECOND_READER_SLOT in (staging.get("transcripts") or {}) or any(isinstance(c, dict) and str(c.get("kind")).startswith("second_model_") for c in staging.get("checks") or []):
         return False
     try:
         if staging.get("checked_with") != known_people(root):  # a birth date or a name the page was never checked for
