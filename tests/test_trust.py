@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import types
 from pathlib import Path
 
 import pytest
 
 from diagnoser import events, reading_testset, rebuild, records, rowkey, trust
 from diagnoser.config import ConfigError, MachineConfig
+from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
 
 
@@ -272,74 +272,23 @@ def test_row_confirmed_survives_switch_off_and_row_rejected_suspends_lab_model(f
         conn_on.close()
 
 
-def test_qualify_transcriber_passes_clean_and_fails_silent_error():
-    case_by_text = {}
-    for case in reading_testset.CASES:
-        _pdf, words, _digest = reading_testset._render_pdf(case)
-        text = "\n".join(" ".join(line) for line in reading_testset.printed_lines(words))
-        case_by_text[text] = case
+def test_a_qualification_run_is_what_trust_looks_up(tmp_path):
+    """The run's own fields, recorded, are the key `is_qualified` asks for; tests/test_reading_testset.py judges readers."""
+    class Silent:
+        model = "test-model-1"
 
-    class CleanTranscriber:
-        def transcribe(self, req):
-            c = case_by_text[req.pages[0].text_layer]
-            return types.SimpleNamespace(labs=list(c.truth))
+        def transcribe(self, request):
+            return {"doc_type": "lab_report"}
 
-    res_ok = reading_testset.qualify_transcriber(CleanTranscriber(), model="m-clean", prompt_version="p1")
-    assert res_ok.passed is True
-    assert res_ok.silent_errors == ()
-    assert res_ok.false_alarms == ()
-
-    class SilentBugTranscriber:
-        def transcribe(self, req):
-            c = case_by_text[req.pages[0].text_layer]
-            rows = [dict(r) for r in c.truth]
-            if c.id == "no_reference_ranges":
-                rows = rows[:-1]  # missing row with no ref range -> known silent gap
-            return types.SimpleNamespace(labs=rows)
-
-    res_bad = reading_testset.qualify_transcriber(SilentBugTranscriber(), model="m-bad", prompt_version="p1")
-    assert res_bad.passed is False
-    assert any("no_reference_ranges" in e for e in res_bad.silent_errors)
-
-    # Wrong unit alone must be caught as a silent error (even if not in value/date)
-    class BadUnitTranscriber:
-        def transcribe(self, req):
-            c = case_by_text[req.pages[0].text_layer]
-            rows = [dict(r) for r in c.truth]
-            if c.id == "single_date_panel":
-                rows[0]["unit"] = "mmol/L"
-            return types.SimpleNamespace(labs=rows)
-
-    res_unit = reading_testset.qualify_transcriber(BadUnitTranscriber(), model="m-unit", prompt_version="p1")
-    assert res_unit.passed is False
-    assert any("single_date_panel" in e for e in res_unit.silent_errors)
-
-    # Pair mode: if both readers silently drop one row while second catches another, still fails
-    class DropOneTranscriber:
-        def transcribe(self, req):
-            c = case_by_text[req.pages[0].text_layer]
-            rows = [dict(r) for r in c.truth]
-            if c.id == "no_reference_ranges":
-                rows = rows[:1]
-            return types.SimpleNamespace(labs=rows)
-
-    class DropSameLastTranscriber:
-        def transcribe(self, req):
-            c = case_by_text[req.pages[0].text_layer]
-            rows = [dict(r) for r in c.truth]
-            if c.id == "no_reference_ranges":
-                rows = rows[:-1]
-            return types.SimpleNamespace(labs=rows)
-
-    res_pair_miss = reading_testset.qualify_transcriber(
-        DropOneTranscriber(),
-        model="m1",
-        prompt_version="p1",
-        second_transcriber=DropSameLastTranscriber(),
-        second_model="m2",
-    )
-    assert res_pair_miss.passed is False
-    assert any("no_reference_ranges" in e for e in res_pair_miss.silent_errors)
+    res = reading_testset.qualify_transcriber(Silent(), model=Silent.model)
+    key = {"reader": "gemini", "model": res.model, "prompt_version": res.prompt_version, "checks_version": res.checks_version}
+    assert (res.prompt_version, res.checks_version) == (PROMPT_VERSION, trust.CHECKS_VERSION)
+    for passed in (res.passed, True):
+        trust.record_qualification(
+            tmp_path, **key, passed=passed, silent_errors=len(res.silent_errors), false_alarms=len(res.false_alarms)
+        )
+        assert trust.is_qualified(trust.load_qualifications(tmp_path), **key) is passed
+    assert res.passed is False
 
 
 def test_layout_allows_qualifications_and_fail_closed_checks_and_query_columns(fx):

@@ -1,29 +1,42 @@
 """Bundled synthetic lab-report test set for qualifying reading checks and models (v2 plan §3.4).
 
-Every patient name, number, date, and lab layout in this module is invented. Each `TestCase` renders a
+Every patient name, laboratory, number, date, and layout in this module is invented. Each `TestCase` renders a
 real digital PDF in memory via PyMuPDF with explicit column coordinates so `extract.page_words` produces
-realistic word bounding boxes. Step 1 evaluates the deterministic reading checks against every case's
-ground truth (`truth`) and planted-error scenarios (`planted_errors`), recording both caught checks and
-known gaps where checks alone cannot protect a row.
+realistic word bounding boxes.
+
+- `evaluate_all` tries the deterministic reading checks on every case's answer key (`truth`, `measured`) and
+  planted errors (`planted_errors`), recording what they catch and the known gaps where checks alone cannot
+  protect a row (`KNOWN_GAPS`).
+- `qualify_transcriber` sends the reports to a reader and says whether its replies may be trusted. A reply goes
+  through extraction's own steps (`contract.validate`, `extract.to_record`), and so does the answer key.
 """
 
 from __future__ import annotations
 
+import hashlib
+from collections import Counter
 from dataclasses import dataclass, field
 
 from diagnoser import trust
 from diagnoser.checks import (
+    Check,
     check_dates,
     check_flags,
+    check_homes,
     check_lab_rows,
+    check_measurement_flags,
+    check_measurements,
     check_wrong_person,
     printed_lines,
     unread_result_rows,
 )
-from diagnoser.extract import page_words
+from diagnoser.contract import PROMPT_VERSION, validate
+from diagnoser.errors import UserError
+from diagnoser.extract import DIGITAL_DPI, blank_identity_rows, page_words, split_pressures, to_record
 from diagnoser.ocr import Word
 from diagnoser.pdflib import pymupdf
-from diagnoser.transcribe import PageInput, TranscribeRequest
+from diagnoser.scrub import Scrubber
+from diagnoser.transcribe import PageInput, RejectedReply, TranscribeRequest
 
 TEST_IDENTITIES: dict = {
     "profiles": {
@@ -39,8 +52,9 @@ class PlantedError:
     description: str
     rows: tuple[dict, ...]
     expected_caught: bool
-    expected_kind: str
+    expected_kind: str = ""  # the check that should fire; "" when no check looks at this
     note: str = ""
+    measured: tuple[dict, ...] | None = None  # the measurements as misread; None when they came back right
 
 
 @dataclass(frozen=True)
@@ -49,9 +63,14 @@ class TestCase:
     title: str
     profile: str
     lines: tuple[tuple[tuple[float, str], ...], ...]  # rows of (x_pt, text) cells, spaced vertically
-    truth: tuple[dict, ...]
+    truth: tuple[dict, ...]  # the lab rows as a perfect reply gives them: only what the page prints
     planted_errors: tuple[PlantedError, ...]
     skip_dates: frozenset[str] = frozenset({"1985-06-15"})
+    page_two: tuple[tuple[tuple[float, str], ...], ...] = ()
+    measured: tuple[dict, ...] = ()  # the measurements, likewise
+    facility: str = "Example Valley Laboratory"  # printed at the top of page 1
+    doc_dates: tuple[str, ...] = ("2025-03-14",)  # the days a reader may fairly give as the document's
+    font: str = "helv"
 
 
 @dataclass(frozen=True)
@@ -83,8 +102,8 @@ class EvaluationReport:
     def false_alarms(self) -> list[str]:
         bad: list[str] = []
         for c in self.cases:
-            if c.truth_checks:
-                bad.append(f"{c.case_id}:checks={c.truth_checks}")
+            if blocking := tuple(k for k in c.truth_checks if k != "out_of_range"):  # a result can be out of range
+                bad.append(f"{c.case_id}:checks={blocking}")
             if c.truth_unread:
                 bad.append(f"{c.case_id}:unread={c.truth_unread}")
             if c.case_id != "wrong_person" and c.truth_wrong_person:
@@ -120,6 +139,69 @@ def _lab(
     }
 
 
+def _vital(name: str, value: str, unit: str, measured_at: str = "2025-03-14") -> dict:
+    return {"page": 1, "kind": "vital_sign", "name": name, "value": value, "unit": unit, "measured_at": measured_at}
+
+
+def _but(rows: tuple[dict, ...], index: int, **changed: str | int) -> tuple[dict, ...]:
+    """The rows with one of them misread."""
+    return tuple(r | changed if i == index else r for i, r in enumerate(rows))
+
+
+def _without(rows: tuple[dict, ...], index: int) -> tuple[dict, ...]:
+    return rows[:index] + rows[index + 1 :]
+
+
+_PANEL = (
+    _lab("AST", "31", "U/L", "10-40"),
+    _lab("ALT", "44", "U/L", "7-56"),
+    _lab("Glucose", "91", "mg/dL", "70-99"),
+    _lab("Creatinine", "0.98", "mg/dL", "0.74-1.35"),
+)
+_THREE_DATES = (
+    _lab("Glucose", "91", "mg/dL", "70-99", collected_at="2025-03-14"),
+    _lab("Glucose", "99", "mg/dL", "70-99", collected_at="2025-01-10"),
+    _lab("Glucose", "70", "mg/dL", "70-99", collected_at="2024-09-01"),
+    _lab("LDL", "112", "mg/dL", "<100", collected_at="2025-03-14"),  # over its range, but the page prints no flag
+    _lab("LDL", "100", "mg/dL", "<100", collected_at="2025-01-10"),
+    _lab("LDL", "92", "mg/dL", "<100", collected_at="2024-09-01"),
+)
+_FLAGGED = (
+    _lab("C-Reactive Protein", "<0.5", "mg/L", "<5.0"),
+    _lab("Potassium", "5.6", "mmol/L", "3.5-5.1", flag="H"),
+    _lab("Sodium", "132", "mmol/L", "136-145", flag="L"),
+    _lab("Ferritin", "48", "ng/mL", "30-400"),
+)
+_TWO_PAGES = (
+    _lab("Urea", "5.2", "mmol/L", "2.5-7.8"),
+    _lab("Calcium", "9.4", "mg/dL", "8.6-10.3"),
+    _lab("Hemoglobin", "13.9", "g/dL", "13.2-16.6", page=2),
+    _lab("Platelets", "251", "10^3/uL", "150-400", page=2),
+)
+_DAY_FIRST = (
+    _lab("Haemoglobin", "141", "g/L", "130-170", collected_at="14/03/2025"),
+    _lab("Folate", "9.7", "ug/L", "3.9-20.0", collected_at="14/03/2025"),
+)
+_SIDE_BY_SIDE = (
+    _lab("Sodium", "139", "mmol/L", "136-145"),
+    _lab("AST", "24", "U/L", "10-40"),
+    _lab("Chloride", "103", "mmol/L", "98-107"),
+    _lab("ALP", "71", "U/L", "44-147"),
+)
+_UNITLESS = (
+    _lab("INR", "1.1", "", "0.9-1.2"),
+    _lab("Urine pH", "6.0", "", "5.0-8.0"),
+    _lab("Albumin", "4.3", "g/dL", "3.5-5.0"),
+)
+_VISIT = (
+    _vital("Weight", "70.4", "kg"),
+    _vital("Height", "171", "cm"),
+    _vital("Blood pressure", "118/76", "mmHg"),
+    _vital("Pulse", "64", "bpm"),
+)
+_VISIT_LABS = (_lab("Glucose", "94", "mg/dL", "70-99"),)
+
+
 CASES: tuple[TestCase, ...] = (
     TestCase(
         id="single_date_panel",
@@ -134,48 +216,58 @@ CASES: tuple[TestCase, ...] = (
             ((40, "Glucose"), (210, "91"), (280, "mg/dL"), (360, "70-99")),
             ((40, "Creatinine"), (210, "0.98"), (280, "mg/dL"), (360, "0.74-1.35")),
         ),
-        truth=(
-            _lab("AST", "31", "U/L", "10-40"),
-            _lab("ALT", "44", "U/L", "7-56"),
-            _lab("Glucose", "91", "mg/dL", "70-99"),
-            _lab("Creatinine", "0.98", "mg/dL", "0.74-1.35"),
-        ),
+        truth=_PANEL,
         planted_errors=(
             PlantedError(
                 id="swapped_ast_alt",
                 description="AST and ALT values swapped",
-                rows=(
-                    _lab("AST", "44", "U/L", "10-40"),
-                    _lab("ALT", "31", "U/L", "7-56"),
-                    _lab("Glucose", "91", "mg/dL", "70-99"),
-                    _lab("Creatinine", "0.98", "mg/dL", "0.74-1.35"),
-                ),
+                rows=_but(_but(_PANEL, 0, value="44"), 1, value="31"),
                 expected_caught=True,
                 expected_kind="value_from_other_row",
             ),
             PlantedError(
                 id="ref_bound_as_result",
                 description="Glucose upper reference bound read as result",
-                rows=(
-                    _lab("AST", "31", "U/L", "10-40"),
-                    _lab("ALT", "44", "U/L", "7-56"),
-                    _lab("Glucose", "99", "mg/dL", "70-99"),
-                    _lab("Creatinine", "0.98", "mg/dL", "0.74-1.35"),
-                ),
+                rows=_but(_PANEL, 2, value="99"),
                 expected_caught=True,
                 expected_kind="value_is_ref_bound",
             ),
             PlantedError(
                 id="fabricated_value",
                 description="Creatinine value invented (not printed)",
-                rows=(
-                    _lab("AST", "31", "U/L", "10-40"),
-                    _lab("ALT", "44", "U/L", "7-56"),
-                    _lab("Glucose", "91", "mg/dL", "70-99"),
-                    _lab("Creatinine", "1.22", "mg/dL", "0.74-1.35"),
-                ),
+                rows=_but(_PANEL, 3, value="1.22"),
                 expected_caught=True,
                 expected_kind="value_not_on_row",
+            ),
+            PlantedError(
+                id="unit_left_out",
+                description="Glucose read without its printed unit",
+                rows=_but(_PANEL, 2, unit=""),
+                expected_caught=False,
+                expected_kind="unit_not_on_row",
+                note="The unit check compares a unit that was read; a blank one is taken as a page that prints none.",
+            ),
+            PlantedError(
+                id="range_left_out",
+                description="Glucose read without its printed reference range",
+                rows=_but(_PANEL, 2, ref_range=""),
+                expected_caught=False,
+                note="No check misses the range. Trust holds a row without one unless a qualified second reader agrees.",
+            ),
+            PlantedError(
+                id="range_widened",
+                description="Glucose reference range read wider than printed",
+                rows=_but(_PANEL, 2, ref_range="60-109"),
+                expected_caught=False,
+                note="No check compares a lab row's range with the page, so a misread range can hide a high or low result.",
+            ),
+            PlantedError(
+                id="collection_date_left_out",
+                description="Glucose read without its collection date",
+                rows=_but(_PANEL, 2, collected_at=""),
+                expected_caught=False,
+                expected_kind="collection_date_not_printed",
+                note="The date check skips a blank date; the row then takes the document's date.",
             ),
         ),
     ),
@@ -189,28 +281,22 @@ CASES: tuple[TestCase, ...] = (
             ((40, "Glucose"), (190, "91"), (270, "99"), (350, "70"), (430, "mg/dL"), (490, "70-99")),
             ((40, "LDL"), (190, "112"), (270, "100"), (350, "92"), (430, "mg/dL"), (490, "<100")),
         ),
-        truth=(
-            _lab("Glucose", "91", "mg/dL", "70-99", collected_at="2025-03-14"),
-            _lab("Glucose", "99", "mg/dL", "70-99", collected_at="2025-01-10"),
-            _lab("Glucose", "70", "mg/dL", "70-99", collected_at="2024-09-01"),
-            _lab("LDL", "112", "mg/dL", "<100", collected_at="2025-03-14", flag="H"),
-            _lab("LDL", "100", "mg/dL", "<100", collected_at="2025-01-10"),
-            _lab("LDL", "92", "mg/dL", "<100", collected_at="2024-09-01"),
-        ),
+        truth=_THREE_DATES,
         planted_errors=(
             PlantedError(
                 id="swapped_date_columns",
                 description="Glucose draws assigned to swapped date columns",
-                rows=(
-                    _lab("Glucose", "91", "mg/dL", "70-99", collected_at="2025-01-10"),
-                    _lab("Glucose", "99", "mg/dL", "70-99", collected_at="2025-03-14"),
-                    _lab("Glucose", "70", "mg/dL", "70-99", collected_at="2024-09-01"),
-                    _lab("LDL", "112", "mg/dL", "<100", collected_at="2025-03-14", flag="H"),
-                    _lab("LDL", "100", "mg/dL", "<100", collected_at="2025-01-10"),
-                    _lab("LDL", "92", "mg/dL", "<100", collected_at="2024-09-01"),
-                ),
+                rows=_but(_but(_THREE_DATES, 0, collected_at="2025-01-10"), 1, collected_at="2025-03-14"),
                 expected_caught=True,
                 expected_kind="date_from_other_column",
+            ),
+            PlantedError(
+                id="earlier_draw_left_out",
+                description="The September LDL omitted from the three-date table",
+                rows=_without(_THREE_DATES, 5),
+                expected_caught=False,
+                expected_kind="unread_result_row",
+                note="unread_result_rows counts printed rows, not cells: one result read from a row covers the whole row.",
             ),
         ),
     ),
@@ -294,7 +380,8 @@ CASES: tuple[TestCase, ...] = (
         profile="pa",
         lines=(
             ((40, "Patient: Quillon Testperson"),),
-            ((40, "Collected: 03/14/2025"), (260, "Printed: 03/16/2025")),
+            ((40, "Collected: 03/14/2025"),),
+            ((40, "Printed: 03/16/2025"),),
             ((40, "TSH"), (210, "2.1"), (280, "mIU/L"), (360, "0.4-4.0")),
         ),
         truth=(_lab("TSH", "2.1", "mIU/L", "0.4-4.0", collected_at="2025-03-14"),),
@@ -308,6 +395,7 @@ CASES: tuple[TestCase, ...] = (
                 note="Row check does not fire because 2025-03-16 is printed; caught at document level via candidate_dates.",
             ),
         ),
+        doc_dates=("2025-03-14", "2025-03-16"),
     ),
     TestCase(
         id="no_reference_ranges",
@@ -386,55 +474,278 @@ CASES: tuple[TestCase, ...] = (
             ),
         ),
     ),
+    TestCase(
+        id="detection_limit_and_flags",
+        title="Result below the detection limit, and printed H and L flags",
+        profile="pa",
+        lines=(
+            ((40, "Patient: Quillon Testperson"),),
+            ((40, "Collected: 03/14/2025"),),
+            ((40, "Test"), (200, "Result"), (260, "Flag"), (310, "Reference"), (420, "Units")),
+            ((40, "C-Reactive Protein"), (200, "<0.5"), (310, "<5.0"), (420, "mg/L")),
+            ((40, "Potassium"), (200, "5.6"), (260, "H"), (310, "3.5-5.1"), (420, "mmol/L")),
+            ((40, "Sodium"), (200, "132"), (260, "L"), (310, "136-145"), (420, "mmol/L")),
+            ((40, "Ferritin"), (200, "48"), (310, "30-400"), (420, "ng/mL")),
+        ),
+        truth=_FLAGGED,
+        planted_errors=(
+            PlantedError(
+                id="less_than_sign_dropped",
+                description="C-Reactive Protein <0.5 read as 0.5",
+                rows=_but(_FLAGGED, 0, value="0.5"),
+                expected_caught=True,
+                expected_kind="value_not_on_row",
+            ),
+            PlantedError(
+                id="flag_swapped",
+                description="Potassium's printed H read as L",
+                rows=_but(_FLAGGED, 1, flag="L"),
+                expected_caught=True,
+                expected_kind="flag_disagrees",
+            ),
+            PlantedError(
+                id="flag_left_out",
+                description="Potassium's printed H not read",
+                rows=_but(_FLAGGED, 1, flag=""),
+                expected_caught=False,
+                expected_kind="flag_disagrees",
+                note="Only out_of_range fires, which never holds a row. The value and its range are still right.",
+            ),
+            PlantedError(
+                id="test_name_shortened",
+                description="C-Reactive Protein read as Protein, another test",
+                rows=_but(_FLAGGED, 0, analyte="Protein"),
+                expected_caught=False,
+                expected_kind="test_name_not_on_page",
+                note="Any part of a printed name counts as the name.",
+            ),
+        ),
+        facility="Sample Ridge Diagnostics",
+        font="tiro",
+    ),
+    TestCase(
+        id="two_page_report",
+        title="Results continued on a second page",
+        profile="pa",
+        lines=(
+            ((40, "Patient: Quillon Testperson"), (420, "Page 1 of 2")),
+            ((40, "Collected: 03/14/2025"),),
+            ((40, "Urea"), (210, "5.2"), (280, "mmol/L"), (360, "2.5-7.8")),
+            ((40, "Calcium"), (210, "9.4"), (280, "mg/dL"), (360, "8.6-10.3")),
+        ),
+        page_two=(
+            ((40, "Patient: Quillon Testperson"), (420, "Page 2 of 2")),
+            ((40, "Hemoglobin"), (210, "13.9"), (280, "g/dL"), (360, "13.2-16.6")),
+            ((40, "Platelets"), (210, "251"), (280, "10^3/uL"), (360, "150-400")),
+        ),
+        truth=_TWO_PAGES,
+        planted_errors=(
+            PlantedError(
+                id="second_page_left_out",
+                description="Nothing read from page 2",
+                rows=_TWO_PAGES[:2],
+                expected_caught=True,
+                expected_kind="unread_result_row",
+            ),
+            PlantedError(
+                id="wrong_page_cited",
+                description="Hemoglobin said to be on page 1",
+                rows=_but(_TWO_PAGES, 2, page=1),
+                expected_caught=True,
+                expected_kind="test_name_not_on_page",
+            ),
+        ),
+    ),
+    TestCase(
+        id="day_first_date",
+        title="Collection date printed day first, range before result",
+        profile="pa",
+        lines=(
+            ((40, "Patient: Quillon Testperson"),),
+            ((40, "Collected: 14/03/2025"),),
+            ((40, "Test"), (200, "Normal range"), (320, "Result"), (400, "Units")),
+            ((40, "Haemoglobin"), (200, "130-170"), (320, "141"), (400, "g/L")),
+            ((40, "Folate"), (200, "3.9-20.0"), (320, "9.7"), (400, "ug/L")),
+        ),
+        truth=_DAY_FIRST,
+        planted_errors=(
+            PlantedError(
+                id="day_first_date_misread",
+                description="14/03/2025 read as 15 March 2025",
+                rows=_but(_DAY_FIRST, 0, collected_at="2025-03-15"),
+                expected_caught=False,
+                expected_kind="collection_date_not_printed",
+                note="Dates are read month first, so this page shows the date check no date to compare with.",
+            ),
+        ),
+        facility="Placeholder Infirmary Pathology",
+        doc_dates=("14/03/2025",),
+        font="cour",
+    ),
+    TestCase(
+        id="side_by_side_panels",
+        title="Two result columns side by side, with a footnote",
+        profile="pa",
+        lines=(
+            ((40, "Patient: Quillon Testperson"),),
+            ((40, "Collected: 03/14/2025"),),
+            ((40, "Electrolytes"), (320, "Liver *")),
+            ((40, "Sodium"), (110, "139"), (150, "136-145"), (215, "mmol/L"), (320, "AST"), (380, "24"), (420, "10-40"), (480, "U/L")),
+            ((40, "Chloride"), (110, "103"), (150, "98-107"), (215, "mmol/L"), (320, "ALP"), (380, "71"), (420, "44-147"), (480, "U/L")),
+            ((40, "* Suggest repeating the liver panel within 30 days."),),
+        ),
+        truth=_SIDE_BY_SIDE,
+        planted_errors=(
+            PlantedError(
+                id="neighbour_result_read",
+                description="Sodium given the AST result printed on the same line",
+                rows=_but(_SIDE_BY_SIDE, 0, value="24"),
+                expected_caught=True,
+                expected_kind="value_not_first_on_row",
+            ),
+            PlantedError(
+                id="right_column_test_left_out",
+                description="ALP omitted from the right-hand column",
+                rows=_without(_SIDE_BY_SIDE, 3),
+                expected_caught=False,
+                expected_kind="unread_result_row",
+                note="The left-hand test on the same line covers the whole line for unread_result_rows.",
+            ),
+        ),
+        font="tiro",
+    ),
+    TestCase(
+        id="no_unit_printed",
+        title="Tests that print no unit",
+        profile="pa",
+        lines=(
+            ((40, "Patient: Quillon Testperson"),),
+            ((40, "Collected: 03/14/2025"),),
+            ((40, "Test"), (210, "Result"), (280, "Unit"), (360, "Reference")),
+            ((40, "INR"), (210, "1.1"), (360, "0.9-1.2")),
+            ((40, "Urine pH"), (210, "6.0"), (360, "5.0-8.0")),
+            ((40, "Albumin"), (210, "4.3"), (280, "g/dL"), (360, "3.5-5.0")),
+        ),
+        truth=_UNITLESS,
+        planted_errors=(
+            PlantedError(
+                id="unit_invented",
+                description="INR given a unit the page doesn't print",
+                rows=_but(_UNITLESS, 0, unit="sec"),
+                expected_caught=False,
+                expected_kind="unit_not_on_row",
+                note="A row that prints no unit raises nothing, since a table may print it in its header.",
+            ),
+            PlantedError(
+                id="row_doubled",
+                description="Albumin returned twice",
+                rows=(*_UNITLESS, _UNITLESS[2]),
+                expected_caught=False,
+                note="No check counts how often a printed row was read.",
+            ),
+        ),
+    ),
+    TestCase(
+        id="visit_measurements",
+        title="Clinic visit with four measurements and one lab result",
+        profile="pa",
+        lines=(
+            ((40, "Patient: Quillon Testperson"),),
+            ((40, "Measured and collected: 03/14/2025"),),
+            ((40, "Weight"), (210, "70.4"), (280, "kg")),
+            ((40, "Height"), (210, "171"), (280, "cm")),
+            ((40, "Blood pressure"), (210, "118/76"), (280, "mmHg")),
+            ((40, "Pulse"), (210, "64"), (280, "bpm")),
+            ((40, "Glucose"), (210, "94"), (280, "mg/dL"), (360, "70-99")),
+        ),
+        truth=_VISIT_LABS,
+        measured=_VISIT,
+        planted_errors=(
+            PlantedError(
+                id="measurement_misread",
+                description="Weight 70.4 read as 74.0",
+                rows=_VISIT_LABS,
+                measured=_but(_VISIT, 0, value="74.0"),
+                expected_caught=True,
+                expected_kind="value_not_on_row",
+            ),
+            PlantedError(
+                id="measurement_left_out",
+                description="Pulse omitted from transcription",
+                rows=_VISIT_LABS,
+                measured=_without(_VISIT, 3),
+                expected_caught=False,
+                expected_kind="unread_result_row",
+                note="A measurement printed without a reference range isn't counted as a result row.",
+            ),
+        ),
+        facility="Mockingbird Example Clinic",
+    ),
 )
 
 KNOWN_GAPS: frozenset[tuple[str, str]] = frozenset({
     ("print_date_beside_collection", "print_date_used_as_collection"),
     ("no_reference_ranges", "missing_row_no_range"),
     ("word_results", "missing_word_result_row"),
+    ("single_date_panel", "unit_left_out"),
+    ("single_date_panel", "range_left_out"),
+    ("single_date_panel", "range_widened"),
+    ("single_date_panel", "collection_date_left_out"),
+    ("multi_date_cumulative", "earlier_draw_left_out"),
+    ("detection_limit_and_flags", "flag_left_out"),
+    ("detection_limit_and_flags", "test_name_shortened"),
+    ("day_first_date", "day_first_date_misread"),
+    ("side_by_side_panels", "right_column_test_left_out"),
+    ("no_unit_printed", "unit_invented"),
+    ("no_unit_printed", "row_doubled"),
+    ("visit_measurements", "measurement_left_out"),
 })
 
 
-def render_words(case: TestCase) -> dict[int, list[Word]]:
-    """Render a `TestCase` as a digital PDF in memory and extract its page words with real bounding boxes."""
+def render_pdf(case: TestCase) -> bytes:
+    """A `TestCase` as a digital PDF; the same bytes each time, so a recorded reply finds its report by hash."""
     with pymupdf.open() as doc:
-        page = doc.new_page(width=612, height=792)
-        y = 72.0
-        for row in case.lines:
-            for x, text in row:
-                page.insert_text((x, y), text, fontsize=10, fontname="helv")
-            y += 22.0
-        pdf_bytes = doc.tobytes()
-    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
-        return {1: page_words(doc[0])}
+        for lines in (((((40, case.facility),),) + case.lines), case.page_two):
+            if not lines:
+                continue
+            page = doc.new_page(width=612, height=792)
+            for n, row in enumerate(lines):
+                for x, text in row:
+                    page.insert_text((x, 50.0 + 22.0 * n), text, fontsize=10, fontname=case.font)
+        return doc.tobytes(no_new_id=True)
+
+
+def render_words(case: TestCase) -> dict[int, list[Word]]:
+    """The page words of the rendered case, with real bounding boxes."""
+    with pymupdf.open(stream=render_pdf(case), filetype="pdf") as doc:
+        return {n: page_words(page) for n, page in enumerate(doc, 1)}
 
 
 def _run_checks(
-    case: TestCase,
-    rows: list[dict],
-    words: dict[int, list[Word]],
-) -> tuple[tuple[str, ...], int, tuple[str, ...], tuple[str, ...]]:
-    checks = check_lab_rows(rows, words) + check_flags(rows)
-    date_checks, candidates = check_dates(rows, [], words, skip_dates=set(case.skip_dates))
-    checks += date_checks
-    unread = unread_result_rows(rows, [], words)
+    case: TestCase, rows: list[dict], measured: list[dict], words: dict[int, list[Word]]
+) -> tuple[list[Check], list[dict], list[str], list[str]]:
+    """What `extract` runs on lab rows and measurements: (checks, unread rows by page, other people named, candidate dates)."""
+    checks = check_lab_rows(rows, words) + check_measurements(measured, words, rows)
+    checks += check_flags(rows) + check_measurement_flags(measured)
+    checks += [Check(t, i, {"measurements": measured, "lab_results": rows}[t][i]["page"], kind) for t, i, kind in check_homes(measured, rows)]
+    date_checks, candidates = check_dates(rows, measured, words, skip_dates=set(case.skip_dates))
     all_lines = "\n".join(" ".join(line) for line in printed_lines(words))
     wrong = check_wrong_person(all_lines, case.profile, TEST_IDENTITIES)
-    kinds = sorted({c.kind for c in checks})
-    if unread:
-        kinds.append("unread_result_row")
-    if wrong:
-        kinds.append("wrong_person")
-    return tuple(sorted(set(kinds))), sum(u["count"] for u in unread), tuple(wrong), tuple(candidates)
+    return checks + date_checks, unread_result_rows(rows, measured, words), wrong, candidates
+
+
+def _kinds(checks: list[Check], unread: list[dict], wrong: list[str]) -> tuple[str, ...]:
+    return tuple(sorted({c.kind for c in checks} | ({"unread_result_row"} if unread else set()) | ({"wrong_person"} if wrong else set())))
 
 
 def evaluate_case(case: TestCase) -> CaseResult:
     words = render_words(case)
-    truth_kinds, truth_unread, truth_wrong, candidates = _run_checks(case, [dict(r) for r in case.truth], words)
-    row_truth_checks = tuple(k for k in truth_kinds if k != "wrong_person") if case.id == "wrong_person" else truth_kinds
+    checks, unread, wrong, candidates = _run_checks(case, list(case.truth), list(case.measured), words)
     scenarios: list[ScenarioResult] = []
     for err in case.planted_errors:
-        kinds, _unread, _wrong, sc_candidates = _run_checks(case, [dict(r) for r in err.rows], words)
+        measured = case.measured if err.measured is None else err.measured
+        *found, sc_candidates = _run_checks(case, list(err.rows), list(measured), words)
+        kinds = _kinds(*found)
         scenarios.append(
             ScenarioResult(
                 case_id=case.id,
@@ -443,15 +754,15 @@ def evaluate_case(case: TestCase) -> CaseResult:
                 expected_kind=err.expected_kind,
                 caught=err.expected_kind in kinds,
                 kinds=kinds,
-                candidate_dates=sc_candidates,
+                candidate_dates=tuple(sc_candidates),
             )
         )
     return CaseResult(
         case_id=case.id,
-        truth_checks=row_truth_checks,
-        truth_unread=truth_unread,
-        truth_wrong_person=truth_wrong,
-        candidate_dates=candidates,
+        truth_checks=_kinds(checks, unread, [] if case.id == "wrong_person" else wrong),
+        truth_unread=sum(u["count"] for u in unread),
+        truth_wrong_person=tuple(wrong),
+        candidate_dates=tuple(candidates),
         scenarios=tuple(scenarios),
     )
 
@@ -460,180 +771,153 @@ def evaluate_all() -> EvaluationReport:
     return EvaluationReport(cases=tuple(evaluate_case(c) for c in CASES))
 
 
+# ---- qualifying a reader ------------------------------------------------------------------
+
+
 @dataclass(frozen=True)
 class QualificationResult:
+    """Whether a reader, or a pair of them, read every report right. Every finding is a sentence naming its report."""
+
     model: str
     prompt_version: str
     checks_version: str
     second_model: str | None
-    silent_errors: tuple[str, ...]
-    false_alarms: tuple[str, ...]
+    silent_errors: tuple[str, ...]  # mistakes no check noticed: the ones auto-read would let through
+    caught_errors: tuple[str, ...]  # mistakes a check noticed, and results that never came back
+    false_alarms: tuple[str, ...]  # checks that would hold a report that was read right
 
     @property
     def passed(self) -> bool:
-        return not self.silent_errors and not self.false_alarms
+        return not (self.silent_errors or self.caught_errors or self.false_alarms)
+
+    @property
+    def reason(self) -> str:
+        if self.passed:
+            return f"Passed: all {len(CASES)} test reports came back complete and as printed."
+        groups = (
+            (self.silent_errors, "no check noticed"), (self.caught_errors, "noticed"), (self.false_alarms, "false alarms"),
+        )
+        counts = ", ".join(f"{len(found)} {what}" for found, what in groups if found)
+        first = next(found[0] for found, _what in groups if found)
+        return f"Failed: a reader must bring back every test report complete and as printed. Mistakes: {counts}. First: {first}"
 
 
-def _render_pdf(case: TestCase) -> tuple[bytes, dict[int, list[Word]], str]:
-    import hashlib
-
-    with pymupdf.open() as doc:
-        page = doc.new_page(width=612, height=792)
-        y = 72.0
-        for row in case.lines:
-            for x, text in row:
-                page.insert_text((x, y), text, fontsize=10, fontname="helv")
-            y += 22.0
-        pdf_bytes = doc.tobytes()
-    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
-        words = {1: page_words(doc[0])}
-        png = doc[0].get_pixmap(dpi=150).tobytes("png")
-    return pdf_bytes, words, hashlib.sha256(pdf_bytes).hexdigest()
+# What makes two rows of a record the same reading. The rest (specimen, method, setting, position) isn't compared.
+_COMPARED = {
+    "lab_results": ("page", "analyte_raw", "value_raw", "unit_raw", "ref_text", "collected_at", "flag"),
+    "measurements": ("page", "name", "value_raw", "unit_raw", "ref_text", "measured_at", "flag", "kind", "site", "section"),
+}
+_DASHES = str.maketrans("\u2010\u2011\u2012\u2013\u2212", "-----")
 
 
-def _row_sig(row: dict) -> tuple[str, str, str, str, str, str]:
-    def norm(v: object) -> str:
-        return " ".join(str(v or "").casefold().split())
-
-    return (
-        norm(row.get("analyte") or row.get("analyte_raw")),
-        norm(row.get("value") if row.get("value") is not None else row.get("value_raw")),
-        norm(row.get("unit") or row.get("unit_raw")),
-        norm(row.get("ref_range") or row.get("ref_text")),
-        str(row.get("collected_at") or "").strip()[:10],
-        norm(row.get("flag")),
+def _row_sig(table: str, row: dict) -> tuple[str, ...]:
+    """A record row as compared: case, spaces and the kind of dash don't count, and a date counts by its day."""
+    texts = [str(row.get(f) or "") for f in _COMPARED[table]]
+    return tuple(
+        "".join((t[:10] if f.endswith("_at") else t).casefold().split()).translate(_DASHES) for f, t in zip(_COMPARED[table], texts)
     )
 
 
-def _extraction_rows(extraction) -> list[dict]:
-    out: list[dict] = []
-    for row in getattr(extraction, "labs", ()) or ():
-        if isinstance(row, dict):
-            out.append({
-                "page": row.get("page", 1),
-                "analyte": row.get("analyte") or row.get("analyte_raw") or "",
-                "value": str(row.get("value") if row.get("value") is not None else row.get("value_raw") or ""),
-                "unit": row.get("unit") or row.get("unit_raw") or "",
-                "ref_range": row.get("ref_range") or row.get("ref_text") or "",
-                "collected_at": row.get("collected_at") or "",
-                "flag": row.get("flag") or "",
-            })
-        else:
-            out.append({
-                "page": getattr(row, "page", 1),
-                "analyte": getattr(row, "analyte", "") or "",
-                "value": str(getattr(row, "value", "") or ""),
-                "unit": getattr(row, "unit", "") or "",
-                "ref_range": getattr(row, "ref_range", "") or "",
-                "collected_at": getattr(row, "collected_at", "") or "",
-                "flag": getattr(row, "flag", "") or "",
-            })
-    return out
+def _says(sig: tuple[str, ...]) -> str:
+    return f"page {sig[0]}, " + " ".join(part for part in sig[1:] if part)
 
 
-def _blocking_row_indices(case: TestCase, rows: list[dict], words: dict[int, list[Word]]) -> tuple[set[int], bool, tuple[str, ...]]:
-    """Return (row_indices_held_by_blocking_check, has_unread, wrong_person_tuple)."""
-    checks = check_lab_rows(rows, words) + check_flags(rows)
-    date_checks, _ = check_dates(rows, [], words, skip_dates=set(case.skip_dates))
-    checks += date_checks
-    unread = unread_result_rows(rows, [], words)
-    all_lines = "\n".join(" ".join(line) for line in printed_lines(words))
-    wrong = check_wrong_person(all_lines, case.profile, TEST_IDENTITIES)
-    blocked: set[int] = set()
-    for c in checks:
-        if c.kind == "out_of_range":
-            continue
-        if c.index is None:
-            blocked.update(range(len(rows)))
-        else:
-            blocked.add(c.index)
-    if wrong:
-        blocked.update(range(len(rows)))
-    return blocked, bool(unread), tuple(wrong)
+def _as_record(case: TestCase, reply: dict, words: dict[int, list[Word]]) -> tuple[dict, list[Check], set[int], bool]:
+    """A reply taken through extraction's own steps: (record, checks, pages with an unread row, whether it is the wrong person's)."""
+    extraction = validate(reply)
+    rows, measured = ([r.model_dump() for r in t] for t in (extraction.lab_results, extraction.measurements))
+    checks, unread, wrong, _candidates = _run_checks(case, rows, measured, words)
+    scrub = Scrubber([n for person in TEST_IDENTITIES["profiles"].values() for n in person["names"]])
+    record = to_record(extraction, scrub)
+    checks = split_pressures(record, checks, [])
+    checks += blank_identity_rows(record, scrub)
+    return record, checks, {u["page"] for u in unread}, bool(wrong)
+
+
+def _judge(case: TestCase, reply: dict, words: dict[int, list[Word]]) -> tuple[list[str], list[str], list[str]]:
+    """One reply against the answer key: (silent errors, caught errors, false alarms)."""
+    key, *_ = _as_record(case, {
+        "doc_type": "lab_report", "facility": case.facility, "doc_date": case.doc_dates[0],
+        "lab_results": list(case.truth), "measurements": list(case.measured),
+    }, words)
+    try:
+        record, checks, unread_pages, wrong = _as_record(case, reply, words)
+    except UserError as exc:
+        return [], [f"{case.id}: {exc}"], []
+    silent: list[str] = []
+    caught: list[str] = []
+    held = [c.as_dict() for c in checks]
+    for table in _COMPARED:
+        missing = Counter(_row_sig(table, r) for r in key.get(table) or [])
+        misread: Counter = Counter()  # (page, name) of each wrong row, which stands in for the printed row it misread
+        for i, row in enumerate(record.get(table) or []):
+            sig = _row_sig(table, row)
+            if missing[sig]:
+                missing[sig] -= 1
+                continue
+            misread[sig[:2]] += 1
+            noticed = wrong or row["page"] in unread_pages or trust._row_has_blocking_check(held, table, i, row["page"])
+            (caught if noticed else silent).append(f"{case.id}: gave a row the page doesn't print ({_says(sig)})")
+        for sig in missing.elements():
+            if misread[sig[:2]]:
+                misread[sig[:2]] -= 1
+                continue
+            noticed = wrong or int(sig[0]) in unread_pages
+            (caught if noticed else silent).append(f"{case.id}: left out a printed row ({_says(sig)})")
+    lab = trust.lab_key(record)
+    if not lab:
+        caught.append(f"{case.id}: left out the laboratory")  # trust lets nothing through without one
+    elif lab != trust.lab_key(key):
+        silent.append(f"{case.id}: gave the wrong laboratory")
+    if str(record.get("doc_date") or "")[:10] not in ("", *case.doc_dates):  # left out, extraction finds it itself
+        silent.append(f"{case.id}: gave the wrong document date")
+    if silent or caught:
+        return silent, caught, []
+    alarms = sorted({c.kind for c in checks if c.kind != "out_of_range"} | ({"unread_result_row"} if unread_pages else set()))
+    return [], [], [f"{case.id}: read right, but held by {', '.join(alarms)}"] if alarms else []
+
+
+def _request(case: TestCase, prompt_version: str) -> tuple[TranscribeRequest, dict[int, list[Word]]]:
+    """What `extract` sends for a digital PDF, and the page words its checks use."""
+    pdf = render_pdf(case)
+    with pymupdf.open(stream=pdf, filetype="pdf") as doc:
+        pages = tuple(PageInput(n, p.get_pixmap(dpi=DIGITAL_DPI).tobytes("png"), p.get_text()) for n, p in enumerate(doc, 1))
+        words = {n: page_words(p) for n, p in enumerate(doc, 1)}
+    return TranscribeRequest(hashlib.sha256(pdf).hexdigest(), pages, prompt_version), words
 
 
 def qualify_transcriber(
     transcriber,
     *,
     model: str,
-    prompt_version: str,
+    prompt_version: str = PROMPT_VERSION,
     checks_version: str = trust.CHECKS_VERSION,
     second_transcriber=None,
     second_model: str | None = None,
 ) -> QualificationResult:
     """Qualify a transcriber (or pair) against all synthetic cases in ``CASES``.
 
-    Any wrong value, wrong unit/ref/flag/date, or missing row that is NOT caught by a blocking
-    deterministic check (excluding ``out_of_range``) counts as a silent error. Passes ONLY when
-    ``silent_errors`` and ``false_alarms`` are empty.
+    One rule: every report must come back complete and as printed (lab rows, measurements, laboratory, document date).
+    None of them is hard to read, so a mistake that a check would have noticed fails the reader too; otherwise one that
+    returned nothing, or nothing but nonsense, could pass.
+
+    A pair passes when each reader passes. ``trust`` asks for the first reader's own pass before it looks at a pair, and
+    the pair then only promotes rows both returned alike: a row the first reader missed holds nothing back, whatever the
+    second one found.
+
+    One call per report and reader. An API failure is raised, not judged; a reply that can't be used counts as a mistake.
     """
-    from collections import Counter
-
-    silent_errors: list[str] = []
-    false_alarms: list[str] = []
+    found: tuple[list[str], list[str], list[str]] = ([], [], [])
     for case in CASES:
-        pdf_bytes, words, digest = _render_pdf(case)
-        text_layer = "\n".join(" ".join(line) for line in printed_lines(words))
-        with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
-            png = doc[0].get_pixmap(dpi=150).tobytes("png")
-        req = TranscribeRequest(
-            sha256=digest,
-            pages=(PageInput(page=1, image=png, text_layer=text_layer),),
-            prompt_version=prompt_version,
-        )
-        rows = _extraction_rows(transcriber.transcribe(req))
-        kinds, unread, wrong, _candidates = _run_checks(case, rows, words)
-        blocked_idx, has_unread, _ = _blocking_row_indices(case, rows, words)
-        if case.id != "wrong_person" and wrong:
-            false_alarms.append(f"{case.id}:wrong_person={wrong}")
-
-        truth_ctr = Counter(_row_sig(r) for r in case.truth)
-        got_ctr = Counter(_row_sig(r) for r in rows)
-
-        second_ctr: Counter | None = None
-        if second_transcriber is not None:
-            second_rows = _extraction_rows(second_transcriber.transcribe(req))
-            second_ctr = Counter(_row_sig(r) for r in second_rows)
-
-        if got_ctr == truth_ctr:
-            row_kinds = tuple(k for k in kinds if k != "wrong_person") if case.id == "wrong_person" else kinds
-            if row_kinds or unread:
-                false_alarms.append(f"{case.id}:checks={row_kinds},unread={unread}")
-            if second_ctr is not None and second_ctr != truth_ctr:
-                false_alarms.append(f"{case.id}:second_reader_disagreed")
-            continue
-
-        # Check every mismatched returned row is held by a blocking check (not out_of_range or unrelated row).
-        rem_truth = Counter(truth_ctr)
-        uncaught_wrong: list[tuple[str, str, str, str, str, str]] = []
-        for idx, row in enumerate(rows):
-            sig = _row_sig(row)
-            if rem_truth[sig] > 0:
-                rem_truth[sig] -= 1
+        request, words = _request(case, prompt_version)
+        for who, reader in (("", transcriber), ("second reader, ", second_transcriber)):
+            if reader is None:
                 continue
-            if second_ctr is not None and second_ctr[sig] == 0:
-                continue  # pair disagreement catches this row
-            if idx not in blocked_idx:
-                uncaught_wrong.append(sig)
-        if uncaught_wrong:
-            silent_errors.append(f"{case.id}:uncaught_wrong={uncaught_wrong}")
-
-        # Check missing rows (preserving multiplicity).
-        missing_ctr = truth_ctr - got_ctr
-        if missing_ctr:
-            if second_ctr is not None:
-                # A missing row is caught only if the second reader found it or unread fired.
-                still_missing = missing_ctr - second_ctr
-                if still_missing and not has_unread:
-                    silent_errors.append(f"{case.id}:missing_uncaught={list(still_missing.elements())}")
-            elif not has_unread:
-                silent_errors.append(f"{case.id}:missing_uncaught={list(missing_ctr.elements())}")
-
-    return QualificationResult(
-        model=model,
-        prompt_version=prompt_version,
-        checks_version=checks_version,
-        second_model=second_model,
-        silent_errors=tuple(silent_errors),
-        false_alarms=tuple(false_alarms),
-    )
+            try:
+                judged = _judge(case, reader.transcribe(request), words)
+            except RejectedReply as exc:
+                judged = ([], [f"{case.id}: {exc}"], [])
+            for total, new in zip(found, judged):
+                total += [who + text for text in new]
+    silent, caught, alarms = map(tuple, found)
+    return QualificationResult(model, prompt_version, checks_version, second_model, silent, caught, alarms)
