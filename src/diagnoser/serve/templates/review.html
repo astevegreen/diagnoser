@@ -161,7 +161,7 @@
         <legend>Row {{ lab.i + 1 }}{% if lab.place %}, {{ lab.place }}{% endif %}</legend>
         {% if lab.checks %}<ul class="checks">{% for c in lab.checks %}<li>{{ c }}</li>{% endfor %}</ul>
         {% if lab.crop_url %}<figure class="row-crop"><img src="{{ lab.crop_url }}" alt="Crop of page {{ lab.page }} for row {{ lab.i + 1 }}" loading="lazy"><figcaption class="muted">Crop from page {{ lab.page }}</figcaption></figure>
-        {% elif page_images and lab.page %}<p class="muted">Check page {{ lab.page }} on the left.</p>{% endif %}{% endif %}
+        {% elif page_images and lab.page %}<p class="muted">Check page {{ lab.page }} of the document.</p>{% endif %}{% endif %}
         {% if lab.page_dropped %}<p class="muted">Dropped on the Rows page, so it stays out of the cache; keep it here, since dropping an earlier row would move it.</p>{% endif %}
         <div class="grid">
           <label>Test <input name="lab-{{ lab.i }}-analyte_raw" value="{{ lab["values"].analyte_raw }}"></label>
@@ -182,7 +182,7 @@
         <legend>{{ group.heading }}, row {{ row.i + 1 }}{% if row.place %}, {{ row.place }}{% endif %}</legend>
         {% if row.checks %}<ul class="checks">{% for c in row.checks %}<li>{{ c }}</li>{% endfor %}</ul>
         {% if row.crop_url %}<figure class="row-crop"><img src="{{ row.crop_url }}" alt="Crop of page {{ row.page }} for {{ group.heading }} row {{ row.i + 1 }}" loading="lazy"><figcaption class="muted">Crop from page {{ row.page }}</figcaption></figure>
-        {% elif page_images and row.page %}<p class="muted">Check page {{ row.page }} on the left.</p>{% endif %}{% endif %}
+        {% elif page_images and row.page %}<p class="muted">Check page {{ row.page }} of the document.</p>{% endif %}{% endif %}
         {% if row.page_dropped %}<p class="muted">Dropped on the Rows page, so it stays out of the cache; keep it here, since dropping an earlier row would move it.</p>{% endif %}
         <div class="grid other">
           {% for f in group.fields %}

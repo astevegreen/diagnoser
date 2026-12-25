@@ -205,6 +205,8 @@ The Plotly chart pages open in their own tab without `app.css`; `trends.chart_cs
 background colours over its own: the light set, then the dark set always (Dark), never (Light), or under
 `prefers-color-scheme: dark` (Auto). Each chart route reads the cookie and writes the same
 `<meta name="color-scheme">`. The charts use this palette's canvas, ink and hairline values.
+Below 1120 px the issue timeline lays itself out again (`issue_timeline_phone`): each row's name sits above its row,
+titles, notes and hover text are wrapped, and markers of one row that would cover each other sit one under the other.
 A chart's set-range view adds a head above the plot (`trends.view_header`): a two-way switch of plain links and,
 while the database lacks a set-range decision, a warn banner; `trends.header_css` styles it from copies of these
 tokens (`_HEAD_LIGHT`, `_HEAD_DARK`).
