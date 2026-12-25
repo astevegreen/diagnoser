@@ -369,7 +369,7 @@ def test_a_bundle_keeps_every_value_kind_and_component(fx, run):
     assert "12 lab result(s)" in out  # the fixture's 3, five value kinds, two components, a value and its component
     assert "4 resource(s) skipped, 1 observation(s) with a value we don't read." in out
     (doc,) = (d for d in _verified(fx) if d["source_kind"] == "fhir")
-    assert doc["extractor_version"] == "fhir-import-6"
+    assert doc["extractor_version"] == "fhir-import-7"
     run_rebuild(fx.ctx, fx.cfg)
     rows = dict(_rows(fx.ctx.cache_db, "SELECT loinc, coalesce(value_text, value_raw) FROM lab_results WHERE loinc LIKE '00%'"))
     assert rows == {

@@ -504,6 +504,27 @@ def test_an_answer_that_misses_one_or_is_out_of_date_or_too_many_changes_nothing
     assert _waiting(bfx) == ask
 
 
+def test_a_new_draft_the_same_day_leaves_the_kept_questions_on_the_brief(bfx):
+    day, new = "2026-11-20", ["Is the zindle dose right?", "Should the scan be repeated?", "Is a specialist needed?"]
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, day)
+    ask = _waiting(bfx)
+    brief_agent.answer_earlier(bfx.data_root, "pa", {k: "keep" if t == QUESTIONS[0] else "remove" for t, k in ask.items()}, TODAY)
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", new, TODAY)
+    printed = [f"{QUESTIONS[0]} (drafted {day})", *(f"{q} (drafted {TODAY})" for q in new)]
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"] == printed
+    assert _waiting(bfx) == {}
+    assert list(_waiting(bfx, "2026-12-01")) == [QUESTIONS[0], *new]  # and all are asked about on a later day
+    brief_agent.save_owner_questions(bfx.data_root, "pa", ["Typed today"], TODAY)
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"] == ["Typed today", *printed]
+    # A later answer about the old one doesn't touch a draft of that day.
+    ask = _waiting(bfx, "2026-12-01")
+    brief_agent.answer_earlier(bfx.data_root, "pa", {k: "keep" if t in (QUESTIONS[0], new[1]) else "remove" for t, k in ask.items()}, "2026-12-01")
+    assert [q.split(" (")[0] for q in brief_agent.latest(bfx.data_root, "pa", "2026-12-01")["questions"]] == [QUESTIONS[0], new[1]]
+    # Setting the list aside takes both off.
+    brief_agent.set_draft_aside(bfx.data_root, "pa", brief_agent.for_page(bfx.data_root, "pa", "2026-12-01")["draft"]["id"], "2026-12-01")
+    assert brief_agent.latest(bfx.data_root, "pa", "2026-12-01") is None
+
+
 def test_removing_every_question_of_an_earlier_draft_ends_it(bfx):
     brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, "2026-11-20")
     brief_agent.answer_earlier(bfx.data_root, "pa", dict.fromkeys(_waiting(bfx).values(), "remove"), TODAY)

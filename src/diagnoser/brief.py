@@ -109,7 +109,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from diagnoser import allergy_log, history_form, issues
+from diagnoser import allergy_log, allergy_words, history_form, issues
 from diagnoser.agent_scrub import birth_date
 from diagnoser.checks import outside
 from diagnoser.dates import local_day
@@ -143,17 +143,21 @@ HISTORY_ALL = max(len(history_form.questions_for(k)) for k in (None, *history_fo
 LIMITS = {"issues": 4, "history": HISTORY_ALL, "labs": 8, "medications": 10, "stopped": 5, "allergies": 5, "negatives": 5, "possibilities": 4,
           "possibility_refs": 4, "open_loops": 5}
 # What `render` tries in turn until the brief prints on one page: (type size in points, caps that replace `LIMITS`').
-_FEWER = {"issues": 3, "history": 12, "labs": 6, "stopped": 3, "allergies": 4, "negatives": 4, "possibilities": 3, "possibility_refs": 3,
+_FEWER = {"issues": 3, "history": 12, "labs": 6, "stopped": 3, "negatives": 4, "possibilities": 3, "possibility_refs": 3,
           "open_loops": 3}
 _FEWEST = {"issues": 2, "history": 6, "labs": 4, "stopped": 0, "allergies": 3, "negatives": 3, "possibilities": 2, "possibility_refs": 2,
            "open_loops": 2}
 FITS: tuple[tuple[float, dict[str, int]], ...] = (
-    (8, {}), (7.5, {}), (7, {}), (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST | {"stopped": 2}), (6.5, _FEWEST),
+    (8, {}), (7.5, {}), (7, {}), (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST | {"stopped": 2, "allergies": 5}),
+    (6.5, _FEWEST | {"allergies": 5}), (6.5, _FEWEST),  # no allergy is cut while a stopped medicine is listed
     (6.5, _FEWEST | {"medications": 7}), (6.5, _FEWEST | {"medications": 4}),
 )
 # The longest possibility label the brief prints: a model-written label has no length limit (`differential_record`),
 # and the cell wraps, so a longer one is cut, ending in "…", to keep the page to one sheet.
 LABEL_MAX = 120
+# What follows "Allergies:" on a brief that lists none and can't print NKA. The second is for when a paper, or a sentence
+# of the person's, may name an allergy that isn't confirmed: the owner is choosing its words (asked 25 Dec 2026).
+NOT_RECORDED, MAY_BE_ONE = "not recorded", "not recorded"
 STOPPED_MONTHS = 6  # how far back a stopped medicine is listed (owner, 25 Dec 2026)
 CHECKINS_SHOWN = 5  # the latest severities shown as an issue's trajectory
 PRIOR_SHOWN = 2  # earlier values shown beside a lab result
@@ -593,7 +597,8 @@ def _months_before(day: str, months: int) -> str:
 def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
     """The medicines stopped in the last `STOPPED_MONTHS` months, latest first, each by its last course.
 
-    None that is current again, under its own entry or another of the same name; none between two planned ranges, which
+    None that is current again, under its own entry, another of the same name, or one with the same ingredients by their
+    RxNorm codes (or typed names) and no other form: when that isn't sure, both are listed; none between two planned ranges, which
     isn't stopped; and none never taken, which has no period. A stop known to its month or year counts when it may fall in
     those months, and one with no date only when the medicine was started in them. The reason is the log's own."""
     from diagnoser import regimen
@@ -607,11 +612,20 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
     def named(p: dict) -> str:
         return " ".join((p["name_entered"] or "").split()).casefold()
 
-    taken = {named(ps[0]) for ps in items.values() if any(regimen.current(p, today) for p in ps)}
+    def made_of(p: dict) -> frozenset[str]:
+        listed = json.loads(p["rxcui_ingredients"] or "[]") or [{"name": p["name_entered"]}]
+        return frozenset(f"rxcui {i['rxcui']}" if i.get("rxcui") else " ".join(str(i.get("name") or "").split()).casefold() for i in listed)
+
+    now = [ps[0] for ps in items.values() if any(regimen.current(p, today) for p in ps)]
+
+    def again(p: dict) -> bool:
+        return any(named(p) == named(c) or (made_of(p) == made_of(c) and len({f.casefold() for f in (p["form_route"], c["form_route"]) if f}) < 2)
+                   for c in now)
+
     found: dict[str, tuple[str, dict]] = {}
     for ps in items.values():
         ended = [p for p in ps if p["stop_bounds"] and p["stop_bounds"][0] <= today and p["start_bounds"][0] <= today]
-        if named(ps[0]) in taken or not ended:
+        if not ended or again(ps[0]):
             continue
         last = ended[-1]
         if last["planned_ranges"] and any(p["planned_ranges"] == last["planned_ranges"] and p["start_bounds"][0] > today for p in ps):
@@ -648,10 +662,12 @@ def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: di
         added = [dict.fromkeys(("certainty", "rxcui", "severity", "doc_id", "page", "line", "line_end", "authored_by"))
                  | {"substance": a["substance"], "reaction": a["reaction"], "basis": "self"} for a in said.added]
         rows = sorted([*rows, *added], key=lambda r: (r["certainty"] is not None, r["substance"].casefold()))
+    rows = [r for r in rows if not (r["doc_id"] and allergy_words.says_none(r["substance"]))]  # "No known allergies" on a paper is no allergy
     stated = {k for r in rows if not r["certainty"] for k in _allergen(r)}
     rows = [r for r in rows if not (r["certainty"] and _allergen(r) & stated)]
     out = _section(rows, limits["allergies"])
     out["none_known"] = said.none["date"] if said is not None and said.nka and not rows else None
+    out["instead"] = MAY_BE_ONE if said is not None and (said.recorded or said.waiting or said.sentences) else NOT_RECORDED
     negatives = []
     if _has_table(conn, "exclusions"):
         negatives = _rows(
@@ -855,7 +871,7 @@ def _emptied(section: dict) -> dict:
     if "needs_confirmation" in out:
         out["needs_confirmation"] = []
     if "none_known" in out:  # leaving the allergies out never says there are none
-        out["none_known"] = None
+        out["none_known"], out["instead"] = None, NOT_RECORDED
     if "waiting" in out:
         out["waiting"] = 0
     return out
@@ -1225,7 +1241,8 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
             raise UserError(PANELS_STALE)
         closed = followups.closed_in_files(root, profile, conn)
         open_rec = len(reconcile.open_rows_conn(conn, root, profile))
-        recorded = conn.execute("SELECT 1 FROM allergies WHERE profile_id = ? AND doc_id IS NOT NULL LIMIT 1", (pid,)).fetchone() is not None
+        recorded = any(not allergy_words.says_none(name) for (name,) in conn.execute(
+            "SELECT substance FROM allergies WHERE profile_id = ? AND doc_id IS NOT NULL", (pid,)))
         said = allergy_log.standing(root, profile, recorded)
         made = assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits,
                         open_rec, hidden, view, agents, said)

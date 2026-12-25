@@ -192,8 +192,8 @@ def problem(root: Path, profile: str | None = None) -> str:
     return "some lines in the event files can't be read" if bad else ""
 
 
-def read(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> list[tuple[str, dict]]:
-    """(profile, event) for each event of these kinds in the files, in rebuild's order. Unreadable lines are skipped, as in `scan`.
+def read(root: Path, kinds: tuple[str, ...] | None, profile: str | None = None) -> list[tuple[str, dict]]:
+    """(profile, event) for each event of these kinds (None: of every kind) in the files, in rebuild's order. Unreadable lines are skipped, as in `scan`.
 
     The order is the cache's `ORDER BY ts, day, machine, seq` (the file's day and machine, the line number),
     so the page and the cache agree on which of two same-second events came last.
@@ -213,13 +213,13 @@ def files_said(n: int) -> str:
     return f"{n} file{'' if n == 1 else 's'} of saved entries couldn't be opened"
 
 
-def read_keyed(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> list[tuple[tuple, str, dict]]:
+def read_keyed(root: Path, kinds: tuple[str, ...] | None, profile: str | None = None) -> list[tuple[tuple, str, dict]]:
     """As `read`, with each event's sort key `(ts, day, machine, seq, profile)`, so a caller can place new events among them.
     A phone answer in both machines' files comes once (`once_per_answer`), as in the cache."""
     return _read(root, kinds, profile)[0]
 
 
-def _read(root: Path, kinds: tuple[str, ...], profile: str | None) -> tuple[list[tuple[tuple, str, dict]], int]:
+def _read(root: Path, kinds: tuple[str, ...] | None, profile: str | None) -> tuple[list[tuple[tuple, str, dict]], int]:
     """(`read_keyed`'s events, how many files or folders couldn't be opened)."""
     out = []
     skipped = 0
@@ -245,8 +245,8 @@ def _read(root: Path, kinds: tuple[str, ...], profile: str | None) -> tuple[list
             continue
         for seq, _status, ev in scan(data):  # as rebuild reads them; a line it refuses is skipped here
             # phone answers of every kind: an event read here may name one of their dropped copies
-            if isinstance(ev, dict) and (ev.get("kind") in kinds or ev.get("via") == "phone"):
+            if isinstance(ev, dict) and (kinds is None or ev.get("kind") in kinds or ev.get("via") == "phone"):
                 out.append(((str(ev.get("ts") or ""), day, machine, seq, who), who, ev))
     out.sort(key=lambda o: o[0])
     kept = once_per_answer(out)[0]  # each key holds its kind and profile, so reading fewer of either keeps the same copy
-    return [o for o in kept if o[2].get("kind") in kinds], skipped
+    return [o for o in kept if kinds is None or o[2].get("kind") in kinds], skipped

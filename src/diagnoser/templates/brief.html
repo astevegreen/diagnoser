@@ -185,7 +185,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <div class="two">
     <div>
       {% if not sec.rows %}{# never a bare dash, which reads as "none" (owner, 25 Dec 2026) #}
-      <h3>Allergies: {{ "NKA" if sec.none_known else "not recorded" }}</h3>
+      <h3>Allergies: {{ "NKA" if sec.none_known else sec.instead }}</h3>
       {% if preview and preview.allergy %}
       {% if preview.allergy.asks %}
       <div class="ask no-print">
@@ -194,7 +194,8 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
           <button type="submit">No known allergies</button></form>
         <a href="/briefs?profile={{ brief.profile }}#allergies">Add an allergy</a>
       </div>
-      {% elif not preview.allergy.nka %}
+      {% endif %}
+      {% if preview.allergy.held %}
       <p class="empty no-print">The <a href="/briefs?profile={{ brief.profile }}#allergies">Briefs page</a> says why, under Allergies.</p>
       {% endif %}
       {% endif %}

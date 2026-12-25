@@ -1,6 +1,7 @@
 """The brief's list of medicines stopped in the last six months (`brief._stopped`)."""
 
 import json
+import sqlite3
 
 import pytest
 from test_brief import NEEDS_EDGE, TODAY, _assemble, _ev, _later_tables, _stuff
@@ -57,6 +58,32 @@ def test_one_started_again_is_current_only_even_under_another_entry(fx):
     b, rows = _stopped(fx)
     assert rows == {} and "Stopped in the last" not in brief.render_html(b)
     assert len(b["sections"]["medications"]["rows"]) == 2
+
+
+def test_one_current_under_another_name_is_matched_by_its_ingredients_codes(fx):
+    def item(n, name, coded, **more):
+        ident = _item(fx, n, name, **more)
+        run_rebuild(fx.ctx, fx.cfg)
+        codes[ident] = json.dumps([{"name": c, "rxcui": c if c.isdigit() else None} for c in coded])
+
+    codes: dict[str, str] = {}
+    item(1, "Aaa 10 mg tablet", ["101"], stop="2026-10-01")
+    item(2, "Aaa", ["101"], start="2026-10-01")
+    item(3, "Bbb combined", ["102", "103"], stop="2026-10-01")  # one ingredient more: not the same medicine
+    item(4, "Bbb", ["102"], start="2026-10-01")
+    item(5, "Ccc 10 mg tablet", ["ccc hydrochloride"], stop="2026-10-01")  # no code, so nobody can be sure
+    item(6, "Ccc", ["104"], start="2026-10-01")
+    with sqlite3.connect(fx.ctx.cache_db) as conn:
+        for ident, coded in codes.items():
+            conn.execute("UPDATE regimen_items SET rxcui_ingredients = ? WHERE item_id = ?", (coded, ident))
+    conn.close()
+    stopped = _assemble(fx)["sections"]["medications"]["stopped"]["rows"]
+    assert sorted(r["name"] for r in stopped) == ["Bbb combined", "Ccc 10 mg tablet"]
+
+
+def test_no_allergy_is_cut_while_a_stopped_medicine_is_listed():
+    for caps in (brief.LIMITS | extra for _, extra in brief.FITS):
+        assert caps["allergies"] == brief.LIMITS["allergies"] or caps["stopped"] == 0
 
 
 def test_one_never_taken_is_left_out(fx):

@@ -30,7 +30,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import allergy_log, brief, brief_agent, gates
+from diagnoser import allergy_log, allergy_words, brief, brief_agent, gates
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DATE, PROFILE
 
@@ -186,9 +186,9 @@ def router(state) -> APIRouter:
         papers: list[str] = []
         if conn is not None:
             try:
-                papers = [x[0] for x in conn.execute(
+                papers = [x[0] for x in conn.execute(  # a paper's "No known allergies" isn't one
                     "SELECT DISTINCT substance FROM allergies JOIN profiles USING (profile_id) WHERE token = ? AND doc_id IS NOT NULL ORDER BY substance",
-                    (profile,))]
+                    (profile,)) if not allergy_words.says_none(x[0])]
             finally:
                 conn.close()
         return {"allergy": allergy_log.standing(base, profile, bool(papers)), "paper_allergies": papers}
