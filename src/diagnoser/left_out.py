@@ -17,14 +17,14 @@ covers its value. Text read into any other table (a note, a medicine, a culture)
 This is a prompt to look: it never says a line is a result.
 
 A stretch is cut out of its row, so half of an address or an ID can end up in it, where no mask finds it. The page is
-therefore masked before it is cut: a stretch of a row the mask touches is kept by its page number alone.
+therefore looked over before it is cut: a stretch of a row that may hold any part of one (`_masked_rows`) is kept by its
+page number alone.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from bisect import bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -102,7 +102,8 @@ class _Stretch:
     end: int = 0
     name: list[_Token] = field(default_factory=list)
     value: _Token | None = None
-    unsure: bool = False  # two bare numbers side by side, "Vitamin B 12 450": which is the value can't be told
+    others: list[str] = field(default_factory=list)  # more numbers that could be the value, as in "Vitamin B 12 : 450"
+    limits: bool = False  # a word such as "ref" was printed: a "<200" after it is no value
     unit: str = ""
     ranges: list[tuple[str, tuple[float | None, float | None]]] = field(default_factory=list)
 
@@ -180,6 +181,18 @@ def _cell_starts(row: list[Word], token: _Token) -> bool:
     return box[0] - row[token.first - 1].box[2] > 0.8 * (box[3] - box[1])
 
 
+def _another(now: _Stretch, t: _Token) -> bool:
+    """Whether a number after the value could be the value as well: one before any unit or range, whatever stands between
+    them, or any at all when the name often ends in a number itself, as "Vitamin B" and "Factor" do."""
+    if now.value.kind != "number" or (now.limits and t.bounds != (None, None)):
+        return False
+    last = _norm(now.name[-1].text)
+    if len(last) == 1 or last in ("factor", "interleukin", "il"):
+        return True
+    stuck = re.sub(rf"^[<>≤≥]?(?:{_BODY})", "", _norm(now.value.text))  # "7.1%"
+    return not now.unit and not stuck.strip("()[],;*hl") and not any(re.match(r"\W*\d", text) for text, _bounds in now.ranges)
+
+
 def _stretches(n: int, row: list[Word]) -> list[_Stretch]:
     out: list[_Stretch] = []
     now = _Stretch(n, 0)
@@ -204,9 +217,9 @@ def _stretches(n: int, row: list[Word]) -> list[_Stretch]:
                     now = _Stretch(n, t.first)
                 now.name.append(t)
             continue
-        if t.kind == "number" and t.first == now.value.end and now.value.kind == "number":
-            # Beside a name's last letter, even "12 >2000" may be the name's number and the value.
-            now.unsure = now.unsure or t.bounds == (None, None) or len(_norm(now.name[-1].text)) == 1
+        now.limits = now.limits or words in _RANGE_WORDS
+        if t.kind == "number" and _another(now, t):
+            now.others.append(t.text)
         if t.kind == "number" and t.bounds != (None, None):
             now.ranges.append((t.text, t.bounds))
         elif t.kind == "range":
@@ -216,7 +229,7 @@ def _stretches(n: int, row: list[Word]) -> list[_Stretch]:
         elif t.kind == "word" and words not in _RANGE_WORDS and not (now.unit and words in _AFTER_UNIT):
             if now.value.kind == "number" and not now.unit and not now.ranges and not _cell_starts(row, t):  # "Vitamin D 25 Hydroxy"
                 now.name += [now.value, t]
-                now.value, now.unsure = None, False
+                now.value, now.others = None, []
                 continue
             now.end = t.first
             out.append(now)
@@ -333,32 +346,94 @@ class _Page:
         return out
 
 
-def _masked_rows(words: list[Word], printed: list[_Row], scrub: Scrubber) -> set[int]:
-    """The printed rows the mask touches, by position: in each row the listed texts and the shapes, as in any text. A
-    listed text is also looked for from one row on into the next, and in the order the PDF gives its words, which follows
-    a column down; with a line break between rows, for a word broken by a hyphen, with a space, for an address, and with
-    nothing after a hyphen, for a name broken at its own."""
-    row_of = {id(w): n for n, r in enumerate(printed) for w in r.words}
-    in_rows = (" ".join(r.text) for r in printed)
-    out = {n for n, text in enumerate(in_rows) if scrub(text) != unicodedata.normalize("NFC", text) or scrub.survivors(text, free_text=True)}
-    for order in ([w for r in printed for w in r.words], words):
-        for new_line in ("\n", " ", ""):
-            pieces: list[str] = []
-            starts: list[int] = []
-            before, at = None, 0
-            hyphen = False
-            for w in order:
-                n = row_of[id(w)]
-                if before is not None:
-                    pieces.append(" " if n == before else new_line or ("" if hyphen else "\n"))
-                    at += len(pieces[-1])
-                starts.append(at)
-                pieces.append(unicodedata.normalize("NFC", w.text))
-                at += len(pieces[-1])
-                before, hyphen = n, w.text.endswith(("-", "\u2010", "\u2011"))
-            for start, end in scrub.listed("".join(pieces)):
-                for i in range(bisect_right(starts, start) - 1, bisect_right(starts, end - 1)):
-                    out.add(row_of[id(order[max(i, 0)])])
+# The usual short forms of the words of an address: "1428 LARKSPUR LN" is the listed "1428 Larkspur Lane".
+_STREET = {
+    "st": "street", "str": "street", "ln": "lane", "ave": "avenue", "av": "avenue", "rd": "road", "dr": "drive", "blvd": "boulevard", "ct": "court",
+    "crt": "court", "pl": "place", "hwy": "highway", "pkwy": "parkway", "pky": "parkway", "ter": "terrace", "terr": "terrace", "cir": "circle",
+    "cres": "crescent", "sq": "square", "trl": "trail", "wy": "way", "cl": "close", "gdns": "gardens", "apt": "apartment", "ste": "suite", "fl": "floor",
+    "bldg": "building", "n": "north", "s": "south", "e": "east", "w": "west", "ne": "northeast", "nw": "northwest", "se": "southeast", "sw": "southwest",
+}
+_NEARBY = 3  # rows up or down in which the rest of a wrapped address or ID is looked for
+_DECIMAL = re.compile(r"\W*\d+[.,]\d+\W*")
+_WRAPPED = ("-", "\u00ad", "\u2010", "\u2011")  # what a word cut in two at a cell's edge ends with
+
+
+def _parts(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", fold(unicodedata.normalize("NFC", text)).casefold())
+
+
+class _Term:
+    """A listed text in parts, as the pieces of it are looked for."""
+
+    def __init__(self, text: str):
+        parts = _parts(text)
+        self.address = len(parts) > 1 and any(map(str.isdigit, parts))
+        parts = self.reads(parts)
+        if len(whole := "".join(parts)) == 11 and whole.isdecimal() and whole[0] == "1":  # a phone number, printed with or without the 1
+            parts = [p for p in (parts[0][1:], *parts[1:]) if p]
+        self.parts, self.whole = parts, "".join(parts)
+        self.is_id = sum(map(str.isdigit, self.whole)) >= MIN_ID_DIGITS
+
+    def reads(self, words: Iterable[str]) -> list[str]:
+        return [_STREET.get(w, w) for w in words] if self.address else list(words)
+
+    def made_of(self, words: set[str], cut: set[str]) -> set[str]:
+        """Those of the words that make up the whole text together, in any order; none when a part is missing. A word in
+        `cut` ends in a hyphen, so the rest of its part may be another one. An ID may be cut anywhere, in pieces of three
+        characters or more, or in two."""
+        steps: list[tuple[int, int, str]] = []
+        at = 0
+        for part in self.parts:
+            if part in words:
+                steps.append((at, at + len(part), part))
+            for w in cut:
+                if 2 <= len(w) < len(part) and part.startswith(w) and part[len(w):] in words:
+                    steps += [(at, at + len(w), w), (at + len(w), at + len(part), part[len(w):])]
+            at += len(part)
+        if self.is_id:
+            for w in words:
+                if len(w) >= 3:
+                    steps += [(m.start(), m.start() + len(w), w) for m in re.finditer(f"(?={re.escape(w)})", self.whole)]
+                if len(w) >= 4 and self.whole.startswith(w) and self.whole[len(w):] in words:
+                    steps.append((len(w), at, self.whole[len(w):]))
+                if len(w) >= 4 and self.whole.endswith(w) and self.whole[: -len(w)] in words:
+                    steps.append((0, at - len(w), self.whole[: -len(w)]))
+        reached, leads = {0}, {at}
+        for a, b, _w in sorted(steps):
+            if a in reached:
+                reached.add(b)
+        for a, b, _w in sorted(steps, key=lambda x: -x[1]):
+            if b in leads:
+                leads.add(a)
+        return {w for a, b, w in steps if a in reached and b in leads} if at and at in reached else set()
+
+
+def _masked_rows(printed: list[_Row], scrub: Scrubber) -> set[int]:
+    """The printed rows that may hold an identifier or a piece of one, by position.
+
+    In each row the mask looks as in any text. A listed text can also be wrapped inside a cell, with other cells between
+    its pieces in whatever order the PDF gives its words. So a row with a part of one is hidden when all the other parts
+    stand in the rows nearby. One shared word alone, a "High" or a "30", hides nothing; nor do the parts on a row that
+    holds the whole text, as a letterhead's address, count for the rows beside it."""
+    out, rows_words, rows_cut = set(), [], []
+    for n, r in enumerate(printed):
+        text = unicodedata.normalize("NFC", " ".join(r.text))
+        if scrub(text) != text or scrub.survivors(text, free_text=True):
+            out.add(n)
+        rows_words.append({p for w in r.text if not _DECIMAL.fullmatch(w) for p in _parts(w)})
+        rows_cut.append({p for w in r.text if w.endswith(_WRAPPED) for p in _parts(w)[-1:]})
+    for term in map(_Term, scrub.terms):
+        words, cut = [set(term.reads(w)) for w in rows_words], [set(term.reads(w)) for w in rows_cut]
+        used = term.made_of(set().union(*words), set().union(*cut))
+        if not used:
+            continue
+        on = [n for n, w in enumerate(words) if w & used]
+        whole = {n for n in on if term.made_of(words[n], cut[n])}
+        out |= whole
+        for n in on if max(map(len, term.parts)) >= 3 else ():
+            near = [m for m in range(max(0, n - _NEARBY), min(len(words), n + _NEARBY + 1)) if m not in whole]
+            if n not in whole and words[n] & term.made_of(set().union(*(words[m] for m in near)), set().union(*(cut[m] for m in near))):
+                out.add(n)
     return out
 
 
@@ -419,16 +494,17 @@ def left_out_lines(
         waiting = [(s, how) for s in page.stretches if id(s) not in read and (how := _could_be(s, page.rows[s.row].text)) and not _in_text(s, here)]
         found = [s for s, how in waiting if how == "strong"]
         found += page.in_table([s for s, how in waiting if how == "weak"], [*{id(s): s for s in covered}.values(), *found])
-        hidden = _masked_rows(words_by_page[n], page.rows, scrub) if scrub is not None and found else set()
+        hidden = _masked_rows(page.rows, scrub) if scrub is not None and found else set()
         for s in sorted(found, key=lambda s: (s.row, s.start)):
             if s.row in hidden:
                 out.append({"page": n})
                 continue
             unit = s.unit.strip("()[],;")
+            ranges = [text for text, _bounds in s.ranges if text not in s.others]
             out.append({
                 "page": n, "line": " ".join(page.rows[s.row].text[s.start : s.end]),
-                "name": " ".join(t.text for t in s.name).strip(" *•·-–:,;#"), "value": "" if s.unsure else s.value.text.strip("()[],;"), "unit": unit,
-                "range": s.ranges[0][0].strip(".,;").strip("()[]") if s.ranges else "",
+                "name": " ".join(t.text for t in s.name).strip(" *•·-–:,;#"), "value": "" if s.others else s.value.text.strip("()[],;"), "unit": unit,
+                "range": ranges[0].strip(".,;").strip("()[]") if ranges else "",
                 "vital": _norm(unit).replace(" ", "") in VITAL_UNITS,
             })
     return out
@@ -462,42 +538,44 @@ def check_ranges(table: str, items: list[dict], words_by_page: dict[int, list[Wo
     return out
 
 
-def _parts(text: str) -> list[str]:
-    return re.findall(r"[^\W_]+", fold(unicodedata.normalize("NFC", text)).casefold())
-
-
-def _may_hold(line: str, terms: list[str]) -> bool:
-    """Whether a line cut out of its row may hold a part of a listed text, whose rest was cut off. Rather once too often:
-    any word of three letters or number of four digits they share, a piece of a longer number, or an end of the line that
-    is the other end of the text."""
-    have = _parts(line)
+def _may_hold(text: str, terms: Iterable[_Term]) -> bool:
+    """Whether a text cut out of its row may hold a part of a listed one, whose rest was cut off. Rather once too often:
+    any word of three letters or number of four digits they share, a piece of a longer number, or an end of the text that
+    is the other end of the listed one."""
+    words = _parts(text)
     for term in terms:
-        parts = _parts(term)
-        whole = "".join(parts)
-        is_id = sum(map(str.isdigit, whole)) >= MIN_ID_DIGITS
-        if is_id and "".join(have) in whole:
+        have, parts, whole = term.reads(words), term.parts, term.whole
+        joined = "".join(have)
+        if len(joined) >= 2 and any(have == parts[i : i + len(have)] for i in range(len(parts))):
+            return True
+        if term.is_id and len(joined) >= 4 and joined in whole:
             return True
         for word in have:
             if word in parts and len(word) >= (4 if word.isdigit() else 3):
                 return True
-            if is_id and len(word) >= 4 and any(map(str.isdigit, word)) and word in whole:
+            if term.is_id and len(word) >= 4 and any(map(str.isdigit, word)) and word in whole:
                 return True
         for n in range(1, min(len(have), len(parts)) + 1):
-            if have[:n] == parts[-n:] or have[-n:] == parts[:n]:
+            if len("".join(have[:n])) >= 2 and have[:n] == parts[-n:] or len("".join(have[-n:])) >= 2 and have[-n:] == parts[:n]:
                 return True
-        for n in range(1, len(have) + 1) if is_id else ():
+        for n in range(1, len(have) + 1) if term.is_id else ():
             first, last = "".join(have[:n]), "".join(have[-n:])
             if len(first) >= 3 and whole.endswith(first) or len(last) >= 3 and whole.startswith(last):
                 return True
     return False
 
 
+def holds_piece(text: str, listed: Scrubber) -> bool:
+    """Whether the text of one box may be a piece of a listed text, or holds one whole."""
+    return listed(text) != text or _may_hold(text, map(_Term, listed.terms))
+
+
 def masked_again(lines: list[dict], scrub: Scrubber) -> list[dict]:
     """The lines kept, after a text was listed. Their rows are gone, so one the mask changes, or that may hold a part of a
     listed text (`_may_hold`), is kept by its page alone."""
-    out = []
+    out, terms = [], [_Term(t) for t in scrub.terms]
     for found in lines:
         texts = [v for v in found.values() if isinstance(v, str)]
-        touched = any(scrub(t) != t or scrub.survivors(t, free_text=True) for t in texts) or _may_hold(found.get("line") or "", scrub.terms)
+        touched = any(scrub(t) != t or scrub.survivors(t, free_text=True) for t in texts) or _may_hold(found.get("line") or "", terms)
         out.append({"page": found["page"]} if touched else found)
     return out

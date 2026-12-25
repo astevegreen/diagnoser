@@ -94,7 +94,7 @@ from diagnoser.place import place
 from diagnoser.records import AUTHORED_KINDS, AUTHORS, HAPPENED, check_document
 from diagnoser.regimen import CONTEXTS as _CONTEXTS
 from diagnoser.regimen import POSITIONAL_KEYS as _POSITIONAL_KEYS
-from diagnoser.scrub import FIELDS as SCRUB_FIELDS, MASK, Scrubber, load_identities
+from diagnoser.scrub import FIELDS as SCRUB_FIELDS, MASK, Scrubber, load_identities, name_parts
 
 LAB_FIELDS = ("analyte_raw", "value_raw", "unit_raw", "ref_text", "flag", "collected_at")
 DOC_FIELDS = ("doc_type", "doc_date", "authored_by")
@@ -186,6 +186,8 @@ STATUS_LABELS: dict[str, tuple[tuple[str, str], ...]] = {
 # `<prefix>-<n>-<field>`, with `at` for its page or line. Verify puts them after the rows that were read.
 ADDED = {"lab_results": "labadd", "measurements": "measadd", "immunizations": "immadd", "procedures": "procadd", "family_history": "famadd",
          "questionnaires": "questadd", "cultures": "cultadd", "susceptibilities": "suscadd"}
+FILLED = "from_line"  # on an added row that the button beside an unread line made: "on", or "emptied" once a box was (`_empty_pieces`)
+_FROM_LINE = ("name", "analyte_raw", "value_raw", "unit_raw", "ref_text")  # the boxes that button fills in from the line's own words
 _ADDED_NAMES = {"lab_results": "lab result", "measurements": "measurement", "immunizations": "vaccination", "procedures": "procedure", "family_history": "family history row",
                 "questionnaires": "questionnaire score", "cultures": "culture", "susceptibilities": "antibiotic result"}
 _SCORED = ("questionnaires", "cultures", "susceptibilities")
@@ -1579,14 +1581,14 @@ def _added_rows(form: dict[str, str], table: str = "measurements") -> dict[int, 
     out: dict[int, dict[str, str]] = {}
     for key, value in form.items():
         m = re.fullmatch(rf"{ADDED[table]}-([0-9]{{1,3}})-([a-z_]+)", key)
-        if m and int(m.group(1)) < ADD_MAX and m.group(2).removesuffix("_partial").removesuffix("_was") in ("at", *_tables()[table][1]):
+        if m and int(m.group(1)) < ADD_MAX and m.group(2).removesuffix("_partial").removesuffix("_was") in ("at", FILLED, *_tables()[table][1]):
             out.setdefault(int(m.group(1)), {})[m.group(2)] = " ".join(value.split())
     for row in out.values():
         if day and f"{day}_partial" in row:
             row[day] = resolve_date_form(row, day)
             row.pop(f"{day}_partial")
             row.pop(f"{day}_was_partial", None)
-    return {n: row for n, row in sorted(out.items()) if any(v for f, v in row.items() if f not in ("kind", "setting", "status"))}
+    return {n: row for n, row in sorted(out.items()) if any(v for f, v in row.items() if f not in ("kind", "setting", "status", FILLED))}
 
 
 def _add_rows(form: dict[str, str], table: str = "measurements") -> dict:
@@ -1610,6 +1612,7 @@ def _added(record: dict, form: dict[str, str], table: str = "measurements") -> l
     out = []
     for n, row in enumerate(_added_rows(form, table).values()):
         where, at = f"added {_ADDED_NAMES[table]} {n + 1}", row.pop("at", "")
+        row.pop(FILLED, None)
         if not at.isascii() or not at.isdigit() or int(at) < 1 or (isinstance(last, int) and int(at) > last):
             raise UserError(f"{where}: type the {'line' if line else 'page'} it is on, a number from 1{f' to {last}' if last else ''}")
         prefix = _tables()[table][0]
@@ -1650,13 +1653,25 @@ def _line_added(found: dict, form: dict[str, str]) -> bool:
     return any(all(row.get(f, "") == " ".join(fields[f].split()) for f in same) for row in _added_rows(form, table).values())
 
 
-def _filled_from(found: dict, draft: dict[str, str]) -> set[str]:
-    """The keys, all but its page, of every added row that may have been filled in from the line: on its page, with its
-    name or its value, since the person may have changed the other."""
-    table, fields = _line_table(found)
-    rows = [n for n, row in _added_rows({k: v for k, v in draft.items() if isinstance(v, str)}, table).items() if row.get("at") == fields["at"]
-            and any(fields.get(f) and row.get(f) == " ".join(fields[f].split()) for f in ("name", "analyte_raw", "value_raw"))]
-    return {f"{ADDED[table]}-{n}-{f}" for n in rows for f in _tables()[table][1] if f != "kind"}
+def _empty_pieces(draft: dict, listed: Scrubber) -> tuple[dict, list[str]]:
+    """The draft with every box that may hold a piece of a newly listed text emptied, and the pages those boxes name: only
+    a box `add_line` filled in, since its line was cut out of a row and the rest of the text may be missing. A row typed
+    by hand is masked like any other text."""
+    out, pages = dict(draft), []
+    for table in ("lab_results", "measurements"):
+        for n, row in _added_rows({k: v for k, v in draft.items() if isinstance(v, str)}, table).items():
+            found = [f for f in _FROM_LINE if row.get(FILLED) and row.get(f) and left_out.holds_piece(row[f], listed)]
+            if found:
+                out |= {f"{ADDED[table]}-{n}-{f}": "" for f in found} | {f"{ADDED[table]}-{n}-{FILLED}": "emptied"}
+                pages.append(row.get("at") or "")
+    return out, pages
+
+
+def _paper(root: Path, doc_id: str, record: dict, scrubber: Scrubber) -> str:
+    """A paper as the person knows it: its file, what it is and its date."""
+    entry = Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id)
+    what = [dict(DOC_TYPES).get(record.get("doc_type"), ""), str(record.get("doc_date") or "")]
+    return f"{scrubber(entry.name) if entry and entry.path else doc_id} ({', '.join(filter(None, what))})"
 
 
 def _left_out_lines(staging: dict, draft: dict[str, str]) -> list[dict]:
@@ -1681,7 +1696,7 @@ def add_line(root: Path, profile: str, doc_id: str, form: dict[str, str], key: s
         n = next((n for n in range(ADD_MAX) if n not in taken), None)
         if n is None:
             raise UserError(f"no more than {ADD_MAX} rows can be added to one document")
-        updated |= {f"{ADDED[table]}-{n}-{f}": v for f, v in fields.items()}
+        updated |= {f"{ADDED[table]}-{n}-{f}": v for f, v in (fields | {FILLED: "on"}).items()}
         if table == "lab_results":  # an empty measurement date takes the document's by itself; an undated result is in no trend
             labs = _prefilled(date_order.reread(staging, form.get("date_order"))).get("lab_results") or []
             days = {form.get(f"lab-{i}-collected_at", r.get("collected_at") or "") for i, r in enumerate(labs)
@@ -3062,6 +3077,11 @@ def _rescrub_before(staging: dict, scrubber: Scrubber) -> bool:
     return before != old
 
 
+def emptied_note(papers: list[str]) -> str:
+    """What the page says after boxes were emptied (`_empty_pieces`); "" for none."""
+    return f"Some boxes you had added were emptied, because they may have held part of that text. Fill them in again from the paper: {'; '.join(papers)}." if papers else ""
+
+
 def mask_and_rescrub(
     root: Path, profile: str, term: str, field: str, machine: str, now: str | None = None
 ) -> dict[str, int]:
@@ -3108,6 +3128,8 @@ def mask_and_rescrub(
         atomic_write_text(id_path, json.dumps(new_data, indent=2, ensure_ascii=False) + "\n")
 
     scrubber = Scrubber.from_identities(id_path)
+    listed_now = Scrubber([clean_term, *(name_parts(clean_term) if field == "names" else ())])
+    emptied: list[str] = []  # the papers with boxes to fill in again
 
     staged_updated = 0
     sroot = root / "staging"
@@ -3148,9 +3170,6 @@ def mask_and_rescrub(
                 kept_lines = [u for u in kept_lines if isinstance(u, dict) and "page" in u]
                 staging["unread_lines"] = left_out.masked_again(kept_lines, scrubber)
                 changed = staging["unread_lines"] != kept_lines or changed
-                hidden_lines = [was for was, now_kept in zip(kept_lines, staging["unread_lines"]) if was != now_kept]
-            else:
-                hidden_lines = []
             # A dismissed document keeps its draft under "dismissed_review" so
             # Restore can bring it back; it must be rescrubbed like a live one.
             for rev_key in ("review", "dismissed_review"):
@@ -3158,13 +3177,15 @@ def mask_and_rescrub(
                 if not (isinstance(rev_obj, dict) and isinstance(rev_obj.get("draft"), dict)):
                     continue
                 was_current = rev_obj.get("record") == old_hash
-                # A row filled in from a line that is hidden now holds the same words. It keeps its page, so Verify asks
-                # for the value instead of the result going missing.
-                blanked_adds = {k for u in hidden_lines if u.get("line") for k in _filled_from(u, rev_obj["draft"])}
+                # An emptied row keeps its page, so Verify asks for the value instead of the result going missing.
+                draft, pages = _empty_pieces(rev_obj["draft"], listed_now)
+                if pages:
+                    where = " and ".join(f"page {n}" for n in dict.fromkeys(pages) if n)
+                    emptied.append(_paper(root, d, staging["record"], scrubber) + (f", {where}" if where else ""))
                 new_draft: dict = {}
-                for k, v in rev_obj["draft"].items():
+                for k, v in draft.items():
                     if isinstance(v, str):
-                        new_draft[k] = "" if k in blanked_keys or k in blanked_adds else scrubber(v)
+                        new_draft[k] = "" if k in blanked_keys else scrubber(v)
                     else:
                         new_draft[k] = v
                 if new_draft != rev_obj["draft"]:
@@ -3281,8 +3302,8 @@ def mask_and_rescrub(
             verified_updated += 1
 
     if pin_error is not None:
-        raise PartialMaskError(pin_error, staged_updated=staged_updated, verified_updated=verified_updated)
-    return {"staged_updated": staged_updated, "verified_updated": verified_updated}
+        raise PartialMaskError(" ".join(filter(None, (pin_error, emptied_note(emptied)))), staged_updated=staged_updated, verified_updated=verified_updated)
+    return {"staged_updated": staged_updated, "verified_updated": verified_updated, "emptied": emptied}
 
 
 def _project_verified_for_ai(

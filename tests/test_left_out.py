@@ -169,13 +169,25 @@ def test_a_range_read_otherwise_than_its_line_prints_it(printed, read, warned):
     assert left_out.RANGE_DIFFERS in review.CHECK_LABELS
 
 
-@pytest.mark.parametrize("line", ["Vitamin B 12 450 pg/mL", "Factor 8 120 %", "Apolipoprotein B 100 90 mg/dL", "Vitamin B 12 >2000 pg/mL"])
+@pytest.mark.parametrize("line", ["Vitamin B 12 450 pg/mL", "Factor 8 120 %", "Apolipoprotein B 100 90 mg/dL", "Vitamin B 12 >2000 pg/mL",
+                                  "Vitamin B 12 : 450 pg/mL", "Vitamin B 12 H 450 pg/mL", "Factor 8 * 120 %", "Factor 8 <5 %", "Vitamin B 12, 450 pg/mL",
+                                  "Interleukin 6 pg/mL 3.2 <7.0"])
 def test_two_numbers_side_by_side_leave_the_value_open(line):
     """The first may belong to the name, or the second may be the last result: only the paper says."""
     (found,) = _found(_page(line))
     assert found["line"] == line and found["value"] == ""
+    assert not found["range"].startswith(("<5", ">2000"))
     name, value = line.rsplit(" ", 2)[0], line.split()[-2]
     assert _found(_page(line), [_lab(name, value)]) == []  # read right, it is covered as ever
+
+
+@pytest.mark.parametrize(("line", "value"), [
+    ("Glucose 91 mg/dL 102", "91"), ("Glucose 91 mg/dL <100", "91"), ("Cholesterol 188 (ref <200) mg/dL", "188"), ("INR 1.1 0.9-1.2 1.0", "1.1"),
+    ("Hemoglobin A1c 7.1% 6.9", "7.1%"),
+])
+def test_a_value_known_by_its_unit_or_its_range_is_filled_in(line, value):
+    (found,) = _found(_page(line))
+    assert found["value"] == value
 
 
 def test_a_page_of_300_results_is_quick():
@@ -283,7 +295,7 @@ def test_review_quotes_the_line_and_its_button_fills_a_row_in(report):
     assert sent.status_code == 303 and sent.headers["location"].endswith("?msg=line_added#add-lab_results")
     m = report.screen()
     (row,) = [r for r in m["lab_adds"]["rows"] if r]
-    assert {k: v for k, v in row.items() if v} == {"at": "1", "analyte_raw": "Non-HDL cholesterol", "value_raw": "134", "unit_raw": "mg/dL", "collected_at": "2025-03-14"}
+    assert {k: v for k, v in row.items() if v} == {"at": "1", "analyte_raw": "Non-HDL cholesterol", "value_raw": "134", "unit_raw": "mg/dL", "collected_at": "2025-03-14", "from_line": "on"}
     assert m["labs"][0]["values"]["value_raw"] == "92"  # what was typed before is kept
     assert m["unread_lines"][0]["added"] and "Added below" in report.client().get(f"/review/pa/{report.doc}").text
     report.post(**report.form(action=action))  # pressed again on an old page
@@ -342,6 +354,21 @@ def _hidden(*lines):
     ["Pulse 64 bpm 1428 Larkspur", "Lane Weight 70 kg"],  # on into the next row
     ["Pulse 64 bpm Zorblatt-", "Quimby Weight 70 kg"],
     ["Pulse 64 bpm Quillon Test-", "person Weight 70 kg"],
+    # Wrapped inside a cell, with the other cells between its pieces: the words come row by row.
+    [("1428 Larkspur", "Ferritin 48 ng/mL"), ("Lane", "Albumin 4.1 g/dL")],
+    [("Ferritin 48 ng/mL", "1428 Larkspur"), ("Albumin 4.1 g/dL", "Lane")],
+    [("Quillon", "Ferritin 48 ng/mL"), ("Testperson", "Albumin 4.1 g/dL")],
+    [("AB12 345", "Ferritin 48 ng/mL"), ("678", "Sodium 140 mmol/L")],
+    [("AB12", "Ferritin 48 ng/mL"), ("345", "Sodium 140 mmol/L"), ("678", "Albumin 4.1 g/dL")],
+    [("AB123", "Ferritin 48 ng/mL"), ("45678", "Sodium 140 mmol/L")],  # cut elsewhere than the list has it
+    [("Zorblatt-", "Ferritin 48 ng/mL"), ("Quimby", "Sodium 140 mmol/L")],
+    [("Quillon Test-", "Ferritin 48 ng/mL"), ("person", "Sodium 140 mmol/L")],
+    [("Lane", "Ferritin 48 ng/mL"), ("1428 Larkspur", "Albumin 4.1 g/dL")],  # its rows the other way round
+    [("1428", "Weight 70 kg", "Larkspur Lane")],
+    # Other spellings of an address.
+    [("1428 LARKSPUR LN", "Weight 70 kg")],
+    [("1428 larkspur ln.", "Weight 70 kg")],
+    [("1428 LARKSPUR", "Ferritin 48 ng/mL"), ("LN", "Albumin 4.1 g/dL")],
 ])
 def test_a_line_whose_printed_row_the_mask_touches_is_only_its_page(lines):
     """The row is masked before it is cut: "Larkspur Lane Weight" alone is no listed text."""
@@ -352,6 +379,29 @@ def test_a_line_whose_printed_row_the_mask_touches_is_only_its_page(lines):
 def test_an_identifier_hides_its_own_rows_only():
     found = _hidden("Ferritin 48 ng/mL", ("1428 Larkspur Lane", "Weight 70 kg"), "Albumin 4.1 g/dL")
     assert [f.get("name") for f in found] == ["Ferritin", None, "Albumin"]
+
+
+def test_a_word_shared_with_a_listed_text_hides_no_result():
+    """Only a row with a part of it whose other parts are all near is hidden, and not one beside the whole address."""
+    listed = Scrubber(["30 High Street", "Rose White", "AB12 345 678"])
+    results = [("Ferritin", "480", "ng/mL", "30-400", "High"), ("White", "5.6", "K/uL"), ("Sodium", "345", "mmol/L")]
+
+    def shown(*lines):
+        return [f.get("name") for f in left_out.left_out_lines([], [], _page(*lines), (), listed)]
+
+    assert shown(*results) == ["Ferritin", "White", "Sodium"]
+    assert shown("30 High Street", *results) == ["Ferritin", "White", "Sodium"]
+    assert shown(*results, "a", "b", "c", "d", "Main Street") == ["Ferritin", "White", "Sodium"]
+    assert shown(results[0], "Street", *results[1:]) == [None, "White", "Sodium"]
+
+
+def test_an_address_wrapped_in_a_cell_reaches_no_file(report):
+    ids = report.root / "private" / "identities.json"
+    data = json.loads(ids.read_text(encoding="utf-8"))
+    data["profiles"]["pa"].setdefault("addresses", []).append("1428 Larkspur Lane")
+    ids.write_text(json.dumps(data), encoding="utf-8")
+    staged = report.read(printed=[*ROWS[:2], ("1428 Larkspur", "Ferritin 48 ng/mL"), ("Lane", "Albumin 4.1 g/dL")])
+    assert staged["unread_lines"] == [{"page": 1}, {"page": 1}] and "Larkspur" not in json.dumps(staged)
 
 
 def test_a_range_over_a_number_is_no_phone_number():
@@ -401,6 +451,70 @@ def test_a_text_listed_later_hides_the_pieces_of_it(report, printed, term, field
 def test_a_line_that_may_hold_an_end_of_a_text_listed_later_is_only_its_page(line, term, hidden):
     kept = {"page": 1, "line": line, "name": "", "value": "", "unit": "", "range": "", "vital": False}
     assert left_out.masked_again([kept], Scrubber([term])) == [{"page": 1} if hidden else kept]
+
+
+def test_a_street_listed_later_is_known_by_its_short_form():
+    kept = {"page": 1, "line": "Pulse 64 bpm LN", "name": "", "value": "", "unit": "", "range": "", "vital": False}
+    assert left_out.masked_again([kept], Scrubber(["5512 Thistlebury Lane"])) == [{"page": 1}]
+
+
+HAND = {"labadd-0-at": "1", "labadd-0-analyte_raw": "Ferritin", "labadd-0-value_raw": "30", "labadd-0-unit_raw": "ng/mL", "labadd-0-ref_text": "30-400",
+        "labadd-0-flag": "High", "measadd-0-at": "1", "measadd-0-kind": "vital_sign", "measadd-0-name": "Pulse", "measadd-0-value_raw": "70", "measadd-0-unit_raw": "bpm"}
+
+
+@pytest.mark.parametrize(("term", "hidden"), [("30 High Street", "Ferritin"), ("5512 Thistlebury Mews", "Thistlebury")])
+def test_masking_a_text_leaves_a_row_typed_by_hand_alone(report, term, hidden):
+    """Even one with the name or the value of a line that is hidden now, or with a number that the text holds too."""
+    report.read(printed=[*ROWS[:2], ("5512 Thistlebury Mews", "Weight 70 kg"), ("Ferritin", "480", "ng/mL", "30-400", "High")])
+    review.save_draft(report.root, "pa", report.doc, report.form(**HAND))
+    res = review.mask_and_rescrub(report.root, "pa", term, "addresses", "desktop")
+    staged = report.staged()
+    assert hidden not in json.dumps(staged["unread_lines"]) and res["emptied"] == []
+    assert {k: v for k, v in staged["review"]["draft"].items() if k in HAND} == HAND
+
+
+@pytest.mark.parametrize("edit", [{}, {"measadd-0-at": "2"}, {"measadd-0-value_raw": "71"}, {"measadd-0-value_raw": "71", "measadd-0-name": "Thistlebury Weight"}])
+def test_a_filled_in_row_loses_only_the_boxes_that_may_hold_the_text_and_the_person_is_told(report, edit):
+    """Whatever was changed in the row since the button filled it in."""
+    report.read(printed=[*ROWS[:2], ("5512 Thistlebury Mews", "Weight 70 kg")])
+    review.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
+    page = report.client().get(f"/review/pa/{report.doc}").text
+    assert 'name="measadd-0-from_line" value="on"' in page and "Boxes in this row were emptied" not in page
+    report.post(**report.form(action="draft", **{**_adds(report), **edit}))  # as the page posts it
+    sent = report.client().post(f"/review/pa/{report.doc}/mask", headers={"origin": ORIGIN}, data={
+        "term": "5512 Thistlebury Mews", "field": "addresses", "drawn_from": report.screen()["drawn_from"]})
+    assert sent.status_code == 303 and "Thistlebury" not in json.dumps(report.staged())
+    (row,) = [r for r in report.screen()["adds"]["rows"] if r]
+    at = edit.get("measadd-0-at", "1")
+    assert {k: v for k, v in row.items() if v} == {"at": at, "kind": "vital_sign", "value_raw": edit.get("measadd-0-value_raw", "70"), "unit_raw": "kg", "from_line": "emptied"}
+
+
+def test_the_page_names_the_paper_whose_boxes_were_emptied(report):
+    """Masked from another paper's page: the notice there names this one, and this one's row says it too."""
+    report.read()
+    other = report.doc
+    report.path = report.path.with_name("second.pdf")
+    report.read(printed=[*ROWS[:2], ("5512 Thistlebury Mews", "Weight 70 kg")])
+    review.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
+    client = report.client()
+    sent = client.post(f"/review/pa/{other}/mask", headers={"origin": ORIGIN}, data={
+        "term": "5512 Thistlebury Mews", "field": "addresses", "drawn_from": review.screen(report.root, "pa", other, cfg=report.fx.cfg)["drawn_from"]})
+    page = html.unescape(client.get(sent.headers["location"]).text)
+    assert re.search(r"Some boxes you had added were emptied.*Fill them in again from the paper: second\.pdf \(Lab report, 2025-03-14\), page 1\.", page)
+    assert "Boxes in this row were emptied" in html.unescape(client.get(f"/review/pa/{report.doc}").text)
+    with pytest.raises(UserError, match="has no measure"):
+        review.verify(report.root, "pa", report.doc, report.form(**_adds(report)), "desktop")
+    review.verify(report.root, "pa", report.doc, report.form(**{**_adds(report), "measadd-0-name": "Weight"}), "desktop")
+    assert "from_line" not in json.dumps(report.verified())
+
+
+@pytest.mark.parametrize(("text", "term", "held"), [
+    ("Larkspur Ferritin", "1428 Larkspur Lane", True), ("345", "AB12 345 678", True), ("30", "30 High Street", True), ("LN", "1428 Larkspur Lane", True),
+    ("480", "30 High Street", False), ("30-400", "30 High Street", False), ("5", "AB12 345 678", False), ("%", "AB12 345 678", False),
+    ("mg/dL", "AB12 345 678", False), ("g/L", "Quillon L Testperson", False), ("140", "AB12 345 678", False),
+])
+def test_what_may_be_a_piece_of_a_listed_text(text, term, held):
+    assert left_out.holds_piece(text, Scrubber([term])) == held
 
 
 def _adds(report):

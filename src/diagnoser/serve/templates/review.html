@@ -296,6 +296,8 @@
         {% set at = "labadd-" ~ loop.index0 ~ "-" %}
         <fieldset class="lab">
           <legend>Added lab result {{ loop.index }}</legend>
+          {% if row.from_line %}<input type="hidden" name="{{ at }}from_line" value="{{ row.from_line }}">{% endif %}
+          {% if row.from_line == "emptied" %}<p class="banner warn">Boxes in this row were emptied: they may have held part of a text you asked to hide. Fill them in again from the paper{% if row.at %}, page {{ row.at }}{% endif %}.</p>{% endif %}
           <div class="grid">
             <label>{% if source_kind == "text" %}Line{% else %}Page{% endif %} <input name="{{ at }}at" value="{{ row.at }}" inputmode="numeric" size="4"></label>
             <label>Test <input name="{{ at }}analyte_raw" value="{{ row.analyte_raw }}"></label>
@@ -343,6 +345,8 @@
         {% set at = "measadd-" ~ loop.index0 ~ "-" %}
         <fieldset class="lab">
           <legend>Added measurement {{ loop.index }}</legend>
+          {% if row.from_line %}<input type="hidden" name="{{ at }}from_line" value="{{ row.from_line }}">{% endif %}
+          {% if row.from_line == "emptied" %}<p class="banner warn">Boxes in this row were emptied: they may have held part of a text you asked to hide. Fill them in again from the paper{% if row.at %}, page {{ row.at }}{% endif %}.</p>{% endif %}
           <div class="grid other">
             <label>{% if source_kind == "text" %}Line{% else %}Page{% endif %} <input name="{{ at }}at" value="{{ row.at }}" inputmode="numeric" size="4"></label>
             {% for f in ("name", "value_raw", "unit_raw", "site", "method") %}
