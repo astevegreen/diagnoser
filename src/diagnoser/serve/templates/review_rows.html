@@ -44,7 +44,7 @@
         {% if r.dropped %}<button type="submit" name="action" value="restore" class="secondary">Restore</button>{% else %}<button type="submit" name="action" value="drop" class="secondary">Drop</button>{% endif %}
       </form>{% endif %}</td>
     </tr>
-    {% if r.symptom or r.in_issues %}<tr class="row-more"><td colspan="{{ t.labels | length + 2 }}">{{ symptom_issue(r, profile, issues, systems, "symptom-" ~ r.i) }}</td></tr>{% endif %}
+    {% if r.symptom %}<tr class="row-more"><td colspan="{{ t.labels | length + 2 }}">{{ symptom_issue(r, profile, issues, systems, "symptom-" ~ r.i) }}</td></tr>{% endif %}
     {% endfor %}
   </table>
   </div>

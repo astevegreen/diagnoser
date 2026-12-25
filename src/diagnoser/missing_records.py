@@ -53,12 +53,6 @@ NOTE_VERSION = ("text-note-", "page-note-")
 
 # ---- vocabulary ---------------------------------------------------------------------------------------------------
 
-_GUT = r"(?:gut|stool|fa?ecal|intestinal|gastrointestinal|gi)"
-_MICROBIOME = (  # a test is named, or the stool it was done on: "the gut microbiome" alone is only talked about
-    rf"(?i:(?:{_GUT}[ -]|(?<!vaginal )(?<!oral )(?<!skin )(?<!scalp )(?<!nasal )(?<!urinary )(?<!salivary )(?<!saliva )(?<!seminal ))"
-    r"micro(?:biome|biota) (?:dna )?(?:tests?|testing|analys[ei]s|reports?|sequencing|profil(?:es?|ing)|panels?|screens?|screening)"
-    r"|(?:stool|fa?ecal)[ -]microbiome(?! (?:transplant\w*|transfer|therap\w+)))"
-)
 # key -> (label, pattern). The two-letter codes count only in capitals, as in `followups.CAPITALS_ONLY`.
 STUDIES: dict[str, tuple[str, str]] = {
     "pet": ("PET scan", r"PET(?:[ /-]?CT)?\b|(?i:pet[ /-]ct|pet scans?)"),
@@ -99,7 +93,7 @@ STUDIES: dict[str, tuple[str, str]] = {
     "endoscopy": ("endoscopy", r"(?i:endoscop(?:y|ies)|egd|gastroscopy)"),
     "biopsy": ("biopsy", r"(?i:biops(?:y|ies))"),
     "semen_analysis": ("semen analysis", r"(?i:(?:semen|sperm|seminal fluid) analys[ei]s|spermiograms?|seminograms?)"),
-    "microbiome": ("gut microbiome report", _MICROBIOME),
+    "microbiome": ("gut microbiome report", followups.MICROBIOME_NAMED),
 }
 _STUDY = re.compile("|".join(rf"(?P<{k}>(?<![^\W_])(?:{p})(?![^\W_]))" for k, (_label, p) in STUDIES.items()))
 # A modality column holds a code alone more often than words.
@@ -1012,11 +1006,11 @@ class _Finder:
         words = {t for t, _a, _b in _tokens(f["text"])}
         if words & {"if", "unless", "prn"} or "as needed" in f["text"].lower() or _FAMILY.search(f["text"]) or _tokens(f["text"])[:1] and _negates(_tokens(f["text"])[0][0]):
             return
-        if any(x["score"] for x in f.get("suggested") or []):
+        if any(x["score"] > x.get("microbiome", 0) for x in f.get("suggested") or []):  # a microbiome report answers only its own test
             return
         only = {k for s in sentences for k, _a, _b, _c in s.studies} == {"microbiome"} and not self.lab_names.search(f["text"]) and not panels.named(f["text"], self.accepted)
         if only and any(MICROBIOME_REPORT in self.docs[d["doc_id"]].studies for d in self.later(doc.doc_id)):
-            return  # the scanner matches lab results and imaging, not a microbiome report
+            return  # a later report answers it, whatever sample day it prints
         maybe = [{k: x[k] for k in ("doc_id", "doc_type", "doc_date")} for x in f.get("suggested") or []]
         if not studied:  # it asks for a visit or a call, which the scanner can't match: the next letters and notes may answer it
             maybe = [d for d in self.later(doc.doc_id) if not (d["doc_type"] or "").startswith(NOT_A_VISIT)][:followups.MAX_SUGGESTIONS]

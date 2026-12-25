@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from diagnoser import events, extract, inventory, issues, reading_testset, rebuild, regimen, review, setup_page
+from diagnoser.transcribe import FakeTranscriber
 from playtest import desk, run, signals, tester
 from playtest.people import PEOPLE, age, system_prompt, visit_prompt
 from playtest.records import PAPERS
@@ -65,7 +67,8 @@ def test_a_machine_holds_only_the_papers_that_have_arrived(tmp_path):
     arrive(world, 2)
     assert "New blood test.pdf" in {p.name for p in world.medical.iterdir()}
     assert world.day(2) == date(2027, 3, 20)
-    assert len(world.notes()["replies"]) == 3
+    assert "Visit summary - cough.pdf" in {p.name for p in world.medical.iterdir()}
+    assert len(world.notes()["replies"]) == 4
 
 
 @pytest.mark.parametrize("name", ["../world.json", "Documents/../../world.json", "C:/Windows", "app", "", "USB drive/../world.json"])
@@ -88,11 +91,190 @@ def test_a_tester_is_told_nothing_about_the_app():
     assert age(PEOPLE["linda"], date(2027, 5, 16)) == 72
 
 
-def test_every_misread_changes_a_printed_value():
+def test_every_planted_mistake_differs_from_what_is_printed():
     for paper in PAPERS.values():
+        values = {r[0]: r[1] for r in paper.rows}
         if paper.misread:
-            printed = {r[0]: r[1] for r in paper.rows}
-            assert printed[paper.misread[0]] != paper.misread[1]
+            assert values[paper.misread[0]] != paper.misread[1]
+        if paper.range_read:
+            assert {r[0]: r[3] for r in paper.rows}[paper.range_read[0]] != paper.range_read[1]
+        if paper.left_out:  # a row typed back by hand is known by its value
+            assert list(values.values()).count(values[paper.left_out]) == 1
+
+
+def test_the_notes_print_what_they_are_measured_by():
+    kinds = set()
+    for paper in PAPERS.values():
+        printed = " ".join(paper.text).lower()
+        assert all(c.lower() in printed for c in paper.conditions)
+        assert all(f in paper.text for f in paper.follow_ups)
+        for says in paper.says:
+            kinds.add(says.kind)
+            assert any(w in printed for w in says.words), (paper.file_name, says)
+            assert says.amount is None or f" {says.amount:g} " in printed, (paper.file_name, says)
+    assert kinds == {"dose", "stop", "diagnosis", "follow-up", "disagrees"}
+    later = {p for person in PEOPLE.values() for v in person.visits[1:] for p in v.papers}
+    assert {k for k, p in PAPERS.items() if p.says} <= later
+    assert all(any(PAPERS[k].says for v in person.visits[1:] for k in v.papers) for person in PEOPLE.values())
+
+
+def _read_all(world: World) -> dict[str, dict]:
+    """The app's own `extract` on every paper that has arrived, with the round's stand-in replies; by paper key."""
+    inventory.write(world.context().require(), inventory.scan(world.context().require()).inventory)
+    notes = world.notes()
+    ids = {key: paper["sha"][:16] for key, paper in notes["papers"].items() if not PAPERS[key].scan}
+    extract.run_extract(world.context().require(), FakeTranscriber(notes["replies"]), list(ids.values()))
+    found = {key: list((world.data_root / "staging").glob(f"*/{doc}.json")) for key, doc in ids.items()}
+    return {key: json.loads(paths[0].read_text(encoding="utf-8")) for key, paths in found.items()}
+
+
+def _person(world: World) -> str:
+    person = world.person
+    return setup_page.add_profile(world.data_root, world.context().require(), {
+        "display_name": person.name, "birth_date": person.birth_date, "sex": person.sex, "raw_roots": ["r1"]})
+
+
+@pytest.mark.parametrize("who", list(PEOPLE))
+def test_no_check_marks_a_row_left_out_or_a_range_read_wider(tmp_path, who):
+    """The gaps chosen from `KNOWN_GAPS`, proved on the round's own papers through the app's extraction."""
+    assert {("no_reference_ranges", "missing_row_no_range"), ("single_date_panel", "range_widened")} <= reading_testset.KNOWN_GAPS
+    world = build(tmp_path / "pc", who, FIRST)
+    _person(world)
+    for visit in (1, 2):
+        arrive(world, visit)
+    staged = _read_all(world)
+    unmarked = [k for k in staged if PAPERS[k].left_out or PAPERS[k].range_read]
+    assert bool(unmarked) == (who in ("linda", "ruth", "sam"))
+    for key in unmarked:
+        record, checks = staged[key]["record"], staged[key].get("checks", [])
+        assert checks == [], (key, checks)
+        rows = {r["analyte_raw"]: r for r in record["lab_results"]}
+        if PAPERS[key].left_out:
+            assert PAPERS[key].left_out not in rows and len(rows) == len(PAPERS[key].rows) - 1
+        else:
+            test, wrong = PAPERS[key].range_read
+            assert rows[test]["ref_text"] == wrong
+    for key, document in staged.items():  # and the wrong values are marked, as the report says
+        if PAPERS[key].misread:
+            at = [r["analyte_raw"] for r in document["record"]["lab_results"]].index(PAPERS[key].misread[0])
+            assert any(c.get("table") == "lab_results" and c.get("index") == at for c in document["checks"]), key
+
+
+def test_a_note_is_followed_into_the_medication_list_the_issues_and_the_follow_ups(tmp_path):
+    world = build(tmp_path / "pc", "linda", FIRST)
+    token = _person(world)
+    arrive(world, 1)
+    arrive(world, 2)
+
+    def facts():
+        return {(f["paper"].split(" - ")[1], f["kind"]): f for f in signals.notes(world, 2)}
+
+    assert len(facts()) == 5 and all(f["in_record"] is None and not f["reached"] for f in facts().values())
+    _read_all(world)
+    for key in ("linda_pressure", "linda_cough"):
+        doc = world.notes()["papers"][key]["sha"][:16]
+        model = review.screen(world.data_root, token, doc)
+        review.verify(world.data_root, token, doc, {f: model["doc"][f] for f in review.DOC_FIELDS}, "desktop")
+
+    def log(kind, **given):
+        events.append(world.data_root, token, "desktop", events.new(kind, **given))
+
+    item = "it-0000000000000001"
+    log(regimen.ADDED, item_id=item, name="lisinopril", item_kind="rx")
+    log(regimen.STARTED, item_id=item, date=FIRST.isoformat(), precision="day", dose_amount=10, dose_unit="mg")
+    rebuild.run_rebuild(world.context(), world.context().require())
+    seen = facts()
+    assert all(f["in_record"] for f in seen.values()), seen
+    assert seen["blood pressure.pdf", "follow-up"]["reached"] and seen["cough.pdf", "follow-up"]["reached"]
+    assert not seen["blood pressure.pdf", "diagnosis"]["reached"]
+    assert not seen["cough.pdf", "stop"]["reached"]
+    assert seen["blood pressure.pdf", "disagrees"]["reached"] and seen["blood pressure.pdf", "disagrees"]["log_holds"] == [10]
+
+    # Settling it on the day of the note removes the app's row; it still counts.
+    log(regimen.CHANGED, item_id=item, date=FIRST.isoformat(), precision="day", dose_amount=5, dose_unit="mg")
+    rebuild.run_rebuild(world.context(), world.context().require())
+    settled = facts()["blood pressure.pdf", "disagrees"]
+    assert settled["reached"] and settled["log_holds"] == [5] and settled["changed_from"] == 10
+    # A second entry for the same medicine, stopped, leaves the first one still being taken.
+    again = "it-0000000000000002"
+    log(regimen.ADDED, item_id=again, name="Lisinopril", item_kind="rx")
+    log(regimen.STARTED, item_id=again, date=FIRST.isoformat(), precision="day")
+    log(regimen.STOPPED, item_id=again, date=world.day(2).isoformat(), precision="day")
+    assert not facts()["cough.pdf", "stop"]["reached"]
+
+    log(issues.REPORTED, issue_id="is-0000000000000001", issue="High blood pressure")
+    log(regimen.STOPPED, item_id=item, date=world.day(2).isoformat(), precision="day")
+    assert facts()["blood pressure.pdf", "diagnosis"]["reached"] and facts()["cough.pdf", "stop"]["reached"]
+
+
+def test_a_new_dose_is_read_from_the_medication_list(tmp_path):
+    world = build(tmp_path / "pc", "ruth", FIRST)
+    arrive(world, 1)
+    arrive(world, 2)
+
+    def log(kind, **given):
+        events.append(world.data_root, "pa", "desktop", events.new(kind, **given))
+
+    def dose(who=world, key="ruth_dose"):
+        return next(f for f in signals.notes(who, 2) if f["kind"] == "dose" and f["paper"] == PAPERS[key].file_name)
+
+    assert not dose()["reached"] and dose()["log_holds"] == []
+    item = "it-0000000000000001"
+    log(regimen.ADDED, item_id=item, name="Metformin", item_kind="rx")
+    log(regimen.STARTED, item_id=item, date=FIRST.isoformat(), precision="day", dose_amount=500, dose_unit="mg")
+    assert not dose()["reached"] and dose()["log_holds"] == [500]
+    log(regimen.CHANGED, item_id=item, date=world.day(2).isoformat(), precision="day", dose_amount=1, dose_unit="g")
+    assert dose()["reached"] and dose()["log_holds"] == [1000]
+
+    anand = build(tmp_path / "anand", "anand", FIRST)
+    arrive(anand, 1)
+    world = anand
+    for name, given, holds in (("Levothyroxine 100 mcg", {}, [100]), ("Levothyroxine 50 mcg", {"dose_amount": 2, "dose_unit": "tablets"}, [100]),
+                               ("Levothyroxine", {"dose_amount": 0.1, "dose_unit": "mg"}, [100]),
+                               ("Levothyroxine 100 mcg", {"dose_amount": 100}, [100]),
+                               ("Levothyroxine 50 mcg", {"dose_amount": 2}, [100]),
+                               ("Levothyroxine 0.1 mg", {"dose_amount": 100, "dose_unit": "micrograms"}, [100]),
+                               ("Levothyroxine", {"dose_amount": 100, "dose_unit": "mcg."}, [100])):
+        for path in (anand.data_root / "events").rglob("*.jsonl"):
+            path.unlink()
+        log(regimen.ADDED, item_id=item, name=name, item_kind="rx")
+        log(regimen.STARTED, item_id=item, date=FIRST.isoformat(), precision="day", **given)
+        assert dose(anand, "anand_dose")["log_holds"] == holds, name
+        assert dose(anand, "anand_dose")["reached"], name
+
+    # Two entries: an old one still taken keeps the new dose from counting; once stopped, it counts.
+    old = "it-0000000000000002"
+    log(regimen.ADDED, item_id=old, name="Levothyroxine 75 mcg", item_kind="rx")
+    log(regimen.STARTED, item_id=old, date=FIRST.isoformat(), precision="day")
+    assert not dose(anand, "anand_dose")["reached"] and dose(anand, "anand_dose")["log_holds"] == [100, 75]
+    log(regimen.STOPPED, item_id=old, date=FIRST.isoformat(), precision="day")
+    assert dose(anand, "anand_dose")["reached"] and dose(anand, "anand_dose")["log_holds"] == [100]
+
+
+def test_an_unmarked_mistake_is_caught_accepted_or_changed(tmp_path):
+    world = build(tmp_path / "pc", "sam", FIRST)
+    arrive(world, 2)
+    folder = world.data_root / "verified" / "pa"
+    folder.mkdir(parents=True)
+
+    def outcome(key, rows):
+        doc = world.notes()["papers"][key]["sha"][:16]
+        rows = [{"analyte_raw": n, "value_raw": v, "ref_text": r} for n, v, r in rows]
+        (folder / f"{doc}.json").write_text(json.dumps({"lab_results": rows}), encoding="utf-8")
+        return [m["result"] for m in signals.misreads(world, 2) if m["paper"] == PAPERS[key].file_name]
+
+    assert outcome("lipids_2", [("LDL cholesterol", "109", "<100")]) == ["accepted"]
+    assert outcome("lipids_2", [("Non HDL", "134", "")]) == ["caught"]
+
+    ruth = build(tmp_path / "ruth", "ruth", FIRST)
+    arrive(ruth, 2)
+    world, folder = ruth, ruth.data_root / "verified" / "pa"
+    folder.mkdir(parents=True)
+    for held, result in (("0.50-1.30", "accepted"), ("0.50 - 1.10", "caught"), ("0.5-1.1", "caught"), ("0.50 to 1.10", "caught"),
+                         ("0.50-1.10 mg/dL", "caught"), ("0.5-1.2", "changed")):
+        assert outcome("a1c_2", [("Creatinine", "0.88", held)]) == [result]
+    assert outcome("a1c_2", []) == ["left out"]
+    assert outcome("a1c_2", [("Creat.", "0.88", "0.50-1.10")]) == ["caught"]
 
 
 def _init(**changes):
@@ -153,6 +335,8 @@ def test_a_wrong_value_is_caught_accepted_or_not_confirmed(tmp_path):
     for value, result in (("102", "accepted"), ("162", "caught"), ("162.0", "caught"), ("12", "left out")):
         (folder / f"{doc}.json").write_text(json.dumps({"lab_results": [{"analyte_raw": "LDL cholesterol", "value_raw": value}]}), encoding="utf-8")
         assert [m["result"] for m in signals.misreads(world, 0)] == [result]
+    (folder / f"{doc}.json").write_text(json.dumps({"lab_results": [{"analyte_raw": "LDL-C", "value_raw": "162"}]}), encoding="utf-8")
+    assert [m["result"] for m in signals.misreads(world, 0)] == ["caught"]  # the name retyped
     assert signals.recorded(world) == {"papers_waiting": 0, "papers_confirmed": 1, "entries": {}}
 
 
@@ -171,9 +355,14 @@ def test_a_visit_says_how_it_ended_and_forgives_words_already_read(tmp_path):
 def test_the_report_covers_a_crash_and_a_finished_tester():
     seen = {"day": 0, "end": "done", "why": "tired | bored", "actions": 3, "problems": [], "asked_for_help": [], "stuck": [], "page_errors": [], "desk_errors": [],
             "slips": [], "technical_words": {"uv run": 2}, "recorded": {"papers_waiting": 1, "papers_confirmed": 2, "entries": {"flare": 1}},
-            "misreads": [{"test": "TSH", "printed": "1", "read_as": "2", "result": "caught"}]}
+            "misreads": [{"what": "value", "test": "TSH", "printed": "1", "read_as": "2", "marked": True, "result": "caught"},
+                         {"what": "row", "test": "B12", "printed": "3", "read_as": "", "marked": False, "result": "accepted"}],
+            "notes": [{"paper": "n.pdf", "kind": "disagrees", "about": "lisinopril", "amount": 5, "in_record": True,
+                       "where": "raised by the app or settled", "reached": False, "log_holds": [10.0]}]}
     text = run.report([{"person": "linda", "visits": [seen], "debrief": {"ease": 4, "stuck": ["the key"]}},
                        {"person": "sam", "visits": [], "error": "RuntimeError: x"}], FIRST)
-    assert "| Linda Marrowby | barely uses a computer | no medical knowledge | 1 | done | 2 | 1 of 1 | 4 |" in text
+    assert "| Linda Marrowby | barely uses a computer | no medical knowledge | 1 | done | 2 | 1 of 1 | 0 of 1, 1 accepted | 0 of 1 | 4 |" in text
+    assert "B12 3 left out by the reader (not marked by the app): accepted" in text
+    assert "disagrees lisinopril 5 (n.pdf): in the record; raised by the app or settled: no, the medication list holds 10" in text
     assert "tired / bored" in text and "uv run (2)" in text and "The harness failed: RuntimeError: x" in text
     assert run.as_json('Sure:\n{"ease": 3}') == {"ease": 3} and run.as_json("no") is None

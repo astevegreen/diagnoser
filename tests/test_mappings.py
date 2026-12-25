@@ -465,7 +465,8 @@ def test_the_page_lists_the_suggestions_ticked_with_their_notes(sfx):
     suggested = {s["key"]: s for s in _model(sfx)["suggested"]}
     assert {"hemoglobin|blood", "total cholesterol", "vitamin d"} <= set(suggested)
     assert "total cholesterol|serum or plasma" not in suggested  # the name's own code covers it
-    assert not any(k.startswith("glucose") for k in suggested)  # no suggestion, so still one at a time
+    assert [k for k in suggested if k.startswith("glucose")] == ["glucose|(none)"]  # never the bare name, which covers urine too
+    assert "assumes blood" in suggested["glucose|(none)"]["note"]
     page = _client(sfx).get("/mappings").text
     form = page[page.index('id="suggested"'):page.index("One at a time")]
     for key, pick in _picks(sfx).items():
@@ -481,7 +482,7 @@ def test_one_button_saves_the_ticked_suggestions_and_updates_the_database(sfx):
     assert r.status_code == 303 and r.headers["location"] == "/mappings?msg=mapped_all"
     assert normalize.load_map(sfx.data_root) == before | {k: v.split(" ")[0] for k, v in picks.items()}
     assert [(name, bool(code), src) for name, code, src in _by_name(sfx)] == [
-        ("Hemoglobin", True, "map"), ("Total Cholesterol", True, "map"), ("Total Cholesterol", True, "map"), ("Glucose", False, None)]
+        ("Hemoglobin", True, "map"), ("Total Cholesterol", True, "map"), ("Total Cholesterol", True, "map"), ("Glucose", True, "map")]
     assert _by_name(sfx)[0][1] == HEMOGLOBIN
     assert _codes(sfx) == [None, None]
     assert list(_picks(sfx).values()) == [left]
@@ -609,3 +610,136 @@ def test_a_saved_code_can_be_changed_or_taken_out_on_the_page(mfx):
     assert normalize.load_map(mfx.data_root) == before
     run_rebuild(mfx.ctx, mfx.cfg)
     assert _codes(mfx) == [None, None]
+
+
+# ---- a code for rows with no recorded specimen only ----------------------------------------
+
+BLANK = "glucose|(none)"
+DOC4 = "b" * 16
+
+
+def _report(fx, doc_id, *rows, **more):
+    """A verified report of (name, value, unit, specimen) rows, and the database updated. A value that isn't a number is kept as text."""
+    labs = [{"page": 1, "collected_at": "2025-08-01", "analyte_raw": name, "value_raw": v, "unit_raw": unit}
+            | ({"value_num": float(v)} if v.replace(".", "", 1).isdigit() else {"value_text": v}) | ({"specimen": sp} if sp else {})
+            for name, v, unit, sp in rows]
+    doc = {"doc_id": doc_id, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-08-01", "pages": 1, "lab_results": labs} | more
+    (fx.data_root / "verified" / "pa" / f"{doc_id}.json").write_text(json.dumps(doc), encoding="utf-8")
+    run_rebuild(fx.ctx, fx.cfg)
+
+
+def _coded(fx, doc_id):
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    try:
+        return [r[0] for r in conn.execute("SELECT loinc FROM lab_results WHERE doc_id = ? ORDER BY id", (doc_id,))]
+    finally:
+        conn.close()
+
+
+def _glucose_entry(fx):
+    return next(w for w in _model(fx)["waiting"] if w["key"] == "glucose")
+
+
+def test_a_shared_name_with_no_specimen_is_suggested_never_applied_and_never_reaches_urine(mfx):
+    _report(mfx, DOC3, ("Glucose", "90", "mg/dL", None), ("Sodium", "140", "mmol/L", None))
+    assert _coded(mfx, DOC3) == [None, None]  # nothing is applied without the owner
+    picks = _picks(mfx)
+    assert picks[BLANK] == f"{SERUM} {BLANK}" and "sodium|(none)" in picks and "glucose" not in picks
+    page = _client(mfx).get("/mappings").text
+    assert "assumes blood" in page and "One code for Glucose, any specimen" in page
+    assert _together(mfx, [picks[BLANK]]).headers["location"] == "/mappings?msg=mapped_all"
+    assert _coded(mfx, DOC3) == [SERUM, None]
+    entry = next(c for c in _model(mfx)["confirmed"] if c["key"] == BLANK)
+    assert entry["specimen"] == "not recorded" and entry["units"] == [{"label": "mg/dL", "count": 1}]
+    _report(mfx, DOC4, ("Glucose", "3", "mg/dL", "Urine"), ("Glucose", "4", "mg/dL", "Urine, random"), ("Glucose", "95", "mg/dL", "None"))
+    assert _coded(mfx, DOC4) == [None, None, None]  # any printed specimen, even the word "None", keeps the code off
+    assert _take_out(mfx, BLANK, SERUM) == "/mappings?msg=unmapped#confirmed"
+    run_rebuild(mfx.ctx, mfx.cfg)
+    assert _coded(mfx, DOC3) == [None, None] and BLANK not in _picks(mfx)
+
+
+@pytest.mark.parametrize("line, more", [
+    (("Specific Gravity", "1.02", "", None), {}), (("Leukocyte Esterase", "Negative", "", None), {}), (("WBC", "3", "/HPF", None), {}),
+    (("Protein", "Trace", "", None), {}), (("Microalbumin", "5", "mg/L", None), {}), (("Creatinine, Ur", "90", "mg/dL", None), {}),
+    (("Protein", "12", "mg/dL", None), {}), (("Albumin", "12", "mg/L", None), {}), (("Prot/Creat Ratio", "130", "mg/g", None), {}),
+    (("WBC, Synovial", "9", "K/uL", None), {}), (("Cocaine Metabolite", "Negative", "", None), {}),
+    (("Sodium", "140", "mmol/L", None), {"notes": [{"page": 1, "section": "Pleural fluid analysis", "text": "Cloudy."}]}),
+    (("Sodium", "140", "mmol/L", None), {"susceptibilities": [{"page": 1, "organism": "Escherichia coli", "specimen": "Urine", "antibiotic": "Ampicillin", "result": "S"}]}),
+    (("Volume", "3", "mL", "Semen"), {}), (("Sodium", "140", "mmol/L", None), {"notes": [{"page": 1, "section": "Urinalysis", "text": "Clean catch."}]}),
+    (("Sodium", "140", "mmol/L", None), {"cultures": [{"page": 1, "test": "Urine culture", "result": "No growth"}]}),
+])
+def test_a_report_that_shows_another_sample_gets_no_suggestion_and_no_code(mfx, line, more):
+    _report(mfx, DOC3, ("Glucose", "90", "mg/dL", None))
+    _together(mfx, [_picks(mfx)[BLANK]])
+    _report(mfx, DOC4, ("Glucose", "100", "mg/dL", None), line, **more)
+    assert _coded(mfx, DOC3) == [SERUM] and _coded(mfx, DOC4)[0] is None  # the saved code leaves the later urinalysis out
+    entry = _glucose_entry(mfx)
+    assert entry["count"] == 1 and entry["blank"] is None and entry["every_first"] and not entry["every"]["suggestion"]
+    assert not any(k.startswith("glucose") for k in _picks(mfx))
+    assert "1 result(s) record no specimen, on a report that also shows urine" in _client(mfx).get("/mappings").text
+
+
+def test_a_serum_panel_beside_a_row_with_no_specimen_is_no_sign_of_urine(mfx):
+    _report(mfx, DOC3, ("Glucose", "90", "mg/dL", None), ("Sodium", "140", "mmol/L", "Serum"), ("WBC", "6", "K/uL", "Whole blood"))
+    assert BLANK in _picks(mfx)
+
+
+def test_the_name_with_no_specimen_can_be_typed_by_hand_and_its_own_code_wins_over_the_names(mfx):
+    _report(mfx, DOC3, ("Glucose", "90", "mg/dL", None), ("Glucose", "91", "mg/dL", "Zindle fluid"))
+    assert BLANK not in _picks(mfx)  # a sample Diagnoser doesn't know: unsure, so nothing
+    assert _save(mfx, BLANK, SERUM).status_code == 422
+    _report(mfx, DOC4, ("Glucose", "90", "mg/dL", None))
+    assert _save(mfx, "glucose", URINE).status_code == 303 and _save(mfx, "sodium|(none)", SERUM).status_code == 422
+    normalize_map = normalize.load_map(mfx.data_root) | {BLANK: SERUM}
+    (mfx.data_root / "mappings" / "loinc_map.json").write_text(normalize.dump_map(normalize_map), encoding="utf-8")
+    run_rebuild(mfx.ctx, mfx.cfg)
+    assert _coded(mfx, DOC3) == [URINE, URINE] and _coded(mfx, DOC4) == [SERUM]
+
+
+def test_rows_held_for_review_keep_the_code_off_until_they_are_checked(mfx):
+    _report(mfx, DOC3, ("Glucose", "90", "mg/dL", None))
+    conn = sqlite3.connect(mfx.ctx.cache_db)
+    try:
+        assert BLANK in {s["key"] for s in mappings.page_model(mfx.data_root, conn)["suggested"]}
+        normalize_map = normalize.load_map(mfx.data_root) | {BLANK: SERUM}
+        (mfx.data_root / "mappings" / "loinc_map.json").write_text(normalize.dump_map(normalize_map), encoding="utf-8")
+        for held, code in ((1, None), (0, SERUM)):  # the held row could be "Creatinine, Urine"
+            conn.execute("UPDATE documents SET held_rows = ? WHERE doc_id = ?", (held, DOC3))
+            conn.row_factory = sqlite3.Row
+            normalize.apply(conn, mfx.data_root)
+            conn.row_factory = None
+            assert conn.execute("SELECT loinc FROM lab_results WHERE doc_id = ?", (DOC3,)).fetchone()[0] == code
+            assert ("glucose" in {w["key"] for w in mappings.page_model(mfx.data_root, conn)["waiting"]}) == bool(held)
+    finally:
+        conn.close()
+
+
+def test_a_count_in_a_unit_urine_prints_too_is_left_out_of_a_saved_code(mfx):
+    _report(mfx, DOC3, ("WBC", "6", "K/uL", None))
+    _together(mfx, [_picks(mfx)["wbc|(none)"]])
+    _report(mfx, DOC4, ("WBC", "12", "/uL", None))
+    assert _coded(mfx, DOC3) == ["6690-2"] and _coded(mfx, DOC4) == [None]
+
+
+def test_a_name_saved_for_any_specimen_can_still_get_a_code_for_no_specimen(mfx, run):
+    _report(mfx, DOC3, ("Glucose", "90", "mg/dL", None), ("Sodium", "140", "mmol/L", "Serum"))
+    _save(mfx, "glucose", URINE)
+    run_rebuild(mfx.ctx, mfx.cfg)
+    assert run(mfx.ctx, "map", "propose", "Glucose", SERUM, "--no-specimen")[0] == 0
+    page = _client(mfx).get("/mappings").text
+    assert f'name="key" value="{BLANK}"' in page and "Reject the proposal" in page
+    assert _save(mfx, BLANK, SERUM).status_code == 303
+    run_rebuild(mfx.ctx, mfx.cfg)
+    assert _coded(mfx, DOC3)[0] == SERUM
+
+
+def test_propose_for_rows_with_no_specimen(mfx, run):
+    _report(mfx, DOC3, ("Glucose", "90", "mg/dL", None), ("Sodium", "140", "mmol/L", "Serum"))
+    code, out = run(mfx.ctx, "map", "propose", "Glucose", SERUM, "--no-specimen")[:2]
+    assert code == 0 and "1 result(s), 1 of them with no specimen recorded" in out
+    assert mappings.proposals(mfx.data_root)[BLANK]["loinc"] == SERUM and BLANK not in _picks(mfx)  # answered on its own
+    assert f'name="key" value="{BLANK}"' in _client(mfx).get("/mappings").text
+    assert run(mfx.ctx, "map", "propose", "Sodium", "2951-2", "--no-specimen")[0] != 0
+    assert _save(mfx, BLANK, SERUM).status_code == 303
+    run_rebuild(mfx.ctx, mfx.cfg)
+    assert _coded(mfx, DOC3)[0] == SERUM

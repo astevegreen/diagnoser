@@ -53,11 +53,15 @@ PEOPLE: dict[str, Person] = {p.key: p for p in (
                      "scanned some of your papers into the Medical folder in your Documents, then had to leave. He said: 'just "
                      "open it and follow it along, and check what it reads.'" + _KEY_NOTE + " You take a cholesterol pill, "
                      "atorvastatin 20 mg, every night, and have for about two years.", ("lipids_1", "visit_1")),
-            Visit(16, "Two weeks have gone by. Your left knee has been sore since last Tuesday, worst on the stairs. The doctor's "
-                      "office also started you on lisinopril 10 mg, one each morning, since Monday. You want to keep track of both."),
+            Visit(16, "Two weeks have gone by. Your left knee has been sore since last Tuesday, worst on the stairs. This morning the "
+                      "doctor also started you on lisinopril 10 mg, one each morning, and you took the first one. You want to keep "
+                      "track of both. "
+                      "They printed a summary of that visit, and your nephew saved it in your Medical folder.",
+                  ("linda_pressure",)),
             Visit(75, "Two months later. You had blood taken again, and your nephew saved the new report in your Medical folder. "
-                      "Your knee is much better. You see the doctor on Thursday, and you would like to bring something with you.",
-                  ("lipids_2",)),
+                      "Your knee is much better. Last week you saw the doctor about a dry cough, and the summary they printed is "
+                      "there too. You see the doctor again on Thursday, and you would like to bring something with you.",
+                  ("lipids_2", "linda_cough")),
         )),
     Person(
         key="marcus", name="Marcus Velloway", birth_date="1991-09-02", sex="male", tech=3, medical=0,
@@ -72,9 +76,10 @@ PEOPLE: dict[str, Person] = {p.key: p for p in (
                      "program called Diagnoser to pull them together; it is set up to look at the Medical folder in your "
                      "Documents." + _KEY_NOTE + " You take vitamin D, 2000 IU a day, since last winter.", ("iron_1", "thyroid_1")),
             Visit(30, "A month on. You started an iron supplement, ferrous sulfate 325 mg, three weeks ago. You are still tired, "
-                      "maybe a little less. You have ten minutes."),
-            Visit(120, "Four months in. A new blood test is in your Medical folder. You want to know whether the iron did anything.",
-                  ("iron_2",)),
+                      "maybe a little less. You saw a doctor about it last week, and you saved the visit note from the portal in "
+                      "your Medical folder. You have ten minutes.", ("marcus_iron",)),
+            Visit(120, "Four months in. A new blood test is in your Medical folder, with the note from your last doctor's visit. "
+                       "You want to know whether the iron did anything.", ("iron_2", "marcus_stop")),
         )),
     Person(
         key="ruth", name="Ruth Pellander", birth_date="1963-02-11", sex="female", tech=0, medical=2,
@@ -88,9 +93,11 @@ PEOPLE: dict[str, Person] = {p.key: p for p in (
                      "reports are in the Medical folder in your Documents." + _KEY_NOTE + " You take metformin 500 mg twice a "
                      "day for type 2 diabetes, since spring two years ago.", ("a1c_1", "visit_1")),
             Visit(21, "Three weeks later. You have had tingling in both feet at night for about ten days, and you want it on "
-                      "record before you forget when it began. Your blood pressure at home this morning was 142 over 88."),
+                      "record before you forget when it began. Your blood pressure at home this morning was 142 over 88. You saw "
+                      "your doctor about your feet two days ago, and the printed note is in your Medical folder.", ("ruth_feet",)),
             Visit(95, "Three months in. A new report is in your Medical folder. Your metformin went up to 1000 mg twice a day "
-                      "a month ago. You see a new doctor next week who knows nothing about you.", ("a1c_2",)),
+                      "a month ago, and the note from that review is in your Medical folder too. You see a new doctor next week who "
+                      "knows nothing about you.", ("a1c_2", "ruth_dose")),
         )),
     Person(
         key="anand", name="Anand Threlkeld", birth_date="1977-11-23", sex="male", tech=3, medical=3,
@@ -105,7 +112,8 @@ PEOPLE: dict[str, Person] = {p.key: p for p in (
                      "in your Documents." + _KEY_NOTE + " You take levothyroxine 75 mcg each morning, for hypothyroidism, for "
                      "about five years.", ("thyroid_1", "iron_1", "visit_1")),
             Visit(45, "Six weeks later. You have had palpitations on and off for a week, and your levothyroxine went up to 100 "
-                      "mcg four weeks ago. You want both on record, and to see what the program makes of them."),
+                      "mcg four weeks ago; the clinic's letter about that is in your Medical folder. You want both on record, and "
+                      "to see what the program makes of them.", ("anand_dose",)),
             Visit(110, "Later that season. A new thyroid result is in your Medical folder. You want one page you would not be "
                        "embarrassed to hand to your own endocrinologist.", ("thyroid_2",)),
         )),
@@ -122,7 +130,8 @@ PEOPLE: dict[str, Person] = {p.key: p for p in (
                      "mornings, for heartburn, for about a year.", ("lipids_1", "thyroid_1")),
             Visit(20, "Three weeks later. The heartburn is back, worse after dinner, maybe a 6 out of 10. You also started "
                       "magnesium last weekend for cramps."),
-            Visit(90, "Three months in. New blood test in the Medical folder. You have a check-up on Friday.", ("lipids_2",)),
+            Visit(90, "Three months in. New blood test in the Medical folder, and the summary from a visit about your heartburn a "
+                     "few days ago. You have a check-up on Friday.", ("lipids_2", "sam_heartburn")),
         )),
 )}
 

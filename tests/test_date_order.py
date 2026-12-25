@@ -104,6 +104,18 @@ def test_a_number_beside_a_date_or_a_bare_noun_only_makes_a_setting_unsure(line)
     assert decide(found, None, MONTH_FIRST) == Decision(MONTH_FIRST, "conflict", hold=True)
 
 
+@pytest.mark.parametrize("line", ["Collected: 05/03/2025 - 24/10/2011", "Collected: 05/03/2025 / 24/10/2011", "Collected: 05/03/2025 to 24-10-2011"])
+def test_a_number_before_the_date_it_follows_is_no_end_of_a_range(line):
+    found = _found([line], "05/03/2025")
+    assert found["proof"] == []
+    assert decide(found, None, MONTH_FIRST) == Decision(MONTH_FIRST, "conflict", hold=True)
+
+
+@pytest.mark.parametrize("line", ["Period: 05/03/2025 - 24/10/2025", "Period: 05/03/2025 / 14/03/2025", "Period: 14/03/2025 - 14/03/2025"])
+def test_a_range_that_runs_forward_proves_the_order(line):
+    assert _found([line], "05/03/2025")["proof"] == [DAY_FIRST]
+
+
 def test_a_long_line_of_dates_is_read_in_good_time():
     line = "the patient was seen on 05/03/2025 and again later, " * 3000
     start = time.perf_counter()

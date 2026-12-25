@@ -9,7 +9,9 @@ too, so those names (`with_specimen`) are suggested only for rows whose recorded
 **A name that urine or another fluid often prints too gets nothing without a recorded specimen**, whatever its unit: "Glucose",
 "Creatinine", "Sodium", "Calcium", "Albumin", "WBC", "RBC", "Neutrophils %". The unit can't settle it. Some are the same for both
 (glucose in mg/dL, sodium in mmol/L), and a code saved for a bare name also covers every later row of that name with a specimen
-of its own, so a urine "WBC" per uL would join the blood chart. A name that says blood ("Glucose, Serum", "BUN") is enough.
+of its own, so a urine "WBC" per uL would join the blood chart. Those names are suggested for the rows with no recorded specimen only
+(`suggest(unrecorded=True)`, saved as `glucose|(none)`), with a note that says blood is assumed, and never where the report shows a
+test on another sample (`other_samples`). Only the owner saves one; none is applied by itself. A name that says blood ("Glucose, Serum", "BUN") is enough.
 So is one that another fluid prints only rarely ("Cholesterol", "Triglycerides", "Hemoglobin", "Ammonia", "Lithium"); its note says it is for blood.
 **Whole blood:** "Blood" on most chemistry is how it was drawn. Where a bedside device measures whole blood (glucose, sodium,
 creatinine and their like) and for drug levels, LOINC's separate codes matter, so those get a suggestion for serum or plasma only.
@@ -29,6 +31,8 @@ reference ranges, and nothing here says what a result means.
 
 from __future__ import annotations
 
+import re
+import sqlite3
 from collections.abc import Iterable
 from typing import NamedTuple
 
@@ -532,11 +536,100 @@ def auto_code(name: str | None, specimen: str | None, unit: str | None, *, has_n
     return {"loinc": fits[0], "long_name": CODES[fits[0]].long_name} if len(fits) == 1 else None
 
 
-def suggest(name: str | None, specimens: Iterable[str | None], units: Iterable[str | None], *, any_specimen: bool) -> dict | None:
+# Names shared with urine whose code is suggested for rows with no recorded specimen, blood assumed. Not vancomycin (a culture prints
+# it as an antibiotic) or cortisol (often measured in saliva).
+_ASSUMED = {code: lab.with_specimen for code, lab in CODES.items()
+            if lab.with_specimen and lab.specimens <= _BLOOD and code not in ("20578-1", "2143-6")}
+_SHARED = frozenset(n for names in _ASSUMED.values() for n in names)
+_ASSUMES = ("The report doesn't say what was sampled, so this assumes blood. Leave it out if the result is from urine or another fluid. "
+            "Only results with no specimen recorded take this code.")
+_URINE_TOO = {"6690-2": {"/ul", "cells/ul"}}  # units an automated urine count prints as well, so such a row is left out
+
+# What shows that a report holds a test on something other than blood drawn for the lab.
+_BLOOD_WORDS = {"blood", "serum", "plasma", "venous"}
+_SAMPLE_WORDS = {
+    "urine", "urinary", "urinalysis", "urinalyses", "ua", "ur", "u", "semen", "seminal", "sperm", "ejaculate", "csf", "cerebrospinal", "saliva", "salivary",
+    "sputum", "stool", "fecal", "faecal", "feces", "faeces", "fluid", "synovial", "pleural", "peritoneal", "ascitic", "ascites", "pericardial", "amniotic",
+    "dialysate", "swab", "arterial",
+}
+_LINE_WORDS = {
+    # Lines of a urinalysis or its microscopy, some shared with other fluids or a blood gas.
+    "urobilinogen", "nitrite", "nitrites", "ketone", "ketones", "cast", "casts", "crystals", "bacteria", "mucus", "mucous", "yeast", "epithelial",
+    "squamous", "hyaline", "clarity", "turbidity", "appearance", "color", "colour", "microalbumin", "ph", "sg", "po2", "pco2",
+    # Lines of a drug screen, which is mostly run on urine.
+    "metabolite", "metabolites", "cannabinoid", "cannabinoids", "thc", "opiate", "opiates", "oxycodone", "fentanyl", "cocaine", "amphetamine", "amphetamines",
+    "methamphetamine", "benzodiazepine", "benzodiazepines", "barbiturate", "barbiturates", "phencyclidine", "pcp", "mdma",
+}
+_OTHER_NAMES = re.compile(r"\b(?:(?:leukocytes?|leuk|leuko|wbc) esterase|(?:specific|sp) gravity|drugs? (?:of abuse|screen)"
+                          r"|(?:prot|protein|alb|albumin|calcium|sodium|potassium|chloride|uric acid|phosphorus|magnesium)\b.*\b(?:creat|creatinine|crea))\b")
+_OTHER_UNIT = re.compile(r"[hl]pf|field|/24|/d(?:ay)?$|creat|/gcr|^[mu]?g/m?g$|^mg/mmol$|^(?:leu|ery|rbc|wbc)/|^(?:eu|e\.u\.|ehrlich)")
+# In a note's own words, only what names a sample: "stool" or "fluid" alone is as often a symptom.
+_OTHER_TEXT = re.compile(r"\b(?:urine|urinary|urinalys[ie]s|csf|cerebrospinal|semen|saliva|sputum|(?:synovial|pleural|peritoneal|ascitic|pericardial|amniotic|body) fluid"
+                         r"|stool (?:sample|specimen|test|culture))\b", re.IGNORECASE)
+_STRIP = re.compile(r"(?:neg(?:ative)?|normal|trace|small|moderate|large|few|rare|many|occasional|none|not seen)\b.*|\+*\d?\+*|\d+\s*(?:-|\u2013|to)\s*\d+",
+                    re.IGNORECASE)  # how a test strip or a microscope count reads
+
+
+def _names_sample(text: str | None) -> bool:
+    return bool(set(normalize.analyte_key(text).split()) & _SAMPLE_WORDS)
+
+
+def _not_blood(specimen: str | None) -> bool:
+    words = set(normalize.specimen_key(specimen).split())
+    return bool(words) and (not words & _BLOOD_WORDS or bool(words & _SAMPLE_WORDS))
+
+
+def _shows_other(name: str | None, specimen: str | None, unit: str | None, text: str | None) -> bool:
+    """Whether one lab row is of a sample other than blood, or a line such reports print. `text` is a result with no number."""
+    if normalize.specimen_key(specimen):
+        return _not_blood(specimen)
+    key, printed = name_key(name), normalize.unit_key(unit)
+    if set(key.split()) & (_SAMPLE_WORDS | _LINE_WORDS) or _OTHER_NAMES.search(key) or _OTHER_UNIT.search(printed):
+        return True
+    if key in _SHARED:  # a test strip's words, or a unit none of the name's blood codes takes ("Protein" in mg/dL)
+        blood = [c for c, names in _ASSUMED.items() if key in names]
+        return bool(text and _STRIP.fullmatch(text.strip())) or bool(printed) and all(normalize.factor(c, unit) is None for c in blood)
+    codes = _named(key, "")
+    return bool(codes) and not any(CODES[c].specimens & _BLOOD for c in codes)
+
+
+def other_samples(conn: sqlite3.Connection) -> set[str]:
+    """The documents that show a test on urine or another sample, by any row's specimen, name, unit or test-strip result, by a culture,
+    a measurement, a procedure or a note, and those with rows still held for review, which could show one. Their rows with no recorded
+    specimen could be of that sample, so no `(none)` map entry reaches them (`blank_ok`)."""
+    out = {r[0] for r in conn.execute("SELECT doc_id FROM documents WHERE held_rows > 0")}
+    out |= {r[0] for r in conn.execute("SELECT doc_id, analyte_raw, specimen, unit_raw, CASE WHEN value_num IS NULL THEN COALESCE(value_text, value_raw) END FROM lab_results")
+            if _shows_other(*tuple(r)[1:])}
+    for table, printed in (("cultures", "COALESCE(specimen, test, 'not recorded')"), ("susceptibilities", "COALESCE(specimen, 'not recorded')")):
+        out |= {r[0] for r in conn.execute(f"SELECT doc_id, {printed} FROM {table}") if _not_blood(r[1])}
+    for table, printed in (("measurements", "COALESCE(section, '') || ' ' || name"), ("procedures", "COALESCE(specimen, '') || ' ' || name"),
+                           ("notes", "COALESCE(section, '')")):
+        out |= {r[0] for r in conn.execute(f"SELECT doc_id, {printed} FROM {table}") if _names_sample(r[1])}
+    return out | {r[0] for r in conn.execute("SELECT doc_id, text FROM notes") if _OTHER_TEXT.search(r[1])}
+
+
+def blank_ok(name: str | None, specimen: str | None, unit: str | None, doc_id: str, others: set[str]) -> bool:
+    """Whether a `(none)` map entry may reach a row: it records no specimen, its report is not in `others` (`other_samples`), and its
+    unit isn't one a urine count of that name prints too."""
+    if normalize.specimen_key(specimen) or doc_id in others:
+        return False
+    key, printed = name_key(name), normalize.unit_key(unit)
+    return not any(printed in units and key in _ASSUMED[code] for code, units in _URINE_TOO.items())
+
+
+def suggest(name: str | None, specimens: Iterable[str | None], units: Iterable[str | None], *, any_specimen: bool,
+            unrecorded: bool = False) -> dict | None:
     """The one code that fits a test name's rows, from the specimens they record and the units of those with a number.
 
-    `any_specimen`: the code would be saved for the name whatever the specimen, so the name has to be enough by itself."""
+    `any_specimen`: the code would be saved for the name whatever the specimen, so the name has to be enough by itself.
+    `unrecorded`: it would be saved only for the name's rows with no recorded specimen (the caller leaves out those from
+    `other_samples`), so a name urine prints too gets its blood code, with a note that says blood is assumed."""
     key, units, codes = name_key(name), list(units), set(CODES)
+    if unrecorded and not _named(key, ""):
+        fits = [c for c, names in _ASSUMED.items() if key in names and units and all(normalize.factor(c, u) for u in units)]
+        if len(fits) != 1 or any(normalize.unit_key(u) in _URINE_TOO.get(fits[0], ()) for u in units):
+            return None
+        return {"loinc": fits[0], "long_name": CODES[fits[0]].long_name, "note": f"{_ASSUMES} {CODES[fits[0]].note}".strip()}
     for sp in {*(normalize.specimen_key(s) for s in specimens), *([""] if any_specimen else [])}:
         codes &= _named(key, sp)
     fits = [c for c in codes if (units or CODES[c].titer) and all(normalize.factor(c, u) for u in units)]

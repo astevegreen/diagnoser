@@ -18,7 +18,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 
 from diagnoser import date_order, trust
@@ -41,7 +41,7 @@ from diagnoser.extract import DIGITAL_DPI, blank_identity_rows, page_words, spli
 from diagnoser.ocr import Word
 from diagnoser.pdflib import pymupdf
 from diagnoser.scrub import Scrubber
-from diagnoser.transcribe import Cancelled, PageInput, RejectedReply, TranscribeRequest
+from diagnoser.transcribe import Cancelled, GeminiError, PageInput, RejectedReply, TranscribeRequest
 
 TEST_IDENTITIES: dict = {
     "profiles": {
@@ -797,6 +797,7 @@ def evaluate_all() -> EvaluationReport:
 
 # ---- qualifying a reader ------------------------------------------------------------------
 
+SECOND = "second reader, "  # begins every finding about the second reader of a pair
 PAGES = sum(2 if case.page_two else 1 for case in CASES)  # what one reader is sent, for the cost
 # Which reports a verdict was given on: it changes with any report, planted error or answer key.
 TEST_SET = hashlib.sha256(json.dumps([asdict(c) for c in CASES], default=sorted, sort_keys=True).encode()).hexdigest()[:12]
@@ -817,6 +818,12 @@ class QualificationResult:
     @property
     def passed(self) -> bool:
         return not (self.silent_errors or self.caught_errors or self.false_alarms)
+
+    def first_alone(self) -> QualificationResult:
+        """The first reader's own verdict, out of a pair's: `trust` asks for that pass as well."""
+        silent, caught, alarms = (tuple(t for t in found if not t.startswith(SECOND))
+                                  for found in (self.silent_errors, self.caught_errors, self.false_alarms))
+        return replace(self, second_model=None, silent_errors=silent, caught_errors=caught, false_alarms=alarms)
 
     @property
     def reason(self) -> str:
@@ -859,13 +866,14 @@ def _says(sig: tuple[str, ...]) -> str:
 
 
 def _as_record(
-    case: TestCase, reply: dict, request: TranscribeRequest, words: dict[int, list[Word]]
+    case: TestCase, reply: dict, request: TranscribeRequest, words: dict[int, list[Word]], first: dict | None = None
 ) -> tuple[dict, list[Check], set[int], bool, bool]:
     """A reply taken through extraction's own steps: (record, checks, pages with an unread row, whether it is the wrong
-    person's, whether the order of its dates is in doubt)."""
+    person's, whether the order of its dates is in doubt). `first` is the reply of a pair's first reader: the document
+    has one order, and it is worked out from that one."""
     extraction = validate(reply)
     rows, measured = ([r.model_dump() for r in t] for t in (extraction.lab_results, extraction.measurements))
-    order = _order(words, date_order.stored_dates(extraction))
+    order = _order(words, date_order.stored_dates(extraction if first is None else validate(first)))
     checks, unread, wrong, _candidates = _run_checks(case, rows, measured, words, order)
     scrub = Scrubber([n for person in TEST_IDENTITIES["profiles"].values() for n in person["names"]])
     record = to_record(extraction, scrub, order=order)
@@ -877,15 +885,15 @@ def _as_record(
 
 
 def _judge(
-    case: TestCase, reply: dict, request: TranscribeRequest, words: dict[int, list[Word]]
+    case: TestCase, reply: dict, request: TranscribeRequest, words: dict[int, list[Word]], first: dict | None = None
 ) -> tuple[list[str], list[str], list[str]]:
-    """One reply against the answer key: (silent errors, caught errors, false alarms)."""
+    """One reply against the answer key: (silent errors, caught errors, false alarms). `first` is as in `_as_record`."""
     key, *_ = _as_record(case, {
         "doc_type": "lab_report", "facility": case.facility, "doc_date": case.doc_dates[0],
         "lab_results": list(case.truth), "measurements": list(case.measured),
     }, request, words)
     try:
-        record, checks, unread_pages, wrong, unsure = _as_record(case, reply, request, words)
+        record, checks, unread_pages, wrong, unsure = _as_record(case, reply, request, words, first)
     except UserError as exc:
         return [], [f"{case.id}: {exc}"], []
     silent: list[str] = []
@@ -923,6 +931,15 @@ def _judge(
         return silent, caught, []
     alarms = sorted({c.kind for c in checks if c.kind != "out_of_range"} | ({"unread_result_row"} if unread_pages else set()) | ({date_order.UNSURE} if unsure else set()))
     return [], [], [f"{case.id}: read right, but held by {', '.join(alarms)}"] if alarms else []
+
+
+def _usable(reply: dict) -> dict | None:
+    """A first reader's reply when it keeps to the contract; without one there is no pair to read the dates for."""
+    try:
+        validate(reply)
+    except UserError:
+        return None
+    return reply
 
 
 def _request(case: TestCase, prompt_version: str) -> tuple[TranscribeRequest, dict[int, list[Word]]]:
@@ -965,15 +982,21 @@ def qualify_transcriber(
         if on_progress is not None:
             on_progress(n, len(CASES))
         request, words = _request(case, prompt_version)
-        for who, reader in (("", transcriber), ("second reader, ", second_transcriber)):
+        first = None
+        for who, reader in (("", transcriber), (SECOND, second_transcriber)):
             if reader is None:
                 continue
             if cancel is not None and cancel.is_set():
                 raise Cancelled()
             try:
-                judged = _judge(case, reader.transcribe(request), request, words)
+                reply = reader.transcribe(request)
+                judged = _judge(case, reply, request, words, first)
+                first = _usable(reply) if reader is transcriber else first
             except RejectedReply as exc:
                 judged = ([], [f"{case.id}: {exc}"], [])
+            except GeminiError as exc:
+                exc.model = second_model if who else model  # a pair's failure has to say whose it was
+                raise
             for total, new in zip(found, judged):
                 total += [who + text for text in new]
     if cancel is not None and cancel.is_set():  # stopped while the last report was being read

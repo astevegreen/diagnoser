@@ -61,6 +61,12 @@ CREATE TABLE documents (
     auto_read_rows INTEGER NOT NULL DEFAULT 0,
     date_order TEXT CHECK (date_order IN ('month_first', 'day_first'))
 );
+-- The held rows `documents.held_rows` leaves out: a pregnancy's, which no agent may learn of, not even as a count.
+-- For the owner's pages only (`trends.held_rows`); never add it to `query.READABLE`, a context or the printed counts.
+CREATE TABLE held_withheld (
+    doc_id TEXT PRIMARY KEY REFERENCES documents(doc_id),
+    held_rows INTEGER NOT NULL
+);
 CREATE TABLE events (
     id INTEGER PRIMARY KEY,
     profile_id INTEGER REFERENCES profiles(profile_id),
@@ -243,6 +249,7 @@ def build(conn: sqlite3.Connection, root: Path, *, auto_read: bool = False) -> d
         )
         doc_tiers[doc_id] = tiers
         held_doc = 0
+        held_private = 0  # rows no agent may learn of: kept out of every count but the owner's
         auto_doc = 0
         doc_gone: dict[str, set[int]] = {}
         for t in RECORD_COLUMNS:
@@ -252,6 +259,8 @@ def build(conn: sqlite3.Connection, root: Path, *, auto_read: bool = False) -> d
             if t not in withheld.get(doc_id, frozenset()):
                 held_doc += len(t_held - t_drops)
                 auto_doc += t_auto
+            else:
+                held_private += len(t_held - t_drops)
             combined = t_drops | t_held
             if combined:
                 doc_gone[t] = combined
@@ -260,6 +269,8 @@ def build(conn: sqlite3.Connection, root: Path, *, auto_read: bool = False) -> d
         total_auto += auto_doc
         if held_doc or auto_doc:
             conn.execute("UPDATE documents SET held_rows = ?, auto_read_rows = ? WHERE doc_id = ?", (held_doc, auto_doc, doc_id))
+        if held_private:
+            conn.execute("INSERT INTO held_withheld VALUES (?, ?)", (doc_id, held_private))
         got = load_records(conn, doc_id, pid, rec, withheld.get(doc_id, frozenset()), tiers=tiers, drop_indices=doc_drops)
         for table, n in got.items():
             n_records[table] += n

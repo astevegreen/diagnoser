@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import backup, cli, gates, inventory, keystore, review, sending, setup_page, transcribe
+from diagnoser import backup, cli, extract, gates, inventory, keystore, review, sending, setup_page, transcribe
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.records import AUTHORS
@@ -189,7 +189,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         form = {k: v for k, v in raw.items() if isinstance(v, str)}
         profile = form.get("profile", "")
         try:
-            ranges_inputs_changed = setup_page.save_profile(cfg.data_root, profile, form)
+            read: list[str] = []
+            ranges_inputs_changed = setup_page.save_profile(cfg.data_root, profile, form, cfg, read)
         except (UserError, OSError) as exc:
             if isinstance(exc, UserError):
                 reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="profiles")
@@ -197,6 +198,11 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 reason = "Profile settings couldn't be saved; try again."
                 fixes = [setup_page.FixAction("Open Profile settings", "/setup#profiles")]
             return _page(request, 422, error=reason, error_fixes=fixes, active_section="profiles")
+        if read:
+            many = len(read) != 1
+            said = f"{len(read)} report{'s' if many else ''} that waited only for the order of {'their' if many else 'its'} dates {'were' if many else 'was'} read automatically"
+            state.set_setup_notice("ok", f"{said}.")
+            await _refresh_database(cfg, said)
         msg = "setup_profile_saved_ranges" if ranges_inputs_changed else "setup_profile_saved"
         return RedirectResponse(f"/setup?msg={msg}#profiles", status_code=303)
 
@@ -209,7 +215,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         form: dict[str, object] = {
             k: [v for v in raw.getlist(k) if isinstance(v, str)] for k in ("raw_roots", "logged_by")
         }
-        for k in ("display_name", "birth_date", "sex", "emails"):
+        for k in ("display_name", "birth_date", "sex", "date_order", "emails"):
             v = raw.get(k)
             form[k] = v if isinstance(v, str) else ""
         try:
@@ -313,6 +319,11 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             return RedirectResponse("/setup?msg=noconfig", status_code=303)
         raw = await request.form()
         enabled = raw.get("auto_read_digital_labs") == "on"
+        if "second_model" in raw and raw.get("second_model") != cfg.second_model:  # a kept name never stands in the way of the switch
+            try:
+                cfg.second_model = setup_page.parse_second_model(str(raw.get("second_model") or ""))
+            except UserError as exc:
+                return _page(request, 422, error=str(exc), active_section="auto_read")
         cfg.auto_read_digital_labs = enabled
         state.ctx.save(cfg)
         if cfg.data_root is not None:
@@ -321,6 +332,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         if enabled:
             usable = cfg.data_root is not None and setup_page._load_qualified_models(cfg.data_root)
             msg_code = "auto_read_on" if usable else "auto_read_no_model"
+            if usable and transcribe.second_model(cfg) and not extract.pair_ready(cfg, transcribe.DEFAULT_MODEL):
+                msg_code = "auto_read_second_untested"
         return RedirectResponse(f"/setup?msg={msg_code}#auto-read", status_code=303)
 
     @router.post("/setup/run/inventory")
@@ -649,7 +662,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             )
 
         limit: int | None = None
-        tr = None
+        tr = second = None
         dest_path = None
         try:
             if action == "inventory":
@@ -697,6 +710,11 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 tr = cli.make_transcriber()
                 if isinstance(tr, transcribe.GeminiTranscriber) and tr._client is None and not keystore.has_gemini_key():
                     raise UserError("The reading test needs an AI reader (Gemini) key. Add your key under AI reader key on Setup.")
+                second = cli.make_second_transcriber(cfg)
+                shown = form.get("second_model")  # the page says which models it named a cost for
+                if shown is not None and shown != transcribe.second_model(cfg):
+                    raise UserError("The second model changed since this page was opened, and with it what the test costs. "
+                                    "Look at the cost again, then start it.")
             elif action == "backup":
                 if getattr(state, "mode", "real") == "fixtures":
                     raise UserError(
@@ -767,7 +785,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                         cancel=task.cancel_event,
                     )
                 elif action == "reading-test":
-                    summary = setup_page.run_reading_test_action(state, cfg, tr, on_progress=_on_progress, cancel=task.cancel_event)
+                    summary = setup_page.run_reading_test_action(state, cfg, tr, second=second, on_progress=_on_progress, cancel=task.cancel_event)
                 else:
                     summary = setup_page.run_backup_action(
                         state,

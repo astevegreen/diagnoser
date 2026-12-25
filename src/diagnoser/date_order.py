@@ -124,15 +124,14 @@ def _printed(first: str, sep: str, second: str, year: str) -> Printed | None:
     return Printed(int(first), int(second), int(year), len(year) == 2)
 
 
-def _place_of(line: str, at: int, before: str | None) -> str:
-    """Whether what starts at `at` stands where a date does ("date"), where an ID does ("id"), or neither says (""). `before`
-    is that of the date just before it, when the two are the ends of a range."""
+def _place_of(line: str, at: int) -> str:
+    """Whether what starts at `at` stands where a date does ("date"), where an ID does ("id"), or neither says ("")."""
     words = line[max(0, at - _NEAR):at]
     if _DATE_WORD_RE.search(words):
         return "date"
     if _ID_WORD_RE.search(words):
         return "id"
-    return "date" if before == "date" else ""
+    return ""
 
 
 def _numbers(line: str) -> list[tuple[int, int, Printed]]:
@@ -210,16 +209,20 @@ def evidence(lines: Iterable[str], stored: Iterable[tuple[str, str]] = (), *, on
     kept = {p for _, p in stored}
     placed: set[Printed] = set(kept)  # the dates that stand where a date does, so that can prove an order
     loose: set[Printed] = set()
+    ends: list[tuple[Printed, Printed]] = []  # an unlabelled date after a range's mark, with the labelled one before it
     for line in lines:
         line = _SPACED_RE.sub(r"\1/\2/\3", line)
-        last, where = None, ""
+        last, where, first = None, "", None
         for at, end, got in _numbers(line):
             joined = last is not None and _JOINED_RE.fullmatch(line, last, at)
-            where = _place_of(line, at, where if joined else None)
-            last = end
+            where, start = _place_of(line, at), first if joined and where == "date" else None
+            last, first = end, got
             if where != "id" or got in kept:
                 numbers.append((_label(line[:at]), got))
-                (placed if where == "date" else loose).add(got)
+                if start is not None:
+                    ends.append((start, got))
+                else:
+                    (placed if where == "date" else loose).add(got)
         plain += [(_label(line[:at]), got) for at, got in _plain_days(line)]
     seen = [p for _, p in numbers] + [p for _, p in stored]
     if not any(p.first != p.second for p in seen):
@@ -239,6 +242,10 @@ def evidence(lines: Iterable[str], stored: Iterable[tuple[str, str]] = (), *, on
             return only(lambda o: p.day(o, on) is not None)
         return only(lambda o: p.day(o, on) in known) if p.either else None
 
+    for start, end in ends:  # the end of a range, unless it lies before the start in the order it would prove: then it may be an ID
+        order = proves(end)
+        days = (start.day(order, on), end.day(order, on)) if order else (None, None)
+        (placed if None not in days and days[0] <= days[1] else loose).add(end)
     proof |= {proves(p) for p in placed}
     # Dates in a table's column stand beside no word: two that say the same are enough, one may be an ID.
     alone = [o for p in loose - placed if (o := proves(p))]
@@ -405,10 +412,11 @@ def again(root: Path, profile: str, staging: dict, known: list[tuple[str, str, s
     return None if now == was else reread(staging, now["order"]) | {"date_order": now}
 
 
-def rework(root: Path, profile: str) -> int:
+def rework(root: Path, profile: str, lifted: list[str] | None = None) -> int:
     """Work out again the documents still waiting for a person, after the setting or a lab's order has changed.
 
-    One that is verified, read automatically, open for a correction or has a saved draft stays as it is. Returns how many changed."""
+    One that is verified, read automatically, open for a correction or has a saved draft stays as it is. Returns how many changed;
+    `lifted` takes the documents that no longer wait for their order."""
     known, changed = _known(root, profile), 0
     for path in sorted((root / "staging" / profile).glob("*.json")):
         try:
@@ -423,6 +431,8 @@ def rework(root: Path, profile: str) -> int:
         if (now := again(root, profile, staging, known)) is not None:
             atomic_write_text(path, json.dumps(now, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
             changed += 1
+            if lifted is not None and staging["date_order"].get("hold") and not now["date_order"]["hold"]:
+                lifted.append(path.stem)
     return changed
 
 

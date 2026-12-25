@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import brief, cli, events, medications, regimen
+from diagnoser.errors import UserError
 from diagnoser.fixtures import EMAIL, MRN, OWNER, SSN
 from diagnoser.rebuild import build
 from diagnoser.serve.app import ServeState, create_app
@@ -183,13 +184,18 @@ def test_an_item_of_another_profile_is_refused(fx):
     assert _log(fx).open  # still running for pa
 
 
+def _shown(root, profile="pa"):
+    """What the page sends back of the current list it showed."""
+    return [c["shown"] for c in medications.page_model(root, profile)["current"]]
+
+
 def test_confirm_takes_only_the_ticked_items(fx):
     c = _client(fx)
     _add(c, name="A drug", date="2026-01-05", dose_amount="1")
     _add(c, name="B drug", date="2026-01-05", dose_amount="1")
     log = _log(fx)
     a = _item(log, "A drug")["item_id"]
-    r = _post(c, {"action": "confirm", "items": [a, "it-ffffffffffffffff"]})
+    r = _post(c, {"action": "confirm", "items": [a, "it-ffffffffffffffff"], "shown": _shown(fx.data_root)})
     assert "msg=med_confirmed" in r.headers["location"]
     confirmed = _log(fx).confirmed["pa"]
     assert confirmed["items"] == [a]
@@ -542,7 +548,7 @@ def test_a_start_corrected_to_before_the_planned_dates_says_why_the_list_shows_a
     r = _post(c, {"action": "fix_start", "item_id": item_id, "date": earlier})
     assert r.status_code == 303 and "msg=med_start_corrected_planned" in r.headers["location"]
     page = c.get(r.headers["location"]).text
-    assert f"since {first}" in page and "The list still shows a planned first day" in page
+    assert f"since {first}" in page and "The page still shows a planned first day" in page
     # A day inside the plan is the day shown, so the plain message stands.
     inside = (date.today() - timedelta(days=15)).isoformat()
     r = _post(c, {"action": "fix_start", "item_id": item_id, "date": inside})
@@ -824,3 +830,110 @@ def test_the_add_form_asks_for_the_stop_in_a_closed_section(fx):
         assert f'name="{name}"' in section and form.count(f'name="{name}"') == 1
     assert "The first day you no longer took it." in section and "<details open" not in form
     assert "its start is saved as unknown" in section
+
+
+def test_a_confirmation_is_refused_when_the_list_changed_since_the_page_was_shown(fx):
+    c = _client(fx)
+    _add(c, name="A drug", date="2026-01-05", dose_amount="1")
+    _add(c, name="B drug", date="2026-01-05", dose_amount="1")
+    a, b = (_item(_log(fx), n)["item_id"] for n in ("A drug", "B drug"))
+
+    def refused(items, shown):
+        r = _post(c, {"action": "confirm", "items": items, "shown": shown})
+        assert r.status_code == 422 and "check the list, then confirm it again" in r.text
+        assert "pa" not in _log(fx).confirmed
+
+    seen = re.findall(r'name="shown" value="([^"]+)"', c.get("/medications").text)
+    assert seen == _shown(fx.data_root) and len(seen) == 2
+    refused([a], seen[:1])  # one more is taken than the page showed
+    _post(c, {"action": "change", "item_id": a, "date": "2026-02-01", "dose_amount": "2"})
+    refused([a, b], seen)  # another dose
+    seen = _shown(fx.data_root)
+    _post(c, {"action": "stop", "item_id": b, "date": "2026-03-01"})
+    refused([a, b], seen)  # one is no longer taken
+    assert _post(c, {"action": "confirm", "items": [a], "shown": _shown(fx.data_root)}).status_code == 303
+    assert _log(fx).confirmed["pa"]["items"] == [a]
+
+
+def test_the_medications_page_says_when_its_list_cant_be_read(fx, monkeypatch):
+    c = _client(fx)
+    _add(c, name="A drug", date="2026-01-05")
+
+    def cant_read(*args, **kwargs):
+        raise PermissionError(13, "Access is denied")
+
+    def refused(*args, **kwargs):
+        raise UserError("the log can't be read")
+
+    for failure in (cant_read, refused):
+        monkeypatch.setattr(medications, "page_model", failure)
+        r = c.get("/medications?profile=pa")
+        assert r.status_code == 200 and "The medication list couldn't be read" in r.text
+        assert "Nothing is being taken" not in r.text and 'id="confirm"' not in r.text and "Access is denied" not in r.text
+        r = _post(c, {"action": "confirm"})
+        assert r.status_code == 422 and "Not saved:" in r.text and "The medication list couldn't be read" in r.text
+    assert "pa" not in _log(fx).confirmed
+
+
+def test_a_past_medications_start_date_can_be_corrected(fx):
+    c = _client(fx)
+    _add(c, name="SynthMed", date=_days_ago(90), dose_amount="10")
+    item_id = next(iter(_log(fx).items))
+    _post(c, {"action": "stop", "item_id": item_id, "date": _days_ago(80)})
+    _post(c, {"action": "start", "item_id": item_id, "date": _days_ago(60), "dose_amount": "10"})
+    _post(c, {"action": "change", "item_id": item_id, "date": _days_ago(40), "dose_amount": "20"})
+    _post(c, {"action": "stop", "item_id": item_id, "date": _days_ago(20)})
+
+    page = c.get("/medications").text
+    form = page.split('value="fix_start"', 1)[1].split("</form>", 1)[0]
+    assert 'name="past" value="yes"' in form and f'value="{_days_ago(60)}"' in form
+
+    def fix(n, **more):
+        return _post(c, {"action": "fix_start", "item_id": item_id, "date": _days_ago(n), "past": "yes"} | more)
+
+    for n, why in ((85, "before the item&#39;s last stop"), (30, "after the item&#39;s first dose change"), (-3, "after today")):
+        r = fix(n)
+        assert r.status_code == 422 and why in r.text
+    # A page that showed it as being taken: the stop came since.
+    assert fix(50, past="").status_code == 422
+    r = fix(50)
+    assert r.status_code == 303 and r.headers["location"].endswith("msg=med_start_corrected")
+    log = _log(fx)
+    assert log.skipped == 0 and [(p["start_date"], p["stop_date"]) for p in log.periods] == [
+        (_days_ago(90), _days_ago(80)), (_days_ago(50), _days_ago(40)), (_days_ago(40), _days_ago(20))]
+    # Started again since the page was shown: the form was about the course before.
+    _post(c, {"action": "start", "item_id": item_id, "date": _days_ago(5)})
+    r = fix(45)
+    assert r.status_code == 422 and "started again" in r.text
+
+
+def test_a_past_start_corrected_to_before_its_plan_says_what_the_history_shows(fx):
+    c = _client(fx)
+    _add(c, name="SynthMed", date=_days_ago(30), plan_from_1=_days_ago(30), plan_to_1=_days_ago(10), stop_date=_days_ago(20))
+    item_id = next(iter(_log(fx).items))
+    r = _post(c, {"action": "fix_start", "item_id": item_id, "date": _days_ago(40), "past": "yes"})
+    assert r.headers["location"].endswith("msg=med_start_corrected_past")
+    page = c.get(r.headers["location"]).text
+    assert "The history still shows a planned first day" in page and "change its planned dates" not in page
+
+
+def test_a_past_start_may_not_come_after_its_own_stop(fx):
+    c = _client(fx)
+    _add(c, name="SynthMed", date=_days_ago(30), stop_date=_days_ago(20))
+    item_id = next(iter(_log(fx).items))
+    r = _post(c, {"action": "fix_start", "item_id": item_id, "date": _days_ago(10), "past": "yes"})
+    assert r.status_code == 422 and "after the item&#39;s stop" in r.text
+
+
+def test_correcting_a_past_start_date_reads_the_checkins_again(fx):
+    from diagnoser import issues
+
+    c = _client(fx)
+    _tendon_checkin(fx, _days_ago(10))
+    _add(c, name="Cipro", date=_days_ago(5), stop_date=_days_ago(2))
+    item_id = next(iter(_log(fx).items))
+    assert issues.load(fx.data_root, "pa").open_hits("pa") == []
+    r = _post(c, {"action": "fix_start", "item_id": item_id, "date": _days_ago(20), "past": "yes"})
+    assert r.headers["location"].endswith("msg=med_start_corrected_flag")
+    [hit] = issues.load(fx.data_root, "pa").open_hits("pa")
+    assert hit["rule_id"] == "sr-fq-tendon.tendon"
