@@ -227,6 +227,17 @@ def test_a_confirmed_course_is_read_with_its_stop_before_it_raises_a_red_flag(pf
     assert len(issues.load(pfx.data_root, "pa").open_hits("pa")) == (msg == "rec_confirmed_flag")
 
 
+def test_a_proposal_can_be_confirmed_with_a_stop_and_no_start(pfx, run):
+    key = _propose(pfx, run, "Zindlestat", "--kind", "rx")
+    form = {"action": "reconcile_confirm", "mode": "add", "key": key, "name": "Zindlestat", "item_kind": "rx"}
+    r = _post(_client(pfx), form | {"side_effect": "yes"})  # ticked, but no date: refused, not left out in silence
+    assert r.status_code == 422 and "give the stop date too" in r.text
+    assert _post(_client(pfx), form | {"stop_date": "2026-01-20"}).status_code == 303
+    log = regimen.replay(events.read(pfx.data_root, regimen.EVENT_KINDS, "pa"))
+    item_id = next(k for k, v in log.items.items() if v["name_entered"] == "Zindlestat")
+    assert [(p["start_precision"], p["stop_date"]) for p in log.periods if p["item_id"] == item_id] == [("unknown", "2026-01-20")]
+
+
 def test_a_confirmation_cut_short_and_sent_again_is_still_read_as_one_save(pfx, run, monkeypatch):
     from diagnoser import issues, safety_drafts, safety_rules
 

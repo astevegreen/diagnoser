@@ -242,21 +242,41 @@ def _ranges(form: dict) -> list[dict]:
     return out
 
 
+def _stop_events(form: dict, start: dict) -> tuple[list[dict], list[str | None]]:
+    """The stop that a form gives along with the start (none when its date is empty: still taken), and the text typed
+    in it. Saved with the start, so the item never counts as still being taken in between."""
+    reason, side_effect = _text(form, "stop_reason"), form.get("side_effect") == "yes"
+    if not resolve_date_form(form, "stop_date"):
+        if reason or side_effect:
+            raise UserError("you said why it stopped but not when; give the stop date too (a month or a year is enough)")
+        return [], []
+    day, precision = _date(form, "stop_date", "today")
+    if regimen.bounds(day, precision)[1] < regimen.bounds(start.get("date"), start["precision"])[0]:
+        raise UserError("the stop date is before the start")
+    ev = events.new(regimen.STOPPED, item_id=start["item_id"], date=day, precision=precision, stop_reason=reason, side_effect=side_effect)
+    return [ev], [reason]
+
+
 def _add_events(root: Path, profile: str, form: dict, source: str) -> tuple[list[dict], list[str | None]]:
-    """An add form's events (the item; its start when a date, dose or planned range is given; its planned ranges),
-    and the text typed in it. With planned ranges and no start date, it starts on the first planned day."""
+    """An add form's events (the item; its start when a date, dose, planned range or stop is given; its planned
+    ranges; its stop), and the text typed in it. With planned ranges and no start date, it starts on the first
+    planned day; with only a stop, its start is unknown."""
     added, typed = new_item(root, profile, form)
     evs = [added]
     dose, ranges = _dose(form), _ranges(form)
-    if resolve_date_form(form, "date") or any(v is not None for v in dose.values()) or ranges:
+    stopping = resolve_date_form(form, "stop_date") or _text(form, "stop_reason") or form.get("side_effect") == "yes"
+    if resolve_date_form(form, "date") or any(v is not None for v in dose.values()) or ranges or stopping:
         day, precision = _date(form, "date", "unknown", ahead=ranges[0]["from"] if ranges else None)
         if precision == "unknown" and ranges:
             day, precision = ranges[0]["from"], "day"
         reason = _text(form, "reason")
         evs.append(events.new(regimen.STARTED, item_id=added["item_id"], date=day, precision=precision, reason=reason, source=source, **dose))
         typed += [reason, *_dose_typed(dose)]
-    if ranges:
-        evs.append(events.new(regimen.PLANNED, item_id=added["item_id"], ranges=ranges))
+        stop, why = _stop_events(form, evs[-1])
+        if ranges:
+            evs.append(events.new(regimen.PLANNED, item_id=added["item_id"], ranges=ranges))
+        evs += stop
+        typed += why
     return evs, typed
 
 
@@ -476,12 +496,9 @@ def _confirm(root: Path, profile: str, form: dict, machine: str, log: regimen.Lo
     dose, reason = _dose(form), _text(form, "reason")
     evs.append(events.new(regimen.STARTED, item_id=item_id, date=day, precision=precision, reason=reason, source="reconciled", **dose))
     typed += [*_dose_typed(dose), reason]
-    if resolve_date_form(form, "stop_date"):
-        stop_day, stop_precision = _date(form, "stop_date", "today")
-        stop_reason = _text(form, "stop_reason")
-        evs.append(events.new(regimen.STOPPED, item_id=item_id, date=stop_day, precision=stop_precision,
-                              stop_reason=stop_reason, side_effect=form.get("side_effect") == "yes"))
-        typed.append(stop_reason)
+    stop, why = _stop_events(form, evs[-1])
+    evs += stop
+    typed += why
     _refuse_identifiers(root, typed)
     _write_answer(root, log, profile, machine, key, "confirm", evs)
     return "rec_confirmed"

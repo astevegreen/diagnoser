@@ -62,6 +62,19 @@
   </fieldset>
 </form>
 {%- endmacro %}
+{% macro stop_fields(uid, stop_date="") -%}
+<div class="form-group">
+  <label for="{{ uid }}-stop_date">When did you stop? (leave empty if still taken)</label>
+  {{ date_pair(uid, "stop_date", stop_date, "or YYYY-MM / YYYY (empty if still taken)", hint_id=uid ~ "-stop_date-hint") }}
+  <span class="muted hint" id="{{ uid }}-stop_date-hint">The first day you no longer took it. Pick a date, or type YYYY-MM or YYYY.</span>
+</div>
+<div class="form-group">
+  <label for="{{ uid }}-stop_reason">Why you stopped (optional)</label>
+  <input id="{{ uid }}-stop_reason" name="stop_reason" size="24" placeholder="e.g., finished course, switched" aria-describedby="{{ uid }}-stop_reason-hint">
+  <span class="muted hint" id="{{ uid }}-stop_reason-hint">Optional reason for stopping.</span>
+</div>
+<label class="checkbox-row" for="{{ uid }}-side_effect"><input type="checkbox" id="{{ uid }}-side_effect" name="side_effect" value="yes"> Stopped because of a side effect</label>
+{%- endmacro %}
 {% macro period_fields(uid, p) -%}
 <div class="form-group">
   <label for="{{ uid }}-date">When did you start?</label>
@@ -74,17 +87,7 @@
   <input id="{{ uid }}-reason" name="reason" size="24" placeholder="e.g., cholesterol, headache" aria-describedby="{{ uid }}-reason-hint">
   <span class="muted hint" id="{{ uid }}-reason-hint">Optional reason for starting.</span>
 </div>
-<div class="form-group">
-  <label for="{{ uid }}-stop_date">When did you stop? (leave empty if still taken)</label>
-  {{ date_pair(uid, "stop_date", p.stop_date, "or YYYY-MM / YYYY (empty if still taken)", hint_id=uid ~ "-stop_date-hint") }}
-  <span class="muted hint" id="{{ uid }}-stop_date-hint">Pick a stop date, or type YYYY-MM or YYYY.</span>
-</div>
-<div class="form-group">
-  <label for="{{ uid }}-stop_reason">Why you stopped (optional)</label>
-  <input id="{{ uid }}-stop_reason" name="stop_reason" size="24" placeholder="e.g., finished course, switched" aria-describedby="{{ uid }}-stop_reason-hint">
-  <span class="muted hint" id="{{ uid }}-stop_reason-hint">Optional reason for stopping.</span>
-</div>
-<label class="checkbox-row" for="{{ uid }}-side_effect"><input type="checkbox" id="{{ uid }}-side_effect" name="side_effect" value="yes"> Stopped because of a side effect</label>
+{{ stop_fields(uid, p.stop_date) }}
 {%- endmacro %}
 {% macro confirm_start(r) -%}
 {% set uid = "rec-start-" ~ r.key %}
@@ -280,6 +283,10 @@
           <label for="{{ u_uid }}-date">When did you start?</label>
           {{ date_pair(u_uid, "date") }}
         </div>
+        <details class="more-fields">
+        <summary>Already stopped? <span class="muted">(optional: when and why)</span></summary>
+        {{ stop_fields(u_uid) }}
+        </details>
         <button type="submit" class="secondary">Add</button>
       </fieldset>
     </form>
@@ -375,6 +382,10 @@
         <span class="muted hint" id="add-reason-hint">Optional reason for starting.</span>
       </div>
     </fieldset>
+    <details class="more-fields">
+    <summary>Already stopped? <span class="muted">(optional: when and why)</span></summary>
+    {{ stop_fields("add") }}
+    </details>
     <details class="more-fields">
     <summary>Planned dates <span class="muted">(optional: the days you expect to take it)</span></summary>
     <p class="muted hint" id="add-plan-hint">One row per stretch, first to last day. It counts as current only inside them: a gap between two rows is a time it isn't taken, and after the last day it counts as stopped. For a one-time dose, such as an injection, the row says how long it counts. Without a start date, it starts on the first planned day. You can change or extend them later.</p>

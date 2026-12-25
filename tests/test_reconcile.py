@@ -439,9 +439,24 @@ def test_a_question_that_isnt_open_or_doesnt_fit_is_refused(pfx, data, reason):
     assert events.read(pfx.data_root, (reconcile.ANSWERED,), "pa") == []
 
 
-@pytest.mark.parametrize("n", [1, 2, 3])  # the item, its start, the answer
-def test_an_add_from_a_mention_that_failed_part_way_is_finished_by_a_retry(pfx, monkeypatch, n):
-    data = {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg", "name": "Omeprazole", "item_kind": "otc", "date": "2026-01"}
+def test_a_mention_of_an_item_that_already_ended_is_added_with_its_stop(pfx):
+    c = _client(pfx)
+    form = c.get("/medications").text.split('value="reconcile_add"')[1].split("</form>")[0]
+    assert "Already stopped?" in form and 'name="stop_date"' in form and 'name="side_effect"' in form
+    r = _post(c, {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg", "name": "Omeprazole", "item_kind": "otc",
+                  "date": "2026-01", "stop_date_partial": "2026-02", "stop_reason": "finished course"})
+    assert r.status_code == 303 and "msg=rec_added" in r.headers["location"]
+    log = regimen.replay(events.read(pfx.data_root, regimen.EVENT_KINDS, "pa"))
+    new = next(k for k, v in log.items.items() if v["name_entered"] == "Omeprazole")
+    [p] = [p for p in log.periods if p["item_id"] == new]
+    assert (p["start_date"], p["stop_date"], p["stop_reason"], p["source"]) == ("2026-01", "2026-02", "finished course", "reconciled")
+    assert new not in log.open
+
+
+@pytest.mark.parametrize("n,stop", [(1, {}), (2, {}), (3, {}), (3, {"stop_date": "2026-02-10"}), (4, {"stop_date": "2026-02-10"})])
+def test_an_add_from_a_mention_that_failed_part_way_is_finished_by_a_retry(pfx, monkeypatch, n, stop):
+    """The nth write fails: the item, its start, its stop when one is given, the answer."""
+    data = {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg", "name": "Omeprazole", "item_kind": "otc", "date": "2026-01"} | stop
     real, calls = events.append, []
 
     def failing(*args):
@@ -459,7 +474,7 @@ def test_an_add_from_a_mention_that_failed_part_way_is_finished_by_a_retry(pfx, 
         assert r.status_code == 303 and "msg=rec_added" in r.headers["location"]
     log = regimen.replay(events.read(pfx.data_root, regimen.EVENT_KINDS, "pa"))
     (new,) = [k for k, v in log.items.items() if v["name_entered"] == "Omeprazole"]
-    assert [p["start_date"] for p in log.periods if p["item_id"] == new] == ["2026-01"]
+    assert [(p["start_date"], p["stop_date"]) for p in log.periods if p["item_id"] == new] == [("2026-01", stop.get("stop_date"))]
     (ev,) = [e for _, e in events.read(pfx.data_root, (reconcile.ANSWERED,), "pa")]
     assert (ev["action"], ev["item_id"]) == ("add", new)
 
