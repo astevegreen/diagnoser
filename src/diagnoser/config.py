@@ -69,6 +69,7 @@ class MachineConfig:
     backup_destination: Path | None = None  # the folder chosen on Setup or last backed up to, for the home page's one-click backup
     time_zones: dict[str, str] = field(default_factory=dict)  # profile token -> IANA zone name; `import` writes times in it
     extract_page_ceiling: int = EXTRACT_PAGE_CEILING  # [extract] page_ceiling: pages a run sends before it asks first
+    auto_lookup_med_names: bool = False  # [medications] auto_lookup_names: opt-in background name lookup after save
 
     def zone(self, profile: str) -> tzinfo | None:
         """The zone `import` writes the profile's times in; None means this machine's own zone."""
@@ -102,6 +103,9 @@ class MachineConfig:
         ceiling = raw.get("extract", {}).get("page_ceiling", EXTRACT_PAGE_CEILING)
         if isinstance(ceiling, bool) or not isinstance(ceiling, int):
             raise ConfigError("machine.toml's [extract] page_ceiling must be a whole number of pages, such as 50")
+        auto_lookup = raw.get("medications", {}).get("auto_lookup_names", False)
+        if not isinstance(auto_lookup, bool):
+            raise ConfigError("machine.toml's [medications] auto_lookup_names must be true or false")
         if not all(isinstance(v, str) for v in zones.values()):
             raise TypeError("each time zone must be a string")
         if not isinstance(raw_excludes, list):
@@ -133,6 +137,7 @@ class MachineConfig:
             backup_destination=_opt_path(raw.get("backup", {}).get("destination")),
             time_zones={str(k): v.strip() for k, v in zones.items()},
             extract_page_ceiling=ceiling,
+            auto_lookup_med_names=auto_lookup,
         )
 
     def validate(self) -> None:
@@ -223,6 +228,11 @@ class MachineConfig:
             f"# longer than it (split it). Default {EXTRACT_PAGE_CEILING}.",
             "[extract]",
             f"page_ceiling = {self.extract_page_ceiling}",
+            "",
+            "[medications]",
+            "# Opt-in: look up new medication and supplement names in the background after saving on Medications",
+            "# (sends only the names to RxNav, openFDA and NIH's DSLD). Off by default.",
+            f"auto_lookup_names = {_b(self.auto_lookup_med_names)}",
             "",
         ]
         return "\n".join(lines)
