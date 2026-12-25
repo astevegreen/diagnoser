@@ -77,12 +77,14 @@ _SPACED_RE = re.compile(r"(?<![0-9])([0-9]{1,2}) ?/ ?([0-9]{1,2}) ?/ ?([0-9]{4}|
 # The words that say a date follows, and those that say an ID does.
 _DATE_WORD_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:dates?|dated|day|collected|collection|drawn|draw|sampled|taken|received|registered|requested|ordered|"
-    r"tested|performed|completed|reported|report|results?|resulted|printed|issued|released|authori[sz]ed|validated|verified|approved|signed|sent|updated|"
+    r"tested|performed|completed|reported|resulted|printed|issued|released|authori[sz]ed|validated|verified|approved|signed|sent|updated|"
     r"seen|visit|visited|service|admitted|discharged|period|from|to|until|since|due|by|on|dob|birth|born)" + dates._LABEL_GAP + r"\Z", re.IGNORECASE)
 _ID_WORD_RE = re.compile(
-    r"(?:#|(?<![A-Za-z0-9])(?:accession|acc|id|ids|no|nr|number|numbers|ref|reference|lot|batch|mrn|phone|tel|fax|code|rev|revision|form|version|order|request|"
-    r"specimen|sample|barcode|case|licen[cs]e))[^A-Za-z0-9]*\Z", re.IGNORECASE)
-_JOINED_RE = re.compile(r"(?:[^A-Za-z0-9]|(?<![A-Za-z])(?:to|and|until)(?![A-Za-z])|[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)*")  # between the two ends of a range
+    r"(?:#|(?<![A-Za-z0-9])(?:accession|acc|id|ids|no|nr|number|numbers|ref|reference|lot|batch|mrn|phone|tel|fax|code|rev|revision|"
+    r"barcode|case|licen[cs]e))[^A-Za-z0-9]*\Z", re.IGNORECASE)
+_CLOCK = r"(?:T?[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)?"
+_JOINED_RE = re.compile(rf"\s*{_CLOCK}\s*(?:[-\u2013\u2014/]|to|and|until)\s*{_CLOCK}\s*")  # between the two ends of a range
+_NEAR = 80  # how far before a date its word is looked for
 
 
 # ---- one printed date -------------------------------------------------------------------
@@ -124,23 +126,24 @@ def _printed(first: str, sep: str, second: str, year: str) -> Printed | None:
 
 def _place_of(line: str, at: int, before: str | None) -> str:
     """Whether what starts at `at` stands where a date does ("date"), where an ID does ("id"), or neither says (""). `before`
-    is that of the date just before it, when only a range's words lie between them."""
-    if _DATE_WORD_RE.search(line[:at]):
+    is that of the date just before it, when the two are the ends of a range."""
+    words = line[max(0, at - _NEAR):at]
+    if _DATE_WORD_RE.search(words):
         return "date"
-    if _ID_WORD_RE.search(line[:at]):
+    if _ID_WORD_RE.search(words):
         return "id"
-    return before or ""
+    return "date" if before == "date" else ""
 
 
-def _numbers(line: str) -> list[tuple[int, Printed]]:
-    """Each such date in a line, with where it starts. One that runs on into more numbers ("1/03/04/2025") is none."""
+def _numbers(line: str) -> list[tuple[int, int, Printed]]:
+    """Each such date in a line, with where it starts and ends. One that runs on into more numbers ("1/03/04/2025") is none."""
     out = []
     for m in _NUMBERS_RE.finditer(line):
         at = m.start()
         if at >= 2 and line[at - 1] == m[2] and line[at - 2].isdigit():
             continue
         if got := _printed(*m.groups()):
-            out.append((at, got))
+            out.append((at, m.end(), got))
     return out
 
 
@@ -210,10 +213,10 @@ def evidence(lines: Iterable[str], stored: Iterable[tuple[str, str]] = (), *, on
     for line in lines:
         line = _SPACED_RE.sub(r"\1/\2/\3", line)
         last, where = None, ""
-        for at, got in _numbers(line):
-            joined = last is not None and _JOINED_RE.fullmatch(re.sub(r"^\S+", "", line[last:at]))
+        for at, end, got in _numbers(line):
+            joined = last is not None and _JOINED_RE.fullmatch(line, last, at)
             where = _place_of(line, at, where if joined else None)
-            last = at
+            last = end
             if where != "id" or got in kept:
                 numbers.append((_label(line[:at]), got))
                 (placed if where == "date" else loose).add(got)

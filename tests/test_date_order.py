@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import time
 from datetime import date
 
 import pytest
@@ -93,6 +94,23 @@ def test_one_id_shaped_like_a_date_never_decides_a_document(line):
     assert decide(_found([*lines, "Reported: 03/14/2025"], "05/03/2025")) == Decision(MONTH_FIRST, "proof")
 
 
+@pytest.mark.parametrize("line", [
+    "Collected: 05/03/2025 24/10/2011", "Collected: 05/03/2025 | 24/10/2011", "Collected: 05/03/2025 08:15 24-10-2011",
+    "Lab Report 24-10-2011", "Result 24-10-2011", "Sample: 24/10/2011", "Accession 11/10/2011 24/10/2011",
+])
+def test_a_number_beside_a_date_or_a_bare_noun_only_makes_a_setting_unsure(line):
+    found = _found([line], "05/03/2025")
+    assert found["proof"] == []
+    assert decide(found, None, MONTH_FIRST) == Decision(MONTH_FIRST, "conflict", hold=True)
+
+
+def test_a_long_line_of_dates_is_read_in_good_time():
+    line = "the patient was seen on 05/03/2025 and again later, " * 3000
+    start = time.perf_counter()
+    _found([line], "05/03/2025")
+    assert time.perf_counter() - start < 10  # it took 18 s before only the words nearby were read
+
+
 def test_a_lone_number_that_isnt_called_an_id_makes_a_setting_unsure():
     lines = ["Collected: 05/03/2025", "ABC 24/10/2011"]
     assert decide(_found(lines, "05/03/2025"), None, MONTH_FIRST) == Decision(MONTH_FIRST, "conflict", hold=True)
@@ -107,6 +125,7 @@ def test_a_lone_number_that_isnt_called_an_id_makes_a_setting_unsure():
     ("Printed: 14 / 03 / 2025",),
     ("Period 05/03/2025 / 14/03/2025",),
     ("Period 05/03/2025-14/03/2025",),
+    ("Period 05/03/2025 08:15 to 14/03/2025 09:00",),
     ("Date Result", "14/03/2025 91", "15/04/2025 93"),  # a column of dates
 ])
 def test_a_date_in_a_dates_place_proves_day_first(lines):
