@@ -838,6 +838,26 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     doc_vals = {f: draft.get(f, str(read.get(f) or "")) for f in DOC_FIELDS}
     doc_vals["doc_date"] = normalize_valid_compact_date(doc_vals["doc_date"]) or ""
     doc_date_read = date_read("record", None, "doc_date", doc_vals["doc_date"])
+    page_images = rec.get("source_kind") not in ("fhir", *LINE_KINDS)
+    flagged_specs: list[tuple[str, int, int, dict]] = []
+    if page_images and cfg is not None:
+        for lab in labs:
+            if lab["checks"] and isinstance(lab.get("page"), int) and lab["page"] >= 1:
+                flagged_specs.append(("lab_results", lab["i"], lab["page"], rec.get("lab_results", [])[lab["i"]]))
+        for group in others:
+            for row in group["rows"]:
+                if row["checks"] and isinstance(row.get("page"), int) and row["page"] >= 1:
+                    flagged_specs.append((group["table"], row["i"], row["page"], rec.get(group["table"], [])[row["i"]]))
+    crops = row_crop_boxes(cfg, doc_id, flagged_specs) if flagged_specs else {}
+    for lab in labs:
+        lab["crop_url"] = f"/review/{profile}/{doc_id}/crop/lab_results/{lab['i']}.png" if ("lab_results", lab["i"]) in crops else None
+    for group in others:
+        for row in group["rows"]:
+            row["crop_url"] = f"/review/{profile}/{doc_id}/crop/{group['table']}/{row['i']}.png" if (group["table"], row["i"]) in crops else None
+    flagged_count = sum(1 for lab in labs if lab["checks"]) + sum(1 for g in others for r in g["rows"] if r["checks"])
+    total_rows = len(labs) + sum(len(g["rows"]) for g in others)
+    unflagged_total = total_rows - flagged_count
+    focused_review = (rec.get("source_kind") != TABULAR) and flagged_count > 0 and unflagged_total > 0
     return {
         "profile": profile, "doc_id": doc_id,
         "doc": doc_vals, "doc_date_read": doc_date_read,
@@ -854,7 +874,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "pages": rec.get("pages") or 1, "lines": rec.get("lines") or 0,
         "tabular_full": tabular_full, "mapping": rec.get("mapping"),
         # A FHIR export has no pages to render; a text document shows numbered lines.
-        "page_images": rec.get("source_kind") not in ("fhir", *LINE_KINDS),
+        "page_images": page_images,
         "text_lines": text_lines, "rendered_markdown": rendered_markdown, "source_issue": source_issue,
         "converted": {"what": "Word file" if source_format == "docx" else "web page",
                       "left_out": doclines.left_out_words(source.left_out)} if converted else None,
@@ -866,7 +886,10 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "encoding": staging.get("encoding"),
         "labs": labs,
         "first_check": next((lab["i"] for lab in labs if lab["checks"]), None),
-        "flagged": sum(1 for lab in labs if lab["checks"]) + sum(1 for g in others for r in g["rows"] if r["checks"]),
+        "flagged": flagged_count,
+        "total_rows": total_rows,
+        "unflagged_total": unflagged_total,
+        "focused_review": focused_review,
         "focus": _focus(labs, others),
         "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
         "has_draft": bool(draft) and typed is None,
@@ -942,7 +965,8 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "page_images": False, "text_lines": None, "rendered_markdown": None, "source_issue": None,
         "redacted_count": 0,
         "uncited_lines": [], "unread_rows": [], "wrong_person": [], "candidate_dates": [], "encoding": None,
-        "labs": labs, "first_check": None, "flagged": 0, "focus": None,
+        "labs": labs, "first_check": None, "flagged": 0, "total_rows": len(labs) + sum(len(g["rows"]) for g in others),
+        "unflagged_total": len(labs) + sum(len(g["rows"]) for g in others), "focused_review": False, "focus": None,
         "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
         "has_draft": False, "reopened": None, "position": 0, "total": 0, "next": None,
         "progress": {"verified": 0, "waiting": 0, "total": 0, "skipped": 0},
@@ -1887,6 +1911,157 @@ def page_png(cfg, doc_id: str, page: int, dpi: int = PAGE_DPI) -> bytes:
         if not 1 <= page <= doc.page_count:
             raise UserError(f"document {doc_id} has no page {page}")
         return doc[page - 1].get_pixmap(dpi=dpi).tobytes("png")
+
+
+CROP_DPI = 150
+_CROP_TOKEN = re.compile(r"[a-z0-9]+")
+
+
+def _row_crop_terms(table: str, row: dict) -> tuple[str, str]:
+    """`(primary_text, secondary_text)` used to locate a row on its PDF page."""
+    if table == "lab_results":
+        return str(row.get("analyte_raw") or ""), str(row.get("value_raw") or "")
+    if table == "measurements":
+        return str(row.get("name") or ""), str(row.get("value_raw") or "")
+    if table == "conditions":
+        return str(row.get("label") or ""), ""
+    if table == "allergies":
+        return str(row.get("substance") or ""), str(row.get("reaction") or "")
+    if table == "med_mentions":
+        return str(row.get("name_raw") or ""), str(row.get("dose_raw") or "")
+    if table == "immunizations":
+        return str(row.get("vaccine") or ""), ""
+    if table == "procedures":
+        return str(row.get("name") or ""), ""
+    if table == "family_history":
+        return str(row.get("condition") or ""), str(row.get("relation") or "")
+    if table == "questionnaires":
+        return str(row.get("instrument") or ""), str(row.get("score_raw") or "")
+    if table == "cultures":
+        return str(row.get("organism") or row.get("result") or ""), str(row.get("growth") or "")
+    if table == "susceptibilities":
+        return str(row.get("antibiotic") or ""), str(row.get("value_raw") or row.get("result") or "")
+    if table == "imaging_studies":
+        return str(row.get("region") or row.get("modality") or ""), str(row.get("impression") or "")
+    if table == "symptoms":
+        return str(row.get("title") or ""), ""
+    if table == "ideas":
+        return str(row.get("label") or ""), ""
+    return str(row.get("text") or ""), ""
+
+
+def _locate_row_band(words: list, primary: str, secondary: str) -> tuple[float, float] | None:
+    """Locate the printed row matching `primary` (and optionally `secondary`), returning `(y0, y1)` or None."""
+    from diagnoser.checks import rows as group_rows
+
+    p_tokens = [t for t in _CROP_TOKEN.findall(primary.casefold()) if len(t) >= 2]
+    if not p_tokens:
+        p_tokens = _CROP_TOKEN.findall(primary.casefold())
+    if not p_tokens or not words:
+        return None
+    p_set = set(p_tokens)
+    s_tokens = _CROP_TOKEN.findall(secondary.casefold())
+    s_num = to_number(secondary) if secondary else None
+    need = max(1, (len(p_set) + 1) // 2)
+
+    best: tuple[tuple[int, int, int, int], tuple[float, float]] | None = None
+    for row_words in group_rows(words):
+        texts = [w.text.casefold() for w in row_words]
+        row_tokens = set()
+        for t in texts:
+            row_tokens.update(_CROP_TOKEN.findall(t))
+        matched = len(p_set & row_tokens)
+        if matched < need:
+            continue
+        sec_hit = 0
+        if s_tokens and any(st in row_tokens for st in s_tokens):
+            sec_hit = 1
+        elif s_num is not None and any(to_number(t) == s_num for t in texts):
+            sec_hit = 1
+        all_primary = 1 if matched == len(p_set) else 0
+        score = (all_primary, matched, sec_hit, -len(row_words))
+        band = (min(w.box[1] for w in row_words), max(w.box[3] for w in row_words))
+        if best is None or score > best[0]:
+            best = (score, band)
+    return best[1] if best is not None else None
+
+
+def row_crop_boxes(
+    cfg, doc_id: str, flagged_rows: list[tuple[str, int, int, dict]]
+) -> dict[tuple[str, int], tuple[float, float, float, float]]:
+    """Compute PDF clip rects `(x0, y0, x1, y1)` for flagged rows, opening the PDF once. Returns `{}` on error."""
+    from diagnoser.extract import locate
+    from diagnoser.inventory import Inventory, sha256_file
+    from diagnoser.ocr import Word
+    from diagnoser.pdflib import pymupdf
+
+    if not flagged_rows or cfg is None or cfg.data_root is None:
+        return {}
+    try:
+        entry = Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json").entries.get(doc_id)
+        if entry is None or entry.kind != "pdf":
+            return {}
+        base = cfg.raw_roots.get(entry.root)
+        path = locate(base, entry.path) if base else None
+        if path is None or sha256_file(path) != entry.sha256:
+            return {}
+        boxes: dict[tuple[str, int], tuple[float, float, float, float]] = {}
+        page_cache: dict[int, tuple[object, list[Word]]] = {}
+        with pymupdf.open(path) as doc:
+            for table, idx, page_num, row in flagged_rows:
+                if not isinstance(page_num, int) or not (1 <= page_num <= doc.page_count):
+                    continue
+                if page_num not in page_cache:
+                    page = doc[page_num - 1]
+                    words = [Word(w[4], 1.0, (w[0], w[1], w[2], w[3])) for w in page.get_text("words")]
+                    page_cache[page_num] = (page.rect, words)
+                rect, words = page_cache[page_num]
+                primary, secondary = _row_crop_terms(table, row)
+                band = _locate_row_band(words, primary, secondary)
+                if band is None:
+                    continue
+                y0, y1 = band
+                pad = max(36.0, 2.5 * (y1 - y0))
+                boxes[(table, idx)] = (
+                    float(rect.x0),
+                    max(float(rect.y0), y0 - pad),
+                    float(rect.x1),
+                    min(float(rect.y1), y1 + pad),
+                )
+        return boxes
+    except Exception:
+        return {}
+
+
+def row_crop_png(cfg, root: Path, profile: str, doc_id: str, table: str, index: int, dpi: int = CROP_DPI) -> bytes:
+    """Render one row's cropped PNG band in memory; raises UserError when missing or unlocatable."""
+    from diagnoser.extract import locate
+    from diagnoser.inventory import Inventory, sha256_file
+    from diagnoser.pdflib import pymupdf
+
+    if table not in _tables():
+        raise UserError("unknown table")
+    staging = load(root, profile, doc_id)
+    rows = staging["record"].get(table) or []
+    if not (0 <= index < len(rows)):
+        raise UserError("row not found")
+    row = rows[index]
+    page_num = row.get("page")
+    if not isinstance(page_num, int) or page_num < 1:
+        raise UserError("row has no page number")
+    boxes = row_crop_boxes(cfg, doc_id, [(table, index, page_num, row)])
+    box = boxes.get((table, index))
+    if box is None:
+        raise UserError("that row couldn't be located on the page")
+    entry = Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json").entries.get(doc_id)
+    base = cfg.raw_roots.get(entry.root) if entry else None
+    path = locate(base, entry.path) if base else None
+    if path is None or sha256_file(path) != entry.sha256:
+        raise UserError(f"document {doc_id}'s file isn't where the inventory saw it")
+    with pymupdf.open(path) as doc:
+        if not 1 <= page_num <= doc.page_count:
+            raise UserError(f"document {doc_id} has no page {page_num}")
+        return doc[page_num - 1].get_pixmap(dpi=dpi, clip=pymupdf.Rect(*box)).tobytes("png")
 
 
 class PartialMaskError(UserError):

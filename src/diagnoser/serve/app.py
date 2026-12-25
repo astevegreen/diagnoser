@@ -1191,7 +1191,7 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse(f"/review{suffix}", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}")
-    async def review_doc(request: Request, profile: str, doc_id: str, msg: str = "", undo: str = "", ruled: str = ""):
+    async def review_doc(request: Request, profile: str, doc_id: str, msg: str = "", undo: str = "", ruled: str = "", view: str = ""):
         from diagnoser import review, setup_page
 
         cfg = _load(state)
@@ -1213,6 +1213,7 @@ def create_app(state: ServeState) -> FastAPI:
             nav=build_nav_context(state, request, cfg, profile),
             undo=_undo_doc(undo) if msg == "dismissed" else "",
             ruled=_undo_doc(ruled),
+            show_all=view == "all",
             **model,
         )
 
@@ -1509,6 +1510,22 @@ def create_app(state: ServeState) -> FastAPI:
         # As every other write to a verified document, and only once the drop succeeded: a failed one leaves no lock.
         verifylock.hold(cfg.data_root, cfg.machine_id)
         return RedirectResponse(f"/review/{profile}/{doc_id}/rows?msg={msg}", status_code=303)
+
+    @app.get("/review/{profile}/{doc_id}/crop/{table}/{index}.png")
+    async def review_row_crop(profile: str, doc_id: str, table: str, index: int):
+        from diagnoser import review
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}") or not review.is_staged(cfg.data_root, profile, doc_id):
+            return PlainTextResponse("Not found.", status_code=404)
+        try:
+            png = review.row_crop_png(cfg, cfg.data_root, profile, doc_id, table, index)
+        except UserError as exc:
+            return PlainTextResponse(str(exc), status_code=404)
+        except Exception as exc:
+            state.log(exc)
+            return PlainTextResponse("This crop can't be shown: its file couldn't be read.", status_code=404)
+        return Response(png, media_type="image/png")
 
     @app.get("/review/{profile}/{doc_id}/page/{n}.png")
     async def review_page_image(profile: str, doc_id: str, n: int):
