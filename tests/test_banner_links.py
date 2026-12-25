@@ -64,7 +64,7 @@ def test_the_empty_review_page_says_when_documents_were_dismissed():
     title = re.search(r'empty-state-title">(.*?)</p>', text).group(1)
     said = env.from_string(title).render
     assert said(progress={"skipped": 2}).endswith("every extracted document is verified or dismissed.")
-    assert said(progress={"skipped": 0}).endswith("every staged document is verified.")
+    assert said(progress={"skipped": 0}).endswith("every document brought in for review is verified.")
 
 
 def test_messages_that_say_what_to_press_link_to_it():

@@ -176,7 +176,7 @@
   {% if files_skipped %}<p class="banner warn" id="files-skipped">{{ files_said }} just now, so a medicine, a dose change or a stop may be missing here. The list can't be confirmed until everything opens. Reload this page in a moment. If this stays, check that Google Drive has finished syncing.</p>{% endif %}
   {% if files_skipped and not confirmed %}
   {% elif confirmed %}
-  <p class="{{ 'dash-note warn' if stale else 'dash-note ok' }}">Last confirmed {{ confirmed.date }} ({{ confirmed_age }} day{{ '' if confirmed_age == 1 else 's' }} ago).{% if stale %} It is more than 30 days old: confirm it again (agent runs will refuse a list this stale once that gate lands).{% endif %}</p>
+  <p class="{{ 'dash-note warn' if stale else 'dash-note ok' }}">Last confirmed {{ confirmed.date }} ({{ confirmed_age }} day{{ '' if confirmed_age == 1 else 's' }} ago).{% if stale %} It is more than 30 days old: confirm it again (AI tools will refuse a list this old once that check is added).{% endif %}</p>
   {% else %}
   <p class="dash-note warn">This list has never been confirmed. Confirm it below once it is right.</p>
   {% endif %}
@@ -187,7 +187,7 @@
     <button type="submit" class="secondary">Save lookup setting</button>
   </form>
   {% for t in twins %}<p class="banner warn">One phone answer ({{ t.what }}) is logged for both {{ t.names | join(" and ") }}. Both entries are kept. If one is wrong, {{ t.how }} below; this note goes once you do.</p>{% endfor %}
-  {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} in the event files didn't fit the log and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
+  {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} among the saved entries didn't fit the log and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
   {% if current %}
   <form id="confirm" method="post" action="/medications/{{ profile }}" {{ tour("med-confirm") }}>
     <input type="hidden" name="action" value="confirm">
@@ -273,17 +273,17 @@
 </section>
 
 <section id="reconcile">
-  <h2>Reconcile</h2>
+  <h2>Differences to sort out</h2>
   {% if reconcile %}
-  <p class="muted">Where the records and the log disagree, as of the last <code>rebuild</code>. Answer each one; fixing the log above works too, and the next rebuild re-checks.</p>
+  <p class="muted">Where the records and the log disagree, as of the last Update database. Answer each one; fixing the log above works too, and the next Update database checks again.</p>
   {% for r in reconcile %}
   <details class="issue"{% if loop.first %} open{% endif %}>
     <summary><strong>{{ r.label }}</strong>:
       {% if r.name_raw %}{{ r.name_raw }}{% if r.dose_raw %} ({{ r.dose_raw }}){% endif %}{% if r.doc_date %}, record of {{ r.doc_date }}{% endif %}{% if r.context %}, {{ r.context | replace("_", " ") }}{% endif %}{% endif %}
-      {% if r.item_name %}{% if r.name_raw %}; log: {% endif %}{{ r.item_name }}{% endif %}
+      {% if r.item_name %}{% if r.name_raw %}; your list: {% endif %}{{ r.item_name }}{% endif %}
       {% if r.prefill %}{{ r.prefill.name }} <span class="muted">({{ kinds.get(r.prefill.item_kind, r.prefill.item_kind) }}{% if r.prefill.dose_amount %}, {{ r.prefill.dose_amount }}{% if r.prefill.dose_unit %} {{ r.prefill.dose_unit }}{% endif %}{% endif %}, from {{ r.prefill.date or "date unknown" }}{% if r.prefill.stop_date %} until {{ r.prefill.stop_date }}{% endif %}{% if r.prefill.doc_id %}, read from <code>{{ r.prefill.doc_id }}</code>{% endif %})</span>{% endif %}</summary>
     {% if r.kind == "proposed" %}
-    <p class="muted">Nothing is saved until you confirm. Check each field against the record and edit what is wrong; the start is marked as reconciled.</p>
+    <p class="muted">Nothing is saved until you confirm. Check each field against the record and edit what is wrong; the start is marked as taken from your records.</p>
     {% if r.match_open %}<p class="banner warn">It names {{ r.match_name }}, which is on the current list: {% if r.match_waits %}nothing can be logged for it until its {{ "stop" if r.match_waits[0] == "stop" else "dose change" }} on {{ r.match_waits[1] }}; dismiss this proposal or wait.{% else %}change its dose or stop it above, or dismiss this proposal.{% endif %}</p>{% endif %}
     {% if r.match and not r.match_open %}{{ confirm_start(r) }}{% endif %}
     {{ confirm_add(r) }}
@@ -345,7 +345,7 @@
   </details>
   {% endfor %}
   {% else %}
-  <p class="muted">Nothing to reconcile as of the last <code>rebuild</code>.</p>
+  <p class="muted">No differences to sort out as of the last Update database.</p>
   {% endif %}
   {% if units_iu %}
   <div id="units-iu">

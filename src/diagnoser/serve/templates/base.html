@@ -6,6 +6,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
 <meta name="color-scheme" content="{{ theme or (nav and nav.theme) or 'light dark' }}">
+{% set size = text_size or (nav and nav.text_size) %}
+{% if size %}<meta name="diagnoser-text-size" content="{{ size }}">{% endif %}
 <title>{% block title %}Diagnoser{% endblock %}</title>
 <link rel="stylesheet" href="/static/app.css">
 {% block scripts %}{% endblock %}
@@ -68,6 +70,15 @@
       <span class="segmented" role="group" aria-labelledby="theme-label">
         {% for value, label in (("system", "Auto"), ("light", "Light"), ("dark", "Dark")) %}
         <button type="submit" name="theme" value="{{ value }}" aria-pressed="{{ 'true' if (nav.theme or 'system') == value else 'false' }}">{{ label }}</button>
+        {% endfor %}
+      </span>
+    </form>
+    <form method="post" action="/settings/text-size" class="theme-form" aria-label="Text size">
+      <input type="hidden" name="next" value="{{ nav.current_path }}">
+      <span class="theme-label" id="text-size-label">Text size</span>
+      <span class="segmented" role="group" aria-labelledby="text-size-label">
+        {% for value, label in (("normal", "Normal"), ("large", "Large"), ("xlarge", "Extra large")) %}
+        <button type="submit" name="size" value="{{ value }}" aria-pressed="{{ 'true' if (nav.text_size or 'normal') == value else 'false' }}">{{ label }}</button>
         {% endfor %}
       </span>
     </form>

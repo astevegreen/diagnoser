@@ -40,9 +40,9 @@
 {% endif %}
 
 {% if cfg_error %}
-<section><h2>Machine setup</h2><p class="banner fail">{{ cfg_error | linked }}</p></section>
+<section><h2>This computer's setup</h2><p class="banner fail">{{ cfg_error | linked }}</p></section>
 {% elif not cfg or not cfg.data_root %}
-<section><h2>Machine setup</h2><p class="banner warn">This computer isn't connected to a data folder yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal first.</p></section>
+<section><h2>This computer's setup</h2><p class="banner warn">This computer isn't connected to a data folder yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal first.</p></section>
 {% else %}
 
 {% if checklist %}
@@ -181,7 +181,7 @@
 <section id="profiles" class="setup-section" aria-labelledby="profiles-heading" {{ tour("setup-people") }}>
   <details class="setup-disclosure"{% if disclosure_open.profiles or not profiles %} open{% endif %}>
     <summary class="setup-disclosure-summary">
-      <h2 id="profiles-heading">1. Profile settings</h2>
+      <h2 id="profiles-heading">1. About each person</h2>
       {% if section_badges.profiles %}
       <span class="badge {{ section_badges.profiles.level }}">{{ section_badges.profiles.label }}</span>
       {% endif %}
@@ -420,7 +420,7 @@
       <div class="form-group">
         <label for="custom-excludes">Extra paths or file patterns to skip (optional)</label>
         <textarea id="custom-excludes" name="custom_excludes" rows="3" spellcheck="false" writingsuggestions="false" autocorrect="off" autocapitalize="none" aria-describedby="custom-excludes-hint" placeholder="*.pdf&#10;exports/*.md">{{ custom_excludes }}</textarea>
-        <span id="custom-excludes-hint" class="muted hint">One per line: glob patterns like <code>*.pdf</code> or <code>sub/*.md</code>, or full folder/file paths.</span>
+        <span id="custom-excludes-hint" class="muted hint">One per line: name patterns like <code>*.pdf</code> or <code>sub/*.md</code>, or full folder/file paths.</span>
       </div>
       <button type="submit">Save exclusions</button>
     </form>

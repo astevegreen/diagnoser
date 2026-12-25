@@ -84,7 +84,7 @@ def test_home_issues_and_medications_say_so_until_it_opens(held):
     c = client(held)
     home, listed, meds = (text(c, p) for p in ("/?profile=pa", "/issues?profile=pa", "/medications?profile=pa"))
     assert home.count(f"{SAID} just now") == 2 and f"Red flags: {SAID}" in home and f"Medication list: {SAID}" in home
-    assert "No loose ends today" not in home and "Medication list is due" not in home
+    assert "Nothing waiting to be done today" not in home and "Medication list is due" not in home
     assert f"{SAID} just now" in listed and "a red flag with it" in listed and "Left zindle pain" in listed
     assert f"{SAID} just now" in meds and "Fakeprofen" in meds
     for path in ("/?profile=pa", "/medications?profile=pa"):
@@ -156,7 +156,7 @@ def test_loose_ends_never_reads_a_short_log_as_done(held):
     state, cfg = ServeState(ctx=held.ctx, port=PORT, mode="fixtures"), held.ctx.load()
     block = loose_ends.Block()
     loose_ends._health(state, block, held.data_root, "pa", events_ok=True)
-    assert not block.clear and not {"open red flags", "medication list confirmation", "medication items to reconcile"} & set(block.checked)
+    assert not block.clear and not {"open red flags", "medication list confirmation", "medication differences to sort out"} & set(block.checked)
     assert [line.split(":")[0] for line in block.unchecked if SAID in line] == ["Red flags", "Medication list"]
     whole = loose_ends.build(state, cfg, "pa", upkeep.reading(state, cfg, fresh=True))
     assert not whole.clear and HELD not in " ".join(whole.unchecked)

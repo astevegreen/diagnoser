@@ -137,8 +137,8 @@ def test_dashboard_cards_and_anchors(fx):
     assert '/trends?profile=pa#follow-ups' in r.text
 
     # Records waiting (review, spot-check, inventory assign)
-    assert "2 staged document(s) wait" in r.text
-    assert "1 imported FHIR record waits for spot-check" in r.text
+    assert "2 document(s) wait" in r.text
+    assert "1 imported health record (FHIR) waits for spot-check" in r.text
     assert 'href="/review"' in r.text
     assert 'href="/spot-check"' in r.text
     assert 'href="/inventory#assign"' in r.text
@@ -373,7 +373,7 @@ def test_corrupt_cache_db_degrades_calmly_on_home_and_allows_rebuild(fx, damage)
     assert r.status_code == 200
     assert r.headers["content-security-policy"] == CSP
     assert "Calm Fallback Issue" in r.text
-    assert "Local database cache is not ready yet" in r.text
+    assert "Your records database isn't ready yet" in r.text
 
     m = dashboard.build_model(state, fx.cfg, "pa")
     assert m["cache_ready"] is False

@@ -247,7 +247,7 @@ def test_an_agent_asks_the_owner_answers_on_the_page_and_the_bundle_cites_it(dx)
     assert (token, n) == ("pa", 2) and issues.ASK_ID.fullmatch(ask_id)
     c = _client(dx)
     page = unescape(c.get("/issues", params={"profile": "pa"}).text)
-    assert "Questions from the differential: 2 waiting" in page and "Synthetic question number 1?" in page
+    assert "Questions about possible causes (differential): 2 waiting" in page and "Synthetic question number 1?" in page
     assert "Why the differential asks: separates synthetic finding 1 from another" in page
     r = _post(c, {"action": "answer", "issue_id": ISSUE, f"a:{ask_id}/1": "no", f"a:{ask_id}/2": "not sure", "a:night": "yes"})
     assert "msg=answers_saved" in r.headers["location"]
@@ -295,7 +295,7 @@ def test_questions_waiting_or_set_aside_are_unknown_and_never_asked_again(dx):
     assert [q["n"] for q in b["history"]["declined"]] == [1, 2] and not b["history"]["open_questions"]
     with pytest.raises(UserError, match="question 1 was asked before"):
         _ask(dx, b, [{"question": "synthetic question NUMBER 2?", "why": "x"}])
-    assert "Questions from the differential" not in _client(dx).get("/issues", params={"profile": "pa"}).text
+    assert "Questions about possible causes (differential)" not in _client(dx).get("/issues", params={"profile": "pa"}).text
 
 
 def test_asking_needs_the_current_context_and_no_identifiers(dx):

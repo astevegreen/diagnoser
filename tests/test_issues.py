@@ -390,7 +390,7 @@ def test_events_that_dont_fit_are_skipped_and_counted(fx):
         events.append(root, "pa", "desktop", ev)
     book = _book(fx)
     assert book.skipped == 7 and list(book.issues) == [("pa", iid)] and book.checkins == []
-    assert "7 entries in the event files" in _client(fx).get("/issues").text
+    assert "7 entries among the saved entries" in _client(fx).get("/issues").text
 
 
 def test_rebuild_is_deterministic(fx):
