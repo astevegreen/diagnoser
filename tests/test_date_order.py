@@ -426,6 +426,17 @@ def test_a_correction_turns_every_row_after_one_was_dropped(reports):
     assert _day(reports.verify(doc)) == ("2025-03-05", {"2025-03-06"})
 
 
+def test_a_row_that_masking_takes_out_leaves_the_other_dates_in_step(reports):
+    doc = _two_dates(reports)
+    reports.verify(doc, **{"lab-0-unit_raw": "Zorblatt Quimby"})
+    review.mask_and_rescrub(reports.root, "pa", "Zorblatt Quimby", "names", "desktop")
+    assert len(reports.verified(doc)["lab_results"]) == 1
+    review.reopen(reports.root, "pa", doc, "desktop")
+    assert reports.screen(doc)["date_order"]["apart"] == 0
+    reports.switch(doc, DAY_FIRST)
+    assert _day(reports.verify(doc)) == ("2025-03-05", {"2025-03-06"})
+
+
 def test_a_correction_of_an_older_file_says_which_dates_the_button_may_leave(reports):
     doc = _two_dates(reports)
     old = reports.staged(doc)["date_reads"]
