@@ -549,16 +549,85 @@ def test_a_start_corrected_to_before_the_planned_dates_says_why_the_list_shows_a
     assert "msg=med_start_corrected_planned" not in r.headers["location"] and f"since {inside}" in c.get(r.headers["location"]).text
 
 
-def test_a_corrected_start_date_that_raises_a_red_flag_says_so(fx):
+def _days_ago(n):
+    return (date.today() - timedelta(days=n)).isoformat()
+
+
+def _tendon_checkin(fx, day):
+    """The tendon rule accepted, and a check-in on that day with its box ticked."""
     from diagnoser import issues, safety_drafts, safety_rules
 
     draft = next(d for d in safety_drafts.DRAFTS if d.draft_id == "sr-fq-tendon")
     safety_rules.accept(fx.data_root, "pa", "desktop", safety_drafts.resolve(draft, {"window": "during", "action": "help"}, {}, False))
-    c = _client(fx)
-    day, first, later = ((date.today() - timedelta(days=n)).isoformat() for n in (10, 20, 5))
     iid = "is-00000000000000a1"
     events.append(fx.data_root, "pa", "desktop", events.new(issues.REPORTED, issue_id=iid, issue="Zindle"))
     events.append(fx.data_root, "pa", "desktop", events.new(issues.CHECKIN, issue_id=iid, local_date=day, signs=["tendon_new"]))
+
+
+def _logged_earlier(fx, *entries):
+    """A medicine whose entries were saved two days ago, before the check-in: a test's own saves are a second apart."""
+    item_id = "it-00000000000000c1"
+    entries = ((regimen.ADDED, {"name": "Cipro", "item_kind": "rx", "ingredients": []}), *entries)
+    for n, (kind, fields) in enumerate(entries):
+        events.append(fx.data_root, "pa", "desktop", events.new(kind, f"{_days_ago(2)}T12:{n:02}:00Z", item_id=item_id, **fields))
+    return item_id
+
+
+def _flagged(c, r, msg):
+    """The save went through, and its page says both what was saved and that it raised a red flag."""
+    from diagnoser.serve.app import MESSAGES
+
+    assert r.status_code == 303 and r.headers["location"].endswith(f"msg={msg}_flag"), r.headers.get("location")
+    page = c.get(r.headers["location"]).text
+    return MESSAGES[msg][1] in page and "raises a red flag" in page and 'href="/issues"' in page
+
+
+def test_every_save_that_can_raise_a_red_flag_has_a_message_for_it():
+    from diagnoser.serve.app import MESSAGES
+
+    for plain, flagged in medications.FLAGGED.items():
+        assert MESSAGES[plain][0] == "ok" and MESSAGES[flagged][0] == "warn"
+
+
+def test_a_medicine_added_late_says_when_it_raises_a_red_flag(fx):
+    c = _client(fx)
+    _tendon_checkin(fx, _days_ago(10))
+    assert _add(c, name="Amoxicillin", date=_days_ago(20)).headers["location"].endswith("msg=med_added")
+    r = _add(c, name="Cipro", date=_days_ago(5))
+    assert r.headers["location"].endswith("msg=med_added")
+    r = _add(c, name="Cipro XR", date=_days_ago(20), plan_from_1=_days_ago(20), plan_to_1=_days_ago(15))
+    assert r.headers["location"].endswith("msg=med_added"), "its planned dates ended before the check-in"
+    assert _flagged(c, _add(c, name="Cipro HC", date=_days_ago(20)), "med_added")
+
+
+def test_starting_again_and_planned_dates_say_when_they_raise_a_red_flag(fx):
+    c = _client(fx)
+    item_id = _logged_earlier(fx, (regimen.STARTED, {"date": _days_ago(40), "precision": "day"}),
+                              (regimen.STOPPED, {"date": _days_ago(30), "precision": "day"}))
+    _tendon_checkin(fx, _days_ago(10))
+    assert _flagged(c, _post(c, {"action": "start", "item_id": item_id, "date": _days_ago(20)}), "med_started")
+    # The banner is there already, so the plan has nothing new to say.
+    r = _post(c, {"action": "plan", "item_id": item_id, "plan_from_1": _days_ago(20), "plan_to_1": _days_ago(5)})
+    assert r.headers["location"].endswith("msg=med_planned")
+
+
+@pytest.mark.parametrize("dates,msg", [({"plan_from_1": 20, "plan_to_1": 5}, "med_planned"), ({}, "med_plan_cleared")])
+def test_a_changed_plan_says_when_it_raises_a_red_flag(fx, dates, msg):
+    c = _client(fx)
+    item_id = _logged_earlier(fx, (regimen.STARTED, {"date": _days_ago(20), "precision": "day"}),
+                              (regimen.PLANNED, {"ranges": [{"from": _days_ago(20), "to": _days_ago(15)}]}))
+    _tendon_checkin(fx, _days_ago(10))
+    same = _post(c, {"action": "plan", "item_id": item_id, "plan_from_1": _days_ago(20), "plan_to_1": _days_ago(12)})
+    assert same.headers["location"].endswith("msg=med_planned")
+    assert _flagged(c, _post(c, {"action": "plan", "item_id": item_id} | {k: _days_ago(n) for k, n in dates.items()}), msg)
+
+
+def test_a_corrected_start_date_that_raises_a_red_flag_says_so(fx):
+    from diagnoser import issues
+
+    c = _client(fx)
+    day, first, later = (_days_ago(n) for n in (10, 20, 5))
+    _tendon_checkin(fx, day)
     _add(c, name="Cipro", date=later)
     item_id = next(iter(_log(fx).items))
     r = _post(c, {"action": "fix_start", "item_id": item_id, "date": (date.today() - timedelta(days=6)).isoformat()})

@@ -288,8 +288,22 @@ def _open_flags(root: Path, profile: str) -> set[str]:
     return {h["key"] for h in issues.load(root, profile).open_hits(profile)}
 
 
+# What a save that can raise a red flag says instead when it does: a start, or a change of the days an item was taken.
+FLAGGED = {k: f"{k}_flag" for k in ("med_added", "med_started", "med_start_corrected", "med_planned", "med_plan_cleared",
+                                    "rec_added", "rec_confirmed")} | {"med_start_corrected_planned": "med_start_corrected_flag"}
+_MAY_FLAG = ("add", "start", "fix_start", "plan", "reconcile_add", "reconcile_confirm")
+
+
 def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None = None) -> str:
     """Apply one form post; returns the message key. Raises UserError with a reason the page shows."""
+    if form.get("action") not in _MAY_FLAG:
+        return _act(root, profile, form, machine, cache_db)
+    before = _open_flags(root, profile)
+    msg = _act(root, profile, form, machine, cache_db)
+    return FLAGGED[msg] if _open_flags(root, profile) - before else msg
+
+
+def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None) -> str:
     log = load(root, profile)
     action = form.get("action")
     if action in ("reconcile_add", "reconcile_link", "reconcile_dismiss", "reconcile_confirm"):
@@ -310,10 +324,7 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
         plan = log.plan(item_id)
         day, precision = _date(form, "date", "unknown", ahead=plan[0][0] if plan else None)
         ev = events.new(regimen.START_CORRECTED, item_id=item_id, date=day, precision=precision)
-        before = _open_flags(root, profile)
         _write(root, log, profile, machine, [ev])
-        if _open_flags(root, profile) - before:
-            return "med_start_corrected_flag"
         log.apply(profile, ev)
         _, shown = log.state(item_id, date.today().isoformat())
         # with planned dates the list may show a planned first day in place of the start just saved: say so

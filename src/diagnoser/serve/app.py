@@ -187,7 +187,6 @@ MESSAGES = {
     "med_added": ("ok", "Added to the log."),
     "med_started": ("ok", "Started. It is on the current list."),
     "med_start_corrected": ("ok", "Start date corrected."),
-    "med_start_corrected_flag": ("warn", "Start date corrected. Your check-ins were read again, and a safety rule you accepted now raises a red flag: read it on the Issues page."),
     "med_start_corrected_planned": ("ok", "Start date saved. The list still shows a planned first day, because an item with planned dates counts only inside them. If that day is wrong, change its planned dates."),
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
@@ -237,6 +236,11 @@ MESSAGES = {
     "gemini_key_demo": ("ok", "AI reader key saved for this demo session only. Your real Windows password vault was not touched."),
     "excludes_saved": ("ok", "Folder and pattern exclusions saved."),
     "missing_forgotten": ("ok", "Removed those missing file entries from the inventory."),
+}
+# A medication save that raises a red flag says so after its own message (`medications.FLAGGED`).
+MESSAGES |= {
+    f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
+    for k in ("med_added", "med_started", "med_start_corrected", "med_planned", "med_plan_cleared", "rec_added", "rec_confirmed")
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _PICTURE_FIELD = re.compile(rf"pic-({DOC_ID})")

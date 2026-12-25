@@ -342,6 +342,84 @@ def test_a_corrected_start_date_moves_the_course_being_taken_now():
     assert fired(run(*evs, start_fixed("2026-01-15", "2026-02-25"))) == []
 
 
+CIPRO = "it-00000000000000d1"
+
+
+def at(kind, ts, **fields):
+    return events.new(kind, ts, item_id=CIPRO, **fields)
+
+
+def plan(ts, *ranges):
+    return at(regimen.PLANNED, ts, ranges=[{"from": a, "to": b} for a, b in ranges])
+
+
+@pytest.mark.parametrize("start,precision,fires", [
+    ("2026-02-05", "day", True), ("2026-02-06", "day", False), ("2026-02", "month", True), (None, "unknown", True),
+])
+def test_a_medicine_added_late_reads_the_checkins_made_while_it_was_taken(start, precision, fires):
+    evs = (issue(), accepted(rule("sr-fq-tendon", TENDON)), checkin("2026-02-05", "tendon_new"))
+    book = run(*evs, drug("Cipro", start, logged="2026-02-20", precision=precision))
+    assert [(h["trigger"], h["ts"][:10], h["issue_id"]) for h in book.hits] == ([("checkin", "2026-02-05", ISSUE)] if fires else [])
+    assert run(*evs, drug("Amoxicillin", "2026-02-01", logged="2026-02-20")).hits == []
+
+
+def test_a_medicine_started_again_with_a_past_date_reads_the_checkins_again():
+    evs = (issue(), accepted(rule("sr-fq-tendon", TENDON)), drug("Cipro", "2026-01-10", "2026-01-20"), checkin("2026-02-05", "tendon_new"))
+    assert fired(run(*evs)) == []
+    for start, fires in (("2026-02-01", True), ("2026-02-06", False)):
+        again = at(regimen.STARTED, "2026-02-20T12:00:00Z", date=start, precision="day")
+        assert fired(run(*evs, again)) == (["sr-fq-tendon.tendon"] if fires else [])
+
+
+def test_changed_and_cleared_planned_dates_read_the_checkins_again():
+    evs = (issue(), accepted(rule("sr-fq-tendon", TENDON)), drug("Cipro", "2026-01-10"), plan("2026-01-10T12:00:01Z", ("2026-01-10", "2026-01-20")),
+           checkin("2026-02-05", "tendon_new"))
+    assert fired(run(*evs)) == []
+    assert fired(run(*evs, plan("2026-02-20T12:00:00Z", ("2026-01-10", "2026-02-04")))) == []
+    assert fired(run(*evs, plan("2026-02-20T12:00:00Z", ("2026-01-10", "2026-01-20"), ("2026-02-05", "2026-02-10")))) == ["sr-fq-tendon.tendon"]
+    assert fired(run(*evs, plan("2026-02-20T12:00:00Z"))) == ["sr-fq-tendon.tendon"]
+
+
+@pytest.mark.parametrize("last,fires", [("2026-01-20", False), ("2026-02-10", True)])
+@pytest.mark.parametrize("how", ["stop", "plan"])
+def test_a_course_saved_with_its_end_is_never_read_as_still_being_taken(how, last, fires):
+    """The start and its stop, or its planned dates, are separate entries of one save, a second apart."""
+    evs = (issue(), accepted(rule("sr-fq-tendon", TENDON)), checkin("2026-02-05", "tendon_new"))
+    saved = [at(regimen.ADDED, "2026-02-20T12:00:59Z", name="Cipro", item_kind="rx", ingredients=[]),
+             at(regimen.STARTED, "2026-02-20T12:01:00Z", date="2026-01-10", precision="day")]
+    end = "2026-02-20T12:01:01Z"
+    saved.append(at(regimen.STOPPED, end, date=last, precision="day") if how == "stop" else plan(end, ("2026-01-10", last)))
+    assert fired(run(*evs, saved)) == (["sr-fq-tendon.tendon"] if fires else [])
+    # Whatever comes next, in the same second or later, doesn't change what the save was read as.
+    after = checkin("2026-02-20", "fever") | {"ts": end}
+    assert fired(run(*evs, saved, after)) == (["sr-fq-tendon.tendon"] if fires else [])
+
+
+def test_a_stop_saved_later_leaves_the_banner_until_it_is_acknowledged():
+    evs = [issue(), accepted(rule("sr-fq-tendon", TENDON)), checkin("2026-02-05", "tendon_new"), *drug("Cipro", "2026-01-10", logged="2026-02-20")]
+    stop = at(regimen.STOPPED, "2026-02-20T12:00:30Z", date="2026-01-20", precision="day")
+    [hit] = run(*evs, stop).open_hits("pa")
+    ack = ev(redflags.ACK, "2026-02-21", key=hit["key"])
+    again = run(*evs, stop, ack, at(regimen.STARTED, "2026-02-22T12:00:00Z", date="2026-02-01", precision="day"))
+    assert len(again.hits) == 1 and again.open_hits("pa") == [], "an acknowledged banner stays acknowledged"
+
+
+def test_a_late_medicine_reads_only_its_own_persons_checkins_that_are_still_there():
+    r, tick = accepted(rule("sr-fq-tendon", TENDON)), checkin("2026-02-05", "tendon_new")
+    late = drug("Cipro", "2026-02-01", logged="2026-02-20")
+    gone = ev(issues.CHECKIN_RETRACTED, "2026-02-12", checkin_id=tick["id"])
+    assert fired(run(issue(), r, tick, gone, late)) == []
+    assert fired(run(issue(), r, tick, late, ev(issues.CHECKIN_RETRACTED, "2026-02-21", checkin_id=tick["id"]))) == []
+    pairs = [("pa", e) for e in (issue(), r, tick)] + [("pb", e) for e in late]
+    assert issues.replay(sorted(pairs, key=lambda x: x[1]["ts"])).hits == []
+
+
+def test_an_entry_with_a_time_that_cannot_be_read_still_reads_the_checkins():
+    evs = (issue(), accepted(rule("sr-fq-tendon", TENDON)), checkin("2026-02-05", "tendon_new"))
+    late = [e | {"ts": "zindle"} for e in drug("Cipro", "2026-02-01", logged="2026-02-20")]
+    assert fired(run(*evs, late)) == ["sr-fq-tendon.tendon"]
+
+
 # ---- which entries, and what stays --------------------------------------------------------------------------------------
 
 
@@ -526,9 +604,11 @@ def test_rebuild_stores_the_hit_and_holds_the_issue_the_same_way_twice(fx):
         assert list(conn.iterdump()) == list(again.iterdump())
 
 
-def test_rebuild_stores_the_hit_of_a_corrected_start_date(fx):
-    with closing(_cache(fx, issue(), accepted(rule("sr-fq-tendon", TENDON)), checkin("2026-02-05", "tendon_new"), *drug("Cipro", "2026-02-10"),
-                        start_fixed("2026-02-01", "2026-02-20"))) as conn:
+@pytest.mark.parametrize("late", [
+    [*drug("Cipro", "2026-02-10"), start_fixed("2026-02-01", "2026-02-20")], drug("Cipro", "2026-02-01", logged="2026-02-20"),
+], ids=["corrected", "added late"])
+def test_rebuild_stores_the_hit_of_a_start_date_logged_after_the_checkin(fx, late):
+    with closing(_cache(fx, issue(), accepted(rule("sr-fq-tendon", TENDON)), checkin("2026-02-05", "tendon_new"), *late)) as conn:
         [hit] = issues.load(fx.data_root, "pa").open_hits("pa")
         assert conn.execute("SELECT issue_id, rule_id, key FROM red_flag_hits").fetchall() == [(ISSUE, "sr-fq-tendon.tendon", hit["key"])]
         assert redflags.held(conn, _pid(conn), ISSUE)

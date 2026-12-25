@@ -13,8 +13,9 @@ An agent drafts them (`safety_drafts.DRAFTS`); **a draft does nothing until the 
 text: nothing here can tell "no chest pain" from "chest pain". An empty box is not a "no", and no banner is not an
 all-clear. A sign's key is stored in events, so a key is never reused for another meaning.
 
-When a medicine's start date is corrected, the rules that ask about it read the check-ins again with the new date (owner,
-25 Dec 2026). A banner the old date raised stays until it is acknowledged.
+When a medicine is started, or its start date or planned dates change, the rules that ask about it read the check-ins
+again with the new dates (owner, 25 Dec 2026), so one logged late still meets the check-ins made while it was taken. A
+banner the old dates raised stays until it is acknowledged.
 
 `issues.Book` replays the decisions among the entries in time order and calls `Rule` tests here; these rules run beside
 `redflags.RULES`, never instead of it. An accepted signal is matched beside `signals.TABLE` (`signal_hits`).
