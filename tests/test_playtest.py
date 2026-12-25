@@ -230,13 +230,25 @@ def test_a_new_dose_is_read_from_the_medication_list(tmp_path):
     arrive(anand, 1)
     world = anand
     for name, given, holds in (("Levothyroxine 100 mcg", {}, [100]), ("Levothyroxine 50 mcg", {"dose_amount": 2, "dose_unit": "tablets"}, [100]),
-                               ("Levothyroxine", {"dose_amount": 0.1, "dose_unit": "mg"}, [100])):
+                               ("Levothyroxine", {"dose_amount": 0.1, "dose_unit": "mg"}, [100]),
+                               ("Levothyroxine 100 mcg", {"dose_amount": 100}, [100]),
+                               ("Levothyroxine 50 mcg", {"dose_amount": 2}, [100]),
+                               ("Levothyroxine 0.1 mg", {"dose_amount": 100, "dose_unit": "micrograms"}, [100]),
+                               ("Levothyroxine", {"dose_amount": 100, "dose_unit": "mcg."}, [100])):
         for path in (anand.data_root / "events").rglob("*.jsonl"):
             path.unlink()
         log(regimen.ADDED, item_id=item, name=name, item_kind="rx")
         log(regimen.STARTED, item_id=item, date=FIRST.isoformat(), precision="day", **given)
         assert dose(anand, "anand_dose")["log_holds"] == holds, name
         assert dose(anand, "anand_dose")["reached"], name
+
+    # Two entries: an old one still taken keeps the new dose from counting; once stopped, it counts.
+    old = "it-0000000000000002"
+    log(regimen.ADDED, item_id=old, name="Levothyroxine 75 mcg", item_kind="rx")
+    log(regimen.STARTED, item_id=old, date=FIRST.isoformat(), precision="day")
+    assert not dose(anand, "anand_dose")["reached"] and dose(anand, "anand_dose")["log_holds"] == [100, 75]
+    log(regimen.STOPPED, item_id=old, date=FIRST.isoformat(), precision="day")
+    assert dose(anand, "anand_dose")["reached"] and dose(anand, "anand_dose")["log_holds"] == [100]
 
 
 def test_an_unmarked_mistake_is_caught_accepted_or_changed(tmp_path):

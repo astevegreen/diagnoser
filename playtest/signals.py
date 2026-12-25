@@ -182,22 +182,31 @@ def _any(words: tuple[str, ...], *texts) -> bool:
     return any(_has(w, " ".join(str(t) for t in texts if t)) for w in words)
 
 
-_MG = {"g": 1000.0, "mg": 1.0, "mcg": 0.001, "\u00b5g": 0.001, "\u03bcg": 0.001, "ug": 0.001}
+_MG = {"g": 1000.0, "gram": 1000.0, "mg": 1.0, "milligram": 1.0, "mcg": 0.001, "\u00b5g": 0.001, "\u03bcg": 0.001, "ug": 0.001,
+       "microgram": 0.001}
+_COUNTED = {"tablet", "tab", "capsule", "cap", "pill"}
 _STRENGTH = re.compile(r"(\d+(?:\.\d+)?)\s*(mg|mcg|\u00b5g|\u03bcg|ug|g)\b", re.I)
 
 
 def _dose(period: dict, name: str, unit: str) -> float | None:
-    """One logged period's dose in the note's `unit`. Where the dose is a count of tablets or nothing, the strength typed
-    into the medicine's name stands in."""
-    amount, logged = period["dose_amount"], (period["dose_unit"] or "").strip().lower()
-    mg = None
+    """One logged period's dose in the note's `unit`. The strength typed into the medicine's name is multiplied by a
+    count of tablets, and stands in where no amount was typed. A bare number is the dose itself, unless it is so small
+    beside that strength that it can only be a count."""
+    amount = None if period["dose_amount"] is None else float(period["dose_amount"])
+    logged = (period["dose_unit"] or "").strip().lower().rstrip(".").removesuffix("s")
+    found = _STRENGTH.search(re.sub(r"(?<=\d),(?=\d{3})", "", name))
+    strength = float(found.group(1)) * _MG[found.group(2).lower()] if found else None
     if amount is not None and logged in _MG:
-        mg = float(amount) * _MG[logged]
-    elif found := _STRENGTH.search(name):
-        mg = float(found.group(1)) * _MG[found.group(2).lower()] * float(1 if amount is None else amount)
+        mg = amount * _MG[logged]
+    elif strength is not None and (amount is None or logged in _COUNTED):
+        mg = strength * (1 if amount is None else amount)
     elif amount is not None and not logged:
-        return float(amount)
-    return None if mg is None else round(mg / _MG[unit], 6)
+        if strength is None or amount not in (0.5, 1, 2, 3, 4):
+            return amount
+        mg = strength * amount
+    else:
+        return None
+    return round(mg / _MG[unit], 6)
 
 
 def _medicine(world: World, words: tuple[str, ...], unit: str) -> dict:
