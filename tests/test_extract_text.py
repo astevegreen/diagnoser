@@ -5,6 +5,7 @@ fake keyed by file hash. The checks run against the note's own lines.
 """
 
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -168,6 +169,66 @@ def test_a_name_broken_at_a_line_end_is_masked_and_the_lines_stay(tmp_path, name
 def test_values_on_two_lines_never_read_as_one_listed_number(tmp_path):
     lines = ["Glucose 555-", "0100142 88"]
     assert _masker(tmp_path, phones=["555-0100142"]).lines(lines) == lines
+
+
+JANE = {"names": ["Jane Q Sample", "Jane Sample"], "addresses": ["12 Oak Lane, Springfield, IL 62704"], "identifiers": ["A 12345"]}
+
+
+@pytest.mark.parametrize(("lines", "masked"), [
+    (["Seen: Jane", "Sample today"], ["Seen: [redacted]", "[redacted] today"]),
+    (["JANE", "", "Q", "SAMPLE"], ["[redacted]", "", "[redacted]", "[redacted]"]),
+    (["| Name | Jane | Sample | 5.4 |"], ["| Name | [redacted] | [redacted] | 5.4 |"]),
+    (["| Sample |", "|---|", "| Jane | 41 |"], ["| [redacted] |", "|---|", "| [redacted] | 41 |"]),
+    (["> - Jane", "> - Sample"], ["> - [redacted]", "> - [redacted]"]),
+    (["1. Jane", "2. Sample"], ["1. [redacted]", "2. [redacted]"]),
+    (["Jane **Sample** 5.4"], ["[redacted] **[redacted]** 5.4"]),
+    (["**Jane** _Q._ Sample"], ["**Jane** _Q._ Sample"]),  # "Q." isn't the listed "Q"
+    (["J**ane** ~~Sam~~ple"], ["[redacted]**[redacted]** ~~[redacted]~~[redacted]"]),
+    (["[Jane](x.html) <b>Sample</b><br>TSH 2.1"], ["[[redacted]](x.html) <b>[redacted]</b><br>TSH 2.1"]),
+    (["J\u00e1ne", "Sam-", "ple, 5.4"], ["[redacted]", "[redacted]", "[redacted], 5.4"]),
+    (["12 Oak Lane", "Springfield, IL", "62704", "88"], ["[redacted]", "[redacted]", "[redacted]", "88"]),
+    (["12 **Oak** Lane | Springfield | IL 62704 | 5.4"], ["[redacted] **[redacted]** [redacted] | [redacted] | [redacted] | 5.4"]),
+])
+@pytest.mark.parametrize("personal", [False, True])
+def test_a_name_or_address_split_by_lines_cells_or_marks_is_masked_and_the_rest_stays(tmp_path, lines, masked, personal):
+    _masker(tmp_path, **JANE)
+    # A personal document's masker also masks each word of a listed name, so "Jane" alone goes there.
+    if personal and masked == lines:
+        masked = ["**[redacted]** _Q._ [redacted]"]
+    assert textdoc.Masker.from_identities(tmp_path / "identities.json", personal).lines(lines) == masked
+
+
+@pytest.mark.parametrize("lines", [
+    ["| Vitamin A | 12345 | pg/mL |", "| TSH | 12 | mIU/L |", "| Oak pollen | 0.12 | kU/L |"],
+    ["Vitamin A", "12345", "2025-03-14", "Lisinopril 10 mg"],  # a listed ID's parts are never put together
+    ["Oak Lane Clinic", "Springfield, IL", "62704 cells/uL"],
+    ["TSH 5.12", "Oak Lane, Springfield, IL 62704"],  # a decimal is never cut
+    ["12 Oak Lane, Springfield, IL", "62704.5"],
+    ["Jane | 5.4 | Sample"],  # something stands between
+    ["Jane: sample hemolyzed", "First: Jane", "Last: Sample"],
+    ["Jane", "Samples: 2"],
+    ["JaneSample"],
+])
+def test_values_dates_doses_and_test_names_beside_a_split_stay(tmp_path, lines):
+    assert _masker(tmp_path, **JANE).lines(lines) == lines
+
+
+def test_a_split_name_never_uses_up_a_word_of_another(tmp_path):
+    masker = _masker(tmp_path, names=["Jane Sample", "Sample Quill"])
+    assert masker.lines(["Jane Sample", "Quill 5.4"]) == ["[redacted]", "[redacted] 5.4"]
+
+
+def test_a_name_with_its_own_hyphen_broken_there_is_masked_over_three_lines(tmp_path):
+    assert _masker(tmp_path, names=["Zoe Fern-Hollow"]).lines(["Zoe", "Fern-", "Hollow 5.4"]) == ["[redacted]", "[redacted]", "[redacted] 5.4"]
+
+
+def test_a_long_document_of_marks_is_masked_quickly(tmp_path):
+    masker = _masker(tmp_path, **JANE)
+    for piece in ("Jane ", "Jane<a ", "J*", "- - ", "|---", "12 Oak Lane\n", "Jane\n\n - "):
+        lines = (piece * (textdoc.MAX_BYTES // len(piece))).split("\n")
+        start = time.perf_counter()
+        assert len(masker.lines(lines)) == len(lines)
+        assert time.perf_counter() - start < 20
 
 
 def test_a_broken_name_is_masked_in_what_is_sent(fx):
