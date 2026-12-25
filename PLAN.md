@@ -566,7 +566,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - flags are checked against reference ranges, as a trigger for review;
   - the rest get spot checks (Decision 13).
 - **Month first or day first** (owner, 25 Dec 2026; replaces D-4, which read every printed date month first). The model copies a date as printed, and `date_order.py` picks one order for the whole document, on this computer. The strongest signal wins:
-  - proof in the document: a number above 12, the same date also printed with the month's name or year first, or the person's own date of birth;
+  - proof in the document: a number above 12, the same date also printed with the month's name or year first, or the person's own date of birth. It must stand where a date does, since an ID can look like 24/10/2011;
   - an order that would put a date after the day the document was first read here, before the birth, or a collection after its report is ruled out;
   - the same lab's earlier documents for that person, but only an order that was proved or that a person confirmed, never a guess;
   - the person's setting on Setup, `date_order` in `profiles.toml`; month first while it isn't set.

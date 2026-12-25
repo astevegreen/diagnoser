@@ -76,9 +76,41 @@ def test_the_persons_own_birth_date_proves_the_order():
     assert decide(found) == Decision(DAY_FIRST, "proof")
 
 
-@pytest.mark.parametrize("line", ["Ratio 1/14/03/2025/7", "Lot 14-03/2025", "Ref 14.03.25", "Copied 2025/03/14"])
+@pytest.mark.parametrize("line", ["Ratio 1/14/03/2025/7", "Lot 14-03/2025", "Ref 14.03.25", "Phone 555-13-10-2020", "Printed 24-10-2999", "Copied 2025/03/14"])
 def test_numbers_that_are_no_such_date_prove_nothing(line):
     assert _found([line], "05/03/2025")["proof"] == []
+
+
+@pytest.mark.parametrize("line", [
+    "Accession 24/10/2011", "Lot no. 24-10-2011", "Ref: 24/10/2011", "ABC 24/10/2011", "24/10/2011",
+])
+def test_one_id_shaped_like_a_date_never_decides_a_document(line):
+    lines = ["Collected: 05/03/2025", "Glucose 91 70-99", line]
+    found = _found(lines, "05/03/2025")
+    assert found["proof"] == [] and decide(found) == Decision(MONTH_FIRST, "unset", hold=True)
+    assert decide(found, MONTH_FIRST) == Decision(MONTH_FIRST, "lab")
+    # Beside real proof of the other order it is no conflict.
+    assert decide(_found([*lines, "Reported: 03/14/2025"], "05/03/2025")) == Decision(MONTH_FIRST, "proof")
+
+
+def test_a_lone_number_that_isnt_called_an_id_makes_a_setting_unsure():
+    lines = ["Collected: 05/03/2025", "ABC 24/10/2011"]
+    assert decide(_found(lines, "05/03/2025"), None, MONTH_FIRST) == Decision(MONTH_FIRST, "conflict", hold=True)
+    assert decide(_found(lines, "05/03/2025"), None, DAY_FIRST) == Decision(DAY_FIRST, "setting")
+    assert decide(_found([lines[0], "Accession 24/10/2011"], "05/03/2025"), None, MONTH_FIRST) == Decision(MONTH_FIRST, "setting")
+
+
+@pytest.mark.parametrize("lines", [
+    ("DOB: 25/12/1980",),
+    ("Printed: 14.03.2025",),
+    ("Printed: 14/03/2025T09:30",),
+    ("Printed: 14 / 03 / 2025",),
+    ("Period 05/03/2025 / 14/03/2025",),
+    ("Period 05/03/2025-14/03/2025",),
+    ("Date Result", "14/03/2025 91", "15/04/2025 93"),  # a column of dates
+])
+def test_a_date_in_a_dates_place_proves_day_first(lines):
+    assert decide(_found(["Collected: 05/03/2025", *lines], "05/03/2025")) == Decision(DAY_FIRST, "proof")
 
 
 @pytest.mark.parametrize(("lines", "stored", "birth", "order"), [

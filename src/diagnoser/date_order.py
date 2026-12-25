@@ -4,7 +4,8 @@
 from what it prints and what is known, the strongest first:
 
 1. **Proof** in the document: a date with a number above 12 in it, the same date printed again with the month's name or
-   the year first, or the person's own date of birth.
+   the year first, or the person's own date of birth. It has to stand where a date does (`_place_of`): one number of
+   that shape elsewhere on the page may be an ID, so it proves nothing, and only makes a setting that says otherwise unsure.
 2. **The other order can't be right**: it would put a result, a visit or the document itself after the day the document
    was first read here or before the person's birth, or a collection after the report of it. Only when the order
    chosen has no such trouble with the same date.
@@ -72,6 +73,17 @@ _NAMED_RE = re.compile(
     rf"(?<![A-Za-z0-9])(?:([0-9]{{1,2}})(?:st|nd|rd|th)?[\s-]+)?{dates._MONTH_NAME}(?:\s+([0-9]{{1,2}})(?:st|nd|rd|th)?)?,?[\s-]+((?:19|20)[0-9]{{2}})(?![0-9])",
     re.IGNORECASE)
 
+_SPACED_RE = re.compile(r"(?<![0-9])([0-9]{1,2}) ?/ ?([0-9]{1,2}) ?/ ?([0-9]{4}|[0-9]{2})(?![0-9])")  # "14 / 03 / 2025"
+# The words that say a date follows, and those that say an ID does.
+_DATE_WORD_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:dates?|dated|day|collected|collection|drawn|draw|sampled|taken|received|registered|requested|ordered|"
+    r"tested|performed|completed|reported|report|results?|resulted|printed|issued|released|authori[sz]ed|validated|verified|approved|signed|sent|updated|"
+    r"seen|visit|visited|service|admitted|discharged|period|from|to|until|since|due|by|on|dob|birth|born)" + dates._LABEL_GAP + r"\Z", re.IGNORECASE)
+_ID_WORD_RE = re.compile(
+    r"(?:#|(?<![A-Za-z0-9])(?:accession|acc|id|ids|no|nr|number|numbers|ref|reference|lot|batch|mrn|phone|tel|fax|code|rev|revision|form|version|order|request|"
+    r"specimen|sample|barcode|case|licen[cs]e))[^A-Za-z0-9]*\Z", re.IGNORECASE)
+_JOINED_RE = re.compile(r"(?:[^A-Za-z0-9]|(?<![A-Za-z])(?:to|and|until)(?![A-Za-z])|[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)*")  # between the two ends of a range
+
 
 # ---- one printed date -------------------------------------------------------------------
 
@@ -110,8 +122,18 @@ def _printed(first: str, sep: str, second: str, year: str) -> Printed | None:
     return Printed(int(first), int(second), int(year), len(year) == 2)
 
 
+def _place_of(line: str, at: int, before: str | None) -> str:
+    """Whether what starts at `at` stands where a date does ("date"), where an ID does ("id"), or neither says (""). `before`
+    is that of the date just before it, when only a range's words lie between them."""
+    if _DATE_WORD_RE.search(line[:at]):
+        return "date"
+    if _ID_WORD_RE.search(line[:at]):
+        return "id"
+    return before or ""
+
+
 def _numbers(line: str) -> list[tuple[int, Printed]]:
-    """Each such date in a line, with its place. One that runs on into more numbers ("1/03/04/2025") is none."""
+    """Each such date in a line, with where it starts. One that runs on into more numbers ("1/03/04/2025") is none."""
     out = []
     for m in _NUMBERS_RE.finditer(line):
         at = m.start()
@@ -182,8 +204,19 @@ def evidence(lines: Iterable[str], stored: Iterable[tuple[str, str]] = (), *, on
     stored = [(table, got) for table, value in stored if (got := _of(value))]
     numbers: list[tuple[str, Printed]] = []
     plain: list[tuple[str, date]] = []
+    kept = {p for _, p in stored}
+    placed: set[Printed] = set(kept)  # the dates that stand where a date does, so that can prove an order
+    loose: set[Printed] = set()
     for line in lines:
-        numbers += [(_label(line[:at]), got) for at, got in _numbers(line)]
+        line = _SPACED_RE.sub(r"\1/\2/\3", line)
+        last, where = None, ""
+        for at, got in _numbers(line):
+            joined = last is not None and _JOINED_RE.fullmatch(re.sub(r"^\S+", "", line[last:at]))
+            where = _place_of(line, at, where if joined else None)
+            last = at
+            if where != "id" or got in kept:
+                numbers.append((_label(line[:at]), got))
+                (placed if where == "date" else loose).add(got)
         plain += [(_label(line[:at]), got) for at, got in _plain_days(line)]
     seen = [p for _, p in numbers] + [p for _, p in stored]
     if not any(p.first != p.second for p in seen):
@@ -198,11 +231,16 @@ def evidence(lines: Iterable[str], stored: Iterable[tuple[str, str]] = (), *, on
         good = [o for o in ORDERS if fits(o)]
         return good[0] if len(good) == 1 else None
 
-    for p in seen:
+    def proves(p: Printed) -> str | None:
         if max(p.first, p.second) > 12:
-            proof.add(only(lambda o: p.day(o, on) is not None))
-        elif p.either:
-            proof.add(only(lambda o: p.day(o, on) in known))
+            return only(lambda o: p.day(o, on) is not None)
+        return only(lambda o: p.day(o, on) in known) if p.either else None
+
+    proof |= {proves(p) for p in placed}
+    # Dates in a table's column stand beside no word: two that say the same are enough, one may be an ID.
+    alone = [o for p in loose - placed if (o := proves(p))]
+    if len(set(alone)) == 1 and len(alone) > 1:
+        proof.add(alone[0])
     if birth is not None:
         proof |= {only(lambda o: p.day(o, on) == birth) for label, p in numbers if label == "born" and p.either}
 
@@ -225,7 +263,7 @@ def evidence(lines: Iterable[str], stored: Iterable[tuple[str, str]] = (), *, on
     if all(max(p.first, p.second) <= 12 for ps in (reports[1], drawn[1]) for p in ps) and (fits := only(in_turn)):
         ruled_out.add(OTHER[fits])
     return {
-        "proof": sorted(proof - {None}), "ruled_out": sorted(ruled_out), "on": on.isoformat(),
+        "proof": sorted(proof - {None}), "hint": sorted(set(alone)), "ruled_out": sorted(ruled_out), "on": on.isoformat(),
         "numeric": any(p.first != p.second for _, p in stored), "either": any(p.either for _, p in stored),
     }
 
@@ -252,6 +290,8 @@ def decide(found: dict, lab: str | None = None, setting: str | None = None) -> D
         order, basis = setting, SETTING
     else:
         order, basis = MONTH_FIRST, UNSET
+    if basis == SETTING and set(found.get("hint") or ()) - {order}:  # one lone number says otherwise: not proof, but a doubt
+        disagree = True
     if disagree:
         return Decision(order, CONFLICT, bool(found["numeric"]))
     return Decision(order, basis, basis == UNSET and bool(found["either"]))
