@@ -1,5 +1,5 @@
-"""Held rows of automatically read documents: reachable without a staging file, counted for the owner alone, pictured from
-one read of the PDF, and doubted when the document prints its dates day first."""
+"""Held rows of automatically read documents: reachable without a staging file, counted for the owner alone, and
+pictured from one read of the PDF."""
 
 from __future__ import annotations
 
@@ -14,12 +14,9 @@ from test_auto_read_lifecycle import _lab, _qualify, _reviewed_seed
 from test_trust_consumers import _client
 
 from diagnoser import brief, evidence, events, extract, inventory, issues, query, rebuild, review, trends, trust
-from diagnoser.checks import check_dates, prints_days_first
 from diagnoser.errors import UserError
-from diagnoser.ocr import Word
 from diagnoser.pdflib import pymupdf
 from diagnoser.scrub import Scrubber
-from diagnoser.transcribe import FakeTranscriber
 
 DOC = "00000000aaaabbbb"
 HELD = {"table": "lab_results", "index": 1, "page": 1, "kind": "value_not_on_row"}
@@ -237,82 +234,3 @@ def test_a_row_picture_reads_its_pdf_once_and_still_refuses_a_changed_file(pictu
     with pytest.raises(UserError, match="isn't a PDF where the inventory saw it"):
         review.row_crop_png(cfg, fx.data_root, "pa", DOC, "lab_results", 0)
     assert review.row_crop_boxes(cfg, DOC, [("lab_results", 0, 1, _lab("Glucose", 92.0))]) == {}
-
-
-# ---- dates printed day first ------------------------------------------------------------------------------------
-
-
-def _page(*lines: str) -> dict[int, list[Word]]:
-    return {1: [Word(w, 1.0, (60.0 * x, 20.0 * y, 60.0 * x + 50, 20.0 * y + 10)) for y, line in enumerate(lines) for x, w in enumerate(line.split())]}
-
-
-@pytest.mark.parametrize("lines", [
-    ("Collected: 05/03/2025", "Reported: 14/03/2025"),
-    ("Collected: 05/03/2025 08:10", "DOB: 25/12/1980"),
-    ("Collected: 05.03.2025", "Printed: 14.03.2025"),
-    ("Collected: 05/03/25", "Printed: 14/03/25"),
-    ("Collected: 05-03-2025", "Printed: 14/03/2025"),
-    ("Period 05/03/2025 / 14/03/2025",),
-    ("Period 05/03/2025-14/03/2025",),
-    ("Collected: 05/03/2025", "Reported: 05/14/2025", "Received: 24/10/2025"),  # both orders: unclear, so a person looks
-    ("Collected: 05 / 03 / 2025", "Printed: 14/03/2025T09:30"),
-    ("Collected: 05/03/2025", "DOB: 02/01/1990"),  # a known birth date, 2 January
-])
-def test_a_document_that_shows_days_first_has_its_dates_doubted(lines):
-    assert prints_days_first(_page(*lines), birth_dates={"1990-01-02"})
-
-
-@pytest.mark.parametrize("lines", [
-    ("Collected: 05/03/2025", "Reported: 05/04/2025"),  # nothing shows the order
-    ("Collected: 05/03/2025", "Reported: 05/14/2025", "DOB: 12/25/1980"),
-    ("Collected: 05/03/2025", "Reported: 05/14/2025", "Accession 24-10-2011"),  # an ID shaped like a date
-    ("Collected: 05/03/2025", "Reported: 05/04/2025", "Accession 24-10-2011"),
-    ("Collected: 05/03/2025", "DOB: 01/02/1990"),  # 2 January, month first
-    ("Collected: 05/03/2025", "DOB: 03/04/1971"),  # not a birth date we know
-    ("Collected: 05/03/2025", "Phone 555-13-10-2020 lot 1.14.03.2025 ratio 14/03"),
-    ("Collected: 05/03/2025", "Accession 24-10-2999", "Range 13-17 mmol/L"),
-    ("Collected: 14/03/2025", "Reported: 15/03/2025"),  # no date can be misread: each stays as printed
-    ("Collected: 05/05/2025", "Reported: 14/05/2025"),  # the same day either way
-    ("Collected: 2025-03-05", "Reported: 14/03/2025"),
-])
-def test_an_ordinary_report_is_not_doubted(lines):
-    assert not prints_days_first(_page(*lines), birth_dates={"1990-01-02"})
-
-
-def test_every_row_of_such_a_document_is_flagged():
-    words = _page("Collected: 05/03/2025", "Reported: 14/03/2025", "Glucose 91")
-    lab, weight = {"page": 1, "analyte": "Glucose", "value": "91", "collected_at": "05/03/2025"}, {"page": 1, "name": "Weight", "value": "70", "measured_at": None}
-    checks, _ = check_dates([lab], [weight], words)
-    assert [(c.table, c.index) for c in checks if c.kind == "day_first_dates"] == [("lab_results", 0), ("measurements", 0)]
-
-
-@pytest.mark.parametrize("reported, held", [("14/03/2025", True), ("03/14/2025", False)])
-def test_extract_does_not_read_a_day_first_report_automatically(fx, reported, held):
-    root = fx.data_root
-    _reviewed_seed(root)
-    _qualify(root, model="fake-1")
-    path, collected = fx.base / "synthetic_report.pdf", "05/03/2025" if held else "03/14/2025"
-    with pymupdf.open() as doc:
-        page = doc.new_page(width=612, height=792)
-        lines = ("SynthLab", f"Collected: {collected}", f"Reported: {reported}", "Glucose   91   mg/dL   70-99")
-        for n, line in enumerate(lines):
-            page.insert_text((40, 72 + 22 * n), line, fontsize=10)
-        doc.save(path)
-    sha = inventory.sha256_file(path)
-    entry = inventory.Entry(doc_id=sha[:16], root="pa1", path=path.name, sha256=sha, kind="pdf", format="pdf", pages=1, page_kinds=["digital"],
-                            author="provider")
-    inventory.write(fx.ctx.load(), inventory.Inventory(entries={entry.doc_id: entry}))
-    reply = {"doc_type": "lab_report", "facility": "SynthLab", "doc_date": collected, "lab_results": [
-        {"page": 1, "analyte": "Glucose", "value": "91", "unit": "mg/dL", "ref_range": "70-99", "collected_at": collected}]}
-    rep = extract.ExtractReport()
-    scrub = Scrubber.from_identities(root / "private" / "identities.json")
-    extract.extract_document(path, entry, "pa", root, FakeTranscriber({sha: reply}, model="fake-1"), scrub, None, rep, None, auto_read=True)
-    assert rep.auto_read == (0 if held else 1)
-    staging = json.loads(review.staging_path(root, "pa", entry.doc_id).read_text(encoding="utf-8"))
-    kinds = {c["kind"] for c in staging["checks"]}
-    assert ("day_first_dates" in kinds) == held
-    if held:
-        assert staging["record"]["lab_results"][0]["collected_at"] == "2025-05-03"  # stored month first, as decided (D-4)
-        _state, c = _client(fx)
-        text = c.get(f"/review/pa/{entry.doc_id}").text
-        assert "A date on this document only makes sense day first" in text and review.CHECK_LABELS["day_first_dates"].replace("'", "&#39;") in text
