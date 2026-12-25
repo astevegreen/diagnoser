@@ -875,16 +875,6 @@ def test_the_medications_page_says_when_its_list_cant_be_read(fx, monkeypatch):
     assert "pa" not in _log(fx).confirmed
 
 
-def test_a_damaged_database_leaves_the_medication_list_readable(fx):
-    c = _client(fx)
-    _add(c, name="A drug", date="2026-01-05")
-    fx.ctx.cache_db.parent.mkdir(parents=True, exist_ok=True)
-    fx.ctx.cache_db.write_bytes(b"not a database" * 200)
-    r = c.get("/medications?profile=pa")
-    assert r.status_code == 200 and "A drug" in r.text and 'id="confirm"' in r.text
-    assert "The questions from the records couldn't be read" in r.text and "Nothing to reconcile" not in r.text
-
-
 def test_a_past_medications_start_date_can_be_corrected(fx):
     c = _client(fx)
     _add(c, name="SynthMed", date=_days_ago(90), dose_amount="10")

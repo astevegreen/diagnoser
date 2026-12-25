@@ -266,9 +266,7 @@
 
 <section id="reconcile">
   <h2>Reconcile</h2>
-  {% if reconcile_unread %}
-  <p class="dash-note warn">The questions from the records couldn't be read just now, so they aren't shown. If this stays, <a href="/setup#update-database">update the database on Setup</a>.</p>
-  {% elif reconcile %}
+  {% if reconcile %}
   <p class="muted">Where the records and the log disagree, as of the last <code>rebuild</code>. Answer each one; fixing the log above works too, and the next rebuild re-checks.</p>
   {% for r in reconcile %}
   <details class="issue"{% if loop.first %} open{% endif %}>

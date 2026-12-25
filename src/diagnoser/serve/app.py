@@ -2291,10 +2291,7 @@ def create_app(state: ServeState) -> FastAPI:
         model: dict = {}
         if chosen:
             try:
-                try:
-                    model = medications.page_model(cfg.data_root, chosen, cache_db=state.ctx.cache_db)
-                except sqlite3.DatabaseError:  # only the questions from the records come from the database
-                    model = medications.page_model(cfg.data_root, chosen, cache_db=None) | {"reconcile_unread": True}
+                model = medications.page_model(cfg.data_root, chosen, cache_db=state.ctx.cache_db)
             except (UserError, OSError) as exc:
                 state.log(exc)
                 model = {"unread": True}
