@@ -34,6 +34,9 @@
 {% endfor %}
 {% endmacro %}
 
+{% macro file_name(r) %}<span class="path">{{ r.name }}</span>{% if r.parts %} <span class="muted">a long text, {{ r.parts }} part(s)</span>{% endif %}{% endmacro %}
+{% macro check_href(r) %}/setup/run/extract/check/{{ r.doc_id }}{% if r.parts %}/all{% endif %}{% endmacro %}
+
 {% if authors and (authors.folders or authors.decided or authors.staged or authors.folder_defaults) %}
 <section id="authors" aria-labelledby="authors-heading">
   <h2 id="authors-heading">Who wrote each file?</h2>
@@ -54,7 +57,7 @@
           <tr><th>File</th><th>Written by</th></tr>
           {% for r in g.files %}
           <tr>
-            <td><span class="path">{{ r.name }}</span></td>
+            <td>{{ file_name(r) }}</td>
             <td><select name="author-{{ r.doc_id }}" aria-label="Who wrote {{ r.name }}">{{ author_options("", "Same as the folder") }}</select></td>
           </tr>
           {% endfor %}
@@ -74,10 +77,10 @@
     <tr><th>File</th><th>Written by</th><th>Now</th><th></th></tr>
     {% for r in authors.personal %}
     <tr>
-      <td><span class="path">{{ r.name }}</span></td>
+      <td>{{ file_name(r) }}</td>
       <td>{{ authors.labels[r.author] }}</td>
-      <td>{{ {"check": "Not checked yet", "changed": "Changed since you checked it", "send": "Sent at the next extract", "kept": "Kept as a local note, not sent", "left": "Left out"}[r.state] }}</td>
-      <td><a href="/setup/run/extract/check/{{ r.doc_id }}">{% if r.state in ("check", "changed") %}Check what would be sent{% else %}Look again or change{% endif %}<span class="visually-hidden"> for {{ r.name }}</span></a></td>
+      <td>{% if r.parts and r.to_check and r.to_check < r.parts %}{{ r.to_check }} part(s): {% endif %}{{ {"mixed": "Each part as you said", "check": "Not checked yet", "changed": "Changed since you checked it", "send": "Sent at the next extract", "kept": "Kept as a local note, not sent", "left": "Left out"}[r.state] }}</td>
+      <td><a href="{{ check_href(r) }}">{% if r.state in ("check", "changed") %}Check what would be sent{% else %}Look again or change{% endif %}<span class="visually-hidden"> for {{ r.name }}</span></a></td>
     </tr>
     {% endfor %}
   </table>
@@ -93,7 +96,7 @@
         <tr><th>File</th><th>Written by</th></tr>
         {% for r in authors.decided %}
         <tr>
-          <td><span class="path">{{ r.name }}</span> <span class="muted">{{ r.folder }}</span></td>
+          <td>{{ file_name(r) }} <span class="muted">{{ r.folder }}</span></td>
           <td><select name="author-{{ r.doc_id }}" aria-label="Who wrote {{ r.name }}">{% for value, label in authors.labels.items() %}<option value="{{ value }}"{% if r.author == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
         </tr>
         {% endfor %}
@@ -136,10 +139,10 @@
         <tr><th>File</th><th>Document</th><th>Written by</th><th></th></tr>
         {% for r in authors.staged %}
         <tr>
-          <td><span class="path">{{ r.name }}</span> <span class="muted">{{ r.folder }}</span></td>
-          <td><code>{{ r.doc_id }}</code></td>
+          <td>{{ file_name(r) }} <span class="muted">{{ r.folder }}</span></td>
+          <td>{% if r.parts %}{{ r.parts }} part(s){% else %}<code>{{ r.doc_id }}</code>{% endif %}</td>
           <td><select name="author-{{ r.doc_id }}" aria-label="Who wrote {{ r.name }}">{{ author_options(r.author, "Not decided") }}</select></td>
-          <td>{% if r.personal %}<a href="/setup/run/extract/check/{{ r.doc_id }}">Check what would be sent<span class="visually-hidden"> for {{ r.name }}</span></a>{% endif %}</td>
+          <td>{% if r.personal %}<a href="{{ check_href(r) }}">Check what would be sent<span class="visually-hidden"> for {{ r.name }}</span></a>{% endif %}</td>
         </tr>
         {% endfor %}
       </table>
@@ -261,6 +264,8 @@
 
   {% if preview.total_ready %}
   <form method="post" action="/setup/run/extract" data-async-task-action="/setup/tasks/extract" class="setup-form fields" aria-labelledby="extract-preview-heading">
+    <input type="hidden" name="shown_pages" value="{{ preview.pages }}">
+    <input type="hidden" name="shown_second_model" value="{% if preview.second_pages %}{{ preview.second_model }}{% endif %}">
     <div class="form-group">
       <label for="extract-file-type">File type to extract</label>
       <select id="extract-file-type" name="file_type" aria-describedby="extract-file-type-hint">
@@ -289,6 +294,8 @@
       </div>
       <span id="extract-confirm-hint" class="muted hint">The tick is for the file type and batch size chosen above when this page opened. Choose another and the batch over the limit stops before sending anything, and shows its own pages to confirm.</span>
     </div>
+    {% elif plan and (chosen_limit or chosen_type != "all" or chosen_note) %}
+    <p class="banner calm" id="extract-confirm"><strong>This batch:</strong> {% if plan.pages %}{% if plan.second_pages %}up to {% endif %}{{ plan.pages }} page(s) to Gemini, {{ plan.estimate }} (an estimate){% if plan.second_pages %}, {{ plan.second_pages }} of them to your second model{% endif %}{% else %}nothing goes to Gemini{% endif %}. Counted for the choices in this form when this page opened.</p>
     {% endif %}
     {% if preview.ready_text %}
     <div class="form-group">

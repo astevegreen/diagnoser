@@ -98,7 +98,7 @@
 {% endif %}
 
 <div class="dashboard-grid" aria-label="Dashboard">
-  <article class="dash-card{% if dash.open_flags_count %} status-fail{% elif dash.issues_unread %} status-warn{% endif %}" id="dash-issues">
+  <article class="dash-card{% if dash.open_flags_count %} status-fail{% elif dash.issues_unread or dash.issues_files_said %} status-warn{% endif %}" id="dash-issues">
     <header class="dash-card-head">
       <h2>Active issues</h2>
       {% if dash.open_flags_count %}
@@ -106,7 +106,7 @@
       {% elif dash.issues_unread %}
       <span class="badge warn">Couldn't be read</span>
       {% elif active_profile %}
-      <span class="badge info">{{ dash.active_issues | length }} active</span>
+      {% if dash.issues_files_said %}<span class="badge warn">May be incomplete</span>{% else %}<span class="badge info">{{ dash.active_issues | length }} active</span>{% endif %}
       {% endif %}
     </header>
     {% if not active_profile %}
@@ -115,7 +115,9 @@
     <div class="dash-card-body">
       <p class="dash-note warn">The issues couldn't be read just now, so neither they nor any open red flags are shown. Nothing was changed. Reload this page to try again.</p>
     </div>
-    {% elif dash.active_issues %}
+    {% else %}
+    {% if dash.issues_files_said %}<p class="dash-note warn" id="issues-files-skipped">{{ dash.issues_files_said }} just now, so an issue, a check-in or a red flag may be missing here. Reload this page in a moment.</p>{% endif %}
+    {% if dash.active_issues %}
     <div class="dash-card-body">
       {% if dash.open_flags_count %}
       <p class="dash-note fail">{{ dash.open_flags_count }} open red flag{{ '' if dash.open_flags_count == 1 else 's' }} waiting to be acknowledged.</p>
@@ -138,7 +140,8 @@
       {% endif %}
     </div>
     {% else %}
-    <p class="muted">No active issues recorded for this profile.</p>
+    <p class="muted">{{ "No active issues in the entries that could be read." if dash.issues_files_said else "No active issues recorded for this profile." }}</p>
+    {% endif %}
     {% endif %}
     <footer>
       {% if active_profile and dash.active_issues %}
@@ -153,12 +156,14 @@
     </footer>
   </article>
 
-  <article class="dash-card{% if active_profile and dash.meds_stale %} status-warn{% endif %}" id="dash-medications">
+  <article class="dash-card{% if active_profile and (dash.meds_stale or dash.meds_files_said) %} status-warn{% endif %}" id="dash-medications">
     <header class="dash-card-head">
       <h2>Medications</h2>
       {% if active_profile %}
       {% if dash.meds_unread %}
       <span class="badge warn">Couldn't be read</span>
+      {% elif dash.meds_files_said %}
+      <span class="badge warn">May be incomplete</span>
       {% elif dash.meds_stale %}
       <span class="badge warn">Confirmation due</span>
       {% else %}
@@ -174,7 +179,9 @@
     </div>
     {% else %}
     <div class="dash-card-body">
-      <p class="kpi-line"><strong>{{ dash.meds_current_count }}</strong> item{{ '' if dash.meds_current_count == 1 else 's' }} currently taken.</p>
+      {% if dash.meds_files_said %}<p class="dash-note warn" id="meds-files-skipped">{{ dash.meds_files_said }} just now, so a medicine, a dose change or a stop may be missing here, and the list can't be confirmed. Reload this page in a moment.</p>{% endif %}
+      <p class="kpi-line"><strong>{{ dash.meds_current_count }}</strong> item{{ '' if dash.meds_current_count == 1 else 's' }} currently taken{{ ", in the entries that could be read" if dash.meds_files_said }}.</p>
+      {% if not dash.meds_files_said %}
       {% if dash.meds_confirmed_date %}
       <p class="{{ 'dash-note warn' if dash.meds_stale else 'muted' }}">
         Last confirmed {{ dash.meds_confirmed_date }} ({{ dash.meds_confirmed_age }} day{{ '' if dash.meds_confirmed_age == 1 else 's' }} ago).
@@ -183,9 +190,19 @@
       {% else %}
       <p class="dash-note warn">Never confirmed yet. Confirm your current medication list.</p>
       {% endif %}
+      {% endif %}
       {% if dash.meds_reconcile_count %}
       <p>{{ dash.meds_reconcile_count }} item{{ '' if dash.meds_reconcile_count == 1 else 's' }} waiting to reconcile.</p>
       {% endif %}
+      {% if dash.meds_files_said %}
+      {% if dash.meds_current %}
+      <ul class="dash-list">
+        {% for m in dash.meds_current %}
+        <li><strong>{{ m.name }}</strong>{% if m.dose %} <span class="muted">{{ m.dose }}</span>{% endif %}{% if m.since %} <span class="muted">since {{ m.since }}</span>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% else %}
       <form method="post" action="/medications/{{ active_profile }}" id="home-med-confirm">
         <input type="hidden" name="action" value="confirm">
         <input type="hidden" name="return_to" value="home">
@@ -204,6 +221,7 @@
         {% endif %}
         <button type="submit" class="{{ '' if dash.meds_stale else 'secondary' }}">{{ 'Confirm current list' if dash.meds_current else 'Confirm: nothing is being taken' }}</button>
       </form>
+      {% endif %}
     </div>
     {% endif %}
     <footer>
@@ -408,7 +426,7 @@
       <p class="muted">Choose an external folder under <a href="/setup#backup">Setup, Backup</a> and run the first one there; after that it runs from here in one click.</p>
       {% elif not dash.backup_unconfirmed %}
       <p class="dash-note warn">No backup key set yet.</p>
-      <p class="muted">Run <code>uv run diagnoser backup --new-key</code> in your own terminal first.</p>
+      <p class="muted"><a href="/setup/backup/key">Make your backup key</a> first.</p>
       {% endif %}
       {% if dash.backup_unconfirmed %}
       <p class="dash-note warn">Backup key(s) this computer doesn't use yet: {% for fp in dash.backup_unconfirmed %}<code>{{ fp }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. <a href="/setup#backup">Check and confirm on Setup</a>.</p>

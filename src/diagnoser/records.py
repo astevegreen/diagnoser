@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 import sqlite3
 
-from diagnoser import family, ideas, measurements, versioning
+from diagnoser import date_order, family, ideas, measurements, versioning
 from diagnoser.errors import UserError
 from diagnoser.pages import DIGITAL, LINE_KINDS, SCAN, SCAN_TEXT, TABULAR, TEXT
 from diagnoser.regimen import CONTEXTS
@@ -91,6 +91,7 @@ HAPPENED = {"immunizations": ("given_at", GIVEN), "procedures": ("done_at", DONE
 DOCUMENT_KEYS = (
     "doc_id", "source_kind", "doc_type", "doc_date", "facility", "clinician", "pages", "lines", "mapping", "authored_by",
     "quality", "revision", "machine", "extractor_version", "verified_at", "reading", "not_checked", "answered",
+    "date_order", "date_order_basis",
 )
 
 SCHEMA = """
@@ -396,6 +397,9 @@ def check_document(doc_id: str, v: dict, known: dict | None = None) -> None:
             raise UserError(f"verified document {doc_id}: `{key}` holds a nested value")
     if v.get("quality") not in (None, *QUALITY):
         raise UserError(f"verified document {doc_id}: `quality` isn't one of {', '.join(QUALITY)}")
+    for key, allowed in (("date_order", date_order.ORDERS), ("date_order_basis", date_order.BASES)):
+        if v.get(key) not in (None, *allowed):
+            raise UserError(f"verified document {doc_id}: `{key}` isn't one of {', '.join(allowed)}")
     if v.get("doc_id") not in (None, doc_id):
         raise UserError(f"verified document {doc_id} names a different doc_id inside")
     known = known or {}

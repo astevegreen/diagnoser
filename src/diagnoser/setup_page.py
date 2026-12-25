@@ -23,6 +23,8 @@ from diagnoser import (
     agent_scrub,
     backup,
     cli,
+    date_order,
+    date_settle,
     evidence,
     extract,
     fhir,
@@ -48,7 +50,9 @@ from diagnoser import (
     transcribe,
     trends,
 )
-from diagnoser.config import EXTRACT_PAGE_CEILING, SECOND_MODEL_RE, ConfigError, Context, MachineConfig, validate_exclude_pattern
+from diagnoser.config import (
+    EXTRACT_PAGE_CEILING, SECOND_MODEL_RE, ConfigError, Context, MachineConfig, same_model, validate_exclude_pattern,
+)
 from diagnoser.dates import normalize_compact_date, normalize_valid_compact_date
 from diagnoser.errors import UserError, log_exception, redact
 from diagnoser.paths import _canon, atomic_write_text, is_exclude_pattern, is_within, nfc
@@ -56,9 +60,10 @@ from diagnoser.serve.tasks import TaskCancelled
 
 _PROFILE_RE = re.compile(layout.PROFILE)
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
-_MANAGED_PROFILE_KEYS = ("display_name", "birth_date", "sex", "garmin", "genome_sample")
-_MANAGED_KEY_RE = re.compile(r"^\s*(?:display_name|birth_date|sex|garmin|genome_sample)\s*=")
+_MANAGED_PROFILE_KEYS = ("display_name", "birth_date", "sex", "garmin", "genome_sample", "date_order")
+_MANAGED_KEY_RE = re.compile(r"^\s*(?:display_name|birth_date|sex|garmin|genome_sample|date_order)\s*=")
 _SEX_KEY_RE = re.compile(r"^\s*sex\s*=")
+_ORDER_KEY_RE = re.compile(r"^\s*date_order\s*=")
 _API_KEY_RE = re.compile(r"AIza[A-Za-z0-9_-]{10,}")
 
 IDENTITY_FIELD_META: tuple[tuple[str, str, str], ...] = (
@@ -313,7 +318,7 @@ def _cache_ready(cache_db: Path) -> bool:
 
 def _cache_current(cache_db: Path, root: Path) -> str:
     """"current", "behind" (it doesn't match the event files, or a birth date or sex changed since: the checks `context` makes)
-    or "unchecked" (the check itself failed; nothing is logged, since a message may hold a path)."""
+    or "unchecked" (the check itself failed, or an event file can't be opened; nothing is logged, since a message may hold a path)."""
     conn = trends.open_cache(cache_db)
     if conn is None:
         return "unchecked"
@@ -322,6 +327,8 @@ def _cache_current(cache_db: Path, root: Path) -> str:
             evidence.check_current(conn, root, profile_id, token)
             evidence.check_verdicts(conn, root, token)
         return "current"
+    except evidence.FilesHeld:
+        return "unchecked"
     except UserError:
         return "behind"
     except Exception:
@@ -375,7 +382,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         inv_err = str(exc)
 
     active_entries = [e for e in inv.entries.values() if not e.missing]
-    active_count = len(active_entries)
+    active_count = files_here(inv)
     pending_profiles = len(inventory.needs_profile(inv, owners)) if inv_err is None else 0
     ai_doc_count = sum(1 for e in active_entries if e.is_document and e.kind != pages.TABULAR)
     tabular_count = sum(1 for e in active_entries if e.kind == pages.TABULAR)
@@ -914,6 +921,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
             "birth_date": _birth_date_str(p.get("birth_date")),
             "sex": set_ranges.sex_of(p) or "",
             "sex_other": _sex_other(p),
+            "date_order": date_order.setting_of(p) or "",
             "garmin": p.get("garmin") is True,
             "genome_sample": str(p.get("genome_sample") or ""),
         })
@@ -1048,8 +1056,8 @@ def parse_second_model(raw: str) -> str:
         return ""
     if not SECOND_MODEL_RE.fullmatch(name):
         raise UserError("Not saved: the second model has to be another Gemini model, by the exact name Google lists it under. The name starts with gemini-.")
-    if name == transcribe.DEFAULT_MODEL:
-        raise UserError("Not saved: that is the model Diagnoser already reads with. A second opinion needs a different model.")
+    if same_model(name, transcribe.DEFAULT_MODEL):
+        raise UserError("Not saved: that is the model Diagnoser already reads with, or could be under another name. A second opinion needs a different model.")
     return name
 
 
@@ -1106,6 +1114,9 @@ def run_reading_test_action(state: Any, cfg: MachineConfig, transcriber, *, seco
         both = reading_testset.qualify_transcriber(transcriber, model=transcriber.model, on_progress=on_progress, cancel=cancel, **pair)
     except transcribe.Cancelled:
         raise TaskCancelled(f"The reading test was stopped. {kept}") from None
+    except reading_testset.SameModel as exc:
+        raise UserError(f"The reading test stopped: {exc}. Name a different model under Second model, or empty the box. "
+                        "Nothing was saved. Reports already sent were still paid for.") from None
     except transcribe.GeminiError as exc:
         why = _TEST_STOPPED.get(exc.kind, "Gemini refused a request")
         whose = f", reading with {exc.model}" if pair and exc.model else ""
@@ -1241,10 +1252,20 @@ def save_identities(root: Path, profile: str, form: dict[str, str]) -> int:
     return removed
 
 
-def save_profile(root: Path, profile: str, form: dict[str, str]) -> bool:
-    """Update display_name, birth_date, sex, garmin, and genome_sample in private/profiles.toml.
+def _order_field(raw: str | None) -> str:
+    """How a person's papers usually write dates, as a form gives it: "" for Not set."""
+    order = (raw or "").strip()
+    if order and order not in date_order.ORDERS:
+        raise UserError("Pick month first, day first or Not set for how dates are usually written.")
+    return order
 
-    A form without a `sex` field leaves the file's `sex` as it is. Returns whether the birth date or the sex changed:
+
+def save_profile(root: Path, profile: str, form: dict[str, str], cfg: MachineConfig | None = None, read: list[str] | None = None) -> bool:
+    """Update display_name, birth_date, sex, garmin, genome_sample and date_order in private/profiles.toml.
+
+    A form without a `sex` or a `date_order` field leaves the file's as it is. A changed `date_order` also works out
+    again the dates of the documents still waiting, never of a verified one;
+    with `cfg`, those that waited only for that are read automatically where it is on, and `read` takes them. Returns whether the birth date or the sex changed:
     My set range reads them at the next rebuild."""
     if not _PROFILE_RE.fullmatch(profile or ""):
         raise UserError("Invalid profile token.")
@@ -1264,6 +1285,8 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> bool:
 
     sex_given = "sex" in form
     sex = _sex_field(form.get("sex"))
+    order_given = "date_order" in form
+    order = _order_field(form.get("date_order"))
 
     garmin_checked = str(form.get("garmin") or "").strip().lower() in ("on", "true", "1", "yes")
 
@@ -1303,13 +1326,16 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> bool:
     end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
 
     eol = "\r\n" if lines[start].endswith("\r\n") else "\n"
-    body = [ln for ln in lines[start + 1 : end] if not _MANAGED_KEY_RE.match(ln) or (not sex_given and _SEX_KEY_RE.match(ln))]
+    body = [ln for ln in lines[start + 1 : end] if not _MANAGED_KEY_RE.match(ln)
+            or (not sex_given and _SEX_KEY_RE.match(ln)) or (not order_given and _ORDER_KEY_RE.match(ln))]
 
     insert_lines = [f"display_name = {json.dumps(display_name, ensure_ascii=False)}{eol}"]
     if birth_raw:
         insert_lines.append(f"birth_date = {birth_raw}{eol}")
     if sex_given and sex:
         insert_lines.append(f"sex = {json.dumps(sex)}{eol}")
+    if order_given and order:
+        insert_lines.append(f"{date_order.SETTING_KEY} = {json.dumps(order)}{eol}")
     if garmin_checked:
         insert_lines.append(f"garmin = true{eol}")
     if sample:
@@ -1329,6 +1355,13 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> bool:
         raise UserError("Updated profile settings were not valid; nothing was saved.") from None
 
     atomic_write_text(path, new_text)
+    if order_given and (order or None) != date_order.setting_of(entry):
+        try:
+            done = date_settle.rework(root, profile, cfg)
+            if read is not None:
+                read += done
+        except OSError:
+            pass  # the setting is saved; a document that couldn't be written keeps the order its page gives
     return birth_raw != old_birth or (sex_given and sex != old_sex)
 
 
@@ -1388,6 +1421,7 @@ def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
             raise UserError("That birth date isn't a real calendar date.") from None
 
     sex = _sex_field(one("sex"))
+    order = _order_field(one("date_order"))
 
     emails = _clean_lines(one("emails"))
     bad = [e for e in emails if not _EMAIL_RE.fullmatch(e)]
@@ -1454,6 +1488,8 @@ def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
         section.append(f"birth_date = {birth_raw}")
     if sex:
         section.append(f"sex = {json.dumps(sex)}")
+    if order:
+        section.append(f"{date_order.SETTING_KEY} = {json.dumps(order)}")
     section += [
         f"raw_roots = {json.dumps(roots)}",
         f"emails = {json.dumps(emails, ensure_ascii=False)}",
@@ -1578,7 +1614,7 @@ def suggest_fixes(
     if "no record folders" in low or "no [raw_roots]" in low:
         return [FixAction("Check machine status", "/#layout")]
     if "no backup key" in low or "backup --new-key" in low or "backup encryption key" in low:
-        return [FixAction("Back to Backup settings", "/setup#backup")]
+        return [FixAction("Make a backup key", "/setup/backup/key"), FixAction("Back to Backup settings", "/setup#backup")]
     if action == "backup" or "backup folder" in low or "external disk" in low:
         return [FixAction("Check Backup folder", "/setup#backup")]
     if "source mapping" in low or "column mapping" in low or "unmapped" in low or "source map" in low:
@@ -1666,8 +1702,7 @@ def explain_error(
         )
     elif "no backup key" in low or "backup --new-key" in low:
         plain = (
-            "No backup encryption key is set up yet. Run `uv run diagnoser backup --new-key` in your own terminal "
-            "to create a key and save the secret recovery key safely."
+            "No backup key is set up yet. Make one on Setup under Encrypted backup, and keep it somewhere safe."
         )
     elif "identities.json" in low and "restore it" in low:
         plain = (
@@ -1869,7 +1904,7 @@ def unread_documents(root: Path, inv: inventory.Inventory, staged: bool = False)
 
 def waiting_for_owner(root: Path, inv: inventory.Inventory) -> int:
     """The unread documents nobody gave an author, and the personal ones not decided on."""
-    return sum(1 for e in unread_documents(root, inv) if sending.undecided(e) in sending.WAITING and not e.kept_as_note)
+    return len({e.file_sha256 for e in unread_documents(root, inv) if sending.undecided(e) in sending.WAITING and not e.kept_as_note})
 
 
 def authors_model(cfg: MachineConfig) -> dict[str, Any]:
@@ -1889,7 +1924,7 @@ def authors_model(cfg: MachineConfig) -> dict[str, Any]:
     folders: dict[tuple[str, str], dict[str, Any]] = {}
 
     def _row(e: inventory.Entry) -> dict[str, Any]:
-        return {"doc_id": e.doc_id, "name": Path(e.path).name, "root": e.root, "folder": inventory.folder_of(e.path), "author": e.author or ""}
+        return {"doc_id": e.doc_id, "name": e.name, "root": e.root, "folder": inventory.folder_of(e.path), "author": e.author or ""}
 
     out["staged"] = [_row(e) | {"personal": e.author in inventory.PERSONAL} for e in unread_documents(root, inv, staged=True)]
     for e in waiting:
@@ -1925,7 +1960,7 @@ def personal_file(cfg: MachineConfig, doc_id: str) -> tuple[inventory.Entry, Pat
     path = extract.locate(base, entry.path) if base and not entry.missing else None
     if path is None or entry.problem:
         raise UserError("the file can't be read where it was last seen. Press Scan record folders on Setup, then try again")
-    if inventory.sha256_file(path) != entry.sha256:
+    if inventory.sha256_file(path) != entry.file_sha256:
         raise UserError("the file changed since the last scan. Press Scan record folders on Setup, then check it again")
     return entry, path
 
@@ -1958,7 +1993,7 @@ def new_copy_rows(cfg: MachineConfig) -> dict[str, list[dict[str, str]]]:
             continue
         out["apart" if e.kept_apart else "flagged"].append({
             "doc_id": doc_id,
-            "name": Path(e.path).name,
+            "name": e.name,
             "original": original,
             "where": "Waiting in Review" if extract.is_staged(root, doc_id) else "Not extracted yet",
         })
@@ -2000,6 +2035,12 @@ def backup_folder(ctx: Context, cfg: MachineConfig, raw_dest: str) -> Path:
     return dest
 
 
+def files_here(inv: inventory.Inventory) -> int:
+    """How many different files the last scan found: a long text read in parts is one, also when another
+    file holds all its parts."""
+    return len({e.file_sha256 for e in [*inv.entries.values(), *inv.long_texts.values()] if not e.missing})
+
+
 def run_inventory_action(state: Any, cfg: MachineConfig, *, on_progress=None, cancel=None) -> str:
     """Run inventory scan and return a plain-English counts-only summary."""
     gates.check_encryption(state.ctx, cfg, what="Scan record folders")
@@ -2014,9 +2055,14 @@ def run_inventory_action(state: Any, cfg: MachineConfig, *, on_progress=None, ca
     inventory.write(cfg, rep.inventory)
     _write_action_log(state.ctx.logs_dir, "inventory", inventory.details(rep))
 
-    total = sum(1 for e in rep.inventory.entries.values() if not e.missing)
+    total = files_here(rep.inventory)
     pending = len(inventory.needs_profile(rep.inventory, rep.owners))
     parts = [f"Scanned {total} file(s) ({rep.new} new, {rep.newly_missing} missing)."]
+    if rep.long_texts:
+        parts.append(
+            f"{rep.long_texts} text(s) too long to read in one go were split into {rep.new_parts + rep.kept_parts} part(s): "
+            f"{rep.new_parts} new" + (f" and {rep.kept_parts} already known." if rep.kept_parts else ".")
+        )
     if pending:
         parts.append(f"{pending} file(s) from a shared folder need a person assigned.")
     return " ".join(parts)
@@ -2131,6 +2177,23 @@ class PagesOverCeiling(UserError):
         self.href = href
 
 
+class PagesChanged(PagesOverCeiling):
+    """A batch that would send more than the Extract page showed when the owner pressed its button."""
+
+
+@dataclass(frozen=True)
+class ShownPages:
+    """What the Extract page said it would send at most: its pages in all, and the second model it named."""
+
+    pages: int
+    second_model: str = ""
+
+
+def parse_shown(pages: str | None, second_model: str | None) -> ShownPages | None:
+    """The page's own counts from its hidden fields, or None for a form without them. A garbled count is none shown."""
+    return None if pages is None else ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""))
+
+
 def model_of(transcriber) -> str:
     """The model the page checks refused replies under: the transcriber's, or the one a run makes by default."""
     return getattr(transcriber, "model", None) or transcribe.DEFAULT_MODEL
@@ -2166,13 +2229,28 @@ def check_extract_pages(
     model: str,
     file_type: str = "all",
     batch_limit: int | None = None,
+    shown: ShownPages | None = None,
 ) -> None:
-    """Refuse a batch over the machine's page ceiling unless the owner's go-ahead was given for its own page count.
+    """Refuse a batch over the machine's page ceiling unless the owner's go-ahead was given for its own page count, and
+    any batch that would send more than the page it was started from had `shown`.
 
     The confirm screen sends the count it showed; a different batch, or one that changed since, asks again."""
     plan = extract_plan(cfg, doc_ids, text_as_note=text_as_note, model=model)
     if not plan.over or confirmed_pages == plan.pages:
-        return
+        if shown is None:
+            return
+        new_second = bool(plan.second_pages) and plan.second_model != shown.second_model
+        if plan.pages <= shown.pages and not new_second:
+            return
+        most = "up to " if plan.second_pages else ""
+        raise PagesChanged(
+            f"Nothing was sent: what waits for Gemini changed since this page was opened. This batch would now send {most}"
+            f"{plan.pages} pages, {plan.estimate} (an estimate)"
+            + (f", {plan.second_pages} of them to the second model" if plan.second_pages else "")
+            + f". The page had shown {shown.pages} pages in all{', and not that model' if new_second else ''}. "
+            "Look at the new count, then start it.",
+            extract_batch_href(file_type, batch_limit, text_as_note),
+        )
     asked = (f"The go-ahead was for {confirmed_pages} pages, but this batch" if confirmed_pages is not None
              else "This batch")
     raise PagesOverCeiling(
@@ -2191,12 +2269,14 @@ def run_extract_action(
     file_type: str = "all",
     batch_limit: int | None = None,
     confirm_pages: int | None = None,
+    shown: ShownPages | None = None,
     on_progress=None,
     cancel=None,
 ) -> str:
     """Extract pending documents (optionally filtered/limited) and return plain-English counts.
 
-    A run over the page ceiling needs `confirm_pages`: the confirm screen's go-ahead, for this batch's page count."""
+    A run over the page ceiling needs `confirm_pages`: the confirm screen's go-ahead, for this batch's page count.
+    `shown` is what the page it was started from said it would send; a run never sends more."""
     gates.check_encryption(state.ctx, cfg, what="Extract new files")
     model = model_of(transcriber)  # one model for the candidates and the page count, as the run uses
     doc_ids, preview = select_extract_candidates(
@@ -2217,7 +2297,7 @@ def run_extract_action(
     else:
         tr = transcriber
     check_extract_pages(cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages, model=model,
-                        file_type=file_type, batch_limit=batch_limit)
+                        file_type=file_type, batch_limit=batch_limit, shown=shown)
     extra: dict[str, Any] = {}
     if text_as_note:
         extra["text_as_note"] = True
@@ -2245,8 +2325,8 @@ def run_extract_action(
     skipped_count = sum(rep.skipped.values())
     msg = (f"Extracted {rep.staged} file(s) ({rep.rows_read()}) ready for your review." if rep.staged
            else "No new files were read, so there is nothing new to review.")
-    if rep.second_read or rep.second_failed:
-        msg += " " + extract.second_summary(rep)
+    if said := extract.second_summary(rep):
+        msg += " " + said
     if skipped_count:
         msg += f" {skipped_count} file(s) skipped."
         hints: list[str] = []

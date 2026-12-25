@@ -27,6 +27,7 @@ import itertools
 import json
 import re
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 
 from diagnoser.errors import UserError
@@ -41,6 +42,7 @@ _NOT_LETTER_BEFORE, _NOT_LETTER_AFTER = r"(?<![^\W\d_])", r"(?![^\W\d_])"
 # A word broken by a hyphen at the end of a line ("Test-\nperson"), and letters that don't decompose into a base letter
 # and an accent: both are read the plain way when the list is matched (`fold`).
 _BREAK = re.compile(r"(?<=[^\W\d_])[-­‐‑][ \t]*\r?\n[ \t]*(?=[^\W\d_])")
+_FOLDS = re.compile(rf"{_BREAK.pattern}|[^\x00-\x7f]")  # all that `fold` can change; a break is always longer than one
 _LETTERS = str.maketrans({"ø": "o", "Ø": "O", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ß": "ss", "æ": "ae", "Æ": "AE",
                           "œ": "oe", "Œ": "OE", "ı": "i"})
 # The shortest run the labelled-ID detector masks as an identifier ([A-Z0-9][A-Z0-9-]{3,}): a whole number with
@@ -139,6 +141,29 @@ def term_pattern(term: str) -> str:
         sep = _SEP if loose or not (left.isdecimal() and right.isdecimal()) else _SEP.replace(".", "")
         out += rf"{sep}{{0,3}}{re.escape(right)}"
     return rf"{exact}|(?<!\w){prefix}\(?{out}(?!\w)"
+
+
+def begins(term: str) -> set[str]:
+    """The characters a match of `term_pattern(term)` can start with, before upper and lower case are taken as one."""
+    words = [w for w in re.split(r"[\s,]+", term) if w] if _is_name(term) else [term]
+    out = {words[0][0], words[-1][0]}
+    if sum(map(str.isdigit, term)) >= MIN_ID_DIGITS:
+        digits = "".join(_pieces(term)[0])
+        out |= {*"+(1", *digits[:2]}  # its second digit too: a phone number's leading 1 may go
+    return out
+
+
+def may_start(chars: set[str]) -> str:
+    """A pattern for the places where a listed text may start: at one of these characters, with no letter before it.
+    Every pattern for a listed text wants at least that (`edges`). Tried before a long run of them, it leaves the
+    matches as they are and makes the search several times faster, since most of a document can't start one."""
+    return f"(?=[{''.join(map(re.escape, sorted(chars)))}]){_NOT_LETTER_BEFORE}"
+
+
+def one_of_terms(terms: set[str]) -> re.Pattern:
+    """`term_pattern` of any of the texts, the longest first."""
+    patterns = "|".join(map(term_pattern, sorted(terms, key=lambda t: (-len(t), t))))
+    return re.compile(f"{may_start({c for t in terms for c in begins(t)})}(?:{patterns})", re.IGNORECASE)
 
 
 def load_identities(path: Path) -> dict:
@@ -243,20 +268,32 @@ def fold(text: str) -> str:
     return "".join(map(_fold_char, _BREAK.sub("", text)))
 
 
-def _folded(text: str) -> tuple[str, list[int], list[int]] | None:
-    """`fold(text)` and, for each of its characters, the start and end in `text` of the character it came from; None
-    when it is `text` itself."""
+def _folded(text: str) -> tuple[str, list[tuple[int, int, str]]] | None:
+    """`fold(text)`, and each change it makes: from and up to where in `text`, and what stands there instead. None when
+    it is `text` itself."""
     if text.isascii() and not _BREAK.search(text):
         return None
-    gone = {i for m in _BREAK.finditer(text) for i in range(m.start(), m.end())}
-    chars, starts, ends = [], [], []
-    for i, c in enumerate(text):
-        f = "" if i in gone else _fold_char(c)
-        chars.append(f)
-        starts += [i] * len(f)
-        ends += [i + 1] * len(f)
-    view = "".join(chars)
-    return None if view == text else (view, starts, ends)
+    changes = []
+    for m in _FOLDS.finditer(text):
+        f = "" if len(m.group()) > 1 else _fold_char(m.group())
+        if f != m.group():
+            changes.append((m.start(), m.end(), f))
+    out, at = [], 0
+    for start, end, f in changes:
+        out += [text[at:start], f]
+        at = end
+    view = "".join([*out, text[at:]])
+    return None if view == text else (view, changes)
+
+
+def _places(text: str, changes: list[tuple[int, int, str]]) -> tuple[list[int], list[int]]:
+    """For each character of the folded text, the start and end in `text` of the character it came from."""
+    starts, ends, at = [], [], 0
+    for start, end, f in [*changes, (len(text), len(text), "")]:
+        starts += [*range(at, start), *[start] * len(f)]
+        ends += [*range(at + 1, start + 1), *[start + 1] * len(f)]
+        at = end
+    return starts, ends
 
 
 def views(text: str) -> list[str]:
@@ -273,6 +310,9 @@ def _spans(text: str, passes: list[re.Pattern]) -> list[tuple[int, int]]:
         found = list(rx.finditer(left))
         if not found:
             continue
+        if rx is passes[-1]:  # nothing looks at what is left
+            spans += [(starts[m.start()], ends[m.end() - 1]) for m in found]
+            break
         out, s, e, at = [], [], [], 0
         for m in found:
             span = starts[m.start()], ends[m.end() - 1]
@@ -288,10 +328,22 @@ def _spans(text: str, passes: list[re.Pattern]) -> list[tuple[int, int]]:
 def mask_spans(text: str, ways: list[list[re.Pattern]]) -> list[tuple[int, int]]:
     """The parts of `text` that any of the `ways` masks (each a run of patterns, `_spans`), in its own spelling or its
     folded one, sorted. A match in the folded spelling is mapped back onto `text`."""
-    found = [span for way in ways for span in _spans(text, way)]
+    return in_views(text, lambda view: masked_by(view, ways))
+
+
+def masked_by(text: str, ways: list[list[re.Pattern]]) -> list[tuple[int, int]]:
+    """`mask_spans` for `text` as it is spelled alone, unsorted."""
+    return [span for way in ways for span in _spans(text, way)]
+
+
+def in_views(text: str, find: Callable[[str], list[tuple[int, int]]]) -> list[tuple[int, int]]:
+    """What `find` finds in `text` and in its folded spelling, all as parts of `text`, sorted."""
+    found = find(text)
     if (folded := _folded(text)) is not None:
-        view, starts, ends = folded
-        found += [(starts[s], ends[e - 1]) for way in ways for s, e in _spans(view, way)]
+        view, changes = folded
+        if more := find(view):
+            starts, ends = _places(text, changes)
+            found = found + [(starts[s], ends[e - 1]) for s, e in more]
     return sorted(found)
 
 

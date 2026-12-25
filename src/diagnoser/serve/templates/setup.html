@@ -48,6 +48,7 @@
 {% if checklist %}
 <section id="checklist" aria-labelledby="checklist-heading" {{ tour("setup-checklist") }}>
   <h2 id="checklist-heading">Setup checklist</h2>
+  {% if not folder_summary and mode != "fixtures" %}<p class="muted">Do you have a backup from another computer? <a href="/setup/restore">Restore it</a> instead of starting over.</p>{% endif %}
   <div class="setup-progress">
     <p><strong>{{ checklist.done_count }} of {{ checklist.total_count }} steps done</strong>
       {% if checklist.next_step %}
@@ -217,6 +218,15 @@
             <span id="hint-{{ p.token }}-sex" class="muted hint">Used by My set range to pick which accepted ranges apply. A change here counts from the next Update database.{% if p.sex_other %} The file holds <code>{{ p.sex_other }}</code>, which nothing reads; saving replaces it.{% endif %}</span>
           </div>
           <div class="form-group">
+            <label for="prof-{{ p.token }}-date-order">How are dates usually written on your papers?</label>
+            <select id="prof-{{ p.token }}-date-order" name="date_order" aria-describedby="hint-{{ p.token }}-date-order">
+              <option value=""{% if not p.date_order %} selected{% endif %}>Not set</option>
+              <option value="month_first"{% if p.date_order == "month_first" %} selected{% endif %}>Month first: 03/05/2025 is March 5</option>
+              <option value="day_first"{% if p.date_order == "day_first" %} selected{% endif %}>Day first: 03/05/2025 is 3 May</option>
+            </select>
+            <span id="hint-{{ p.token }}-date-order" class="muted hint">Used when a report's own dates and that lab's earlier reports don't show which it is. Not set reads them month first, and asks you to check a report whose dates could be read either way. A change here also applies to documents waiting for review, never to ones already verified.</span>
+          </div>
+          <div class="form-group">
             <label for="prof-{{ p.token }}-genome-sample">Genome sample folder (optional)</label>
             <input type="text" id="prof-{{ p.token }}-genome-sample" name="genome_sample" value="{{ p.genome_sample }}" autocorrect="off" autocapitalize="none" spellcheck="false" writingsuggestions="false" aria-describedby="hint-{{ p.token }}-genome-sample">
             <span id="hint-{{ p.token }}-genome-sample" class="muted hint">Folder name only inside your Genome reports folder (for example, <code>Alex</code>) &mdash; never a full path or slashes (<code>/</code> or <code>\</code>). Leave blank if unused.</span>
@@ -254,6 +264,15 @@
               <option value="" selected>Not set</option>
               {% for s in sexes %}<option value="{{ s }}">{{ s | capitalize }}</option>{% endfor %}
             </select>
+          </div>
+          <div class="form-group">
+            <label for="add-date-order">How are dates usually written on their papers? (optional)</label>
+            <select id="add-date-order" name="date_order" aria-describedby="hint-add-date-order">
+              <option value="" selected>Not set</option>
+              <option value="month_first">Month first: 03/05/2025 is March 5</option>
+              <option value="day_first">Day first: 03/05/2025 is 3 May</option>
+            </select>
+            <span id="hint-add-date-order" class="muted hint">Lets more reports be read without asking you. You can change it later under their profile.</span>
           </div>
           <div class="form-group">
             <label for="add-emails">Phone Form emails (optional)</label>
@@ -420,7 +439,7 @@
     <p class="banner ok">Last backed up on <strong>{{ backup_status.last_backup_date }}</strong> ({{ backup_status.files }} file(s)).</p>
     {% endif %}
     {% if backup_keys %}
-    <p class="muted">Backup key(s) in use on this computer: {% for fp in backup_keys %}<code>{{ fp }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. A fingerprint names a key without giving it away; <code>uv run diagnoser backup --check</code> prints the one for the secret you paste.</p>
+    <p class="muted">Backup key(s) in use on this computer: {% for fp in backup_keys %}<code>{{ fp }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. A fingerprint names a key without giving it away; <code>uv run diagnoser backup --check</code> prints the one for the secret you paste. Lost it? <a href="/setup/backup/key">Add another key</a>.</p>
     {% endif %}
     {% for fp in backup_unconfirmed %}
     <div class="banner warn" id="backup-confirm-{{ fp }}">
@@ -432,7 +451,7 @@
     </div>
     {% endfor %}
     {% if not backup_key_set and not backup_unconfirmed %}
-    <p class="banner calm">Optional: no backup key on this machine yet. When you are ready, run <code>uv run diagnoser backup --new-key</code> in your own terminal first so you can save the secret recovery key safely.</p>
+    <p class="banner calm">Optional: no backup key on this machine yet. A backup is locked with a key that only you keep, so <a href="/setup/backup/key">make your backup key</a> first.</p>
     {% endif %}
     {% if mode == "fixtures" %}
     <p class="banner fixtures">Demo mode: encrypted backups to disk are disabled in synthetic fixtures.</p>
@@ -451,6 +470,7 @@
         <button type="submit" class="secondary" formaction="/setup/backup/folder">Check and save this folder</button>
       </div>
     </form>
+    <p>Need your records back, or moving to a new computer? <a href="/setup/restore">Restore a backup</a>.</p>
   </details>
 </section>
 
@@ -472,7 +492,7 @@
         <input type="text" id="second-model" name="second_model" value="{{ second_model.name }}" autocomplete="off" spellcheck="false" maxlength="70" aria-describedby="second-model-hint">
         <span id="second-model-hint" class="muted hint">Some results print no normal range, so no check can vouch for them and they wait in Review. Name another Gemini model here, exactly as Google lists it, and Diagnoser sends such a report to it as well: all its pages go a second time, to the same Gemini account. A result then counts without you only when both models read it alike. This costs more, and is used only while auto-read is on. Leave it empty for no second model.</span>
       </div>
-      {% if second_model.same %}<p class="banner warn">This is the model Diagnoser already reads with, so it isn't used as a second one. Name a different model, or empty the box.</p>
+      {% if second_model.same %}<p class="banner warn">This is the model Diagnoser already reads with, or could be under another name, so it isn't used as a second one. Name a different model, or empty the box.</p>
       {% elif second_model.name and not second_model.in_use %}<p class="banner info" id="second-model-waiting">Nothing is sent to the second model for now: auto-read has to be on, and both models have to pass the reading test below.</p>{% endif %}
       <button type="submit" class="secondary">Save auto-read setting</button>
     </form>

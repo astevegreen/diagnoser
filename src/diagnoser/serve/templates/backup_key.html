@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Backup key · Diagnoser{% endblock %}
+{% block body %}
+<header class="page-head">
+  <p><a href="/setup#backup">&larr; Back to Setup</a></p>
+  <h1>Backup key</h1>
+  <p class="page-lede">A backup is locked, so nobody who finds the disk can read your records. This key is what opens it again.</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if error %}<p class="banner fail" role="alert">{{ error | linked }}</p>{% endif %}
+
+{% if ticket %}
+{% if secret %}
+<section aria-labelledby="keep-heading">
+  <h2 id="keep-heading">1. Keep this key somewhere safe, now</h2>
+  <p class="banner warn"><strong>This is the only time you will see it.</strong> Diagnoser doesn't keep it and can't show it again. If you lose it, nobody can open your backups: not you, and not the people who made Diagnoser.</p>
+  {% if adding %}<p>This key is added next to the one you have. Backups made before now still need the older key, so keep both.</p>{% endif %}
+  <p class="new-backup-key"><code id="new-backup-key" translate="no">{{ secret }}</code></p>
+  <p>Copy the whole line into a password manager. If you don't have one, write it on paper and keep the paper safe. Don't keep it only on this computer or on the backup disk, and never send it in a chat or an email.</p>
+  <p>Write this short name beside it, to tell your keys apart: <strong><code>{{ short_name }}</code></strong>. The short name isn't secret.</p>
+</section>
+{% endif %}
+<section aria-labelledby="check-heading">
+  <h2 id="check-heading">2. Show that you kept it</h2>
+  <form method="post" action="/setup/backup/key/save" class="setup-form fields" autocomplete="off">
+    <input type="hidden" name="ticket" value="{{ ticket }}">
+    <div class="form-group">
+      <label for="key-again">The key, copied back from where you saved it</label>
+      <input type="password" id="key-again" name="again" autocomplete="one-time-code" required aria-describedby="key-again-hint">
+      <span id="key-again-hint" class="muted hint">The key {{ short_name }} is used only after this matches. If it doesn't match, you start over with a new key.</span>
+    </div>
+    <label class="checkbox-row"><input type="checkbox" name="understood" value="1" required> I have kept the key safe, and I know that without it my backups can't be opened.</label>
+    <div class="setup-btn-row"><button type="submit">Save and use this key</button></div>
+  </form>
+</section>
+{% else %}
+
+{% if in_use or unconfirmed %}
+<section aria-labelledby="have-heading">
+  <h2 id="have-heading">You already have a backup key</h2>
+  {% if in_use %}<p>In use on this computer: {% for fp in in_use %}<code>{{ fp }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. You don't need another one unless you lost it.</p>{% endif %}
+  {% if unconfirmed %}<p>Made on another computer: {% for fp in unconfirmed %}<code>{{ fp }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. If it is yours, <a href="/setup#backup">confirm it on Setup</a> instead of making a new one.</p>{% endif %}
+</section>
+<section aria-labelledby="add-heading">
+  <h2 id="add-heading">Add another key</h2>
+  <p>A new key is added next to the old one; it doesn't replace it. Each of your keys opens the backups made from then on. Backups you made before still need an older key.</p>
+  <form method="post" action="/setup/backup/key">
+    <input type="hidden" name="add" value="1">
+    <button type="submit" class="secondary">Add another backup key</button>
+  </form>
+</section>
+{% else %}
+<section aria-labelledby="make-heading">
+  <h2 id="make-heading">Make your backup key</h2>
+  <p>The key is one long line of letters and numbers. Diagnoser shows it once, and you keep it. Have your password manager open, or a pen and paper ready.</p>
+  <p class="banner warn"><strong>If you lose the key, your backups can't be opened by anyone.</strong> There is no way to reset it.</p>
+  <form method="post" action="/setup/backup/key"><button type="submit">Make my backup key</button></form>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

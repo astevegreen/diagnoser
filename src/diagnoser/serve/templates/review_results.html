@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_doc.html" import doc_ref %}
+{% from "_doc.html" import doc_ref, part_place %}
 {% block title %}Read results from a note · Diagnoser{% endblock %}
 {% block body %}
 <header>
@@ -10,6 +10,7 @@
   {% endif %}
   <p>{{ doc_ref(doc_id, doc_type, doc_date) }}</p>
   <p class="muted">{% if filename != doc_id %}<span class="path">{{ filename }}</span> · {% endif %}Profile <code>{{ profile }}</code>{% if lines %} · {{ lines }} line(s){% endif %}</p>
+  {% if place %}{{ part_place(place) }}{% endif %}
 </header>
 
 {% if error %}
@@ -44,10 +45,10 @@
   <p>This document is kept as a local note, so its results aren't in the charts, the brief or the follow-ups. Gemini can read them into rows for you to check.</p>
   <ul>
     {% if kept == "read" %}
-    <li><strong>Pages and cost:</strong> {{ pages }} page. Gemini already read this document and its reply is kept, so nothing is sent and it costs nothing.</li>
+    <li><strong>Pages and cost:</strong> {{ pages }} page{{ "" if pages == 1 else "s" }}. Gemini already read this document and its reply is kept, so nothing is sent and it costs nothing.</li>
     {% else %}
-    <li><strong>Pages and cost:</strong> {{ pages }} page (a text document counts as one), {{ estimate }}. This is an estimate, at {{ page_cost }} a page.</li>
-    <li><strong>What is sent:</strong> the document's text goes to Google's Gemini. The names, numbers and addresses on your privacy list are masked first{% if out %}, with anything shaped like an email address, a phone or Social Security number, a street address or a record number. The text below is all of it{% endif %}.</li>
+    <li><strong>Pages and cost:</strong> {{ pages }} page{{ "" if pages == 1 else "s" }}{% if not paged %} (a text document counts as one){% endif %}, {{ estimate }}. This is an estimate, at {{ page_cost }} a page.{% if scans %} A page that scans badly is sent a second time.{% endif %}</li>
+    <li><strong>What is sent:</strong> {% if paged and not out %}the pages themselves go to Google's Gemini, as at any extract, with every name printed on them. Nothing is masked on them; what comes back is, before it is kept.{% elif out and out.as_pictures %}{{ out.as_pictures | length }} page(s) go to Google's Gemini as the picture shown below{% if out.masked %}, and {{ out.masked | length }} as text, with the names, numbers and addresses on your privacy list masked{% endif %}. This page shows all of it.{% else %}the document's text goes to Google's Gemini. The names, numbers and addresses on your privacy list are masked first{% if out %}, with anything shaped like an email address, a phone or Social Security number, a street address or a record number. The text below is all of it{% endif %}.{% endif %}</li>
     {% endif %}
     <li><strong>What happens next:</strong> the rows wait on Review for you to check. {% if verified %}The verified note stays in force until you verify them{% else %}Nothing counts until you verify the document{% endif %}, and the note's text is kept with them.</li>
   </ul>
@@ -56,9 +57,21 @@
   {% elif not has_gemini_key %}<p class="banner warn">No AI reader key is saved yet: <a href="/setup#gemini-key">add it on Setup</a> first.</p>{% endif %}
   {% if out %}
   <h2>What Gemini {{ "got" if kept == "read" else "would get" }}</h2>
-  <p>Two things on your list can stay: a single name in small letters, so "will" stays when "Will" is listed, and a number shorter than 6 characters, since it could be a result. Read the text for a name or detail that is still there. If you find one, add it to the <a href="/setup#identities">privacy list</a> and open this page again.</p>
+  {% if out.as_pictures %}<p class="banner warn"><strong>Nothing can be masked on a picture.</strong> {{ out.as_pictures | length }} page(s) below {{ "were" if kept == "read" else "would be" }} sent as the picture you see, with any name printed on it.</p>{% endif %}
+  {% if out.lines is not none or out.masked %}<p>Two things on your list can stay: a single name in small letters, so "will" stays when "Will" is listed, and a number shorter than 6 characters, since it could be a result. Read the text for a name or detail that is still there. If you find one, add it to the <a href="/setup#identities">privacy list</a> and open this page again.</p>{% endif %}
+  {% if out.lines is not none %}
   <pre class="numbered">{% for line in out.lines %}{{ "%4d" | format(loop.index) }}  {{ line | highlight_redacted }}
 {% endfor %}</pre>
+  {% endif %}
+  {% for p in out.pages %}
+  <h3>Page {{ p.page }}</h3>
+  {% if p.text is none %}
+  <div class="sheets"><img src="/review/{{ profile }}/{{ doc_id }}/results/page/{{ p.page }}.jpg" alt="Page {{ p.page }} as it would be sent" loading="lazy"></div>
+  {% else %}
+  {% if p.pictures %}<p class="muted">This page holds {{ p.pictures }} picture(s), such as a chart or a photo. Only the text goes, so nothing in them is read.</p>{% endif %}
+  <pre>{{ p.text | highlight_redacted }}</pre>
+  {% endif %}
+  {% endfor %}
   {% endif %}
   <p>Written by: <strong>{{ labels[author] }}</strong></p>
   <details>
@@ -70,7 +83,7 @@
     <input type="hidden" name="author" value="{{ author }}">
     {% if out %}<input type="hidden" name="mark" value="{{ out.mark }}">{% endif %}
     <div class="setup-btn-row">
-      <button type="submit">{% if kept == "read" %}Read the results{% else %}Send {{ pages }} page to Gemini{% endif %}</button>
+      <button type="submit">{% if kept == "read" %}Read the results{% else %}Send {{ pages }} page{{ "" if pages == 1 else "s" }} to Gemini{% endif %}</button>
       <a href="/review" class="secondary-link">Cancel and go back</a>
     </div>
   </form>

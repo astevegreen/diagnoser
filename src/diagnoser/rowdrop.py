@@ -40,6 +40,7 @@ STATUSES = ("dropped", "restored")
 TABLES = tuple(RECORD_COLUMNS)
 LAB_LABELS = {"analyte_raw": "Test", "value_raw": "Value", "unit_raw": "Unit", "ref_text": "Range", "flag": "Flag", "collected_at": "Collected"}
 _NOT_LISTED = "that row isn't one the page listed"
+CHANGED = f"this document changed since you opened the page, and {_NOT_LISTED}. Nothing was written; the rows below are as they are now"
 
 
 def _target(ev: dict) -> tuple[str, str, int] | None:
@@ -195,7 +196,7 @@ def page_model(root: Path, profile: str, doc_id: str, *, auto_read: bool | None 
         if table == "symptoms":
             from diagnoser import symptom_links
 
-            offers, issues = symptom_links.for_rows(root, profile, doc_id, items, keys)
+            offers, issues = symptom_links.for_rows(root, profile, doc_id, items, keys, day_first=rec.get("date_order") == "day_first")
         tables.append({
             "table": table, "heading": _heading(table), "labels": [labels.get(f, f) for f in fields],
             "rows": [
@@ -207,12 +208,13 @@ def page_model(root: Path, profile: str, doc_id: str, *, auto_read: bool | None 
                 for i, item in enumerate(items)
             ],
         })
-    from diagnoser import history_form, note_reading, possibilities
+    from diagnoser import history_form, inventory, long_texts, note_reading, possibilities
 
     return {
         "issues": issues, "systems": history_form.SYSTEMS,
         "bases": possibilities.BASIS_LABELS,
         "read_results": note_reading.held(root, profile, doc_id) is not None,
+        "place": long_texts.where(inventory.Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id)),
         "profile": profile, "doc_id": doc_id, "doc_date": rec.get("doc_date"), "doc_type": rec.get("doc_type"),
         "revision": rec.get("revision", 1), "auto_read": trust.is_auto_read_doc(rec), "reopened": _reopened(root, profile, doc_id), "tables": tables,
     }
@@ -231,10 +233,10 @@ def act(root: Path, profile: str, doc_id: str, form: dict[str, str], machine: st
         raise UserError(_NOT_LISTED)
     rec = _verified(root, profile, doc_id)
     if row >= len(rec.get(table, [])):
-        raise UserError(_NOT_LISTED)
+        raise UserError(CHANGED)
     key = rowkey.keys(rec, table)[row]
     if form.get("row_key", key) != key:  # the document was corrected since the page was shown
-        raise UserError(_NOT_LISTED)
+        raise UserError(CHANGED)
     if _reopened(root, profile, doc_id):
         raise UserError(f"document {doc_id} is open for a correction; tick Drop on the review screen, or verify the correction first")
     gone = dropped(root, profile, doc_id).get(table, set())

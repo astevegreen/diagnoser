@@ -14,6 +14,7 @@ from html.parser import HTMLParser
 
 from fastapi.testclient import TestClient
 
+from conftest import drawn
 from diagnoser import dedup, extract, fhir, inventory, review, sources, trends
 from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import run_rebuild
@@ -106,7 +107,7 @@ def test_a_reopened_tabular_document_gets_the_full_screen(fx):
     drops = [a["name"] for tag, a in _controls(page, "pa", later) if a.get("type") == "checkbox"]
     assert drops == [f"lab-{i}-drop" for i in range(15)]
 
-    r = client.post(f"/review/pa/{later}", data={"action": "verify", "lab-14-drop": "on"}, headers=POST)
+    r = client.post(f"/review/pa/{later}", data={"action": "verify", "lab-14-drop": "on"} | drawn(fx.data_root, later), headers=POST)
     assert r.status_code == 303 and "msg=revised" in r.headers["location"], r.text
     rec = json.loads(review.verified_path(fx.data_root, "pa", later).read_text(encoding="utf-8"))
     assert (rec["revision"], len(rec["lab_results"])) == (2, 14)
@@ -131,18 +132,18 @@ def test_a_5000_row_file_verifies_within_the_form_field_limit(fx):
     assert len(drops) == ROWS
     assert len(controls) < MAX_FIELDS
     others = [a["name"] for _tag, a in controls if a.get("type") != "checkbox"]
-    assert set(others) <= {"action"}  # no per-value inputs on the full table
+    assert set(others) <= {"action", "drawn_from"}  # no per-value inputs on the full table
 
     # The largest form the screen can send, every Drop ticked but the first row's, is read and saved whole.
     form = {"action": "draft"} | {name: "on" for name in drops[1:]}
     assert len(form) == ROWS
-    r = client.post(f"/review/pa/{doc}", data=form, headers=POST)
+    r = client.post(f"/review/pa/{doc}", data=form | drawn(fx.data_root, doc), headers=POST)
     assert r.status_code == 303 and "msg=draft" in r.headers["location"], r.text
     saved = review.screen(fx.data_root, "pa", doc, cfg=fx.cfg)["labs"]
     assert [lab["i"] for lab in saved if not lab["drop"]] == [0]
 
     # Verify with every Drop unticked again: all 5,000 rows are verified.
-    r = client.post(f"/review/pa/{doc}", data={"action": "verify"}, headers=POST)
+    r = client.post(f"/review/pa/{doc}", data={"action": "verify"} | drawn(fx.data_root, doc), headers=POST)
     assert r.status_code == 303 and "msg=verified" in r.headers["location"], r.text
     rec = json.loads(review.verified_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
     assert len(rec["lab_results"]) == ROWS

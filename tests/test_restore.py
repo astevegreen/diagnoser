@@ -175,7 +175,7 @@ def test_a_write_that_fails_in_the_second_pass_leaves_nothing(made, tmp_path, mo
     real = backup._read_archive
     calls = []
 
-    def second_pass_fails(archive, identity, sink=None):
+    def second_pass_fails(archive, identity, sink=None, tick=None):
         calls.append(sink)
         if sink is None:
             return real(archive, identity)

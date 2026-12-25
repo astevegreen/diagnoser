@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}What would come in · Diagnoser{% endblock %}
+{% macro row(what, before, after) %}<tr><th scope="row">{{ what }}</th><td>{{ before }}</td><td>{{ after }}</td></tr>{% endmacro %}
+{% block body %}
+<header class="page-head">
+  <p><a href="/setup/restore">&larr; Choose another backup</a></p>
+  <h1>What would come in</h1>
+  <p class="page-lede">The key opened the backup, and every file in it is whole. Nothing has changed yet.</p>
+</header>
+{% if error %}<p class="banner fail" role="alert">{{ error | linked }}</p>{% endif %}
+
+<section aria-labelledby="compare-heading">
+  <h2 id="compare-heading">This computer and the backup</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><td></td><th scope="col">On this computer now</th><th scope="col">In the backup</th></tr></thead>
+    <tbody>
+    {{ row("Last changed", now.last_change or "no records yet", coming.last_change or "not known") }}
+    {{ row("People with records", now.people, coming.people) }}
+    {{ row("Reviewed documents", now.documents, coming.documents) }}
+    {{ row("Days with typed entries", now.entry_days, coming.entry_days) }}
+    {{ row("Newest typed entry", now.last_entry or "none", coming.last_entry or "none") }}
+    {{ row("Files of records in all", now.files, coming.files) }}
+    </tbody>
+  </table>
+  </div>
+  {% if made_on %}<p class="muted">The backup was made on the computer called <code>{{ made_on }}</code>.</p>{% endif %}
+  {% if newer_here %}<p class="banner warn"><strong>What is here is newer than the backup.</strong> After a restore, Diagnoser shows the records as they were on {{ coming.last_change }}. What came later stays only in the folder that is set aside.</p>
+  {% elif apart %}<p class="banner warn"><strong>{{ apart }} file{{ "" if apart == 1 else "s" }} of records here {{ "isn't" if apart == 1 else "aren't" }} in the backup, or {{ "differs" if apart == 1 else "differ" }} from it.</strong> After a restore, what {{ "it holds stays" if apart == 1 else "they hold stays" }} only in the folder that is set aside.</p>{% endif %}
+  {% if in_drive %}<p class="banner warn">Your data folder is in Google Drive, so every computer that shares it gets the restored records too. Stop Diagnoser on the others first.</p>{% endif %}
+</section>
+
+<form method="post" action="/setup/restore/run" class="setup-form fields">
+  <input type="hidden" name="ticket" value="{{ ticket }}">
+  {% if now.files %}
+  <section aria-labelledby="existing-heading">
+    <h2 id="existing-heading">The records already here</h2>
+    <p>They are not deleted and not mixed with the backup. Diagnoser renames their folder, adding "set aside" and today's date, and leaves it where it is. It stops using them.</p>
+    <label class="checkbox-row"><input type="checkbox" name="existing" value="aside" required{% if set_aside %} checked{% endif %}> Set aside the {{ now.files }} file(s) of records here, and use the backup instead</label>
+  </section>
+  {% endif %}
+  {% if papers %}
+  <section aria-labelledby="papers-heading">
+    <h2 id="papers-heading">Your papers</h2>
+    <p>The backup also holds {{ papers }} of your own papers, such as PDFs and photos.{% if reads_papers %} This computer already has a folder of papers.{% endif %}</p>
+    <fieldset>
+      <legend>Bring the papers back too?</legend>
+      <label class="checkbox-row"><input type="radio" name="papers" value="bring" required{% if take_papers %} checked{% endif %}> Yes, put them in a new folder</label>
+      <div class="form-group">
+        <label for="papers-folder">The new folder</label>
+        <input type="text" id="papers-folder" name="papers_folder" value="{{ papers_folder }}" autocomplete="off" spellcheck="false" writingsuggestions="false" autocorrect="off" autocapitalize="none" aria-describedby="papers-folder-hint">
+        <span id="papers-folder-hint" class="muted hint">Diagnoser makes this folder. You can leave it as it is.</span>
+      </div>
+      <label class="checkbox-row"><input type="radio" name="papers" value="leave" required{% if not take_papers %} checked{% endif %}> No, my papers are still on this computer</label>
+    </fieldset>
+  </section>
+  {% endif %}
+  <section aria-labelledby="go-heading">
+    <h2 id="go-heading">Restore</h2>
+    <p>If anything goes wrong on the way, your records stay as they are now. Don't use Diagnoser in another window until it is done.</p>
+    <div class="setup-btn-row"><button type="submit">Restore this backup</button></div>
+  </section>
+</form>
+<form method="post" action="/setup/restore/forget"><button type="submit" class="secondary">Leave everything as it is</button></form>
+{% endblock %}

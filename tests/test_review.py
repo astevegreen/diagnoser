@@ -37,7 +37,7 @@ def _client(fx):
 
 
 def _form(model, **changes):
-    form = {f: model["doc"][f] for f in review.DOC_FIELDS}
+    form = {"drawn_from": model["drawn_from"]} | {f: model["doc"][f] for f in review.DOC_FIELDS}
     for lab in model["labs"]:
         form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
     return form | changes
@@ -256,6 +256,7 @@ def test_a_staged_number_that_isnt_one_is_refused(rfx):
     staging = json.loads(path.read_text(encoding="utf-8"))
     staging["record"]["lab_results"][0]["value_num"] = float("inf")  # kept as it is, since its text is unchanged
     path.write_text(json.dumps(staging), encoding="utf-8")
+    form["drawn_from"] = review.record_hash(staging["record"])
     with pytest.raises(UserError, match="lab row 1: a number is too large"):
         review.verify(rfx.data_root, "pa", doc, form, "desktop")
 
@@ -930,7 +931,7 @@ def test_the_review_page_says_where_a_printed_date_was_read_from(fx):
     page = _client(fx).get(f"/review/pa/{_id(fx, 'letterhead')}").text
     assert page.count("Read as 2025-03-14 from 03/14/2025, month first.") == 2  # the document date and the first lab row
     assert "Read as 2025-03-14T08:15 from 3-14-2025 08:15, month first." in page
-    assert "Read as 2025-09-12 from 09/12/2025, month first." in page  # a follow-up's due date
+    assert "Read as 2025-09-12 from 09/12/2025, month first, as the document's own dates show." in __import__("html").unescape(page)  # a follow-up's due date
 
 
 def test_review_shows_unread_rows_banner_and_adds_lab_result(ofx):

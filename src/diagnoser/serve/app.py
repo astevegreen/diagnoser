@@ -143,6 +143,9 @@ MESSAGES = {
     "sending_leave": ("ok", "Saved. That file is left out, and nothing reads it."),
     "unchanged": ("warn", "Nothing changed."),
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
+    "order_applied": ("ok", "The dates below are read the way you said. Dates you typed yourself stay as they are; check them, then press Verify."),
+    "order_auto_read": ("ok", "Saved. Its dates were all that report waited for, so it was read automatically with the dates the way you said. Here is what is left."),
+    "order_auto_read_part": ("ok", "Saved. The dates are read the way you said, and the rows that passed every check were read automatically. Check the rest below, then press Verify."),
     "date_applied": ("ok", "Collection date applied to the document and its rows; check them below, then press Verify."),
     "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
     "dismissed": ("ok", "Dismissed from the review queue. The original file was left untouched."),
@@ -745,7 +748,7 @@ def page_model(state: ServeState) -> dict:
 
 def inventory_model(cfg, *, listings: bool = True) -> dict:
     """The inventory as the page shows it: totals, the documents needing a profile, every file."""
-    from diagnoser import formats, inventory, pages
+    from diagnoser import formats, inventory, long_texts, pages
 
     root = cfg.data_root
     try:
@@ -798,7 +801,7 @@ def inventory_model(cfg, *, listings: bool = True) -> dict:
         "rows": doc_rows,
         "web_assets_count": len(web_asset_rows),
         "folders": inventory.folder_summary(inv, owners),
-        "mixed": [r for r in doc_rows if r["choices"] and (r["e"].kind != pages.IMAGE or r["e"].is_document)],
+        "mixed": long_texts.one_a_file([r for r in doc_rows if r["choices"] and (r["e"].kind != pages.IMAGE or r["e"].is_document)]),
         "pending": len(inventory.needs_profile(inv, owners)),
         "picture_groups": picture_groups,
         "undecided_pictures": inventory.undecided_pictures(inv),
@@ -1356,17 +1359,30 @@ def create_app(state: ServeState) -> FastAPI:
 
     @app.post("/review/{profile}/{doc_id}")
     async def review_save(profile: str, doc_id: str, request: Request):
-        from diagnoser import review, sending
+        from diagnoser import date_settle, review, sending
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
             return RedirectResponse("/review", status_code=303)
         form = {k: v for k, v in (await request.form(max_fields=MAX_FIELDS)).multi_items() if isinstance(v, str)}
+        form.setdefault("drawn_from", "")  # a form that doesn't say which record it was drawn from is refused too
+
+        def refused(exc: review.RecordChanged):
+            return _render(
+                "review.html", 409, mode=state.mode, message=None, error=str(exc), error_prefix="Not saved: ", lock=None,
+                nav=build_nav_context(state, request, cfg, profile), **review.refused_screen(profile, doc_id, form),
+            )
+
+        action = form.get("action")
+        if action != "dismiss":  # that names no row and saves nothing typed
+            try:
+                review.check_page(cfg.data_root, profile, doc_id, form)
+            except review.RecordChanged as exc:
+                return refused(exc)
         verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
-            action = form.get("action")
             if action == "verify":
-                ev = review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id)
+                ev = review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id, cfg=cfg)
                 try:  # the author the owner just confirmed is the one a later send goes by
                     sending.keep_author(cfg.data_root, doc_id, form.get("authored_by"))
                 except (UserError, OSError) as exc:
@@ -1385,7 +1401,19 @@ def create_app(state: ServeState) -> FastAPI:
             if action == "apply_date":
                 review.apply_candidate_date(cfg.data_root, profile, doc_id, form, form.get("picked_doc_date", ""))
                 return RedirectResponse(f"/review/{profile}/{doc_id}?msg=date_applied", status_code=303)
+            if action in ("read_month_first", "read_day_first"):
+                order = action.removeprefix("read_")
+                if review.said_only_the_order(cfg.data_root, profile, doc_id, form) and date_settle.switch(cfg.data_root, profile, doc_id, order, cfg):
+                    _auto_rebuild(state, cfg)
+                    waiting = review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))
+                    if (profile, doc_id) in waiting:  # some of its rows still need a person
+                        return RedirectResponse(f"/review/{profile}/{doc_id}?msg=order_auto_read_part", status_code=303)
+                    return RedirectResponse(f"/review{'/next' if waiting else ''}?msg=order_auto_read", status_code=303)
+                review.apply_date_order(cfg.data_root, profile, doc_id, form, order)
+                return RedirectResponse(f"/review/{profile}/{doc_id}?msg=order_applied", status_code=303)
             review.save_draft(cfg.data_root, profile, doc_id, form)
+        except review.RecordChanged as exc:
+            return refused(exc)
         except (UserError, OSError) as exc:
             # Keep what was typed, and show the screen again with the reason (rendered here, never put in a URL).
             # An OSError's text can hold a path, so it gets a fixed message.
@@ -1397,6 +1425,8 @@ def create_app(state: ServeState) -> FastAPI:
                 except OSError:
                     reason += ". The draft couldn't be saved: what you typed is only in the fields below, so keep this page open until a save works"
                     model = review.screen(cfg.data_root, profile, doc_id, typed=form, cfg=cfg)
+            except review.RecordChanged as exc2:
+                return refused(exc2)
             except UserError:
                 reason += ". The staging file couldn't be read: what you typed is only in the fields below, so keep this page open until a save works"
                 model = review.fallback_screen(profile, doc_id, form)
@@ -1455,6 +1485,16 @@ def create_app(state: ServeState) -> FastAPI:
         form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
         term = form.get("term", "")
         field = form.get("field", "")
+        try:
+            review.check_page(cfg.data_root, profile, doc_id, {"drawn_from": form.get("drawn_from", "")})
+        except review.RecordChanged:
+            return _render(
+                "review.html", 409, mode=state.mode, message=None, error_prefix="Not masked: ", lock=None, mask_term=term, mask_field=field,
+                error="This document changed since you opened this page, so nothing was written. It is shown below as it is now, "
+                      "with your text still in the box: press Mask this everywhere again. Fields you had changed and not saved aren't "
+                      "shown; your browser's Back button may still have them",
+                nav=build_nav_context(state, request, cfg, profile), **review.screen(cfg.data_root, profile, doc_id, cfg=cfg),
+            )
         verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
             res = review.mask_and_rescrub(cfg.data_root, profile, term, field, cfg.machine_id)
@@ -1688,6 +1728,8 @@ def create_app(state: ServeState) -> FastAPI:
             return RedirectResponse("/trends", status_code=303)
         form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
         try:
+            if not form.get("row_key"):  # a position alone may be another row by now; `act` compares the name
+                raise UserError(rowdrop.CHANGED)
             msg = rowdrop.act(cfg.data_root, profile, doc_id, form, cfg.machine_id)
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
@@ -2563,10 +2605,12 @@ def create_app(state: ServeState) -> FastAPI:
             _auto_rebuild(state, cfg)
         return RedirectResponse(f"/phone?profile={profile}&msg={msg}", status_code=303)
 
+    from diagnoser.serve.backup_page import backup_router
     from diagnoser.serve.setup import setup_router
     from diagnoser.serve.share import share_router
 
     app.include_router(setup_router(state, _render, _load, MESSAGES))
+    app.include_router(backup_router(state, _render, _load))
     app.include_router(share_router(state, _render, _load))
 
     from diagnoser.serve import briefs, genome, missing, panels, possibilities, ranges, results, safety, search, spotcheck, timelines

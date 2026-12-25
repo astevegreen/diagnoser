@@ -29,6 +29,41 @@ SECOND_MODEL_RE = re.compile(r"gemini-[a-z0-9](?:[a-z0-9.-]{0,58}[a-z0-9])?")
 
 SECOND_MODEL_SHAPE = "a Gemini model's name in small letters, starting with gemini-"
 
+# The parts of a model's name that say which release of it this is, not which model: 001, v2, 20261201, latest, preview, dec.
+_RELEASE_RE = re.compile(
+    r"(?:v|r|rc|alpha|beta|exp|preview)?\d+|latest|preview|exp|experimental|stable|nightly|ga|rc|alpha|beta|thinking|customtools|"
+    r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+)
+
+
+def same_model(a: str | None, b: str | None) -> bool:
+    """Whether two names can mean one model, so that neither can vouch for what the other read.
+
+    A versioned, dated, "-latest" or "-preview" name is the model it is a release of. Google can point such a name at
+    another release at any time, so a doubt counts as the same: a name without a generation ("gemini-flash-latest") is
+    the same as that model of any generation, and one that names no model at all ("gemini-exp-1206") as every model."""
+    if not a or not b:
+        return False
+    (gen_a, words_a), (gen_b, words_b) = _model_parts(a), _model_parts(b)
+    if not words_a or not words_b:
+        return True
+    return words_a == words_b and (not gen_a or not gen_b or gen_a == gen_b)
+
+
+def _model_parts(name: str) -> tuple[tuple[int, ...], list[str]]:
+    """A model's generation ("4.0" and "4" alike) and the words that tell it from its siblings, in any order."""
+    parts = [p for p in re.split(r"[^a-z0-9]+", name.strip().lower().rsplit("/", 1)[-1]) if p]
+    if parts and parts[0] == "gemini":
+        parts = parts[1:]
+    generation: list[int] = []
+    for part in parts:
+        if not re.fullmatch(r"v?\d{1,2}", part):
+            break
+        generation.append(int(part.removeprefix("v")))
+    while len(generation) > 1 and generation[-1] == 0:
+        generation.pop()
+    return tuple(generation), sorted(p for p in parts if not _RELEASE_RE.fullmatch(p))
+
 
 class ConfigError(Exception):
     """machine.toml is missing or malformed."""

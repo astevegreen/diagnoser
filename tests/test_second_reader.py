@@ -5,13 +5,15 @@ from __future__ import annotations
 import copy
 import html
 import json
+import re
 import sqlite3
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
-from diagnoser import cli, extract, inventory, keystore, reading_testset, sending, setup_page, transcribe, trust
-from diagnoser.config import ConfigError, MachineConfig
+from diagnoser import cli, date_settle, events, extract, inventory, keystore, reading_testset, review, rowkey, sending, setup_page, textdoc, transcribe, trust
+from diagnoser.config import ConfigError, MachineConfig, same_model
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
 from diagnoser.inventory import sha256_file
@@ -34,10 +36,10 @@ REPLY = {
 }
 
 
-def _lab_pdf(path, name="Ferritin   45   ng/mL") -> None:
+def _lab_pdf(path, name="Ferritin   45   ng/mL", day="03/14/2026") -> None:
     with pymupdf.open() as doc:
         page = doc.new_page(width=612, height=792)
-        for i, line in enumerate(("SynthLab", "Patient: Quillon Testperson", "Collected: 03/14/2026", "Glucose   91   mg/dL   70-99", name)):
+        for i, line in enumerate(("SynthLab", "Patient: Quillon Testperson", f"Collected: {day}", "Glucose   91   mg/dL   70-99", name)):
             page.insert_text((40, 72 + 22 * i), line, fontsize=10)
         doc.save(path)
 
@@ -196,6 +198,43 @@ def test_a_row_without_a_range_counts_once_the_second_model_reads_it_alike(lab):
     kept = _staging(lab)["transcripts"]
     assert (kept["main"]["model"], kept[SECOND_READER_SLOT]["model"]) == (FIRST, SECOND)
     assert "1 document(s) also read by the second model." in "\n".join(extract.summary(rep))
+
+
+def _day_first(lab) -> dict:
+    """The lab's report with its dates printed day first, as its owner says they usually are, and a reply that copies them."""
+    path = lab.data_root / "private" / "profiles.toml"
+    path.write_text(path.read_text(encoding="utf-8").replace("[profiles.pa]\n", '[profiles.pa]\ndate_order = "day_first"\n', 1), encoding="utf-8")
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=612, height=792)
+        for i, line in enumerate(("SynthLab", "Collected: 05/03/2025", "Glucose   91   mg/dL   70-99", "Ferritin   45   ng/mL")):
+            page.insert_text((40, 72 + 22 * i), line, fontsize=10)
+        doc.save(lab.files["ferritin"])
+    inventory.write(lab.cfg, inventory.scan(lab.cfg).inventory)
+    return _printed("05/03/2025")
+
+
+def _printed(*days) -> dict:
+    """REPLY with these dates: the document's, then each row's when they differ."""
+    days = days if len(days) > 1 else days * 3
+    return REPLY | {"doc_date": days[0], "lab_results": [r | {"collected_at": d} for r, d in zip(REPLY["lab_results"], days[1:], strict=True)]}
+
+
+def test_two_right_readers_agree_on_a_report_that_prints_days_first(lab):
+    reply = _day_first(lab)
+    _read(lab, _model(lab, reply, SECOND), first=_model(lab, reply))
+    rec = _verified(lab)
+    assert {r["collected_at"] for r in rec["lab_results"]} == {"2025-03-05"} and rec["date_order"] == "day_first"
+    assert rec["reading"]["second_reader_agreed"] == [["lab_results", 0], ["lab_results", 1]]
+    assert _loaded(lab) == [FERRITIN, GLUCOSE]
+
+
+@pytest.mark.parametrize("other", ["03/05/2025", "2025-05-03", "14/03/2025"])
+def test_readers_who_copy_another_date_dont_agree_on_that_row(lab, other):
+    reply = _day_first(lab)
+    _read(lab, _model(lab, _printed("05/03/2025", "05/03/2025", other), SECOND), first=_model(lab, reply))
+    rec = _verified(lab)
+    assert rec["reading"]["second_reader_agreed"] == [["lab_results", 0]] and rec["date_order"] == "day_first"
+    assert _loaded(lab) == [GLUCOSE]
 
 
 def test_a_second_run_uses_both_kept_replies(lab):
@@ -463,3 +502,459 @@ def test_a_test_started_from_a_page_that_named_another_cost_is_refused(pfx):
     _state, client = _client(pfx)
     r = client.post("/setup/tasks/reading-test", data={"second_model": ""}, headers=POST)
     assert r.status_code == 422 and "second model changed" in html.unescape(r.text) and first.calls == second.calls == []
+
+
+# ---- one model under two names ------------------------------------------------------------
+
+RELEASES = [
+    FIRST, f"{FIRST}-001", f"{FIRST}-latest", f"{FIRST}-preview", f"{FIRST}-preview-12-2026", f"{FIRST}-20261201", f"{FIRST}-exp-1206",
+    f"{FIRST}-preview-dec-2026", f"{FIRST}.v2", f"{FIRST}-rc1", "gemini-4.0-hydrogen", "gemini-4-preview-hydrogen",
+    f"{FIRST}-december-2026", f"{FIRST}-sept-2026", f"{FIRST}-nightly", "gemini-hydrogen-latest", "gemini-hydrogen", "gemini-exp-1206", "gemini-latest",
+]
+
+
+@pytest.mark.parametrize("name", RELEASES)
+def test_another_name_for_the_first_model_is_never_a_second_opinion(name, lab):
+    assert same_model(name, FIRST) and same_model(FIRST, name) and same_model(f"models/{name}", FIRST)
+    cfg = replace(lab.cfg, second_model=name)  # as if typed into machine.toml by hand
+    assert transcribe.second_model(cfg) == "" and cli.make_second_transcriber(cfg) is None
+    with pytest.raises(UserError, match="already reads with"):
+        setup_page.parse_second_model(name)
+    _qualify(lab.data_root, name)  # even with a pass on file
+    assert extract.pair_ready(cfg, FIRST) == "" and not trust.is_qualified(
+        trust.load_qualifications(lab.data_root), reader=READER, model=FIRST, prompt_version=PROMPT_VERSION,
+        checks_version=trust.CHECKS_VERSION, second_reader=READER, second_model=name)
+
+
+@pytest.mark.parametrize("name", [SECOND, "gemini-4-hydrogen-lite", "gemini-4-hydrogen-8b", "gemini-3-hydrogen", "gemini-4.5-hydrogen", "gemini-4-helium-preview"])
+def test_a_different_model_still_is(name):
+    assert not same_model(name, FIRST) and setup_page.parse_second_model(name) == name
+
+
+def test_no_name_is_no_model():
+    assert not same_model("", "") and not same_model(None, FIRST) and not same_model(FIRST, None)
+
+
+def test_a_document_that_names_one_model_twice_isnt_promoted(lab):
+    _read(lab, _model(lab, model=SECOND))
+    path = lab.data_root / "verified" / "pa" / f"{_doc(lab)}.json"
+    rec = _verified(lab)
+    rec["reading"]["second_model"] = f"{FIRST}-latest"
+    path.write_text(json.dumps(rec), encoding="utf-8")
+    _qualify(lab.data_root, f"{FIRST}-latest")
+    assert _loaded(lab) == [GLUCOSE]
+
+
+def _answering(reader, version):
+    reader.answered_by = version
+    return reader
+
+
+def test_gemini_saying_who_answered_is_kept_and_compared(lab):
+    first, second = _answering(_model(lab), f"{FIRST}-001"), _answering(_model(lab, model=SECOND), f"{FIRST}-002")
+    rep = _read(lab, second, first=first)
+    assert (rep.auto_read, rep.second_read, rep.second_failed, rep.second_same) == (1, 0, 0, True) and _loaded(lab) == [GLUCOSE]
+    assert "Name a different model" in "\n".join(extract.summary(rep)) and any("same model" in p for p in rep.problems)
+    kept = _staging(lab)["transcripts"]
+    assert [kept[s]["model_version"] for s in ("main", SECOND_READER_SLOT)] == [f"{FIRST}-001", f"{FIRST}-002"]
+    (lab.data_root / "verified" / "pa" / f"{_doc(lab)}.json").unlink()
+    again = _read(lab, _model(lab, model=SECOND))  # from the kept replies: still one model
+    assert again.second_same and again.second_read == 0 and _loaded(lab) == [GLUCOSE]
+
+
+def test_two_versions_of_two_models_are_two_readers(lab):
+    rep = _read(lab, _answering(_model(lab, model=SECOND), f"{SECOND}-001"), first=_answering(_model(lab), f"{FIRST}-001"))
+    assert (rep.second_read, rep.second_same) == (1, False) and _loaded(lab) == [FERRITIN, GLUCOSE]
+
+
+def test_one_model_under_two_names_is_asked_only_once_in_a_run():
+    reader, rep = extract.SecondReader(_Failing(UserError("asked")), same=True), extract.ExtractReport()
+    assert reader.read(None, None, "d", rep) is None and rep.second_failed == 0 and reader.transcriber.calls == 0
+
+
+def test_gemini_reports_its_version():
+    def client(**more):
+        return SimpleNamespace(models=SimpleNamespace(generate_content=lambda **kw: SimpleNamespace(text="{}", **more)))
+
+    request = transcribe.TranscribeRequest("0" * 64, ())
+    reader = transcribe.GeminiTranscriber(SECOND, client=client(model_version=f"{SECOND}-001"))
+    reader.transcribe(request)
+    assert reader.answered_by == f"{SECOND}-001"
+    reader._client = client()
+    reader.transcribe(request)
+    assert reader.answered_by == ""
+
+
+def test_the_reading_test_stops_when_one_model_answers_for_both(pfx):
+    first, second = pfx.use(_answering(_reader(_perfect()), f"{FIRST}-001"), _answering(_reader(_perfect()), FIRST))
+    _state, client = _client(pfx)
+    body = html.unescape(json.dumps(_start(client)))
+    assert "Name a different model under Second model" in body and len(first.calls) == len(second.calls) == 1
+    assert trust.load_qualifications(pfx.data_root) == []
+
+
+# ---- never more than the page showed ------------------------------------------------------
+
+
+def _hidden(page: str) -> dict:
+    return {n: re.search(rf'name="{n}" value="([^"]*)"', page).group(1) for n in ("shown_pages", "shown_second_model")}
+
+
+@pytest.fixture
+def opened(lab, monkeypatch, fake_keyring):  # noqa: F811
+    """The Extract page's button, and the two models it would call."""
+    monkeypatch.setattr(keystore, "has_gemini_key", lambda: True)
+    lab.first, lab.second = _model(lab), _model(lab, model=SECOND)
+    monkeypatch.setattr(cli, "make_transcriber", lambda: lab.first)
+    monkeypatch.setattr(cli, "make_second_transcriber", lambda cfg: lab.second)
+    _state, lab.client = _client(lab)
+    lab.open = lambda: _hidden(lab.client.get("/setup/run/extract").text)
+    return lab
+
+
+def _second_off(fx, name="") -> None:
+    cfg = fx.ctx.load()
+    cfg.second_model = name
+    fx.ctx.save(cfg)
+
+
+@pytest.mark.parametrize("path", ["/setup/tasks/extract", "/setup/run/extract"])
+def test_a_page_left_open_sends_no_more_than_it_showed(opened, path):
+    _second_off(opened)
+    shown = opened.open()
+    assert shown["shown_second_model"] == ""
+    _second_off(opened, SECOND)  # set in another tab: the lab reports now go twice
+    now = extract.dry_run(opened.ctx.load(), FIRST)
+    r = opened.client.post(path, data={"file_type": "all"} | shown, headers=POST)
+    said = html.unescape(r.text)
+    assert r.status_code == 422 and f"would now send up to {now.pages} pages, {now.estimate}" in said
+    assert f"had shown {shown['shown_pages']} pages in all, and not that model" in said and "Check this batch's pages" in said
+    assert opened.first.calls == opened.second.calls == []
+    # a smaller batch fits in the count, but its second model was never shown
+    r = opened.client.post(path, data={"file_type": "pdf", "batch_limit": "3"} | shown, headers=POST)
+    assert r.status_code == 422 and "not that model" in html.unescape(r.text) and opened.first.calls == []
+
+
+def test_new_files_since_the_page_was_opened_ask_again(opened):
+    state, _ = _client(opened)
+    plan = extract.dry_run(opened.cfg, FIRST)
+    fewer = setup_page.ShownPages(plan.pages - 1, SECOND)
+    with pytest.raises(setup_page.PagesChanged, match=f"up to {plan.pages} pages") as exc:  # the run checks too, not only the route
+        setup_page.run_extract_action(state, opened.cfg, opened.first, shown=fewer)
+    assert opened.first.calls == [] and exc.value.href.startswith("/setup/run/extract?file_type=all")
+
+
+def test_a_page_that_still_holds_starts_any_batch_it_covers(opened):
+    shown = opened.open()
+    assert shown == {"shown_pages": str(extract.dry_run(opened.cfg, FIRST).pages), "shown_second_model": SECOND}
+    r = opened.client.post("/setup/run/extract", data={"file_type": "pdf"} | shown, headers=POST)
+    assert r.status_code < 400 and opened.first.calls and len(opened.second.calls) == 1
+
+
+def test_a_garbled_count_counts_as_none_shown():
+    assert setup_page.parse_shown(None, None) is None
+    assert setup_page.parse_shown("x", None) == setup_page.ShownPages(0, "")
+
+
+def test_a_document_that_becomes_a_clinics_during_the_run_isnt_sent_twice(lab):
+    """It was the owner's own when the run counted its pages, so the estimate holds no second call for it."""
+    doc = _doc(lab)
+    sending.set_authors(lab.data_root, {doc: "self"})
+    private = lab.data_root / "private"
+    entry = inventory.Inventory.load_or_empty(private / "inventory.json").entries[doc]
+    masker = textdoc.Masker.from_identities(private / "identities.json", personal=True)
+    sending.decide(lab.data_root, doc, "send", sending.outgoing(lab.files["ferritin"], entry, masker).mark)
+    first, second = _model(lab), _model(lab, model=SECOND)
+    assert extract.dry_run(lab.cfg, FIRST, [doc]).second_pages == 0
+    refresh = extract.Batch.refresh
+
+    def changed(self, doc_id):
+        sending.set_authors(lab.data_root, {doc: "provider"})
+        return refresh(self, doc_id)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(extract.Batch, "refresh", changed)
+        rep = _read(lab, second, first=first)
+    assert (rep.staged, rep.auto_read) == (1, 1), (rep.skipped, rep.problems)
+    assert len(first.calls) == 1 and second.calls == [] and _loaded(lab) == [GLUCOSE]
+
+
+# ---- what the two read differently, on Review ---------------------------------------------
+
+
+def _changed(row=None, extra=None, drop=None, **doc) -> dict:
+    """REPLY as the second model gives it: `row` is (position, changes)."""
+    reply = copy.deepcopy(REPLY) | doc
+    if row:
+        reply["lab_results"][row[0]] |= row[1]
+    if extra is not None:
+        reply["lab_results"].append({"page": 1, "analyte": "Iron", "value": "80", "unit": "ug/dL", "collected_at": "03/14/2026"} | extra)
+    if drop is not None:
+        reply["lab_results"].pop(drop)
+    return reply
+
+
+def _page(fx) -> str:
+    _state, client = _client(fx)
+    r = client.get(f"/review/pa/{_doc(fx)}")
+    assert r.status_code == 200
+    return html.unescape(r.text)
+
+
+def _screen(fx) -> dict:
+    return review.screen(fx.data_root, "pa", _doc(fx), cfg=fx.cfg)
+
+
+def _reopen(fx) -> None:
+    """Open the document from its verified file alone."""
+    (fx.data_root / "staging" / "pa" / f"{_doc(fx)}.json").unlink()
+    review.reopen(fx.data_root, "pa", _doc(fx), "desktop")
+
+
+def test_a_row_the_models_read_differently_is_shown_with_both_values(lab):
+    _read(lab, _model(lab, _changed(row=(0, {"value": "19"})), SECOND))
+    said = "the second model read this row differently: Glucose 19 mg/dL, range 70-99, collected on 2026-03-14"
+    seen = _screen(lab)
+    glucose, ferritin = seen["labs"]
+    assert glucose["checks"] == [said] and glucose["values"]["value_raw"] == "91"  # the first model's value stays the draft
+    assert ferritin["checks"] == [] and seen["folded"]["lab_results"]["rows"] == "1" and seen["second_notes"] == []
+    page = _page(lab)
+    assert said in page and page.index(said) < page.index('id="other-lab_results"')
+    assert _loaded(lab) == [FERRITIN]
+    _reopen(lab)
+    again = _screen(lab)
+    assert [r["checks"] for r in again["labs"]] == [[said], []] and said in _page(lab)
+
+
+def test_the_comparison_is_kept_when_no_row_counts(lab):
+    reply = _changed(row=(0, {"value": "19"}))
+    reply["lab_results"][1]["value"] = "54"
+    rep = _read(lab, _model(lab, reply, SECOND))
+    assert rep.auto_read == 0 and _verified(lab) is None and _staging(lab)["status"] == "staged"
+    assert [len(r["checks"]) for r in _screen(lab)["labs"]] == [1, 1] and "Ferritin 54 ng/mL" in _page(lab)
+    _read(lab, _model(lab, reply, SECOND))  # a second run says it once
+    assert [len(r["checks"]) for r in _screen(lab)["labs"]] == [1, 1]
+    assert sum(c["kind"] == trust.SECOND_DIFFERS for c in _staging(lab)["checks"]) == 2
+
+
+def test_a_row_only_the_first_model_found_is_shown(lab):
+    _read(lab, _model(lab, _changed(drop=1), SECOND))
+    assert [r["checks"] for r in _screen(lab)["labs"]] == [[], ["the second model didn't find this row on the page"]]
+    assert _loaded(lab) == [GLUCOSE]
+
+
+def test_a_row_only_the_second_model_found_is_named_and_holds_no_other(lab):
+    _read(lab, _model(lab, _changed(extra={}), SECOND))
+    assert _loaded(lab) == [FERRITIN, GLUCOSE]  # those two were read alike
+    note = "a result that isn't below, on page 1: Iron 80 ug/dL, collected on 2026-03-14"
+    assert _screen(lab)["second_notes"] == [note] and [r["checks"] for r in _screen(lab)["labs"]] == [[], []]
+    assert note in _page(lab)
+    _reopen(lab)
+    assert _screen(lab)["second_notes"] == [note]
+
+
+def test_another_laboratory_or_kind_is_said_and_marks_no_row(lab):
+    _read(lab, _model(lab, _changed(facility="OtherLab", doc_type="imaging_report"), SECOND))
+    seen = _screen(lab)
+    assert seen["second_notes"][0] == "the laboratory as OtherLab" and seen["second_notes"][1].startswith("the kind of document as ")
+    assert [r["checks"] for r in seen["labs"]] == [[], []] and _loaded(lab) == []
+
+
+@pytest.mark.parametrize("second", ["alike", "failed", "none"])
+def test_nothing_is_said_when_there_is_nothing_to_compare(lab, second):
+    reader = {"alike": _model(lab, model=SECOND), "failed": _Failing(GeminiError("slow", "timeout")), "none": None}[second]
+    _read(lab, reader)
+    assert _screen(lab)["second_notes"] == [] and "second model" not in _page(lab)
+    assert not any(c["kind"].startswith("second_model") for c in _staging(lab)["checks"])
+
+
+def test_verifying_keeps_the_first_models_value_and_drops_the_comparison(lab):
+    _read(lab, _model(lab, _changed(row=(0, {"value": "19"})), SECOND))
+    event = review.verify(lab.data_root, "pa", _doc(lab), {}, "desktop")
+    rec = _verified(lab)
+    assert rec["lab_results"][0]["value_num"] == 91 and "reading" not in rec and "19 mg" not in json.dumps(rec)
+    assert event["unchecked_rows"] == 1  # Ferritin alone: the conflict was a warning
+
+
+def test_what_the_second_model_read_is_masked_like_the_row(lab):
+    """At the reading, and later when the owner masks another word; an agent's view never holds it."""
+    from diagnoser.scrub import Scrubber
+
+    scrub = Scrubber.from_identities(lab.data_root / "private" / "identities.json")
+    listed = "Quillon Testperson"
+    assert scrub.survivors(listed)
+    _read(lab, _model(lab, _changed(row=(0, {"ref_range": f"70-99 {listed}", "value": "19"}), extra={"analyte": listed}, facility="SynthLab"), SECOND))
+    for text in (json.dumps(_staging(lab)["checks"]), json.dumps(_verified(lab)), _page(lab).split("<main", 1)[-1]):
+        assert listed not in text
+    assert "19 mg/dL" in _screen(lab)["labs"][0]["checks"][0]
+    checks = [{"kind": trust.SECOND_DIFFERS, "table": "lab_results", "index": 0, "page": 1, "second": {"lab_results": [
+        {"page": 1, "analyte_raw": "Glucose", "value_raw": "19", "value_num": 19.0, "ref_text": "see Zebulon"}]}}]
+    path = lab.data_root / "verified" / "pa" / f"{_doc(lab)}.json"
+    rec = _verified(lab)
+    rec["reading"]["checks"] = checks
+    path.write_text(json.dumps(rec), encoding="utf-8")
+    spath = lab.data_root / "staging" / "pa" / f"{_doc(lab)}.json"
+    spath.write_text(json.dumps(_staging(lab) | {"checks": checks}), encoding="utf-8")
+    counted = _loaded(lab)
+    review.mask_and_rescrub(lab.data_root, "pa", "Zebulon", "names", "desktop")
+    assert _loaded(lab) == counted == [FERRITIN] and not _verified(lab).get("verified_at")  # masking checks no value
+    assert "Glucose 19" in _screen(lab)["labs"][0]["checks"][0]
+    assert "Zebulon" not in json.dumps(_staging(lab)["checks"]) and "Zebulon" not in json.dumps(_verified(lab))
+    seen = review._project_verified_for_ai(_verified(lab), "pa", _doc(lab), {}, None, Scrubber.from_identities(lab.data_root / "private" / "identities.json"))
+    assert "19" not in json.dumps(seen.get("lab_results"))
+
+
+def test_a_deleted_staging_file_is_no_second_opinion(tmp_path):
+    path = tmp_path / "d.json"
+    path.write_text(json.dumps({"transcripts": {SECOND_READER_SLOT: {"model": SECOND}}}), encoding="utf-8")
+    assert transcribe.read_by_one_model(path) is False
+
+
+@pytest.mark.parametrize("opened", [False, True])
+def test_masking_a_row_away_leaves_an_automatic_reading_one(lab, opened):
+    """The row goes, what the reading says of the others follows them, and nothing becomes checked by a person."""
+    first, reply = copy.deepcopy(REPLY), copy.deepcopy(REPLY)
+    for r in (first, reply):
+        r["lab_results"].insert(0, {"page": 1, "analyte": "Zebulon", "value": "7", "unit": "mg/dL", "ref_range": "1-9", "collected_at": "03/14/2026"})
+    reply["lab_results"][2]["value"] = "54"
+    _read(lab, _model(lab, reply, SECOND), first=_model(lab, first))
+    assert _loaded(lab) == [GLUCOSE]
+    if opened:
+        review.reopen(lab.data_root, "pa", _doc(lab), "desktop")
+    keys = rowkey.keys(_verified(lab), "lab_results")
+    review.save_draft(lab.data_root, "pa", _doc(lab), {"lab-2-flag": "H"})
+    review.mask_and_rescrub(lab.data_root, "pa", "Zebulon", "names", "desktop")
+    rec = _verified(lab)
+    assert [r["analyte_raw"] for r in rec["lab_results"]] == ["Glucose", "Ferritin"] and not rec.get("verified_at")
+    assert rec["reading"]["second_reader_agreed"] == [["lab_results", 0]]
+    assert [c["index"] for c in rec["reading"]["checks"] if c["kind"] == trust.SECOND_DIFFERS] == [1]
+    assert _loaded(lab) == [GLUCOSE]
+    glucose, ferritin = _screen(lab)["labs"]  # the rows Review shows stand where the file has them, conflict and draft included
+    assert glucose["checks"] == [] and "Ferritin 54" in ferritin["checks"][0] and ferritin["values"]["flag"] == "H"
+    review.verify(lab.data_root, "pa", _doc(lab), {}, "desktop")
+    done = _verified(lab)
+    history = rowkey.lineage([ev for _who, ev in events.read(lab.data_root, (rowkey.REVISED,), "pa")])[_doc(lab)]
+    traced = [rowkey.trace(k, "lab_results", history, rowkey.stamp(done)) for k in keys]
+    assert traced == [None, *rowkey.prints(done["lab_results"])]  # a decision about a row still finds that row
+
+
+# ---- a document whose dates can be read both ways (date_order.py) ----------------------------
+
+
+MONTH, DAY = "month_first", "day_first"
+
+
+def _order(fx, order) -> list[str]:
+    """Save the person's date setting; the documents that were read automatically because of it."""
+    read: list[str] = []
+    setup_page.save_profile(fx.data_root, "pa", {"display_name": "Person", "date_order": order}, fx.cfg, read)
+    return read
+
+
+def _dated(day="05/03/2025", rows=(), **doc) -> dict:
+    """REPLY with every date `day`, but for the rows given as (position, date)."""
+    reply = copy.deepcopy(REPLY) | {"doc_date": day} | doc
+    for i, row in enumerate(reply["lab_results"]):
+        row["collected_at"] = dict(rows).get(i, day)
+    return reply
+
+
+@pytest.fixture
+def either(lab):
+    """The report prints 05/03/2025, and the person's papers are month first."""
+    _lab_pdf(lab.files["ferritin"], day="05/03/2025")
+    inventory.write(lab.cfg, inventory.scan(lab.cfg).inventory)
+    assert _order(lab, MONTH) == []
+    return lab
+
+
+def _both(fx, reply, first=None):
+    return _read(fx, _model(fx, reply, SECOND), first=_model(fx, first or _dated()))
+
+
+@pytest.mark.parametrize(("order", "day"), [(MONTH, "2025-05-03"), (DAY, "2025-03-05")])
+def test_both_models_dates_are_read_in_the_documents_order(either, order, day):
+    _order(either, order)
+    _both(either, _dated())
+    assert _loaded(either) == [FERRITIN, GLUCOSE]
+    assert {r["collected_at"] for r in _verified(either)["lab_results"]} == {day}
+
+
+def test_a_date_read_differently_holds_its_row_like_any_other_field(either):
+    _both(either, _dated(rows=[(1, "05/04/2025")]))
+    assert _loaded(either) == [GLUCOSE]
+    glucose, ferritin = _screen(either)["labs"]
+    assert glucose["checks"] == [] and ferritin["checks"] == ["the second model read this row differently: Ferritin 45 ng/mL, collected on 2025-05-04"]
+
+
+def test_the_documents_own_date_read_differently_is_said(either):
+    same = [(0, "05/03/2025"), (1, "05/03/2025")]
+    _both(either, _dated("05/04/2025", rows=same))
+    assert _screen(either)["second_notes"] == ["the document's date as 2025-05-04"] and _loaded(either) == [FERRITIN, GLUCOSE]
+
+
+def test_what_the_second_model_read_turns_with_the_documents_dates(either):
+    _both(either, _dated("05/04/2025"))
+    assert _verified(either) is None
+    assert _order(either, DAY) == []
+    seen = _screen(either)
+    assert {r["values"]["collected_at"] for r in seen["labs"]} == {"2025-03-05"}
+    assert all(r["checks"][0].endswith("collected on 2025-04-05") for r in seen["labs"]) and seen["second_notes"] == ["the document's date as 2025-04-05"]
+    review.apply_date_order(either.data_root, "pa", _doc(either), {"date_order": DAY}, MONTH)
+    assert all(r["checks"][0].endswith("collected on 2025-05-04") for r in _screen(either)["labs"])
+
+
+@pytest.mark.parametrize("reply", [
+    _dated(facility="OtherLab"),  # nothing of it was compared, and no row says so
+    _dated("05/04/2025"),
+    _dated(rows=[(1, "05/04/2025")], facility="OtherLab"),
+], ids=["laboratory", "dates", "both"])
+@pytest.mark.parametrize("press", [False, True])
+def test_an_order_settled_later_never_reads_what_the_models_disagree_on(either, reply, press):
+    """The second model isn't asked again then, so a row with a printed range would count on the first one's word."""
+    _both(either, reply)
+    assert _verified(either) is None and any(c["kind"].startswith("second_model_") for c in _staging(either)["checks"])
+    assert _order(either, "") == [] and _staging(either)["date_order"]["hold"]
+    assert (date_settle.switch(either.data_root, "pa", _doc(either), DAY, either.cfg) if press else _order(either, DAY)) == []
+    assert _verified(either) is None and _staging(either)["status"] == "staged"
+
+
+def test_reading_it_again_while_the_order_is_unsettled_doesnt_lose_the_disagreement(either):
+    reply = _dated(facility="OtherLab")
+    _both(either, reply)
+    _order(either, "")
+    _both(either, reply)
+    assert _staging(either)["date_order"]["hold"] and not any(c["kind"].startswith("second_model_") for c in _staging(either)["checks"])
+    assert _order(either, DAY) == [] and _verified(either) is None
+
+
+def test_a_row_masked_away_from_the_second_reading_loses_its_date_too(either):
+    from diagnoser import date_order
+
+    reply = _dated("05/04/2025")
+    reply["lab_results"].append({"page": 1, "analyte": "Zebulon", "value": "7", "unit": "mg/dL", "collected_at": "05/04/2025"})
+    _both(either, reply)
+    review.mask_and_rescrub(either.data_root, "pa", "Zebulon", "names", "desktop")
+    for staging in (_staging(either), date_order.reread(_staging(either), DAY)):
+        [row] = next(c for c in staging["checks"] if c["kind"] == trust.SECOND_ALSO)["second"]["lab_results"]
+        assert not {"analyte_raw", "collected_at", "date_read"} & set(row)
+
+
+def test_an_order_settled_later_still_reads_one_nobody_disagreed_on(either):
+    _order(either, "")
+    assert _both(either, _dated()).auto_read == 0 and _staging(either)["date_order"]["hold"]
+    assert _order(either, DAY) == [_doc(either)] and _loaded(either) == [GLUCOSE]  # the other row waits for a second reading
+
+
+@pytest.mark.parametrize("opened", [False, True])
+def test_masking_a_row_away_moves_the_dates_read_once(either, opened):
+    first = _dated()
+    for n, name in enumerate(("Zebulon", "Sodium")):
+        first["lab_results"].insert(n, {"page": 1, "analyte": name, "value": "7", "unit": "mg/dL", "ref_range": "1-9", "collected_at": "05/03/2025"})
+    _both(either, first, first)
+    if opened:
+        review.reopen(either.data_root, "pa", _doc(either), "desktop")
+    before = [r["i"] for r in _staging(either)["date_reads"] if r["table"] == "lab_results"]
+    review.mask_and_rescrub(either.data_root, "pa", "Zebulon", "names", "desktop")
+    after = [r["i"] for r in _staging(either)["date_reads"] if r["table"] == "lab_results"]
+    assert (before, after) == ([0, 1, 2, 3], [0, 1, 2])

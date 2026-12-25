@@ -85,15 +85,16 @@ import json
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from datetime import date
 from functools import partial
 from pathlib import Path
 
 from diagnoser.config import EXTRACT_PAGE_CEILING
 from diagnoser.checks import (EVENTS, Check, check_dates, check_events, check_family, check_flags, check_homes, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, check_doubts,
-                              check_skin_allergies, check_wrong_person, comparator, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number, unread_result_rows)
-from diagnoser import cultures, doclines, family, ideas, questionnaires, sending, textdoc
+                              check_skin_allergies, check_wrong_person, comparator, page_dates, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number, unread_result_rows)
+from diagnoser import cultures, date_order, doclines, family, ideas, questionnaires, sending, textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
-from diagnoser.dates import date_precision, detect_doc_date, is_iso_day, read_event_date, read_printed_date
+from diagnoser.dates import date_precision, detect_doc_date, is_iso_day, read_event_date
 from diagnoser.errors import UserError
 from diagnoser.inventory import PERSONAL, Inventory, is_read, profile_of, read_original, root_owners, sha256_file
 from diagnoser import ocr
@@ -166,6 +167,7 @@ class ExtractReport:
     cancelled: bool = False
     second_read: int = 0  # documents a second model read too, for auto-read
     second_failed: int = 0  # ... and those it should have read and didn't: their rows wait in Review
+    second_same: bool = False  # Gemini said the second model is the first one under another name
     stopped: str = ""  # why the run stopped early on Gemini errors: a key, a quota, or Gemini unavailable
     left: int = 0  # documents the stop left unread (a key or quota stop counts the one it hit); they wait for the next run
 
@@ -293,12 +295,12 @@ def compare_measured_passes(first: list[dict], second: list[dict], pages: list[i
             if r["page"] in pages and value(r) not in again.get(key(r), set())]
 
 
-def compare_event_passes(table: str, first: list[dict], second: list[dict], pages: list[int]) -> list[Check]:
+def compare_event_passes(table: str, first: list[dict], second: list[dict], pages: list[int], *, day_first: bool = False) -> list[Check]:
     """`compare_passes` for vaccinations and procedures: both readings must agree on whether it happened, and when."""
     name, day, _ = EVENTS[table]
 
     def read(r: dict) -> tuple:
-        return r["page"], " ".join(_norm(t) for t in r[name].split()), r["status"], read_event_date(r.get(day))[0]
+        return r["page"], " ".join(_norm(t) for t in r[name].split()), r["status"], read_event_date(r.get(day), day_first=day_first)[0]
 
     again = {read(r) for r in second}
     return [Check(table, i, r["page"], "passes_disagree") for i, r in enumerate(first) if r["page"] in pages and read(r) not in again]
@@ -346,16 +348,19 @@ def _at(item) -> dict:
     return {"line": item.line, "line_end": item.line_end if item.line_end not in (None, item.line) else None}
 
 
-def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict] | None = None) -> dict:
+def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict] | None = None, order: dict | None = None) -> dict:
     """The extraction in the verified format, with free text scrubbed (PLAN §4.2).
 
-    A printed date (`03/14/2025`) is read month first as an ISO day; each one that was reinterpreted is
-    added to `reads` (table, row, field, the printed text, the ISO value) so the review screen can say so.
+    A printed date (`03/14/2025`) is read as an ISO day in the document's `order` (`date_order.work_out`), month first
+    without one; each one that was reinterpreted is added to `reads` (table, row, field, the printed text, the ISO
+    value) so the review screen can say so.
     A two-digit year is read as a past one, so only for the document's and the collection dates: a follow-up's
     due date can lie ahead, and keeps it as printed."""
 
+    which, on = (order["order"], date.fromisoformat(order["on"])) if order else (date_order.MONTH_FIRST, None)
+
     def day(value, table: str, i: int | None, field: str):
-        iso, printed = read_printed_date(value, past=field != "due_by")
+        iso, printed = date_order.read(table, value, which, on)
         if printed is not None and reads is not None:
             reads.append({"table": table, "i": i, "field": field, "printed": printed, "iso": iso})
         return iso
@@ -409,7 +414,7 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict
         _, col, happened = EVENTS[table]
         if row.status != happened:
             return None
-        iso, printed = read_event_date(getattr(row, col))
+        iso, printed = date_order.read(table, getattr(row, col), which, on)
         if printed is not None and reads is not None:
             reads.append({"table": table, "i": i, "field": col, "printed": printed, "iso": iso})
         return iso if date_precision(iso) else scrub(iso)
@@ -515,6 +520,9 @@ def stage(
     blanked = blank_identity_rows(full_record, scrub)
     checks = [*checks, *blanked]
     staging.pop("date_reads", None)
+    staging.pop("date_order", None)
+    if extra.get("date_order") is None:
+        extra.pop("date_order", None)
     staging |= {
         "doc_id": doc_id,
         "profile": profile,
@@ -559,6 +567,7 @@ def _maybe_auto_read(
     machine: str,
     read_again: Callable[[], dict | None] | None = None,
     second_model: str = "",
+    staging: dict | None = None,
 ) -> bool:
     """Write ``verified/<profile>/<doc_id>.json`` (empty ``verified_at`` + ``reading``) when at least one row qualifies.
 
@@ -566,14 +575,17 @@ def _maybe_auto_read(
     ``Scrubber``, and ``trust.derive_document_tiers`` against existing verified docs, qualifications, and events.
 
     ``read_again`` has ``second_model`` read the document too, and returns its record, or None when that failed. It is
-    called, and paid for, only when a row waits for nothing but a second reading that agrees.
+    called, and paid for, only when a row waits for nothing but a second reading that agrees. What it read otherwise is
+    kept as checks in the staging file, even when no row qualifies, so Review shows it.
+
+    ``staging`` is the staging file as it would be with a date order a person just gave (`date_settle.py`).
     """
     from diagnoser import records, trust
 
     target = root / "verified" / profile / f"{doc_id}.json"
     if target.exists():
         return False
-    staging = json.loads(staging_path.read_text(encoding="utf-8"))
+    staging = json.loads(staging_path.read_text(encoding="utf-8")) if staging is None else staging
     rec = dict(staging.get("record") or {})
     if rec.get("source_kind") != DIGITAL or rec.get("authored_by") != "provider" or rec.get("doc_type") not in trust.LAB_TYPES:
         return False
@@ -582,6 +594,9 @@ def _maybe_auto_read(
         checks.append({"kind": "wrong_person"})
     if len(candidates) >= 2:
         checks.append({"kind": "multiple_candidate_dates"})
+    order = staging.get("date_order") or {}
+    if order.get("hold"):
+        checks.append({"kind": date_order.UNSURE})
     reading = {
         "reader": READER,
         "model": model,
@@ -593,7 +608,7 @@ def _maybe_auto_read(
         "lab_key": trust.lab_key(rec),
     }
     auto_rec = {k: v for k, v in rec.items() if v not in (None, "") and v != []}
-    auto_rec |= {"revision": 1, "machine": machine, "reading": reading}
+    auto_rec |= {"revision": 1, "machine": machine, "reading": reading} | date_order.fields(order)
     auto_rec.pop("verified_at", None)
     try:
         records.check_document(doc_id, auto_rec)
@@ -626,19 +641,34 @@ def _maybe_auto_read(
             if target.exists() or untouched(staging) != before:
                 return False
             if again is not None:
+                differs = trust.second_checks(auto_rec, again)
+                for c in differs:
+                    if scrub.survivors(json.dumps(c, ensure_ascii=False)):  # its reason stays, without what it read
+                        c.pop("second", None)
                 auto_rec = with_second(trust.agreed_rows(auto_rec, again))
+                if differs:  # for Review, whether or not a row of it counts
+                    auto_rec["reading"]["checks"] = [*checks, *differs]
+                    staging["checks"] = [*(staging.get("checks") or []), *differs]
+                    atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
             tiers = tiers_of(auto_rec)
     if not any(tier == trust.AUTO_READ for row_tiers in tiers.values() for tier in row_tiers):
         return False
     target.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(target, json.dumps(auto_rec, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     staging["status"] = "auto_read"
-    atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    try:
+        atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    except OSError:  # never one without the other: Review still has it as waiting
+        target.unlink(missing_ok=True)
+        raise
     return True
 
 
 def _tiers_now(root: Path, profile: str, doc_id: str, auto_rec: dict) -> dict[str, list[str]]:
-    """The trust tier of each row of a document read automatically, by what is verified, qualified and stopped right now."""
+    """The trust tier of each row of a document read automatically, by what is verified, qualified and stopped right now.
+
+    None at all while a verified file or an event file can't be opened: it may be the one that says the lab prints its
+    dates the other way, or that stopped the lab."""
     import re as _re
 
     from diagnoser import records, trust
@@ -656,7 +686,7 @@ def _tiers_now(root: Path, profile: str, doc_id: str, auto_rec: dict) -> dict[st
                 try:
                     data = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
-                    continue
+                    return {}
                 if isinstance(data, dict):
                     existing_records[path.stem] = data
     from diagnoser import events
@@ -669,8 +699,10 @@ def _tiers_now(root: Path, profile: str, doc_id: str, auto_rec: dict) -> dict[st
             if prof_dir.is_dir():
                 profiles_seen.add(prof_dir.name)
     for pid, prof in enumerate(sorted(profiles_seen), 1):
-        for _who, ev in events.read(root, (*trust.EVENT_KINDS, "document_revised"), prof):
-            ev_list.append((pid, ev))
+        found, skipped = events.read_counted(root, (*trust.EVENT_KINDS, "document_revised"), prof)
+        if skipped:
+            return {}
+        ev_list += [(pid, ev) for _who, ev in found]
     all_records = dict(existing_records)
     all_records[doc_id] = auto_rec
     confirmed_pos, suspended, wrong_docs = trust.from_events(ev_list, all_records)
@@ -714,9 +746,12 @@ class SecondReader:
     on_error: Callable | None = None
     off: bool = False  # Gemini refused the key or the quota, or was unavailable too often: not asked again in this run
     in_a_row: int = 0
+    same: bool = False  # Gemini said the first model answered under this name too: not asked again in this run
 
     def read(self, request: TranscribeRequest, staging_path: Path, doc_id: str, rep: ExtractReport) -> Extraction | None:
         if self.cancel is not None and self.cancel.is_set():
+            return None
+        if self.same:
             return None
         if self.off:
             rep.second_failed += 1
@@ -741,6 +776,10 @@ class SecondReader:
                 raise
             return None
         self.in_a_row = 0
+        if transcribe.read_by_one_model(staging_path):
+            self.same = rep.second_same = True
+            rep.problems.append(f"{doc_id}: second model: Gemini answered both readings with the same model, so the second one doesn't count")
+            return None
         rep.second_read += 1
         return ex
 
@@ -752,9 +791,14 @@ def extract_document(
     auto_read: bool = False,
     machine: str = "desktop",
     second: SecondReader | None = None,
+    reading=None,
 ) -> None:
     """A PDF or an image: its pages to the transcriber, its rows checked against them. `personal` masks one the owner or
-    an AI wrote, of which only what the owner approved is sent. `second` reads it again where auto-read needs that."""
+    an AI wrote, of which only what the owner approved is sent. `second` reads it again where auto-read needs that.
+    `reading` (note_reading.Reading) puts the rows onto its local note, which the owner always checks: no auto-read."""
+    from diagnoser import date_settle, trust
+
+    checked_with = date_settle.known_people(root)  # before any of it is used: a change while the page is read counts as one
     cleared = sending.require(entry, path, personal)
     read = read_pages(path, entry.page_kinds, engine, entry.picture_format, cleared.masked if cleared else None)
     if not read.inputs:
@@ -763,6 +807,9 @@ def extract_document(
     said = {"author": cleared.author, "approved": cleared.mark} if cleared else {}
     still = partial(sending.recheck, root, entry, path)  # reading the pages takes a while
     ex, cached = transcribe_cached(transcriber, TranscribeRequest(entry.sha256, tuple(read.inputs), before=still, **said), staging_path)
+    all_lines = [" ".join(line) for line in printed_lines(read.words)]
+    order = date_order.work_out(root, profile, entry.doc_id, all_lines, ex, scrub(ex.facility))
+    day_first = date_order.day_first(order)
     rows = [r.model_dump() for r in ex.lab_results]
     measured = [r.model_dump() for r in ex.measurements]
     found = scan_checks(check_lab_rows(rows, read.words) + check_measurements(measured, read.words, rows), read.scans)
@@ -771,19 +818,24 @@ def extract_document(
     found += [Check(t, i, getattr(ex, t)[i].page, "allergy_only_tested") for t, i in check_skin_allergies(
         [a.model_dump() for a in ex.allergies], [m.model_dump() for m in ex.med_mentions], measured, printed_lines(read.words))]
     events = {t: [r.model_dump() for r in getattr(ex, t)] for t in EVENTS}
-    found += [c for t, items in events.items() for c in check_events(t, items, read.words)]
+    found += [c for t, items in events.items() for c in check_events(t, items, read.words, day_first=day_first)]
     relatives = [r.model_dump() for r in ex.family_history]
     found += check_family(relatives, read.words) + check_own_conditions([r.model_dump() for r in ex.conditions], read.words)
     found += [c for t in ("conditions", "allergies") for c in check_doubts(t, [r.model_dump() for r in getattr(ex, t)], read.words)]
     others = {t: [r.model_dump() for r in getattr(ex, t)] for t in _READINGS}
     found += questionnaires.check(others["questionnaires"], read.words)
     found += cultures.check(others["cultures"], others["susceptibilities"], read.words, rows)
-    date_checks, candidates = check_dates(rows, measured, read.words, skip_dates=_birth_dates(root))
+    births = _birth_dates(root)
+    date_checks, candidates = check_dates(rows, measured, read.words, skip_dates=births, day_first=day_first)
     found += date_checks
     poor = poor_pages(read, found)
     unread = unread_result_rows(rows, measured, read.words, others)
-    all_lines = [" ".join(line) for line in printed_lines(read.words)]
     extra: dict = {"poor_pages": poor, "speaker_marks": ideas.shows_speakers(all_lines)}
+    if order:  # the dates Review offers in either order, for a person who switches it
+        turned = {d.iso for ws in read.words.values() for d in page_dates(ws, skip_dates=births, day_first=not day_first)}
+        # What these checks went by, should its order be settled later (date_settle.py).
+        extra |= {"checks_version": trust.CHECKS_VERSION, "checked_with": checked_with}
+        extra["date_order"] = order | {"read_as": order["order"], "offered": {order["order"]: candidates, date_order.OTHER[order["order"]]: sorted(turned)}}
     if unread:
         extra["unread_rows"] = unread
     if len(candidates) >= 2:
@@ -804,13 +856,13 @@ def extract_document(
         found += compare_passes(rows, [r.model_dump() for r in reread.lab_results], poor)
         found += compare_measured_passes(measured, [r.model_dump() for r in reread.measurements], poor)
         for t, items in events.items():
-            found += compare_event_passes(t, items, [r.model_dump() for r in getattr(reread, t)], poor)
+            found += compare_event_passes(t, items, [r.model_dump() for r in getattr(reread, t)], poor, day_first=day_first)
         found += compare_family_passes(relatives, [r.model_dump() for r in reread.family_history], poor)
         for t, items in others.items():
             found += compare_other_passes(t, items, [r.model_dump() for r in getattr(reread, t)], poor)
 
     def as_record(ex: Extraction, reads: list[dict]) -> dict:
-        rec = to_record(ex, scrub, reads) | _authored(entry)
+        rec = to_record(ex, scrub, reads, order) | _authored(entry)  # one order for the document, whoever reads it
         if not rec.get("doc_date"):
             header_lines = read.inputs[0].text_layer.splitlines() if read.inputs and read.inputs[0].text_layer else None
             # A photo's name often holds the day it was taken ("IMG_20250314"), which isn't the document's date.
@@ -830,9 +882,11 @@ def extract_document(
         ex = second.read(TranscribeRequest(entry.sha256, tuple(read.inputs), before=before_second, **said), staging_path, entry.doc_id, rep)
         if ex is None:
             return None
-        rec = as_record(ex, [])
-        split_pressures(rec, [], [])
-        return rec
+        printed: list[dict] = []
+        rec = as_record(ex, printed)
+        split_pressures(rec, [], printed)
+        blank_identity_rows(rec, scrub)  # as the first record's are: Review shows what this one read
+        return rec | {"date_reads": printed}
 
     reads: list[dict] = []
     rec = as_record(ex, reads)
@@ -840,9 +894,11 @@ def extract_document(
     found += stage(
         staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=entry.source_kind or DIGITAL,
         pages=entry.pages or len(entry.page_kinds), extraction=ex, checks=found, scrub=scrub, model=transcriber.model,
-        quality="poor" if poor else "good", extra=extra, record=rec,
+        quality="poor" if poor else "good", extra=extra, record=rec, reading=reading,
     )
-    if auto_read and _maybe_auto_read(
+    if reading is not None:
+        reading.log()
+    if auto_read and reading is None and _maybe_auto_read(
         root, profile, entry.doc_id, staging_path,
         model=transcriber.model, unread=unread, candidates=candidates, wrong=wrong,
         scrub=scrub, machine=machine,
@@ -961,6 +1017,7 @@ def extract_pages_as_note(
     if detected:
         record["doc_date"] = detected
     extra: dict = {"ocr_engine": f"{getattr(engine, 'name', 'ocr')} {engine.version()}"} if scans else {}
+    extra["date_order"] = date_order.work_out(root, profile, entry.doc_id, raw_texts)
     wrong = _wrong_person(root, profile, "\n".join(raw_texts))
     if wrong:
         extra["wrong_person"] = wrong
@@ -980,21 +1037,24 @@ def extract_text_as_note(
     path: Path, entry, profile: str, root: Path, scrub: Scrubber, rep: ExtractReport
 ) -> None:
     """A route B document stored locally as one scrubbed note, without calling Gemini."""
-    lines, encoding = textdoc.read_lines(path, entry.format)
+    read = textdoc.read_entry(path, entry)
+    lines, encoding = read.lines, read.encoding
+    order = date_order.work_out(root, profile, entry.doc_id, lines)
     wrong = _wrong_person(root, profile, "\n".join(lines))
     converter = textdoc.converter_version(entry.format)
-    if entry.format in doclines.VERSIONS or entry.author in PERSONAL:  # a converter's mark inside a listed name hides it from the scrubber
-        lines = textdoc.Masker.from_identities(root / "private" / "identities.json", entry.author in PERSONAL).lines(lines)
+    # A converter's mark inside a listed name, or a part's cut through one, hides it from the scrubber.
+    if entry.format in doclines.VERSIONS or entry.author in PERSONAL or entry.part:
+        lines = textdoc.masked_entry(path, entry, textdoc.Masker.from_identities(root / "private" / "identities.json", entry.author in PERSONAL))
     scrubbed = scrub("\n".join(lines))
     note: dict = {"line": 1, "section": "full_text", "text": scrubbed}
     if len(lines) > 1:
         note["line_end"] = len(lines)
     record: dict = {"doc_type": "other", "notes": [note]} | _authored(entry)
-    detected = detect_doc_date(entry.path, scrubbed.split("\n")[:15], scrub=scrub)
+    detected = detect_doc_date(None if entry.part else entry.path, scrubbed.split("\n")[:15], scrub=scrub)
     if detected:
         record["doc_date"] = detected
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
-    extra = {"converter": converter, "encoding": encoding, "uncited_lines": []}
+    extra = {"converter": converter, "encoding": encoding, "uncited_lines": [], "date_order": order}
     if wrong:
         extra["wrong_person"] = wrong
         rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
@@ -1020,15 +1080,19 @@ def _text_request(entry, masked: list[str], cleared: sending.Outgoing | None = N
 
 
 def kept_reply(root: Path, profile: str, entry, model: str, out: sending.Outgoing | None = None) -> str | None:
-    """What an earlier send of a text document left: "read" (a reply that is used again, free), "refused" (one that was
+    """What an earlier send of a document left: "read" (a reply that is used again, free), "refused" (one that was
     paid for and didn't fit) or None. Reads the staging file only. `out` is what a personal one would send now."""
     try:
         staging = json.loads((root / "staging" / profile / f"{entry.doc_id}.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if transcribe.has_reply(staging, _text_request(entry, [], out), model):
+    if entry.source_kind == TEXT:
+        request = _text_request(entry, [], out)
+    else:
+        request = TranscribeRequest(entry.sha256, (), **({"author": out.author, "approved": out.mark} if out else {}))
+    if transcribe.has_reply(staging, request, model):
         return "read"
-    return "refused" if rejected_slots(staging, entry.sha256, (TEXT_PROMPT_VERSION,), model, out.mark if out else None) else None
+    return "refused" if rejected_slots(staging, entry.sha256, (request.prompt_version,), model, out.mark if out else None) else None
 
 
 def extract_text_document(
@@ -1038,23 +1102,25 @@ def extract_text_document(
     """A route B document: its masked, numbered lines to the transcriber, its rows checked against them. `personal`
     masks one the owner or an AI wrote, of which only what the owner approved is sent."""
     cleared = sending.require(entry, path, personal)
-    lines, encoding = textdoc.read_lines(path, entry.format)
+    read = textdoc.read_entry(path, entry)
+    lines, encoding = read.lines, read.encoding
     wrong = _wrong_person(root, profile, "\n".join(lines))
-    masked = list(cleared.lines) if cleared else masker.lines(lines)
+    masked = list(cleared.lines) if cleared else textdoc.masked_entry(path, entry, masker)
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
     request = replace(_text_request(entry, masked, cleared), before=partial(sending.recheck, root, entry, path, masked))
     ex, cached = transcribe_cached(transcriber, request, staging_path)
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
-    found, uncited = textdoc.check_text(rows, masked)
-    extra = {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited, "speaker_marks": ideas.shows_speakers(masked)}
+    order = date_order.work_out(root, profile, entry.doc_id, lines, ex, scrub(ex.facility))
+    found, uncited = textdoc.check_text(rows, masked, day_first=date_order.day_first(order))
+    extra = {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited, "speaker_marks": ideas.shows_speakers(masked), "date_order": order}
     if wrong:
         extra["wrong_person"] = wrong
         rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
     reads = []
-    rec = to_record(ex, scrub, reads) | _authored(entry)
+    rec = to_record(ex, scrub, reads, order) | _authored(entry)
     extra["date_reads"] = reads
     if not rec.get("doc_date"):
-        detected = detect_doc_date(entry.path, masked[:15], scrub=scrub)
+        detected = detect_doc_date(None if entry.part else entry.path, masked[:15], scrub=scrub)
         if detected:
             rec["doc_date"] = detected
     found += stage(
@@ -1318,7 +1384,7 @@ class Batch:
         if entry.kind == IMAGE and not entry.is_document and not entry.missing:
             return UNDECIDED_PICTURE if entry.undecided_picture else DECLINED_PICTURE
         if entry.problem == TOO_LARGE and not entry.missing:
-            return "a picture that is too large, or a file of too many pages; save it smaller, or split it"
+            return "a picture or a text that is too large, or a file of too many pages; save it smaller, or split it"
         if entry.missing or entry.problem or not entry.is_document:
             return "not a readable document"
         if entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):
@@ -1539,6 +1605,8 @@ def run_extract(
         second = SecondReader(second_transcriber, cancel, on_error)
         if cancel is not None and hasattr(second_transcriber, "cancel"):
             second_transcriber.cancel = cancel
+    # Counted for the second model when the run began. One whose author changes to a clinic later isn't in the estimate.
+    counted_twice = {d for d in to_read if batch.second_pages(d)}
     in_a_row = 0  # documents in a row that Gemini was unavailable for (500/503 after retries, a timeout, the network)
     logged: set[tuple[str, int | None]] = set()  # one traceback per kind of Gemini error, not one per document
 
@@ -1559,7 +1627,7 @@ def run_extract(
             path = locate(base, entry.path) if base else None
             if path is None:
                 rep.skip(doc_id, "file not found; run the inventory again")
-            elif sha256_file(path) != entry.sha256:
+            elif sha256_file(path) != entry.file_sha256:
                 rep.skip(doc_id, "file changed since the inventory; run the inventory again")
             else:
                 readers = [transcriber, *([second.transcriber] if second else [])]
@@ -1584,7 +1652,8 @@ def run_extract(
                             path, entry, profile, root, transcriber, scrub, engine, rep, batch.personal,
                             auto_read=bool(getattr(cfg, "auto_read_digital_labs", False)),
                             machine=str(getattr(cfg, "machine_id", "desktop")),
-                            second=second,
+                            second=second if doc_id in counted_twice else None,
+                            reading=reading,
                         )
                 except transcribe.Cancelled:
                     rep.cancelled = True
@@ -1625,6 +1694,9 @@ def second_summary(rep: ExtractReport) -> str:
     said = [f"{rep.second_read} document(s) also read by the second model."] if rep.second_read else []
     if rep.second_failed:
         said.append(f"The second model couldn't read {rep.second_failed} document(s), so the results that needed it wait in Review.")
+    if rep.second_same:
+        said.append("Gemini answered for the second model with the one Diagnoser already reads with, so the results that needed "
+                    "a second opinion wait in Review. Name a different model on Setup, under Auto-read.")
     return " ".join(said)
 
 
@@ -1636,7 +1708,7 @@ def summary(rep: ExtractReport) -> list[str]:
         lines.append(f"  By route: {pdf_n} PDF or image, {rep.text_staged} text, Word or web page{tail}.")
     if rep.poor_pages:
         lines.append(f"  {rep.poor_pages} poor scan page(s) extracted twice.")
-    if rep.second_read or rep.second_failed:
+    if second_summary(rep):
         lines.append("  " + second_summary(rep))
     if rep.uncited_lines:
         lines.append(f"  {rep.uncited_lines} line(s) of text documents hold a number that no row cites.")

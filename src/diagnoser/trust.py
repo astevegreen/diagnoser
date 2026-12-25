@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser import normalize, rowkey
+from diagnoser.config import same_model
 from diagnoser.dates import is_iso_day
 from diagnoser.errors import UserError
 from diagnoser.paths import atomic_write_text
@@ -39,12 +40,20 @@ MARKS = {AUTO_READ: "Auto-read", NOT_CHECKED: "Not checked"}  # loaded, though n
 UNCHECKED = tuple(MARKS)  # never offered as the answer to a follow-up, and the brief prints an abnormal one only once a person confirms it
 AUTO_READ_TABLES = frozenset({"lab_results", "measurements"})
 LAB_TYPES = ("lab_report", "lab_panel")  # digital lab PDFs only: a clinic letter quoting results isn't one
-CHECKS_VERSION = "checks-v1"
+CHECKS_VERSION = "checks-v2"  # raise it when a change alters which rows the checks hold: a reader is tested again (v2: date_order.py)
 
 ROW_CONFIRMED = "row_confirmed"
 ROW_REJECTED = "row_rejected"
 LAB_ALLOWED = "auto_read_allowed"  # the owner lets a lab and model that a wrong value stopped be read automatically again
 EVENT_KINDS = (ROW_CONFIRMED, ROW_REJECTED, LAB_ALLOWED)
+
+# What a second model read otherwise, as checks. `second` holds its own rows (or document fields) in the record's shape, for
+# Review to show: never applied by itself, and masked like the record (`review._scrub_seconds`).
+SECOND_DIFFERS = "second_model_differs"  # it read this row, and not alike
+SECOND_MISSED = "second_model_missed"  # it didn't find this row
+SECOND_ALSO = "second_model_also"  # it found a row the first model didn't: on no row of the record
+SECOND_DOCUMENT = "second_model_document"  # it read the laboratory, the date or the kind of document otherwise
+SECOND_NO_ROW = (SECOND_ALSO, SECOND_DOCUMENT)
 
 QUALIFICATIONS_PATH = ("mappings", "reading_qualifications.json")
 MAX_MISTAKES = 50  # how many of a failed test's mistakes are kept beside its verdict
@@ -151,6 +160,27 @@ def lab_key(rec: dict) -> str:
 def is_auto_read_doc(rec: dict) -> bool:
     """True for a document written by auto-read (empty ``verified_at`` and a ``reading`` dict)."""
     return not rec.get("verified_at") and isinstance(rec.get("reading"), dict)
+
+
+def without_rows(said: dict, drops: dict[str, set[int]]) -> dict:
+    """A ``reading`` block or a staging file after rows (table -> positions) were taken out of its document: what its
+    ``checks``, ``date_reads`` and ``second_reader_agreed`` say of them goes too, and what they say of the rows behind
+    them follows those."""
+
+    def moved(table: object, i: object) -> int | None:
+        gone = drops.get(str(table), set())
+        return None if not _nonneg_int(i) or i in gone else i - sum(1 for g in gone if g < i)
+
+    out = dict(said)
+    for key, place in (("checks", "index"), ("date_reads", "i")):
+        if isinstance(out.get(key), list):
+            out[key] = [
+                c if c.get(place) is None else c | {place: at}
+                for c in out[key] if isinstance(c, dict) and (c.get(place) is None or (at := moved(c.get("table"), c[place])) is not None)
+            ]
+    if isinstance(out.get("second_reader_agreed"), list):
+        out["second_reader_agreed"] = [[t, at] for t, i in out["second_reader_agreed"] if (at := moved(t, i)) is not None]
+    return out
 
 
 def _fully_reviewed(rec: dict) -> bool:
@@ -280,7 +310,11 @@ def is_qualified(
     second_reader: str | None = None,
     second_model: str | None = None,
 ) -> bool:
-    """True only when an exact qualification record exists with ``passed is True``."""
+    """True only when an exact qualification record exists with ``passed is True``.
+
+    Never for a pair that is one model under two names, whatever the record says: it can't vouch for itself."""
+    if same_model(model, second_model):
+        return False
     target = _qual_key(
         reader=reader,
         model=model,
@@ -380,7 +414,7 @@ def from_events(
 def _row_has_blocking_check(checks: list[dict], table: str, index: int, page: object = None) -> bool:
     for c in checks:
         kind = c.get("kind")
-        if kind == "out_of_range":
+        if kind == "out_of_range" or kind in SECOND_NO_ROW:  # those say nothing about the rows both models read alike
             continue
         ctable = c.get("table")
         cidx = c.get("index")
@@ -424,22 +458,64 @@ def agreed_rows(first: dict, second: dict) -> list[list]:
     holds that test. Readings that name different laboratories agree on nothing."""
     if second.get("doc_type") not in LAB_TYPES or not lab_key(first) or lab_key(first) != lab_key(second):
         return []
+    return sorted([table, i] for table, _test, rows, again in _tests(first, second) if _alike(rows, again) for i, _ in rows)
 
-    def by_test(rec: dict, table: str) -> dict[tuple, list[tuple[int, frozenset]]]:
+
+def second_checks(first: dict, second: dict) -> list[dict]:
+    """What a second model's record of the same document says otherwise than ``first``, as checks for Review.
+
+    Rows are matched as in ``agreed_rows``. A row both give alike gets none, whatever else the two differ on. A date keeps
+    what it was read from (``date_read``, from ``second``'s ``date_reads``), for `date_order.reread`."""
+    printed = {(r["table"], r["i"]): r["printed"] for r in second.get("date_reads") or []}
+
+    def dated(row: dict, day: str, at: tuple) -> dict:
+        own = at if row.get(day) else ("record", None)
+        said = row.get(day) or second.get("doc_date")
+        return row | ({day: said} if said else {}) | ({"date_read": printed[own]} if own in printed else {})
+
+    out: list[dict] = []
+    other = {} if lab_key(first) == lab_key(second) else {"facility": second.get("facility")}
+    if first.get("doc_type") != second.get("doc_type"):
+        other["doc_type"] = second.get("doc_type")
+    if second.get("doc_date") and _as_printed("doc_date", first.get("doc_date")) != _as_printed("doc_date", second["doc_date"]):
+        other |= dated({"doc_date": second["doc_date"]}, "doc_date", ("record", None))
+    if other:
+        out.append({"kind": SECOND_DOCUMENT, "second": other})
+    for table, (page, _name), rows, again in _tests(first, second):
+        if _alike(rows, again):
+            continue
+        day = _NAMES[table][1]
+        said = {table: [dated(second[table][i], day, (table, i)) for i, _ in again]}
+        if not rows:
+            out.append({"kind": SECOND_ALSO, "table": table, "page": page, "second": said})
+        for i, _ in rows:
+            out.append({"table": table, "index": i, "page": page} | (
+                {"kind": SECOND_DIFFERS, "second": said} if again else {"kind": SECOND_MISSED}))
+    return out
+
+
+_Said = list[tuple[int, frozenset]]  # rows of one test: (position, what it says)
+
+
+def _alike(rows: _Said, again: _Said) -> bool:
+    return Counter(said for _, said in rows) == Counter(said for _, said in again)
+
+
+def _tests(first: dict, second: dict) -> Iterable[tuple[str, tuple, _Said, _Said]]:
+    """Each (table, (page, test), its rows in ``first``, its rows in ``second``) of two records."""
+
+    def by_test(rec: dict, table: str) -> dict[tuple, _Said]:
         name, day = _NAMES[table]
-        out: dict[tuple, list[tuple[int, frozenset]]] = {}
+        out: dict[tuple, _Said] = {}
         for i, row in enumerate(rec.get(table) or []):
             said = {k: _as_printed(k, v) for k, v in (row | {day: row.get(day) or rec.get("doc_date")}).items() if v not in (None, "")}
             out.setdefault((said.get("page"), said.get(name)), []).append((i, frozenset(said.items())))
         return out
 
-    agreed: list[list] = []
     for table in _NAMES:
-        again = by_test(second, table)
-        for test, rows in by_test(first, table).items():
-            if Counter(said for _, said in rows) == Counter(said for _, said in again.get(test, [])):
-                agreed += [[table, i] for i, _ in rows]
-    return sorted(agreed)
+        one, two = by_test(first, table), by_test(second, table)
+        for test in dict.fromkeys((*one, *two)):
+            yield table, test, one.get(test, []), two.get(test, [])
 
 
 def _settled_day(day) -> bool:

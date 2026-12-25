@@ -243,7 +243,7 @@ def test_verifying_points_at_what_was_ruled_out_and_the_form_puts_it_on_the_list
     doc = shelf.put("chat")
     c = _client(shelf.fx)
     model = shelf.screen(doc)
-    form = {"action": "verify", "authored_by": "ai", "doc_type": "other", "doc_date": "2025-03-14"}
+    form = {"drawn_from": model["drawn_from"], "action": "verify", "authored_by": "ai", "doc_type": "other", "doc_date": "2025-03-14"}
     for g in model["others"]:
         for row in g["rows"]:
             form |= {f"{g['prefix']}-{row['i']}-{f}": v for f, v in row["values"].items()}

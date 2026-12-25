@@ -21,6 +21,11 @@ asks again. `extract` checks it on what it is about to send, and reads the
 owner's word and the privacy list again right before each request (`recheck`):
 the page can change either while a run goes on.
 
+`blocked`, which only says whether a document would go, for the pages' lists and
+counts, may take the mark of a text from `_marks` instead of masking it again.
+Nothing that sends or approves does: `require`, `recheck` and `outgoing` always
+mask what the file holds then.
+
 Only the page records any of this; no CLI command does.
 """
 
@@ -34,7 +39,7 @@ from pathlib import Path
 
 from diagnoser import pictures, textdoc
 from diagnoser.errors import UserError
-from diagnoser.inventory import KEEP_NOTE, LEAVE_OUT, PERSONAL, SEND, Entry, Inventory, folder_of
+from diagnoser.inventory import KEEP_NOTE, LEAVE_OUT, PERSONAL, SEND, Entry, Inventory, folder_of, sha256_file
 from diagnoser.pages import BLANK, DIGITAL, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text, rel_key
 from diagnoser.records import AUTHORS
@@ -98,9 +103,19 @@ def each_page(path: Path, kinds: list[str], picture: str | None):
 
 
 def outgoing(path: Path, entry: Entry, masker: textdoc.Masker) -> Outgoing:
-    """What `path` would send, masked with a `personal` masker. Raises UserError for a text that can't be read."""
+    """What `path` would send, masked now with a `personal` masker. Raises UserError for a text that can't be read."""
+    key = _mark_key(path, entry, masker)
+    out = _outgoing(path, entry, masker)
+    if key is not None and _mark_key(path, entry, masker) == key:  # else the file was saved while it was read
+        if len(_marks) >= MOST_MARKS:
+            _marks.clear()
+        _marks[key] = out.mark
+    return out
+
+
+def _outgoing(path: Path, entry: Entry, masker: textdoc.Masker) -> Outgoing:
     if entry.source_kind == TEXT:
-        lines = masker.lines(textdoc.read_lines(path, entry.format)[0])
+        lines = textdoc.masked_entry(path, entry, masker)
         return Outgoing(entry.author, tuple(lines), (), _mark(entry, lines, []))
     out: list[OutPage] = []
     with contextlib.closing(each_page(path, entry.page_kinds, entry.picture_format)) as pages:
@@ -111,6 +126,32 @@ def outgoing(path: Path, entry: Entry, masker: textdoc.Masker) -> Outgoing:
             else:
                 out.append(OutPage(n, None))
     return Outgoing(entry.author, None, tuple(out), _mark(entry, None, out))
+
+
+# The marks of texts masked before, since masking 3,000 lines takes a good part of a second and a page asks for the same
+# parts several times. In memory only, and of hashes only: no text, name or path. The key is everything a mark comes
+# from (`_mark_key`), so a changed file, part, author or privacy list is never found here and is masked again. The
+# masking code can't change while the program runs.
+_marks: dict[tuple, str] = {}
+MOST_MARKS = 5000
+
+
+def _mark_key(path: Path, entry: Entry, masker: textdoc.Masker) -> tuple | None:
+    """What the mark of a text comes from, with the file as it is now; None for a paged document or an unreadable file."""
+    if entry.source_kind != TEXT:
+        return None
+    try:
+        now = sha256_file(path)
+    except OSError:
+        return None
+    part = (entry.part.sha256, entry.part.line, entry.part.line_end) if entry.part else None
+    return now, entry.sha256, entry.format, part, entry.author, masker.version
+
+
+def _known_mark(path: Path, entry: Entry, masker: textdoc.Masker) -> str:
+    """The mark `outgoing` would give now, from `_marks` when nothing it comes from changed."""
+    key = _mark_key(path, entry, masker)
+    return (_marks.get(key) if key else None) or outgoing(path, entry, masker).mark
 
 
 def needs_author(entry: Entry) -> bool:
@@ -159,7 +200,7 @@ def recheck(root: Path, entry: Entry, path: Path, lines: list[str] | None = None
             masker = textdoc.Masker.from_identities(root / "private" / "identities.json", personal=personal)
             if personal:
                 require(now, path, masker)
-            elif masker.lines(textdoc.read_lines(path, entry.format)[0]) != lines:
+            elif textdoc.masked_entry(path, entry, masker) != lines:
                 raise UserError(CHANGED_MEANWHILE)
     except UserError as exc:
         if sent:
@@ -168,16 +209,19 @@ def recheck(root: Path, entry: Entry, path: Path, lines: list[str] | None = None
 
 
 def blocked(entry: Entry, path: Path, masker: textdoc.Masker) -> str | None:
-    """Why `require` would refuse this document, or None: for a count of what a run would send."""
+    """Why `require` would refuse this document, or None: for a count of what a run would send, never to send by."""
+    if (reason := undecided(entry)) is not None:
+        return reason
+    if entry.author not in PERSONAL:
+        return None
     try:
-        require(entry, path, masker)
+        return None if _known_mark(path, entry, masker) == entry.approved else CHANGED
     except UserError as exc:
         return str(exc)
     except AssertionError:  # the tests' network guard
         raise
     except Exception:  # a PDF or picture that won't open: the run itself would skip it
         return UNREADABLE
-    return None
 
 
 # ---- the owner's word, from the page ------------------------------------------------
@@ -274,19 +318,28 @@ def keep_author(root: Path, doc_id: str, author: str | None) -> None:
 def decide(root: Path, doc_id: str, choice: str | None, mark: str | None = None, author: str | None = None) -> bool:
     """Keep the owner's word on one personal document: SEND with the mark of what they were shown, KEEP_NOTE, LEAVE_OUT,
     or None for undecided. `author` is set with it when given. Returns whether anything changed."""
-    if choice not in (None, SEND, KEEP_NOTE, LEAVE_OUT) or (choice == SEND) != bool(mark):
+    return bool(decide_each(root, {doc_id: mark}, choice, author))
+
+
+def decide_each(root: Path, marks: dict[str, str | None], choice: str | None, author: str | None = None) -> int:
+    """`decide` for documents looked through together, such as a long text's parts: each keeps its own mark, all in one
+    write. Returns how many changed."""
+    if choice not in (None, SEND, KEEP_NOTE, LEAVE_OUT) or any((choice == SEND) != bool(mark) for mark in marks.values()):
         raise UserError("pick what to do with this document")
     from diagnoser import review
 
     def change(inv: Inventory) -> int:
-        e = inv.entries.get(doc_id)
-        if e is None or not needs_author(e):
-            return 0
-        before = (e.author, e.sending, e.approved)
-        if author in AUTHORS and _set_author(e, author):
-            review.take_author(root, doc_id, author)
-        if e.author in PERSONAL:
-            e.sending, e.approved = choice, mark
-        return int((e.author, e.sending, e.approved) != before)
+        changed = 0
+        for doc_id, mark in marks.items():
+            e = inv.entries.get(doc_id)
+            if e is None or not needs_author(e):
+                continue
+            before = (e.author, e.sending, e.approved)
+            if author in AUTHORS and _set_author(e, author):
+                review.take_author(root, doc_id, author)
+            if e.author in PERSONAL:
+                e.sending, e.approved = choice, mark
+            changed += (e.author, e.sending, e.approved) != before
+        return changed
 
-    return bool(_change(root, change))
+    return _change(root, change)

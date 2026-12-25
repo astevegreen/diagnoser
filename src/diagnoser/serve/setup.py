@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import backup, cli, extract, gates, inventory, keystore, review, sending, setup_page, transcribe
+from diagnoser import backup, cli, extract, gates, inventory, keystore, long_texts, review, sending, setup_page, transcribe
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.records import AUTHORS
@@ -26,7 +26,25 @@ _TASK_LABELS = {
 
 
 _AUTHOR_FIELD = re.compile(rf"author-({DOC_ID})")
+_MARK_FIELD = re.compile(rf"mark-({DOC_ID})")
 _SENDING_MSG = {inventory.SEND: "sending_send", inventory.KEEP_NOTE: "sending_note", inventory.LEAVE_OUT: "sending_leave"}
+
+
+def _parts_message(request: Request) -> tuple[str, str] | None:
+    """What was saved for the parts of a long text, from the address the answer led to; None for any other file's."""
+    choice = {v: k for k, v in _SENDING_MSG.items()}.get(request.query_params.get("msg", ""))
+    said, left = (int(v) if re.fullmatch(r"\d{1,6}", v := request.query_params.get(k, ""), re.ASCII) else None for k in ("parts", "left"))
+    if choice is None or not said:
+        return None
+    one = said == 1
+    text = f"Saved for {said} part(s) of that text. " + {
+        inventory.SEND: f"{'It is' if one else 'They are'} sent as you saw {'it' if one else 'them'}, at the next extract.",
+        inventory.KEEP_NOTE: f"{'It stays' if one else 'They stay'} on this computer: the next extract keeps {'it as a local note' if one else 'them as local notes'}.",
+        inventory.LEAVE_OUT: f"{'It is' if one else 'They are'} left out, and nothing reads {'it' if one else 'them'}.",
+    }[choice]
+    if left is not None:
+        text += f" {left} part(s) are still to look at." if left else " No part of it is left to look at."
+    return "ok", text
 
 
 def _logs_hint(state) -> str:
@@ -189,7 +207,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         form = {k: v for k, v in raw.items() if isinstance(v, str)}
         profile = form.get("profile", "")
         try:
-            ranges_inputs_changed = setup_page.save_profile(cfg.data_root, profile, form)
+            read: list[str] = []
+            ranges_inputs_changed = setup_page.save_profile(cfg.data_root, profile, form, cfg, read)
         except (UserError, OSError) as exc:
             if isinstance(exc, UserError):
                 reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="profiles")
@@ -197,6 +216,11 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 reason = "Profile settings couldn't be saved; try again."
                 fixes = [setup_page.FixAction("Open Profile settings", "/setup#profiles")]
             return _page(request, 422, error=reason, error_fixes=fixes, active_section="profiles")
+        if read:
+            many = len(read) != 1
+            said = f"{len(read)} report{'s' if many else ''} that waited only for the order of {'their' if many else 'its'} dates {'were' if many else 'was'} read automatically"
+            state.set_setup_notice("ok", f"{said}.")
+            await _refresh_database(cfg, said)
         msg = "setup_profile_saved_ranges" if ranges_inputs_changed else "setup_profile_saved"
         return RedirectResponse(f"/setup?msg={msg}#profiles", status_code=303)
 
@@ -209,7 +233,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         form: dict[str, object] = {
             k: [v for v in raw.getlist(k) if isinstance(v, str)] for k in ("raw_roots", "logged_by")
         }
-        for k in ("display_name", "birth_date", "sex", "emails"):
+        for k in ("display_name", "birth_date", "sex", "date_order", "emails"):
             v = raw.get(k)
             form[k] = v if isinstance(v, str) else ""
         try:
@@ -367,7 +391,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         try:
             preview = setup_page.preview_extract(cfg)
             copies = setup_page.new_copy_rows(cfg)
-            authors = setup_page.authors_model(cfg)
+            authors = _authors(cfg)
             doc_ids, _batch = setup_page.select_extract_candidates(
                 cfg, file_type=chosen_type, batch_limit=chosen_limit, text_as_note=chosen_note
             )
@@ -395,7 +419,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             new_copies=copies,
             authors=authors,
             author_reasons=[setup_page.SENDING_SKIPS[r] for r in sending.WAITING],
-            message=messages.get(msg),
+            message=_parts_message(request) or messages.get(msg),
             plan=plan,
             chosen_type=chosen_type,
             chosen_limit=chosen_limit,
@@ -413,6 +437,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         file_type: str = Form("all"),
         batch_limit: str = Form(""),
         confirm_pages: str = Form(""),
+        shown_pages: str | None = Form(None),
+        shown_second_model: str = Form(""),
     ):
         local_note = text_as_note == "1"
 
@@ -421,6 +447,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             return setup_page.run_extract_action(
                 s, c, text_as_note=local_note, file_type=file_type, batch_limit=limit,
                 confirm_pages=setup_page.parse_confirm_pages(confirm_pages),
+                shown=setup_page.parse_shown(shown_pages, shown_second_model),
             )
 
         return _run_action(request, _do, action="extract")
@@ -471,6 +498,41 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         """A reload or profile switch after one of the forms above lands back on the card."""
         return RedirectResponse("/setup#backup", status_code=303)
 
+    def _authors(cfg) -> dict:
+        """The Extract page's files and what the owner said of each, one row for a long text."""
+        return long_texts.by_file(setup_page.authors_model(cfg), inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json"))
+
+    def _for_whole_files(root: Path, choices: dict[str, str]) -> dict[str, str]:
+        """An answer for a long text's row goes for every part that the row stood for."""
+        inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
+        out = dict(choices)
+        for doc_id, author in choices.items():
+            e = inv.entries.get(doc_id)
+            if e is not None and e.part:
+                read = extract.is_staged(root, doc_id)
+                out |= {p.doc_id: author for p in inv.parts_of(doc_id) if p.author == e.author and extract.is_staged(root, p.doc_id) == read}
+        return out
+
+    def _next_check(cfg, choice: str, doc_id: str, said: int = 0) -> RedirectResponse:
+        """On to the next file that waits for the owner's look, the same long text's next parts first. `said` is how many
+        of its parts were answered for just now."""
+        saved = f"?msg={_SENDING_MSG[choice]}"
+        if said:
+            saved += f"&parts={said}"
+            try:
+                left = len(_waiting(cfg, _parts(cfg, doc_id)[1])[0])
+            except (UserError, OSError):  # the parts page says why
+                left = None
+            if left is not None:
+                saved += f"&left={left}"
+            if left != 0:
+                return RedirectResponse(f"/setup/run/extract/check/{doc_id}/all{saved}", status_code=303)
+        waiting = [r for r in _authors(cfg)["personal"] if r["state"] in ("check", "changed") and (r["doc_id"] != doc_id or r.get("parts"))]
+        if not waiting:
+            return RedirectResponse(f"/setup/run/extract{saved}#authors", status_code=303)
+        return RedirectResponse(f"/setup/run/extract/check/{waiting[0]['doc_id']}{'/all' if waiting[0].get('parts') else ''}"
+                                f"{saved}", status_code=303)
+
     @router.post("/setup/run/extract/authors")
     async def setup_authors(request: Request):
         """Who wrote each file, for one folder at a time. Only this page and Review record it."""
@@ -487,6 +549,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             m = _AUTHOR_FIELD.fullmatch(key)
             if m and (author := value if value in AUTHORS else folder):
                 choices[m.group(1)] = author
+        choices = _for_whole_files(cfg.data_root, choices)
         try:
             changed = sending.set_authors(cfg.data_root, choices)
             if folder in AUTHORS and remember and root_token and folder_name:
@@ -541,7 +604,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             error = "the file couldn't be read, so there is nothing to show. Leave it out, or replace it and press Scan record folders on Setup"
         return render(
             "setup_sending.html", status, mode=state.mode, cfg=cfg, doc_id=doc_id, entry=entry, out=out, error=error,
-            filename=Path(entry.path).name if entry else doc_id, labels=setup_page.AUTHOR_LABELS, message=messages.get(msg),
+            filename=entry.name if entry else doc_id, place=long_texts.where(entry), labels=setup_page.AUTHOR_LABELS,
+            message=_parts_message(request) or messages.get(msg),
             nav=build_nav_context(state, request, cfg),
         )
 
@@ -586,9 +650,91 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         except Exception as exc:  # a damaged PDF or picture, which the page then says
             state.log(exc)
             return _check_page(request, cfg, doc_id, 422)
-        left = [r for r in setup_page.authors_model(cfg)["personal"] if r["state"] in ("check", "changed") and r["doc_id"] != doc_id]
-        target = f"/setup/run/extract/check/{left[0]['doc_id']}" if left else "/setup/run/extract"
-        return RedirectResponse(f"{target}?msg={_SENDING_MSG[choice]}" + ("" if left else "#authors"), status_code=303)
+        return _next_check(cfg, choice, doc_id, 1 if entry.part else 0)
+
+    def _parts(cfg, doc_id: str) -> tuple[inventory.Entry | None, list[inventory.Entry], list[tuple[int, str]]]:
+        """The long text that `doc_id` is a part of; its parts that are looked through together, in order: the ones still
+        to be read with that part's author; and how many it has besides, with why each is not among them."""
+        inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
+        e = inv.entries.get(doc_id)
+        if e is None or e.part is None or e.author not in inventory.PERSONAL:
+            return None, [], []
+        unread = {u.doc_id for staged in (False, True) for u in setup_page.unread_documents(cfg.data_root, inv, staged)}
+        whole, all_parts = inv.whole_of(doc_id), inv.parts_of(doc_id)
+        parts = [p for p in all_parts if p.author == e.author and p.doc_id in unread]
+        if whole is None:
+            return None, [], []
+        read = sum(any((cfg.data_root / "verified").glob(f"*/{p.doc_id}.json")) for p in all_parts)
+        others = sum(p.author != e.author and p.doc_id in unread for p in all_parts)
+        rest = len(whole.parts) - len(parts) - read - others
+        apart = [(read, "you have checked on Review"), (others, "with another author, or none yet"), (rest, "the same as another part, or not found")]
+        return whole, parts, [(n, why) for n, why in apart if n > 0]
+
+    def _waiting(cfg, parts: list[inventory.Entry]) -> tuple[list[inventory.Entry], dict[str, Path]]:
+        """The parts that wait for the owner's look, and where each of `parts` is read: one shared with an older export
+        is read there."""
+        masker = setup_page.personal_masker(cfg.data_root)
+        paths = {p.doc_id: setup_page.personal_file(cfg, p.doc_id)[1] for p in parts}
+        return [p for p in parts if sending.undecided(p) != sending.LEFT_OUT and not p.kept_as_note
+                and sending.blocked(p, paths[p.doc_id], masker) is not None], paths
+
+    def _check_parts(request: Request, cfg, doc_id: str, status: int = 200, error: str | None = None, msg: str = ""):
+        """What a long text's next parts would send, exactly: the ones that wait for the owner, or all once none does."""
+        whole, parts, apart = _parts(cfg, doc_id)
+        if whole is None or not parts:
+            return RedirectResponse("/setup/run/extract", status_code=303)
+        masker = setup_page.personal_masker(cfg.data_root)
+        shown, waiting = [], []
+        places = {p.doc_id: long_texts.where(p, whole) for p in parts}  # in the text that was opened, whichever a part is read from
+        try:
+            waiting, paths = _waiting(cfg, parts)
+            shown = [{"entry": p, "out": sending.outgoing(paths[p.doc_id], p, masker), "place": places[p.doc_id]}
+                     for p in (waiting or parts)[:long_texts.SHOWN_TOGETHER]]
+        except (UserError, OSError) as exc:
+            reason = str(exc) if isinstance(exc, UserError) else "the file couldn't be opened; close it in other programs and try again"
+            error = setup_page.redact_message(state.ctx, cfg, reason)
+        return render(
+            "setup_sending_parts.html", status, mode=state.mode, cfg=cfg, doc_id=doc_id, parts=parts, shown=shown, waiting=len(waiting),
+            places=places, total=len(whole.parts), apart=apart, shared=sum(p.file_sha256 != whole.sha256 for p in parts),
+            error=error, filename=Path(whole.path).name, author=setup_page.AUTHOR_LABELS[parts[0].author],
+            estimate=extract.estimate(len(shown)), message=_parts_message(request) or messages.get(msg), nav=build_nav_context(state, request, cfg),
+        )
+
+    @router.get("/setup/run/extract/check/{doc_id}/all")
+    def setup_check_parts(request: Request, doc_id: str, msg: str = ""):
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None or not re.fullmatch(DOC_ID, doc_id):
+            return RedirectResponse("/setup/run/extract", status_code=303)
+        return _check_parts(request, cfg, doc_id, msg=msg)
+
+    @router.post("/setup/run/extract/check/{doc_id}/all")
+    async def setup_check_parts_decide(request: Request, doc_id: str):
+        """One answer for the parts shown together. Each is approved by the mark of what this page showed of it, and one
+        that would send anything else now stops them all. A note and a part left out need no look, so those answers go for
+        every part that waits."""
+        form = await request.form(max_fields=MAX_FIELDS)
+        cfg, choice = load(state), str(form.get("choice") or "")
+        if cfg is None or cfg.data_root is None or not re.fullmatch(DOC_ID, doc_id) or choice not in _SENDING_MSG:
+            return RedirectResponse("/setup/run/extract", status_code=303)
+        marks = {m.group(1): str(v) for k, v in form.multi_items() if (m := _MARK_FIELD.fullmatch(k))}
+        try:
+            parts = {p.doc_id: p for p in _parts(cfg, doc_id)[1]}
+            if choice == inventory.SEND:
+                masker = setup_page.personal_masker(cfg.data_root)
+                if not marks or any(
+                        d not in parts or sending.outgoing(setup_page.personal_file(cfg, d)[1], parts[d], masker).mark != mark for d, mark in marks.items()):
+                    return _check_parts(request, cfg, doc_id, 409, "What would be sent changed since you opened this page, so nothing was "
+                                                                   "approved. Look at it again below")
+                sending.decide_each(cfg.data_root, marks, choice)
+                said = len(marks)
+            else:
+                waiting = [d for d, p in parts.items() if p.sending is None or d in marks] or list(parts)
+                sending.decide_each(cfg.data_root, dict.fromkeys(waiting), choice)
+                said = len(waiting)
+        except (UserError, OSError) as exc:
+            reason = str(exc) if isinstance(exc, UserError) else "your choice couldn't be saved; try again"
+            return _check_parts(request, cfg, doc_id, 422, setup_page.redact_message(state.ctx, cfg, reason))
+        return _next_check(cfg, choice, doc_id, said)
 
     @router.post("/setup/run/extract/new-copy")
     def setup_new_copy(doc_id: str = Form(""), choice: str = Form("")):
@@ -619,6 +765,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         batch_limit_raw = str(form.get("batch_limit") or "")
         text_as_note = str(form.get("text_as_note") or "") == "1"
         confirm_pages = setup_page.parse_confirm_pages(str(form.get("confirm_pages") or ""))
+        shown = setup_page.parse_shown(form.get("shown_pages"), form.get("shown_second_model"))
         backup_dest = str(form.get("backup_dest") or "")
 
         cfg = load(state)
@@ -692,7 +839,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                     raise UserError("no Gemini API key is stored; the owner runs `uv run diagnoser set-gemini-key` in their own terminal")
                 setup_page.check_extract_pages(  # refused here, before the task starts, so the page shows it at once
                     cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages,
-                    model=transcribe.DEFAULT_MODEL, file_type=file_type, batch_limit=limit,
+                    model=transcribe.DEFAULT_MODEL, file_type=file_type, batch_limit=limit, shown=shown,
                 )
             elif action == "reading-test":
                 if getattr(state, "mode", "real") == "fixtures":
@@ -775,6 +922,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                         file_type=file_type,
                         batch_limit=limit,
                         confirm_pages=confirm_pages,
+                        shown=shown,
                         on_progress=_on_progress,
                         cancel=task.cancel_event,
                     )

@@ -34,7 +34,10 @@ Rules (PLAN §4.4):
   keep a text-layer hash, and reading every page again would cost more than
   the warning is worth. The owner can say on Setup's extract page that the two
   differ: that clears the warning, and `kept_apart` carries the choice to later
-  files in the same place, such as a monthly export that keeps its name.
+  files in the same place, such as a monthly export that keeps its name;
+- a text too long for one document is kept under `long_texts`, and its parts
+  are the documents (long_texts.py): each has its own `doc_id`, from its lines,
+  and says in `part` which lines of which file it is.
 
 The scan reads raw files but prints only counts and tokens. File names and
 paths go to `.local/logs/` and the page.
@@ -103,6 +106,22 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+@dataclass(frozen=True)
+class Part:
+    """Which lines of a long text a document is (long_texts.py)."""
+
+    sha256: str  # the whole file's
+    n: int  # the n-th of `total`
+    total: int
+    line: int  # its first and last line in the whole text, from 1
+    line_end: int
+    head: str  # a hash of its first lines, to find it again in a later copy of the file
+
+    @property
+    def words(self) -> str:
+        return f"part {self.n} of {self.total}"
+
+
 @dataclass
 class Entry:
     doc_id: str
@@ -126,6 +145,18 @@ class Entry:
     author: str | None = None  # the owner's word on who wrote it: a clinic ("provider"), "self" or "ai"
     sending: str | None = None  # the owner's word on a personal document: "send", "note" (keep it here) or "leave"
     approved: str | None = None  # for "send": the mark of exactly what the owner was shown (sending.py)
+    part: Part | None = None  # for a part of a long text; `path` is the file's and `sha256` is of the part's own lines
+    parts: list[tuple[str, int, int]] = field(default_factory=list)  # a long text's own: each part's doc_id, first and last line
+
+    @property
+    def name(self) -> str:
+        """The file's name, with which part of it this is, for the page."""
+        return PurePosixPath(self.path).name + (f" ({self.part.words})" if self.part else "")
+
+    @property
+    def file_sha256(self) -> str:
+        """The hash of the file on disk, which a part's own `sha256` isn't."""
+        return self.part.sha256 if self.part else self.sha256
 
     @property
     def locations(self) -> list[tuple[str, str]]:
@@ -182,6 +213,8 @@ class Entry:
             author=v.get("author") if v.get("author") in AUTHORS else None,
             sending=v.get("sending") if v.get("sending") in SENDING_CHOICES else None,
             approved=v.get("approved") if isinstance(v.get("approved"), str) else None,
+            part=Part(**{k: v["part"][k] for k in _PART_FIELDS}) if v.get("part") else None,
+            parts=[(p["doc_id"], p["line"], p["line_end"]) for p in v.get("parts", [])],
         )
 
     def to_json(self) -> dict:
@@ -197,13 +230,21 @@ class Entry:
             out["copies"] = [{"root": r, "path": p} for r, p in sorted(self.copies)]
         if self.missing:
             out["missing"] = True
+        if self.part:
+            out["part"] = {k: getattr(self.part, k) for k in _PART_FIELDS}
+        if self.parts:
+            out["parts"] = [{"doc_id": d, "line": a, "line_end": b} for d, a, b in self.parts]
         return out
+
+
+_PART_FIELDS = ("sha256", "n", "total", "line", "line_end", "head")
 
 
 @dataclass
 class Inventory:
     entries: dict[str, Entry] = field(default_factory=dict)
     folder_authors: dict[tuple[str, str], str] = field(default_factory=dict)
+    long_texts: dict[str, Entry] = field(default_factory=dict)  # the files read in parts, by their own hash; no documents
 
     @classmethod
     def load(cls, path: Path) -> "Inventory":
@@ -223,7 +264,8 @@ class Inventory:
                         continue
                     norm_folder = "(top folder)" if folder in ("", ".", "(top folder)") else rel_key(folder)
                     folder_authors[(r_tok, norm_folder)] = author
-        return cls({k: Entry.from_json(k, v) for k, v in docs.items()}, folder_authors=folder_authors)
+        return cls({k: Entry.from_json(k, v) for k, v in docs.items()}, folder_authors=folder_authors,
+                   long_texts={k: Entry.from_json(k, v) for k, v in data.get("long_texts", {}).items()})
 
     @classmethod
     def load_or_empty(cls, path: Path) -> "Inventory":
@@ -237,6 +279,8 @@ class Inventory:
     def to_json(self) -> str:
         docs = {k: e.to_json() for k, e in sorted(self.entries.items())}
         out: dict = {"version": VERSION, "documents": docs}
+        if self.long_texts:
+            out["long_texts"] = {k: e.to_json() for k, e in sorted(self.long_texts.items())}
         if self.folder_authors:
             nested: dict[str, dict[str, str]] = {}
             for (r_tok, folder), author in sorted(self.folder_authors.items()):
@@ -257,6 +301,16 @@ class Inventory:
             if (root, key) in e.locations:
                 return e
         return None
+
+    def whole_of(self, doc_id: str) -> Entry | None:
+        """The long text that this document is a part of; None for any other document."""
+        e = self.entries.get(doc_id)
+        return self.long_texts.get(doc_id_for(e.part.sha256)) if e is not None and e.part else None
+
+    def parts_of(self, doc_id: str) -> list[Entry]:
+        """The parts of the long text that this document is a part of, in their order; none for any other document."""
+        whole = self.whole_of(doc_id)
+        return [self.entries[d] for d in dict.fromkeys(d for d, _, _ in whole.parts) if d in self.entries] if whole else []
 
     def by_hash(self, sha256: str) -> Entry | None:
         return self.entries.get(doc_id_for(sha256))
@@ -325,10 +379,14 @@ class ScanReport:
     excluded: int = 0  # folders or files the walk skipped because of them
     dropped: int = 0  # earlier entries removed because every place they were is excluded
     new_copies: int = 0  # unread files that look like a new copy of a document already read
+    long_texts: int = 0  # texts too long for one document, split in this scan
+    new_parts: int = 0  # the parts among them that weren't known
+    kept_parts: int = 0  # the ones that were
 
     @property
     def duplicates(self) -> int:
-        return sum(len(e.copies) for e in self.inventory.entries.values() if not e.missing)
+        files = [*self.inventory.entries.values(), *self.inventory.long_texts.values()]
+        return sum(len(e.copies) for e in files if not e.missing)
 
     @property
     def missing(self) -> list[Entry]:
@@ -407,12 +465,15 @@ def _check_roots(cfg: MachineConfig) -> None:
 
 def scan(cfg: MachineConfig, *, classify: bool = True, on_progress=None, cancel=None) -> ScanReport:
     """Walk this machine's raw roots and return the merged inventory (not yet written)."""
+    from diagnoser import long_texts
+
     _check_roots(cfg)
     if cancel is not None and cancel.is_set():
         raise TaskCancelled("Inventory scan cancelled.")
     root = cfg.data_root
     inv_path = root / "private" / "inventory.json"
     old = Inventory.load_or_empty(inv_path)
+    files = {k: e for k, e in old.entries.items() if e.part is None} | old.long_texts  # what a file's own hash finds
     owners = root_owners(root)
     rep = ScanReport(inventory=Inventory(), owners=owners, excludes=len(cfg.exclude) + len(cfg.exclude_patterns))
     rep.not_mounted = sorted(set(owners) - set(cfg.raw_roots))
@@ -454,9 +515,9 @@ def scan(cfg: MachineConfig, *, classify: bool = True, on_progress=None, cancel=
     scanned = set(rep.scanned)
     entries: dict[str, Entry] = {}
     previous: dict[str, tuple[tuple[str, str], bool]] = {}
-    old_places = {doc_id: list(e.locations) for doc_id, e in old.entries.items()}
+    old_places = {doc_id: list(e.locations) for doc_id, e in files.items()}
     excluded_only: dict[str, Entry] = {}
-    for doc_id, e in old.entries.items():
+    for doc_id, e in files.items():
         previous[doc_id] = ((e.root, e.path), e.missing)
         if cfg.exclude or cfg.exclude_patterns:
             kept = [loc for loc in e.locations if not loc_excluded(loc)]
@@ -533,9 +594,10 @@ def scan(cfg: MachineConfig, *, classify: bool = True, on_progress=None, cancel=
             e.classifier = CLASSIFIER_VERSION
             rep.classified += 1
 
+    long = long_texts.settle(cfg, rep, entries, old, new_ids, loc_excluded, split=classify)
     for doc_id in new_ids:
         _apply_folder_author(entries[doc_id], old.folder_authors)
-    rep.inventory = Inventory(dict(sorted(entries.items())), folder_authors=dict(old.folder_authors))
+    rep.inventory = Inventory(dict(sorted(entries.items())), folder_authors=dict(old.folder_authors), long_texts=long)
     rep.new_copies = new_copy_count(root, rep.inventory)
     return rep
 
@@ -760,6 +822,9 @@ def assign_profiles(data_root: Path, choices: dict[str, str | None]) -> int:
     inv = Inventory.load_or_empty(path)
     owners = root_owners(data_root)
     changed = 0
+    for doc_id in list(choices):  # the parts of one text are one person's: the page asks once
+        for p in inv.parts_of(doc_id):
+            choices = {p.doc_id: choices[doc_id]} | choices
     for doc_id, profile in choices.items():
         e = inv.entries.get(doc_id)
         if e is None:
@@ -855,11 +920,13 @@ def totals(inv: Inventory, owners: dict[str, list[str]]) -> dict[str, Totals]:
 
 
 def needs_profile(inv: Inventory, owners: dict[str, list[str]]) -> list[Entry]:
-    return [
+    """The documents that nobody was picked for: a long text's parts count as one, since the page asks once."""
+    waiting = [
         e for e in inv.entries.values()
         if not e.missing and not is_web_asset(e.kind, e.format) and (e.kind != IMAGE or e.is_document)
         and profile_of(e, owners) is None
     ]
+    return list({e.file_sha256: e for e in reversed(waiting)}.values())[::-1]
 
 
 def kinds_brief(e: Entry) -> str:
@@ -867,6 +934,8 @@ def kinds_brief(e: Entry) -> str:
         return f"{e.format}, a picture: " + ("not decided yet" if e.undecided_picture else "not a document")
     if not e.is_document:
         return e.format or "other"
+    if e.part:
+        return f"{e.format}, {e.part.words}: lines {e.part.line:,} to {e.part.line_end:,} of the file"
     if e.kind in LINE_KINDS:
         return f"{e.format}, " + (f"{e.lines} line(s)" if e.lines is not None else "lines unknown")
     counts = {k: e.page_kinds.count(k) for k in PAGE_KINDS if k in e.page_kinds}
@@ -933,6 +1002,11 @@ def summary_lines(rep: ScanReport) -> list[str]:
         out.append(
             f"  Pictures not decided yet: {waiting}. None is read or sent until the owner says on the page's Inventory "
             "which are documents."
+        )
+    if rep.long_texts:
+        out.append(
+            f"  {rep.long_texts} text(s) too long for one document were split into parts: {rep.new_parts} new"
+            + (f", {rep.kept_parts} already known" if rep.kept_parts else "") + "."
         )
     if rep.new_copies:
         out.append(

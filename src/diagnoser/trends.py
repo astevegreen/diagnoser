@@ -509,17 +509,21 @@ def header_css(theme: str = "") -> str:
     )
 
 
-def page_html(fig, title: str, *, theme: str = "", panels: int = 2, header_html: str = "") -> str:
+def page_html(fig, title: str, *, theme: str = "", panels: int = 2, header_html: str = "",
+              narrow_script: str = "") -> str:
     """The figure as a standalone page: the library from this page's own route, and the page's colours for the
     Appearance pick by CSS alone (`chart_css`). `header_html`, markup with no script (`view_header`, `notes_header`), goes above the
-    chart with its CSS (`header_css`); with none, the page is as it was before the header existed."""
+    chart with its CSS (`header_css`); with none, the page is as it was before the header existed. `narrow_script` lays
+    the chart out again for a narrow window (`issue_timeline_phone`); with it the page takes the device's width."""
     page = fig.to_html(full_html=True, include_plotlyjs=False, include_mathjax=False,
-                       config={"displaylogo": False, "responsive": True}, div_id="chart")
+                       config={"displaylogo": False, "responsive": True}, div_id="chart", post_script=narrow_script or None)
     _, src, sri = plotly_js()
     theme = theme if theme in ("light", "dark") else ""
     css = chart_css(theme, panels) + (header_css(theme) if header_html else "")
     head = (f'<head><title>{escape(title)} · Diagnoser</title><meta name="color-scheme" content="{theme or "light dark"}">'
             f'<style>{css}</style><script src="{src}" integrity="{sri}"></script>')
+    if narrow_script:  # without it a phone draws the page 980 px wide and shrinks it
+        head += '<meta name="viewport" content="width=device-width, initial-scale=1">'
     page = page.replace("<head>", head, 1)
     return page.replace("<body>", f"<body>{header_html}", 1) if header_html else page
 
@@ -578,7 +582,7 @@ def timeline(conn: sqlite3.Connection, profile: str) -> list[dict]:
     rows = conn.execute(
         f"""
         SELECT d.doc_id, d.doc_date, d.doc_type, d.source_kind, d.status,
-               COALESCE(d.extractor_version LIKE 'text-note-%', 0) AS local_note,
+               COALESCE(d.extractor_version LIKE 'text-note-%' OR d.extractor_version LIKE 'page-note-%', 0) AS local_note,
                (SELECT COUNT(*) FROM lab_results r WHERE r.doc_id = d.doc_id AND r.duplicate_of IS NULL) AS labs,
                (SELECT COUNT(*) FROM lab_results r WHERE r.doc_id = d.doc_id AND r.duplicate_of IS NOT NULL) AS dups,
                {count("measurements")} AS measured, {happened["immunizations"]} AS vaccinations, {happened["procedures"]} AS procedures,

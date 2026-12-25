@@ -861,7 +861,7 @@ _NOT_HAPPENED = re.compile(
 _DUE = re.compile(r"\b(?:over)?due\b(?!\s+to\b)", re.IGNORECASE)  # beside a date it may be the next one's: "2019, due 2029"
 
 
-def check_event_rows(table: str, items: list[dict]) -> list[tuple[int, str]]:
+def check_event_rows(table: str, items: list[dict], *, day_first: bool = False) -> list[tuple[int, str]]:
     """What a transcribed vaccination or procedure says on its own: a date it can't have. (The review
     screen itself marks a date that can't be read.)"""
     _, day, happened = EVENTS[table]
@@ -871,35 +871,35 @@ def check_event_rows(table: str, items: list[dict]) -> list[tuple[int, str]]:
             continue
         if r["status"] != happened:
             out.append((i, "date_left_out"))
-        elif is_ahead(read_event_date(r[day])[0]):
+        elif is_ahead(read_event_date(r[day], day_first=day_first)[0]):
             out.append((i, "date_ahead"))
     return out
 
 
-def _date_printed(words: list[str], value: str) -> bool:
+def _date_printed(words: list[str], value: str, day_first: bool = False) -> bool:
     """Whether a run of words prints this date, in any spelling that reads the same, with the same precision."""
-    want = read_event_date(value)[0]
+    want = read_event_date(value, day_first=day_first)[0]
     if not date_precision(want):
         return True  # the review screen says it can't be read
     words = [w.strip("()[],;:.") for w in words]
-    return any(read_event_date(" ".join(words[i : i + n]))[0] == want for i in range(len(words)) for n in (1, 2, 3))
+    return any(read_event_date(" ".join(words[i : i + n]), day_first=day_first)[0] == want for i in range(len(words)) for n in (1, 2, 3))
 
 
-def _event_doubts(table: str, r: dict, near: list[str], place: list[str]) -> list[str]:
+def _event_doubts(table: str, r: dict, near: list[str], place: list[str], day_first: bool = False) -> list[str]:
     """The checks of one row that happened: `near` are the lines naming it, `place` every word its date may be among."""
     _, day, happened = EVENTS[table]
     if r["status"] != happened:
         return []
     out = ["may_not_have_happened"] if any(_NOT_HAPPENED.search(line) or (not r.get(day) and _DUE.search(line)) for line in near) else []
-    if r.get(day) and not _date_printed(place, r[day]):
+    if r.get(day) and not _date_printed(place, r[day], day_first):
         out.append("date_not_printed")
     return out
 
 
-def check_events(table: str, items: list[dict], words_by_page: dict[int, list[Word]]) -> list[Check]:
+def check_events(table: str, items: list[dict], words_by_page: dict[int, list[Word]], *, day_first: bool = False) -> list[Check]:
     """The checks of each vaccination or procedure against its page: its name, words by it that say it didn't happen,
     and its date with the precision printed."""
-    found = [Check(table, i, items[i]["page"], kind) for i, kind in check_event_rows(table, items)]
+    found = [Check(table, i, items[i]["page"], kind) for i, kind in check_event_rows(table, items, day_first=day_first)]
     pages = {p: [[w.text for w in r] for r in rows(ws)] for p, ws in words_by_page.items()}
     for i, r in enumerate(items):
         printed = pages.get(r["page"])
@@ -912,7 +912,7 @@ def check_events(table: str, items: list[dict], words_by_page: dict[int, list[Wo
         if not all(_bare(t) in have for t in name.split() if _bare(t)):
             found.append(Check(table, i, r["page"], "name_not_on_page"))
         near = [" ".join(line) for line in printed if _spans(line, name)]
-        found += [Check(table, i, r["page"], kind) for kind in _event_doubts(table, r, near, words)]
+        found += [Check(table, i, r["page"], kind) for kind in _event_doubts(table, r, near, words, day_first)]
     return found
 
 
@@ -987,9 +987,9 @@ def check_family_line(r: dict, run: str) -> list[str]:
     return _family_doubt(r, [run])
 
 
-def check_event_lines(table: str, r: dict, run: str) -> list[str]:
+def check_event_lines(table: str, r: dict, run: str, *, day_first: bool = False) -> list[str]:
     """`check_events` for one row of a text document, whose cited lines are `run`. Its words are checked as other text is."""
-    return _event_doubts(table, r, [run], re.sub(r"[|*_`#~]+", " ", run).split())
+    return _event_doubts(table, r, [run], re.sub(r"[|*_`#~]+", " ", run).split(), day_first)
 
 
 # ---- missing results on PDFs and scans --------------------------------------------------
@@ -1114,7 +1114,7 @@ def _date_box(words: list[Word], start: int, end: int) -> tuple[float, float, fl
     )
 
 
-def page_dates(words: list[Word], *, skip_dates: set[str] = frozenset()) -> list[PrintedDate]:
+def page_dates(words: list[Word], *, skip_dates: set[str] = frozenset(), day_first: bool = False) -> list[PrintedDate]:
     """Full calendar dates printed on a page, with row index, bounding box, and collected-label flag.
 
     Skips bare 8-digit tokens (which are often accession numbers), dates labelled DOB, and any ISO day in `skip_dates`.
@@ -1133,7 +1133,7 @@ def page_dates(words: list[Word], *, skip_dates: set[str] = frozenset()) -> list
                 candidate = " ".join(raw_tokens[i : i + span]).strip()
                 if not candidate or not any(c.isdigit() for c in candidate):
                     continue
-                iso, _ = read_event_date(candidate)
+                iso, _ = read_event_date(candidate, day_first=day_first)
                 if iso and date_precision(iso) == "day":
                     matched = (iso, span)
                     break
@@ -1155,11 +1155,11 @@ def page_dates(words: list[Word], *, skip_dates: set[str] = frozenset()) -> list
     return out
 
 
-def _row_day(value: str | None) -> str | None:
+def _row_day(value: str | None, day_first: bool = False) -> str | None:
     if not value:
         return None
     text = str(value).strip()
-    iso, _ = read_event_date(text[:10] if len(text) >= 10 and text[10:11] in ("T", " ") else text)
+    iso, _ = read_event_date(text[:10] if len(text) >= 10 and text[10:11] in ("T", " ") else text, day_first=day_first)
     return iso if iso and is_iso_day(iso) else None
 
 
@@ -1173,12 +1173,13 @@ def check_dates(
     words_by_page: dict[int, list[Word]],
     *,
     skip_dates: set[str] = frozenset(),
+    day_first: bool = False,
 ) -> tuple[list[Check], list[str]]:
     """Check collection/measured dates against dates printed on the document and multi-date column headers.
 
     Returns `(checks, sorted_candidate_dates)`.
     """
-    dates_by_page = {p: page_dates(ws, skip_dates=skip_dates) for p, ws in words_by_page.items()}
+    dates_by_page = {p: page_dates(ws, skip_dates=skip_dates, day_first=day_first) for p, ws in words_by_page.items()}
     all_days = {d.iso for ds in dates_by_page.values() for d in ds}
     candidates = sorted(all_days)
     pages = {p: rows(ws) for p, ws in words_by_page.items()}
@@ -1188,7 +1189,7 @@ def check_dates(
 
     for table, items, date_key in (("lab_results", lab_rows, "collected_at"), ("measurements", measured_rows, "measured_at")):
         for i, item in enumerate(items):
-            day = _row_day(item.get(date_key))
+            day = _row_day(item.get(date_key), day_first)
             if not day:
                 continue
             page = item["page"]

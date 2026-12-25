@@ -88,7 +88,10 @@ PLAN_BLANK_ROWS = 2  # empty range rows a plan form offers after the saved ones 
 
 
 def load(root: Path, profile: str) -> regimen.Log:
-    return regimen.replay(events.read(root, regimen.EVENT_KINDS, profile))
+    evs, files_skipped = events.read_counted(root, regimen.EVENT_KINDS, profile)
+    log = regimen.replay(evs)
+    log.files_skipped = files_skipped
+    return log
 
 
 def _stamps(root: Path, profile: str, n: int, kinds: tuple[str, ...] = regimen.EVENT_KINDS) -> list[str]:
@@ -347,6 +350,9 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
     log = load(root, profile)
     action = form.get("action")
     if action in ("reconcile_add", "reconcile_link", "reconcile_dismiss", "reconcile_confirm"):
+        if log.files_skipped:  # the question may be answered, or the medicine added, in an entry that can't be seen
+            raise UserError(f"{events.files_said(log.files_skipped)} just now, so this may be answered already; "
+                            "reload the page in a moment, then try again")
         return _reconcile(root, profile, form, machine, log, cache_db)
     if action in ("units_iu_same", "units_iu_undo"):
         return _units_iu(root, profile, form, machine, cache_db)
@@ -410,7 +416,11 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         return "med_stopped"
     if action == "confirm":
         today = date.today().isoformat()
-        now = page_model(root, profile, today)["current"]  # a confirmation is saved only about the list the owner saw
+        seen = page_model(root, profile, today)
+        if seen["files_skipped"]:
+            raise UserError(f"{seen['files_said']} just now, so the list may lack something and can't be confirmed; "
+                            "reload the page in a moment, then confirm it")
+        now = seen["current"]  # a confirmation is saved only about the list the owner saw
         if set(form.get("shown", [])) != {c["shown"] for c in now}:
             raise UserError("the list isn't the one the page you confirmed from showed; check the list, then confirm it again")
         ticked = sorted({c["item"]["item_id"] for c in now} & set(form.get("items", [])))
@@ -612,6 +622,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         "past_starts": past_starts, "never_taken": {p["item_id"] for p in never} - taken,
         "confirmed": confirmed, "confirmed_age": age, "stale": age is None or age > STALE_DAYS,
         "twins": _phone_twins(root, profile, items),
+        "files_skipped": log.files_skipped, "files_said": events.files_said(log.files_skipped),
         "skipped": log.skipped, "kinds": KIND_LABELS, "frequencies": [k for k in FREQUENCIES if k], "today": today,
         "reconcile": [_row(r, items, log, today) for r in reconcile.open_rows(cache_db, root, profile)],
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),

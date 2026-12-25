@@ -82,6 +82,8 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
         "active_profile": active_profile,
         "active_issues": [],
         "open_flags_count": 0,
+        "issues_files_said": "",  # why the issues may lack something: files that couldn't be opened, as a count in words
+        "meds_files_said": "",  # the same for the medication list, which then isn't offered for confirming
         "issues_unread": False,  # an empty list that couldn't be read must not pass for "no issues, no red flags"
         "meds_current_count": 0,
         "meds_current": [],
@@ -133,6 +135,7 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
             })
         model["active_issues"] = active_list
         model["open_flags_count"] = len(iss.get("flags", []))
+        model["issues_files_said"] = iss["files_said"] if iss.get("files_skipped") else ""
 
         try:
             med = medications.page_model(root, active_profile, cache_db=cache_db)
@@ -159,6 +162,7 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
                 }
                 for c in current
             ]
+            model["meds_files_said"] = med["files_said"] if med.get("files_skipped") else ""
             model["meds_stale"] = bool(med.get("stale", True))
             model["meds_confirmed_date"] = confirmed.get("date") if isinstance(confirmed, dict) else None
             model["meds_confirmed_age"] = med.get("confirmed_age")

@@ -164,7 +164,7 @@ def _number(attrs: dict[str, str], key: str = "w:val") -> int:
 class _Look:
     """How a run or a style shows its text. None: it doesn't say."""
 
-    __slots__ = ("hidden", "struck", "raised", "font", "listed", "based")
+    __slots__ = ("hidden", "struck", "raised", "font", "listed", "outline", "based")
 
     def __init__(self) -> None:
         self.hidden: bool | None = None
@@ -172,6 +172,7 @@ class _Look:
         self.raised: bool | None = None
         self.font: str | None = None
         self.listed: bool | None = None
+        self.outline: int | None = None  # a heading's level, from 1; 10 is ordinary text
         self.based = ""
 
     def read(self, q: str, attrs: dict[str, str]) -> None:
@@ -185,10 +186,12 @@ class _Look:
             self.font = attrs.get("w:ascii", self.font)
         elif q == "w:numId":
             self.listed = attrs.get("w:val") != "0"
+        elif q == "w:outlineLvl":
+            self.outline = _number(attrs) + 1
 
     def under(self, other: "_Look | None") -> None:
         """Take from `other` what this one doesn't say."""
-        for name in ("hidden", "struck", "raised", "font", "listed"):
+        for name in ("hidden", "struck", "raised", "font", "listed", "outline"):
             if other is not None and getattr(self, name) is None:
                 setattr(self, name, getattr(other, name))
 
@@ -424,6 +427,10 @@ class _Text:
         elif q == "w:numId":
             look.read(q, attrs)
             self.lines.bullet(bool(look.listed))
+        elif q == "w:outlineLvl":
+            look.read(q, attrs)
+        if look.outline is not None:
+            self.lines.heading(look.outline if look.outline < 10 else 0)
 
     # ---- closing
 
@@ -431,6 +438,7 @@ class _Text:
         self.paragraphs.pop()
         if not self.joined.pop():
             self.lines.end_line()
+            self.lines.heading(0)
 
     def _end_run(self) -> None:
         self.runs.pop()
@@ -518,7 +526,7 @@ def _marked(label: str, blocks: list[list[str]]) -> list[str]:
     return out
 
 
-def _document(package: _Package, lines: Lines) -> list[str]:
+def _document(package: _Package, lines: Lines) -> tuple[list[str], dict[int, int]]:
     main = next((t for kind, t in package.relations("").values() if kind == "officeDocument"), None)
     if main is None:
         raise _bad()
@@ -527,12 +535,15 @@ def _document(package: _Package, lines: Lines) -> list[str]:
     styles = _styles(package, of_kind["styles"]) if package.has(of_kind.get("styles", "")) else {}
     text = _Text(package, lines, styles)
     body = text.read(main, "w:document")
+    headings, lines.headings = lines.headings, {}
 
     def around(ids: list[str], root: str) -> list[list[str]]:
         targets = dict.fromkeys(related[i][1] for i in ids if i in related and package.has(related[i][1]))
         return [text.read(t, root) for t in targets]
 
-    out = _marked("[header] ", around(text.headers, "w:hdr")) + body
+    out = _marked("[header] ", around(text.headers, "w:hdr"))
+    headings = {len(out) + i: level for i, level in headings.items()}
+    out += body
     out += _marked("[footer] ", around(text.footers, "w:ftr"))
     for kind in ("footnote", "endnote"):
         marks, part = text.marks[kind], of_kind.get(kind + "s", "")
@@ -543,7 +554,7 @@ def _document(package: _Package, lines: Lines) -> list[str]:
         for note, mark in marks.items():
             label = f"[{kind}] {mark} " if mark else f"[{kind}] "
             out += [label + line for line in text.notes.get(note, [])]
-    return out
+    return out, headings
 
 
 def read(path: Path, limit: int, too_long: str) -> Converted:
@@ -558,8 +569,8 @@ def read(path: Path, limit: int, too_long: str) -> Converted:
         if not _directory_ok(path):
             raise _bad()
         with zipfile.ZipFile(path) as archive:
-            out = _document(_Package(archive), lines)
+            out, headings = _document(_Package(archive), lines)
     except (zipfile.BadZipFile, zlib.error, expat.ExpatError, EOFError, KeyError, ValueError, LookupError,
             NotImplementedError, RuntimeError):
         raise _bad() from None
-    return Converted(out, left_out=lines.left_out)
+    return Converted(out, left_out=lines.left_out, headings=headings)

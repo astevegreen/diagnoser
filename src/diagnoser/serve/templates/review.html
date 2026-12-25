@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_doc.html" import doc_ref %}
+{% from "_doc.html" import doc_ref, part_place %}
 {% block title %}Review {{ doc.doc_type | doc_label(doc.doc_date) }} · Diagnoser{% endblock %}
 {% block main_attrs %} class="wide"{% endblock %}
 {% block body %}
@@ -7,6 +7,7 @@
   <p><a href="/review">← Review queue</a></p>
   <h1>Review {{ doc_ref(doc_id, doc.doc_type, doc.doc_date) }}</h1>
   <p class="muted">Profile <code>{{ profile }}</code> · {{ source_kind | replace("_", " ") }}{% if quality and source_kind != "digital" %}, {{ quality }} reading{% endif %} · {% if source_kind in ("text", "tabular") %}{{ lines }} line(s){% else %}{{ pages }} page(s){% endif %} · document {{ position }} of {{ total }} to verify</p>
+  {% if place %}{{ part_place(place) }}{% endif %}
   {% if progress and progress.total > 0 %}
   <p class="progress-note muted">{{ progress.verified }} of {{ progress.total }} verified — you can stop anytime{% if progress.skipped %} ({{ progress.skipped }} dismissed){% endif %}.</p>
   <progress class="review-progress" value="{{ progress.verified }}" max="{{ progress.total }}">{{ progress.verified }} of {{ progress.total }}</progress>
@@ -20,6 +21,7 @@
 {% include "_undo.html" %}
 {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">{{ error_prefix | default("Not verified: ") }}{{ error | linked }}</p>{% endif %}
+{% if stale %}<p><a href="/review/{{ profile }}/{{ doc_id }}" target="_blank" rel="noopener">Open the document as it is now</a> in a new tab. This page can't save any more.{% for n in typed_notes %} {{ n }}{% endfor %}</p>{% endif %}
 {% if lock %}<p class="banner warn">Verification may be running on <code>{{ lock.machine }}</code>: it opened the review screen {% if lock.minutes == 0 %}less than a minute{% else %}{{ lock.minutes }} minute(s){% endif %} ago. Verifying the same document on both machines at once ends with the second one refused, so finish on one. This is only a warning; Drive syncs with a lag.</p>{% endif %}
 {% if reading %}<p class="banner warn">Results read from your note: check the rows below. {% if reopened %}The verified note stays in force until you press Verify, which saves revision {{ reopened.from_revision + 1 }} and keeps revision {{ reopened.from_revision }}.{% else %}Nothing counts until you press Verify.{% endif %}</p>
 <p class="muted">{% if reading.carried %}Your note's text is kept as the first row under Notes, with anything you typed. Tick its Drop box if you don't want it beside the rows. {% endif %}The type, date and author you had set are kept.{% if reading.doc_date %} Gemini read the date as {{ reading.doc_date }}; yours is kept, so change it below if Gemini is right.{% endif %}{% if reading.doc_type %} Gemini read the type as {{ reading.doc_type }}; yours is kept.{% endif %}</p>
@@ -74,14 +76,18 @@
     </form>
     {% endif %}
     {% if read_results %}
-    <p class="reextract-form muted"><a href="/review/{{ profile }}/{{ doc_id }}/results" class="btn-link secondary">Read results from this</a> Sends the text to Gemini to read its results into rows. The next page shows the pages and the cost first. Save a draft before you go; it is kept.</p>
+    <p class="reextract-form muted"><a href="/review/{{ profile }}/{{ doc_id }}/results" class="btn-link secondary">Read results from this</a> Sends {{ "the text" if source_kind == "text" else "its pages" }} to Gemini to read its results into rows. The next page shows the pages and the cost first. Save a draft before you go; it is kept.</p>
     {% endif %}
     {% if encoding == "cp1252" %}<p class="banner warn">This file was decoded as Windows-1252 rather than UTF-8; check accented characters and units.</p>{% endif %}
     {% if uncited_lines %}<p class="banner warn">Lines holding a number that no row cites: {{ uncited_lines | join(", ") }}.</p>{% endif %}
     {% if wrong_person %}<p class="banner warn" id="wrong-person">This document prints another profile's name (profile {{ wrong_person | join(", ") }}) and not this profile's ({{ profile }}). Check that it is in the right person's folder before verifying.</p>{% endif %}
+    {% if second_notes %}<div class="banner warn" id="second-model"><p>The second model read this document differently. The fields below hold what the first model read; nothing from the second is filled in, so check the page. It read:</p><ul>{% for n in second_notes %}<li>{{ n }}</li>{% endfor %}</ul></div>{% endif %}
     {% for said in doc_checks %}<p class="banner warn">{{ said }}</p>{% endfor %}
     {% if unread_rows %}<p class="banner warn" id="unread-rows">Results-table rows with numbers weren't read on: {% for u in unread_rows %}page {{ u.page }}{% if u.count %} ({{ u.count }} row(s)){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}. Check the page and add any missing results below.</p>{% endif %}
     <form method="post" action="/review/{{ profile }}/{{ doc_id }}">
+      {# What Enter in a box presses, so it never picks a date or an order. #}
+      <button type="submit" name="action" value="draft" tabindex="-1" aria-hidden="true" hidden>Save draft</button>
+      <input type="hidden" name="drawn_from" value="{{ drawn_from }}">
       {% if reading %}<input type="hidden" name="reading" value="{{ reading.at }}">{% endif %}
       {% if source_kind == "tabular" %}
       <p class="muted">Type: <code>{{ doc.doc_type }}</code> · Date: <code>{{ doc.doc_date }}</code></p>
@@ -120,7 +126,19 @@
         <label>Date {% if not doc.doc_date or (doc.doc_date | is_iso_day) %}<input type="date" name="doc_date" value="{{ doc.doc_date }}">{% else %}<input type="text" name="doc_date" value="{{ doc.doc_date }}" placeholder="YYYY-MM-DD">{% endif %}</label>
       </div>
       {% if doc_date_check %}<ul class="checks"><li>{{ doc_date_check }}</li></ul>{% endif %}
-      {% if doc_date_read %}<p class="muted">Read as {{ doc.doc_date }} from {{ doc_date_read }}, month first. Change it if the page prints the day first.</p>{% endif %}
+      {% if doc_date_read %}<p class="muted">Read as {{ doc.doc_date }} from {{ doc_date_read }}{{ doc_date_how }}. Change it if the page says another day.</p>{% endif %}
+      {% if date_order %}
+      <input type="hidden" name="date_order" value="{{ date_order.order }}">
+      {% if date_order.said %}<input type="hidden" name="date_order_said" value="on">{% endif %}
+      <fieldset class="lab{% if date_order.unsure %} flagged{% endif %}" id="date-order">
+        <legend>Are these dates {{ date_order.words }}?</legend>
+        <p>This document's dates were read {{ date_order.words }}, {{ date_order.why }}.{% for e in date_order.examples %} So {{ e.printed }} is {{ e.now }}; {{ date_order.other_words }} it would be {{ e.other }}.{% endfor %}</p>
+        {% if date_order.apart %}<p>{{ date_order.apart }} of the dates printed this way {{ "was" if date_order.apart == 1 else "were" }} changed or moved since the document was read. The button may leave {{ "it" if date_order.apart == 1 else "them" }} as {{ "it is" if date_order.apart == 1 else "they are" }}, so check each date.</p>{% endif %}
+        <div class="setup-btn-row"><button type="submit" name="action" value="read_{{ date_order.other }}" class="secondary" formnovalidate>No, read them all {{ date_order.other_words }}</button>
+        {% if not date_order.said %}<button type="submit" name="action" value="read_{{ date_order.order }}" class="secondary" formnovalidate>Yes, {{ date_order.words }}</button>{% endif %}</div>
+        <p class="muted">Your answer is kept when you verify. Later reports for this person that name the same lab are then read the same way, unless its earlier reports have used both orders: then they go by this person's date setting, or wait for you.{% if date_order.standing %} Verifying with every row checked, and a date like this left as it was read, also counts as a yes.{% endif %}</p>
+      </fieldset>
+      {% endif %}
       {% if candidate_dates %}
       <fieldset class="lab" id="candidate-dates">
         <legend>This page prints several dates — which is the collection date?</legend>
@@ -145,7 +163,7 @@
         <legend>Row {{ lab.i + 1 }}{% if lab.place %}, {{ lab.place }}{% endif %}</legend>
         {% if lab.checks %}<ul class="checks">{% for c in lab.checks %}<li>{{ c }}</li>{% endfor %}</ul>
         {% if lab.crop_url %}<figure class="row-crop"><img src="{{ lab.crop_url }}" alt="Crop of page {{ lab.page }} for row {{ lab.i + 1 }}" loading="lazy"><figcaption class="muted">Crop from page {{ lab.page }}</figcaption></figure>
-        {% elif page_images and lab.page %}<p class="muted">Check page {{ lab.page }} on the left.</p>{% endif %}{% endif %}
+        {% elif page_images and lab.page %}<p class="muted">Check page {{ lab.page }} of the document.</p>{% endif %}{% endif %}
         {% if lab.page_dropped %}<p class="muted">Dropped on the Rows page, so it stays out of the cache; keep it here, since dropping an earlier row would move it.</p>{% endif %}
         <div class="grid">
           <label>Test <input name="lab-{{ lab.i }}-analyte_raw" value="{{ lab["values"].analyte_raw }}"></label>
@@ -156,7 +174,7 @@
           {% set cv = lab["values"].collected_at %}
           <label>Collected {% if not cv or (cv | is_iso_day) %}<input type="date" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}">{% else %}<input type="text" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}" placeholder="YYYY-MM-DD"{% if focus == "lab-" ~ lab.i ~ "-collected_at" %} autofocus{% endif %}>{% endif %}</label>
         </div>
-        {% if lab.date_read %}<p class="muted">Read as {{ lab["values"].collected_at }} from {{ lab.date_read }}, month first. Change it if the page prints the day first.</p>{% endif %}
+        {% if lab.date_read %}<p class="muted">Read as {{ lab["values"].collected_at }} from {{ lab.date_read }}{{ lab.date_how }}. Change it if the page says another day.</p>{% endif %}
         {% if lab.date_from_doc %}<p class="muted">Collected: document's date.</p>{% endif %}
         <label class="drop"><input type="checkbox" name="lab-{{ lab.i }}-drop"{% if lab.drop %} checked{% endif %}> Drop this row (not a result)</label>
       </fieldset>
@@ -166,7 +184,7 @@
         <legend>{{ group.heading }}, row {{ row.i + 1 }}{% if row.place %}, {{ row.place }}{% endif %}</legend>
         {% if row.checks %}<ul class="checks">{% for c in row.checks %}<li>{{ c }}</li>{% endfor %}</ul>
         {% if row.crop_url %}<figure class="row-crop"><img src="{{ row.crop_url }}" alt="Crop of page {{ row.page }} for {{ group.heading }} row {{ row.i + 1 }}" loading="lazy"><figcaption class="muted">Crop from page {{ row.page }}</figcaption></figure>
-        {% elif page_images and row.page %}<p class="muted">Check page {{ row.page }} on the left.</p>{% endif %}{% endif %}
+        {% elif page_images and row.page %}<p class="muted">Check page {{ row.page }} of the document.</p>{% endif %}{% endif %}
         {% if row.page_dropped %}<p class="muted">Dropped on the Rows page, so it stays out of the cache; keep it here, since dropping an earlier row would move it.</p>{% endif %}
         <div class="grid other">
           {% for f in group.fields %}
@@ -216,7 +234,7 @@
           {% endif %}
           {% endfor %}
         </div>
-        {% if row.date_read %}<p class="muted">Read as {{ row["values"].due_by or row["values"].measured_at or row["values"].given_at or row["values"].done_at or row["values"].answered_at or row["values"].collected_at }} from {{ row.date_read }}, month first. Change it if the page prints the day first.</p>{% endif %}
+        {% if row.date_read %}<p class="muted">Read as {{ row["values"].due_by or row["values"].measured_at or row["values"].given_at or row["values"].done_at or row["values"].answered_at or row["values"].collected_at }} from {{ row.date_read }}{{ row.date_how }}. Change it if the page says another day.</p>{% endif %}
         {% if row.date_from_doc %}<p class="muted">{% if group.table == "measurements" %}Measured on: document's date. Set Taken at to home and it is left out, unless you type another.{% elif group.table == "questionnaires" %}Filled in on: document's date.{% else %}Collected on: document's date.{% endif %}</p>{% endif %}
         {% if row.remembered_fact %}<p class="muted">Answered on an earlier record: {{ row.remembered_fact }} (change below if this document is different).</p>{% endif %}
         {% if row.said %}
@@ -375,6 +393,7 @@
       </details>
       {% endfor %}
 
+      {% if not stale %}
       <footer>
         <button type="submit" name="action" value="draft" class="secondary" accesskey="s">Save draft</button>
         <button type="submit" name="action" value="verify" accesskey="v">Verify</button>
@@ -387,24 +406,26 @@
       </footer>
       {% if reading %}<p class="muted">Set this reading aside puts the note back as it was and drops changes made here. Reading it again later is free.</p>{% endif %}
       <p class="muted">Keys: Tab moves between fields; Alt+S saves a draft, Alt+V verifies{% if next %}, Alt+N skips{% endif %}. Enter saves a draft, never verifies.</p>
+      {% endif %}
     </form>
+    {% if not stale %}
     <section class="mask-box" aria-label="Mask this everywhere">
       <h2>Mask this everywhere</h2>
       <p class="muted">Spotted a name, ID, phone, address, or email that wasn't masked? Add it to <code>{{ profile }}</code>'s privacy list and re-scrub staged and verified records without leaving this page.</p>
       <form method="post" action="/review/{{ profile }}/{{ doc_id }}/mask" class="mask-form">
+        <input type="hidden" name="drawn_from" value="{{ drawn_from }}">
         <div class="pair">
-          <label>Text to mask <input type="text" name="term" autocomplete="off" spellcheck="false" writingsuggestions="false" required minlength="2"></label>
+          <label>Text to mask <input type="text" name="term" autocomplete="off" spellcheck="false" writingsuggestions="false" required minlength="2"{% if mask_term %} value="{{ mask_term }}"{% endif %}></label>
           <label>Kind <select name="field">
-            <option value="names">Name</option>
-            <option value="identifiers">ID number</option>
-            <option value="phones">Phone number</option>
-            <option value="addresses">Address</option>
-            <option value="emails">Email address</option>
+            {% for value, label in (("names", "Name"), ("identifiers", "ID number"), ("phones", "Phone number"), ("addresses", "Address"), ("emails", "Email address")) %}
+            <option value="{{ value }}"{% if mask_field | default("") == value %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
           </select></label>
         </div>
         <button type="submit" class="secondary">Mask this everywhere</button>
       </form>
     </section>
+    {% endif %}
   </section>
 </div>
 {% endblock %}
