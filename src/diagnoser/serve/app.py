@@ -134,6 +134,7 @@ MESSAGES = {
     "assigned": ("ok", "Saved. Press Scan record folders on Setup again any time; it keeps these choices."),
     "pictures_saved": ("ok", "Saved. A picture marked as a document to read is taken in by the next Extract on Setup; a new scan keeps these choices."),
     "authors_saved": ("ok", "Saved who wrote those files. Files written by you or an AI chat are listed below to check before anything is sent."),
+    "folder_authors_saved": ("ok", "Saved folder default authors. New files in those folders will use them; personal files still wait for your approval before sending."),
     "sending_send": ("ok", "Saved. That file is sent as you saw it, at the next extract."),
     "sending_note": ("ok", "Saved. That file stays on this computer: the next extract keeps it as a local note."),
     "sending_leave": ("ok", "Saved. That file is left out, and nothing reads it."),

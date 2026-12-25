@@ -1720,10 +1720,14 @@ def authors_model(cfg: MachineConfig) -> dict[str, Any]:
     """Who wrote each unread document, for the Extract page: the undecided by folder, the decided, and the personal ones
     with what the owner has said about sending them. `staged` are those read already, which wait in Review."""
     root = cfg.data_root
-    out: dict[str, Any] = {"folders": [], "decided": [], "personal": [], "staged": [], "undecided": 0, "to_check": 0, "labels": AUTHOR_LABELS}
+    out: dict[str, Any] = {"folders": [], "decided": [], "personal": [], "staged": [], "folder_defaults": [], "undecided": 0, "to_check": 0, "labels": AUTHOR_LABELS}
     if root is None:
         return out
     inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
+    out["folder_defaults"] = [
+        {"root": r_tok, "folder": folder, "author": author}
+        for (r_tok, folder), author in sorted(inv.folder_authors.items())
+    ]
     waiting = unread_documents(root, inv)
     personal = textdoc.Masker.from_identities(root / "private" / "identities.json", personal=True) if waiting else None
     folders: dict[tuple[str, str], dict[str, Any]] = {}

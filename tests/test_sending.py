@@ -649,3 +649,67 @@ def test_a_file_that_wont_open_is_refused_in_plain_words(home, monkeypatch):
     monkeypatch.setattr(sending, "outgoing", broken)
     r = c.post(f"/setup/run/extract/check/{home.note}", data={"choice": "send", "mark": mark}, headers=POST)
     assert r.status_code == 422 and "the file couldn&#39;t be read" in r.text and "somewhere" not in r.text and home.entry().sending is None
+
+
+def test_folder_default_author_persists_and_applies_to_new_files(home):
+    folder = inventory.folder_of(home.entry(home.note).path)
+    root_tok = home.entry(home.note).root
+    # Save folder default via the Extract page form (remember_folder=1)
+    c = home.client()
+    r = c.post(
+        "/setup/run/extract/authors",
+        data={
+            "root_token": root_tok,
+            "folder_name": folder,
+            "folder": "provider",
+            "remember_folder": "1",
+            f"author-{home.note}": "",
+        },
+        headers=POST,
+    )
+    assert r.status_code == 303 and "msg=authors_saved" in r.headers["location"]
+    assert home.entry(home.note).author == "provider"
+    inv = inventory.Inventory.load(home.root / "private" / "inventory.json")
+    assert inv.folder_authors[(root_tok, folder)] == "provider"
+
+    # A brand-new file added to the same folder inherits the default on scan+write
+    new_file = home.path.parent / "second_clinic_note.md"
+    new_file.write_text("TSH 2.5 mIU/L\n", encoding="utf-8", newline="\n")
+    inventory.write(home.fx.cfg, inventory.scan(home.fx.cfg).inventory)
+    new_id = sha256_file(new_file)[:16]
+    assert home.entry(new_id).author == "provider"
+
+    # Individual override is preserved on rescan
+    sending.set_authors(home.root, {new_id: "self"})
+    inventory.write(home.fx.cfg, inventory.scan(home.fx.cfg).inventory)
+    assert home.entry(new_id).author == "self"
+
+    # Folder default "self" assigns author to new files, but NEVER approves sending
+    r_upd = c.post(
+        "/setup/run/extract/folder-authors",
+        data={f"fa-{root_tok}\x1f{folder}": "self"},
+        headers=POST,
+    )
+    assert r_upd.status_code == 303 and "msg=folder_authors_saved" in r_upd.headers["location"]
+    personal_file = home.path.parent / "third_self_note.md"
+    personal_file.write_text("My note: TSH 2.8\n", encoding="utf-8", newline="\n")
+    inventory.write(home.fx.cfg, inventory.scan(home.fx.cfg).inventory)
+    personal_id = sha256_file(personal_file)[:16]
+    assert home.entry(personal_id).author == "self"
+    assert home.entry(personal_id).sending is None
+    assert home.entry(personal_id).approved is None
+    assert sending.undecided(home.entry(personal_id)) == sending.NOT_APPROVED
+
+    # Clearing the folder default stops auto-assigning future scans without changing existing files
+    r_clr = c.post(
+        "/setup/run/extract/folder-authors",
+        data={f"fa-{root_tok}\x1f{folder}": ""},
+        headers=POST,
+    )
+    assert r_clr.status_code == 303 and "msg=folder_authors_saved" in r_clr.headers["location"]
+    fourth = home.path.parent / "fourth_note.md"
+    fourth.write_text("Another note\n", encoding="utf-8", newline="\n")
+    inventory.write(home.fx.cfg, inventory.scan(home.fx.cfg).inventory)
+    fourth_id = sha256_file(fourth)[:16]
+    assert home.entry(fourth_id).author is None
+    assert home.entry(personal_id).author == "self"
