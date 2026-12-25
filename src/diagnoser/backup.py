@@ -830,6 +830,7 @@ def _read_archive(archive: Path, identity, sink=None, tick=None) -> dict:
     created = manifest.get("created")
     return {
         "names": sorted(seen),
+        "hashes": {name: sha for name, (_size, sha) in seen.items()},
         "files": len(seen),
         "data": len(seen) - len(raw),
         "raw": len(raw),

@@ -17,6 +17,7 @@ and trades places with it only when everything has checked out:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
@@ -29,6 +30,7 @@ from pathlib import Path
 
 from diagnoser import backup
 from diagnoser.config import ConfigError, Context, MachineConfig
+from diagnoser.datainit import SKELETONS
 from diagnoser.errors import UserError
 from diagnoser.layout import BAD, RULES, is_junk
 from diagnoser.paths import atomic_write_text, is_within
@@ -106,7 +108,25 @@ def here(root: Path) -> Holdings:
 
 
 def in_backup(counts: dict) -> Holdings:
-    return _holdings([n.removeprefix("data/") for n in counts["names"] if n.startswith("data/")], counts["created"])
+    """Counted as `here` counts a data root: without `init`'s untouched starter files."""
+    starters = {"data/" + "/".join(parts): hashlib.sha256(text.encode("utf-8")).hexdigest() for parts, text in SKELETONS.items()}
+    names = [n.removeprefix("data/") for n in counts["names"] if n.startswith("data/") and starters.get(n) != counts["hashes"][n]]
+    return _holdings([n for n in names if n.split("/")[0] not in _NOT_RECORDS], counts["created"])
+
+
+def not_in_backup(root: Path, counts: dict) -> int:
+    """How many files of records here the backup lacks or holds otherwise: what a restore would leave in the set-aside
+    folder only. The note of the backup itself, written after it was made, doesn't count; a file that can't be read does."""
+    apart = 0
+    for rel in records_in(root):
+        if rel == f"private/{backup.SHARED_FILE}":
+            continue
+        try:
+            same = hashlib.sha256((root / rel).read_bytes()).hexdigest() == counts["hashes"].get(f"data/{rel}")
+        except OSError:
+            same = False
+        apart += not same
+    return apart
 
 
 def look(archive: Path, identity, tick=None) -> dict:

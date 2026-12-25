@@ -246,13 +246,15 @@ def backup_router(state, render, load) -> APIRouter:
         coming = page_restore.in_backup(opened.counts)
         try:
             now = page_restore.here(cfg.data_root)
+            newer = bool(now.files and coming.last_change and max(now.last_entry, now.last_change) > coming.last_change)
+            apart = 0 if newer else page_restore.not_in_backup(cfg.data_root, opened.counts)
             reads = any(page_restore.holds_papers(p) for p in cfg.raw_roots.values())
         except (UserError, OSError):
             return _restore_page(request, cfg, 422, error=UNREADABLE)
         return _page(request, "restore_review.html", status, cfg=cfg, **{
             "ticket": opened.ticket, "now": now, "coming": coming, "papers": opened.counts["raw"],
             "made_on": opened.counts["machine"], "in_drive": drive_mode(cfg.data_root) != "local",
-            "newer_here": bool(now.files and coming.last_change and max(now.last_entry, now.last_change) > coming.last_change),
+            "newer_here": newer, "apart": apart,
             "reads_papers": reads, "take_papers": not reads, "papers_folder": str(_new_folder(state.ctx.home / "Restored papers")),
             "set_aside": False, **model,
         })

@@ -321,6 +321,10 @@
         return true;
       }
       card.dataset.taskStatus = st.status;
+      var steps = card.querySelectorAll("[data-task-when]");  // the next step for how it ended
+      for (var i = 0; i < steps.length; i += 1) {
+        steps[i].hidden = steps[i].dataset.taskWhen.split(" ").indexOf(st.status) < 0;
+      }
       if (cancelForm && cancelForm.parentNode) {
         cancelForm.parentNode.removeChild(cancelForm);
       }

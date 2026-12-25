@@ -683,7 +683,7 @@ label.drop { font-size: var(--text-sm); color: var(--ink-2); }
 .md-view hr { margin: var(--space-3) 0; }
 .md-view pre { padding: var(--space-2) var(--space-3); overflow-x: auto; }
 .ai-json { border: 1px solid var(--line); padding: var(--space-3); }
-pre.numbered { overflow-x: auto; white-space: pre; }
+pre.numbered { overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 mark.redacted-pill { background: var(--pill-bg); color: var(--pill-fg); border: 1px solid var(--pill-border); padding: 0 5px; border-radius: 4px; font-family: var(--font-mono); font-size: 0.88em; font-weight: 600; }
 .redaction-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .mask-box { margin-top: var(--space-5); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-4); background: var(--surface-2); }

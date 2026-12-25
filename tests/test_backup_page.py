@@ -286,6 +286,48 @@ def test_records_already_here_are_shown_and_set_aside_only_when_asked(made):
     assert not (m.root / "events" / "pa" / "2026-12" / "desktop-2026-12-20.jsonl").exists()
 
 
+def test_an_entry_saved_after_todays_backup_is_warned_of(made, monkeypatch):
+    m = made
+    for rel, held in _data(m.fx).items():  # this computer holds just what the backup does
+        (m.root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (m.root / rel).write_bytes(held)
+    (m.root / "private" / "backup_state.json").write_text("{}", encoding="utf-8")  # written after the backup, holds no records
+    real = page_restore._holdings
+    monkeypatch.setattr(page_restore, "_holdings", lambda rels, _day: real(rels, "2099-01-01"))  # both changed the same day
+    page = m.review()
+    assert "in the backup, or" not in page and "newer than the backup" not in page
+    log = sorted((m.root / "events").rglob("*.jsonl"))[0]
+    log.write_bytes(log.read_bytes() + b"{}\n")
+    assert "1 file of records here isn't in the backup, or differs from it." in m.review()
+
+
+def test_both_sides_count_the_same_files(made):
+    m = made
+    counts = backup._read_archive(m.archive, backup.identity_from(m.secret))
+    here = [r for r in page_restore.records_in(m.fx.data_root) if r != "private/backup_state.json"]
+    assert page_restore.in_backup(counts).files == len(here)
+    assert page_restore.not_in_backup(m.fx.data_root, counts) == 0
+
+
+def test_the_next_step_is_offered_only_when_there_is_one(made):
+    m = made
+    r = m.look(secret=backup.make_key()[0])
+    assert _wait(m.state, r).status == "failed"
+
+    def offered(r) -> list[str]:
+        """The steps the task page shows; enhance.js shows the others when the task ends that way."""
+        steps = re.findall(r'<span data-task-when="([a-z ]+)"( hidden)?><a href="([^"]+)"', m.client.get(r.headers["location"]).text)
+        assert [(when, href) for when, _, href in steps] == [("completed", "/setup/restore/review"), ("failed cancelled", "/setup/restore")]
+        return [href for _, hidden, href in steps if not hidden]
+
+    assert offered(r) == ["/setup/restore"]
+    r = m.look()
+    task = _wait(m.state, r)
+    assert task.status == "completed" and offered(r) == ["/setup/restore/review"]
+    task.status = "running"
+    assert offered(r) == []
+
+
 def test_a_folder_of_papers_in_use_keeps_its_place(made):
     m = made
     (m.mine / "scan.pdf").write_bytes(b"mine")

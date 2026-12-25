@@ -25,7 +25,8 @@
   </table>
   </div>
   {% if made_on %}<p class="muted">The backup was made on the computer called <code>{{ made_on }}</code>.</p>{% endif %}
-  {% if newer_here %}<p class="banner warn"><strong>What is here is newer than the backup.</strong> After a restore, Diagnoser shows the records as they were on {{ coming.last_change }}. What came later stays only in the folder that is set aside.</p>{% endif %}
+  {% if newer_here %}<p class="banner warn"><strong>What is here is newer than the backup.</strong> After a restore, Diagnoser shows the records as they were on {{ coming.last_change }}. What came later stays only in the folder that is set aside.</p>
+  {% elif apart %}<p class="banner warn"><strong>{{ apart }} file{{ "" if apart == 1 else "s" }} of records here {{ "isn't" if apart == 1 else "aren't" }} in the backup, or {{ "differs" if apart == 1 else "differ" }} from it.</strong> After a restore, what {{ "it holds stays" if apart == 1 else "they hold stays" }} only in the folder that is set aside.</p>{% endif %}
   {% if in_drive %}<p class="banner warn">Your data folder is in Google Drive, so every computer that shares it gets the restored records too. Stop Diagnoser on the others first.</p>{% endif %}
 </section>
 

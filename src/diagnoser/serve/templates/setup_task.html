@@ -34,6 +34,6 @@
     </div>
   </form>
   {% endif %}
-  <p class="setup-actions">{% if task.next_href %}<a href="{{ task.next_href }}">{{ task.next_label }}</a> · {% endif %}<a href="/setup">Return to Setup</a></p>
+  <p class="setup-actions">{% if task.kind == "restore" %}<span data-task-when="completed"{% if task.status != "completed" %} hidden{% endif %}><a href="{{ task.next_href }}">{{ task.next_label }}</a> · </span><span data-task-when="failed cancelled"{% if task.status not in ("failed", "cancelled") %} hidden{% endif %}><a href="/setup/restore">Try again</a> · </span>{% elif task.next_href %}<a href="{{ task.next_href }}">{{ task.next_label }}</a> · {% endif %}<a href="/setup">Return to Setup</a></p>
 </section>
 {% endblock %}
