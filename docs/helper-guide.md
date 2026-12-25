@@ -22,8 +22,8 @@ For the person setting Diagnoser up for a relative. It goes from the download to
 
 ## The first paper
 
-- [ ] Press **Scan record folders**. If a file needs a person, assign it under **Inventory**. A photo is read only once you mark it as a document there.
-- [ ] Press **Extract new files**. Say who wrote each file when asked.
+- [ ] On Home, press **Add new papers**. It looks in the papers folder and opens **New papers**, which asks for what it still needs.
+- [ ] Say who wrote each file when asked. If it says a file needs a person, or a picture needs a look, press the button there and answer on **Inventory**. A photo is read only once you mark it as a document.
 - [ ] Open **Read only some of them** and pick **3 files (test batch)**. Check the page count and the cost estimate, then press **Yes, read these papers**. This is the step that sends papers to Google and costs money.
 - [ ] On **Review**, compare one paper with what was read, line by line: names of tests, numbers, units and dates. Correct it and press **Verify**.
 - [ ] Press **Update database** on Setup. Look at **Trends**. If a test is missing from the charts, open **LOINC map** under **Records & setup**.

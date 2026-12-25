@@ -32,7 +32,7 @@ Rules (PLAN §4.4):
   warning only: the review queue and the extract dry run say so, and nothing is
   merged or skipped. Text and page counts aren't compared; the scan doesn't
   keep a text-layer hash, and reading every page again would cost more than
-  the warning is worth. The owner can say on Setup's extract page that the two
+  the warning is worth. The owner can say on Setup's New papers page that the two
   differ: that clears the warning, and `kept_apart` carries the choice to later
   files in the same place, such as a monthly export that keeps its name;
 - a text too long for one document is kept under `long_texts`, and its parts
@@ -143,6 +143,7 @@ class Entry:
     kept_apart: str | None = None  # the doc_id `new_copy_of` held, once the owner said the two are different documents
     picture: str | None = None  # the owner's word on an image file: "document" or "not_document"
     author: str | None = None  # the owner's word on who wrote it: a clinic ("provider"), "self" or "ai"
+    author_assumed: bool = False  # `author` is the folder's remembered answer; nobody has said it of this file
     sending: str | None = None  # the owner's word on a personal document: "send", "note" (keep it here) or "leave"
     approved: str | None = None  # for "send": the mark of exactly what the owner was shown (sending.py)
     part: Part | None = None  # for a part of a long text; `path` is the file's and `sha256` is of the part's own lines
@@ -211,6 +212,7 @@ class Entry:
             kept_apart=v.get("kept_apart"),
             picture=v.get("picture") if v.get("picture") in PICTURE_CHOICES else None,
             author=v.get("author") if v.get("author") in AUTHORS else None,
+            author_assumed=bool(v.get("author_assumed", False)),
             sending=v.get("sending") if v.get("sending") in SENDING_CHOICES else None,
             approved=v.get("approved") if isinstance(v.get("approved"), str) else None,
             part=Part(**{k: v["part"][k] for k in _PART_FIELDS}) if v.get("part") else None,
@@ -230,6 +232,8 @@ class Entry:
             out["copies"] = [{"root": r, "path": p} for r, p in sorted(self.copies)]
         if self.missing:
             out["missing"] = True
+        if self.author_assumed:
+            out["author_assumed"] = True
         if self.part:
             out["part"] = {k: getattr(self.part, k) for k in _PART_FIELDS}
         if self.parts:
@@ -705,7 +709,7 @@ def _apply_folder_author(e: Entry, folder_authors: dict[tuple[str, str], str]) -
     author = folder_authors.get((e.root, folder_of(e.path)))
     if author not in AUTHORS:
         return False
-    e.author = author
+    e.author, e.author_assumed = author, True
     return True
 
 
@@ -718,7 +722,7 @@ def write(cfg: MachineConfig, inv: Inventory) -> None:
         if doc_id in inv.entries and e.profile and not inv.entries[doc_id].profile:
             inv.entries[doc_id].profile = e.profile
         if doc_id in inv.entries:
-            for name in ("picture", "author", "sending", "approved"):  # only the page sets these
+            for name in ("picture", "author", "author_assumed", "sending", "approved"):  # only the page sets these
                 setattr(inv.entries[doc_id], name, getattr(e, name))
         if doc_id in inv.entries and (e.kept_apart or inv.entries[doc_id].kept_apart):  # only the page changes this on a known file
             inv.entries[doc_id].new_copy_of, inv.entries[doc_id].kept_apart = e.new_copy_of, e.kept_apart

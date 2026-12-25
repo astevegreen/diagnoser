@@ -45,7 +45,8 @@
   <tr><th>File</th>{% if names | length > 1 %}<th>Whose</th>{% endif %}<th>What happens to it</th></tr>
   {% for f in files %}
   <tr>
-    <td><span class="path">{{ f.name }}</span>{% if f.parts > 1 %} <span class="muted">a long text, {{ f.parts }} parts</span>{% endif %}</td>
+    <td><span class="path">{{ f.name }}</span>{% if f.parts > 1 %} <span class="muted">a long text, {{ f.parts }} parts</span>{% endif %}
+      {%- if f.assumed and f.author %}<br><span class="muted">Written by: {{ authors.labels[f.author] }}, assumed from your answer for this folder. <a href="#change-authors">Change<span class="visually-hidden"> who wrote {{ f.name }}</span></a></span>{% endif %}</td>
     {% if names | length > 1 %}<td>{{ names.get(f.profile) or f.profile }}</td>{% endif %}
     <td>{% if f.checked and not (f.kind == "text" and chosen_note) %}Sent to Gemini: {{ sheets(f) }}, as you checked it
       {%- elif f.kind == "pdf" %}Sent to Gemini: {{ sheets(f) }}, as {{ "it is" if f.pages == 1 else "they are" }}
@@ -102,7 +103,7 @@
     <tr>
       <td>{{ file_name(r) }}</td>
       <td>{{ authors.labels[r.author] }}</td>
-      <td>{% if r.parts and r.to_check and r.to_check < r.parts %}{{ r.to_check }} part(s): {% endif %}{{ {"mixed": "Each part as you said", "check": "Not checked yet", "changed": "Changed since you checked it", "send": "Sent at the next extract", "kept": "Kept as a local note, not sent", "left": "Left out"}[r.state] }}</td>
+      <td>{% if r.parts and r.to_check and r.to_check < r.parts %}{{ r.to_check }} part(s): {% endif %}{{ {"mixed": "Each part as you said", "check": "Not checked yet", "changed": "Changed since you checked it", "send": "Sent the next time you read papers", "kept": "Kept as a local note, not sent", "left": "Left out"}[r.state] }}</td>
       <td><a href="{{ check_href(r) }}">{% if r.state in ("check", "changed") %}Check what would be sent{% else %}Look again or change{% endif %}<span class="visually-hidden"> for {{ r.name }}</span></a></td>
     </tr>
     {% endfor %}
@@ -111,7 +112,7 @@
   {% endif %}
 
   {% if authors.decided %}
-  <details>
+  <details id="change-authors">
     <summary>Change who wrote a file ({{ authors.decided | length }} decided)</summary>
     <form method="post" action="/setup/run/extract/authors" class="setup-form">
       <div class="scroll">
@@ -119,7 +120,7 @@
         <tr><th>File</th><th>Written by</th></tr>
         {% for r in authors.decided %}
         <tr>
-          <td>{{ file_name(r) }} <span class="muted">{{ r.folder }}</span></td>
+          <td>{{ file_name(r) }} <span class="muted">{{ r.folder }}{% if r.assumed %}, assumed from your answer for the folder{% endif %}</span></td>
           <td><select name="author-{{ r.doc_id }}" aria-label="Who wrote {{ r.name }}">{% for value, label in authors.labels.items() %}<option value="{{ value }}"{% if r.author == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
         </tr>
         {% endfor %}
@@ -182,7 +183,7 @@
 {% if preview %}
 <section aria-labelledby="extract-preview-heading">
   {% set listed = preview.by_file %}
-  <h2 id="extract-preview-heading">{% if listed %}{{ listed | length }} file{{ '' if listed | length == 1 else 's' }} ready to read{% elif authors_first %}Nothing is ready to read yet{% else %}Nothing new to read{% endif %}</h2>
+  <h2 id="extract-preview-heading">{% if listed %}{{ listed | length }} file{{ '' if listed | length == 1 else 's' }} ready to read{% elif authors_first or waits %}Nothing is ready to read yet{% else %}Nothing new to read{% endif %}</h2>
   {% if listed %}
   {{ file_table(listed[:12]) }}
   {% if listed | length > 12 %}
@@ -197,11 +198,14 @@
     Your AI reader key is not saved yet &mdash; <a href="/setup#gemini-key">add it on Setup</a> first. Without it, only spreadsheets and notes kept on this computer can be read.
     {% endif %}
   </p>
-  <p id="extract-estimate" class="banner {% if preview.over %}warn{% else %}calm{% endif %}">
-    <strong>Pages and cost:</strong> {{ preview.pages }} page(s) waiting for Gemini (each text note counts as one),
-    {{ preview.estimate }}. This is an estimate, at {{ preview.page_cost }} a page; a poor scan page read twice costs more.
-    {% if preview.second_pages %}Up to {{ preview.second_pages }} of those pages may go to your second model, <code>{{ preview.second_model }}</code>: a lab report goes to it only when a result on it can't be checked. That model can cost more a page.{% endif %}
-    {% if preview.over %}That is over this machine's limit of {{ preview.ceiling }} pages: a batch over it is sent only with the box below ticked for its own page count.{% endif %}
+  {# One count for what the form does as it stands. A chosen batch has its own beside the button, so this one says it is for all. #}
+  {% set whole = not chosen_limit and chosen_type == "all" %}
+  {% set counted = plan if whole else preview %}
+  <p id="extract-estimate" class="banner {% if counted.over %}warn{% else %}calm{% endif %}">
+    <strong>Pages and cost{% if not whole %} if every ready file is sent{% endif %}:</strong>
+    {% if not counted.pages %}nothing goes to Gemini.{% else %}{{ counted.pages }} page(s) go to Gemini{% if preview.ready_text and not (whole and chosen_note) %} (each text note counts as one){% endif %}, {{ counted.estimate }}. This is an estimate, at {{ preview.page_cost }} a page; a poor scan page read twice costs more.
+    {% if counted.second_pages %}Up to {{ counted.second_pages }} of those pages may go to your second model, <code>{{ counted.second_model }}</code>: a lab report goes to it only when a result on it can't be checked. That model can cost more a page.{% endif %}{% endif %}
+    {% if counted.over %}That is over this machine's limit of {{ preview.ceiling }} pages: a batch over it is sent only with the box below ticked for its own page count.{% endif %}
   </p>
   {% endif %}
 
@@ -270,7 +274,7 @@
   {% if preview.total_ready %}
   <form method="post" action="/setup/run/extract" data-async-task-action="/setup/tasks/extract" class="setup-form fields" aria-labelledby="extract-preview-heading">
     <input type="hidden" name="shown_pages" value="{{ preview.pages }}">
-    <input type="hidden" name="shown_files" value="{{ preview.sent_ids | join(' ') }}">
+    <input type="hidden" name="shown_files" value="{{ preview.shown_files }}">
     <input type="hidden" name="shown_second_model" value="{% if preview.second_pages %}{{ preview.second_model }}{% endif %}">
     <details class="more-fields"{% if chosen_limit or chosen_type != "all" %} open{% endif %}>
     <summary>Read only some of them</summary>
@@ -303,7 +307,7 @@
       </div>
       <span id="extract-confirm-hint" class="muted hint">The tick is for the file type and batch size chosen above when this page opened. Choose another and the batch over the limit stops before sending anything, and shows its own pages to confirm.</span>
     </div>
-    {% elif plan and (chosen_limit or chosen_type != "all" or chosen_note) %}
+    {% elif plan and (chosen_limit or chosen_type != "all") %}
     <p class="banner calm" id="extract-confirm"><strong>This batch:</strong> {% if plan.pages %}{% if plan.second_pages %}up to {% endif %}{{ plan.pages }} page(s) to Gemini, {{ plan.estimate }} (an estimate){% if plan.second_pages %}, {{ plan.second_pages }} of them to your second model{% endif %}{% else %}nothing goes to Gemini{% endif %}. Counted for the choices in this form when this page opened.</p>
     {% endif %}
     {% if batch and (chosen_limit or chosen_type != "all") %}
@@ -315,7 +319,7 @@
         <input type="checkbox" id="extract-text-as-note" name="text_as_note" value="1"{% if chosen_note %} checked{% endif %}>
         <label for="extract-text-as-note">Store text, Word and web-page files locally as scrubbed notes (not sent to Gemini; results in them aren't picked out)</label>
       </div>
-      <span id="extract-text-as-note-hint" class="muted hint">Checked: scrubs your privacy list and saves each note locally without calling Gemini. Unchecked: sends masked numbered lines to Gemini to extract structured lab rows, conditions, and medications for Review.</span>
+      <span id="extract-text-as-note-hint" class="muted hint">Checked: scrubs your privacy list and saves each note locally without calling Gemini. Unchecked: sends masked numbered lines to Gemini to extract structured lab rows, conditions, and medications for Review.{% if chosen_note and not chosen_limit and chosen_type == "all" %} Then {{ preview.pages }} page(s) go to Gemini in all, {{ preview.estimate }}.{% endif %}</span>
     </div>
     {% endif %}
     <div class="setup-btn-row">
@@ -327,6 +331,9 @@
   {% if nothing %}
   <p class="banner {{ nothing[0] }}" role="status">{{ nothing[1] | linked }}</p>
   {{ add_papers() }}
+  {% elif waits and not authors_first %}
+  <p class="banner info" role="status">{{ waits[0] }}</p>
+  <p><a href="{{ waits[1] }}" class="btn-link big">{{ waits[2] }}</a></p>
   {% else %}
   <p>First answer the question above about who wrote each file.</p>
   {% endif %}

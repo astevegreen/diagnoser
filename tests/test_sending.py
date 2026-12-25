@@ -461,7 +461,7 @@ def test_review_goes_by_the_author_given_on_the_extract_page(home, which, staged
 
 
 def test_a_document_read_before_this_can_be_cleared_and_read_again(home):
-    """One staged before authors were asked: the Extract page lists it, so `extract <doc_id>` has a way through."""
+    """One staged before authors were asked: the New papers page lists it, so `extract <doc_id>` has a way through."""
     sending.set_authors(home.root, {home.note: "provider"})
     home.run()
     path = home.root / "private" / "inventory.json"
@@ -490,7 +490,7 @@ def test_the_extract_page_asks_who_wrote_each_file_by_folder(home):
     c = home.client()
     page = c.get("/setup/run/extract").text
     assert "Who wrote each file?" in page and f'name="author-{home.note}"' in page and "nobody has said who wrote it" in page
-    assert "wait for you on Extract new files" in c.get("/setup").text
+    assert "wait for you on Read new papers" in c.get("/setup").text
     scan, digital = home.key("scan"), home.key("digital")
     r = c.post("/setup/run/extract/authors", data={"folder": "provider", f"author-{home.note}": "self", f"author-{digital}": "", f"author-{scan}": "someone"}, headers=POST)
     assert r.headers["location"] == "/setup/run/extract?msg=authors_saved#authors"  # two still wait
@@ -515,7 +515,7 @@ def test_the_check_page_shows_what_goes_and_only_its_button_allows_it(home):
         assert home.entry().sending is None
     r = c.post(url, data={"choice": "send", "mark": out.mark}, headers=POST)
     assert r.headers["location"] == "/setup/run/extract?msg=sending_send" and home.entry().approved == out.mark
-    assert "Sent at the next extract" in c.get("/setup/run/extract").text
+    assert "Sent the next time you read papers" in c.get("/setup/run/extract").text
     c.post(url, data={"choice": "leave", "mark": out.mark}, headers=POST)
     assert (home.entry().sending, home.entry().approved) == ("leave", None) and "Left out" in c.get("/setup/run/extract").text
     c.post(url, data={"choice": "note", "mark": out.mark}, headers=POST)
@@ -539,7 +539,7 @@ def test_a_clinics_or_unknown_file_has_no_check_page(home):
     c = home.client()
     for doc_id in (home.note, home.key("digital"), "0" * 16):
         page = c.get(f"/setup/run/extract/check/{doc_id}").text
-        assert "say who wrote it on the Extract page" in page and 'name="choice"' not in page
+        assert "say who wrote it on the New papers page" in page and 'name="choice"' not in page
         assert c.get(f"/setup/run/extract/check/{doc_id}/page/1.jpg").status_code == 404
 
 
@@ -685,7 +685,7 @@ def test_a_file_that_wont_open_is_refused_in_plain_words(home, monkeypatch):
 def test_folder_default_author_persists_and_applies_to_new_files(home):
     folder = inventory.folder_of(home.entry(home.note).path)
     root_tok = home.entry(home.note).root
-    # Save folder default via the Extract page form (remember_folder=1)
+    # Save folder default via the New papers page form (remember_folder=1)
     c = home.client()
     r = c.post(
         "/setup/run/extract/authors",
@@ -844,3 +844,141 @@ def test_a_paged_note_goes_nowhere_when_the_form_isnt_what_was_shown(home, monke
     assert "This can't be read for results: it is over 0 pages" in c.get(url).text
     r = c.post(url, data={"confirm_pages": "1", "author": "self"}, headers=POST)
     assert r.status_code == 422 and home.fake.calls == []
+
+
+# ---- what the New papers page showed is what goes, or nothing does ------------------------------------------------
+
+
+def _shown_fields(c):
+    page = c.get("/setup/run/extract").text
+    return {n: re.search(rf'name="{n}" value="([^"]*)"', page).group(1) for n in ("shown_pages", "shown_files", "shown_second_model")}
+
+
+def _action(home, **kw):
+    state = ServeState(ctx=home.fx.ctx, port=PORT, mode="real")
+    return setup_page.run_extract_action(state, home.fx.ctx.load(), home.fake, **kw)
+
+
+def _after_the_check(monkeypatch, act):
+    real = setup_page.check_extract_pages
+
+    def check(*a, **k):
+        real(*a, **k)
+        act()
+
+    monkeypatch.setattr(setup_page, "check_extract_pages", check)
+
+
+@pytest.mark.parametrize("batch", [{}, {"file_type": "pdf"}, {"batch_limit": 3}])
+def test_a_file_made_ready_after_the_check_isnt_sent(home, monkeypatch, batch):
+    digital, scan = home.key("digital"), home.key("scan")
+    sending.set_authors(home.root, {digital: "provider"})
+    _after_the_check(monkeypatch, lambda: sending.set_authors(home.root, {scan: "provider"}))
+    _action(home, **batch)
+    assert [r.sha256[:16] for r in home.fake.calls] == [digital]
+
+
+def test_a_checked_batch_doesnt_read_a_staged_file_again(home, monkeypatch):
+    digital = home.key("digital")
+    sending.set_authors(home.root, {digital: "provider"})
+    other = Fake({}, model="another-model")  # its reply isn't in this model's cache
+    _after_the_check(monkeypatch, lambda: extract.run_extract(home.fx.cfg, other, [digital], engine=fixtures._NoWordsEngine()))
+    _action(home, batch_limit=3)
+    assert len(other.calls) == 1 and home.fake.calls == []
+
+
+@pytest.mark.parametrize("url", ["/setup/run/extract", "/setup/tasks/extract"])
+@pytest.mark.parametrize("change", ["clinic now", "approval", "privacy list"])
+def test_a_file_that_would_go_another_way_than_the_page_said_isnt_sent(home, monkeypatch, url, change):
+    from diagnoser import cli
+
+    digital = home.key("digital")
+    if change == "privacy list":
+        sending.set_authors(home.root, {home.note: "provider"})
+    else:
+        home.allow(digital)
+    monkeypatch.setattr(cli, "make_transcriber", lambda: home.fake)
+    c = home.client()
+    fields = _shown_fields(c)
+    assert "as you checked it" in c.get("/setup/run/extract").text or change == "privacy list"
+    if change == "clinic now":  # in another tab: it would go as its raw page
+        sending.set_authors(home.root, {digital: "provider"})
+    elif change == "approval":  # looked at again under a longer list, and allowed: other text than this page promised
+        home.hide("TSH")
+        home.allow(digital)
+    else:
+        home.hide("Vitamin Testperson")
+    r = c.post(url, data=fields, headers=POST | ({"Accept": "application/json"} if "tasks" in url else {}))
+    assert "another way than this page said" in r.text and home.fake.calls == []
+    again = _shown_fields(c)  # the new page's promise is another, and holds
+    assert again["shown_files"] != fields["shown_files"]
+    shown = setup_page.parse_shown(again["shown_pages"], again["shown_second_model"], again["shown_files"])
+    _action(home, shown=shown)
+    assert len(home.fake.calls) == 1
+
+
+@pytest.mark.parametrize("when", ["after the check", "during the run"])
+def test_the_promise_holds_through_the_run(home, monkeypatch, when):
+    digital, scan = home.key("digital"), home.key("scan")
+    for d in (digital, scan):
+        home.allow(d)
+
+    def both_a_clinics():
+        sending.set_authors(home.root, {digital: "provider", scan: "provider"})
+
+    if when == "after the check":
+        _after_the_check(monkeypatch, both_a_clinics)
+    else:
+        home.fake = Meanwhile(both_a_clinics)
+    _action(home)
+    assert len(home.fake.calls) == (0 if when == "after the check" else 1)
+    assert all(r.author == "self" for r in home.fake.calls)
+
+
+def test_a_longer_privacy_list_during_the_run_stops_the_next_clinics_text(home):
+    other = home.path.with_name("other.md")
+    other.write_text(NOTE + "Another line\n", encoding="utf-8", newline="\n")
+    inventory.write(home.fx.cfg, inventory.scan(home.fx.cfg).inventory)
+    sending.set_authors(home.root, {home.note: "provider", sha256_file(other)[:16]: "provider"})
+    home.fake = Meanwhile(lambda: home.hide("Vitamin Testperson"))
+    said = _action(home)
+    assert len(home.fake.calls) == 1 and "changed since: press Add new papers" in said
+
+
+def test_ticking_keep_here_isnt_refused_for_texts_the_page_asked_about(home):
+    """A text nobody gave an author isn't named, and stays on this computer: no loop of refusals."""
+    sending.set_authors(home.root, {home.key("digital"): "provider"})
+    c = home.client()
+    f = _shown_fields(c)
+    shown = setup_page.parse_shown(f["shown_pages"], f["shown_second_model"], f["shown_files"])
+    assert home.note not in shown.files
+    _action(home, shown=shown, text_as_note=True)
+    assert home.staged()["record"]["notes"] and [r.text for r in home.fake.calls] == [None]
+
+
+# ---- the folder's remembered answer --------------------------------------------------------------------------------
+
+
+def test_an_author_assumed_from_the_folder_is_said_beside_the_file_and_can_be_changed(home):
+    c = home.client()
+    said = "assumed from your answer for this folder"
+    sending.set_authors(home.root, {home.note: "provider"})
+    sending.set_folder_author(home.root, "pa1", "notes", "provider")
+    assert said not in c.get("/setup/run/extract").text  # the owner answered for this one
+    new = home.path.with_name("later.md")
+    new.write_text(NOTE + "A later line\n", encoding="utf-8", newline="\n")
+    inventory.write(home.fx.cfg, inventory.scan(home.fx.cfg).inventory)
+    inventory.write(home.fx.cfg, inventory.scan(home.fx.cfg).inventory)  # a second look forgets nothing
+    later = sha256_file(new)[:16]
+    page = c.get("/setup/run/extract").text
+    row = page[page.rindex('<span class="path">later.md'):].split("</tr>")[0]
+    assert page.count(said) == 1 and said in row and "A clinic, lab or pharmacy" in row and 'href="#change-authors"' in row
+    assert 'id="change-authors"' in page and f'name="author-{later}"' in page[page.index('id="change-authors"'):]
+    c.post("/setup/run/extract/authors", data={f"author-{later}": "provider"}, headers=POST)  # confirmed as it is
+    assert home.entry(later).author == "provider" and said not in c.get("/setup/run/extract").text
+
+
+def test_the_check_pages_lead_back_by_the_pages_name(home):
+    sending.set_authors(home.root, {home.note: "self"})
+    page = home.client().get(f"/setup/run/extract/check/{home.note}").text
+    assert "Back to New papers" in page and "Extract new files" not in page

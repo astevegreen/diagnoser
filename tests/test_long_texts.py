@@ -381,13 +381,13 @@ def test_the_answer_says_how_many_parts_it_was_for_and_how_many_are_left(home, m
         return c.get(c.post(url, data=shown | {"choice": choice}, headers=POST).headers["location"]).text
 
     page = answer(url, "send")
-    assert "Saved for 3 part(s) of that text. They are sent as you saw them, at the next extract. 1 part(s) are still to look at." in page
+    assert "Saved for 3 part(s) of that text. They are sent as you saw them, the next time you read papers. 1 part(s) are still to look at." in page
     assert "That file is sent" not in page
     page = answer(url[:-4], "send")  # one part on its own page, allowed already
-    assert "Saved for 1 part(s) of that text. It is sent as you saw it, at the next extract. 1 part(s) are still to look at." in page
+    assert "Saved for 1 part(s) of that text. It is sent as you saw it, the next time you read papers. 1 part(s) are still to look at." in page
     page = answer(url, "leave")
     assert "Saved for 1 part(s) of that text. It is left out, and nothing reads it. No part of it is left to look at." in page
-    assert "What to do" not in page  # back on the Extract page
+    assert "What to do" not in page  # back on the New papers page
     assert c.get("/setup/run/extract?msg=sending_send&parts=x&left=<b>").status_code == 200
 
 
@@ -465,7 +465,7 @@ def test_the_extract_page_masks_each_part_once(home, masked):
     sending._marks.clear()
     masked.clear()
     c = home.client()
-    assert "Sent at the next extract" in c.get("/setup/run/extract").text and sorted(masked) == sorted(ids)
+    assert "Sent the next time you read papers" in c.get("/setup/run/extract").text and sorted(masked) == sorted(ids)
     masked.clear()
     c.get("/setup/run/extract")
     c.get(f"/setup/run/extract/check/{ids[0]}")

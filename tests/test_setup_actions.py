@@ -163,7 +163,7 @@ def test_extract_two_step_preview_and_confirm(fx, fake_keyring, monkeypatch):
     # Step 2: POST /setup/run/extract runs extract with monkeypatched transcriber and redirects with counts
     called = []
 
-    def fake_run_extract(c, transcriber, doc_ids=None, on_error=None, engine=None):
+    def fake_run_extract(c, transcriber, doc_ids=None, on_error=None, engine=None, promised=None):
         called.append(True)
         r_out = extract.ExtractReport(staged=2, lab_rows=5)
         r_out.skip("0123456789abcdef", "unmapped")

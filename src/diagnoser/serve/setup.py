@@ -17,7 +17,7 @@ from diagnoser.serve import tasks
 
 _TASK_LABELS = {
     "inventory": ("file", "Scan record folders"),
-    "extract": ("file", "Extract new files"),
+    "extract": ("file", "Read new papers"),
     "import": ("step", "Import inbox & Garmin"),
     "refs": ("step", "Look up medication names"),
     "backup": ("file", "Encrypted backup"),
@@ -38,8 +38,8 @@ def _parts_message(request: Request) -> tuple[str, str] | None:
         return None
     one = said == 1
     text = f"Saved for {said} part(s) of that text. " + {
-        inventory.SEND: f"{'It is' if one else 'They are'} sent as you saw {'it' if one else 'them'}, at the next extract.",
-        inventory.KEEP_NOTE: f"{'It stays' if one else 'They stay'} on this computer: the next extract keeps {'it as a local note' if one else 'them as local notes'}.",
+        inventory.SEND: f"{'It is' if one else 'They are'} sent as you saw {'it' if one else 'them'}, the next time you read papers.",
+        inventory.KEEP_NOTE: f"{'It stays' if one else 'They stay'} on this computer: the next time you read papers, Diagnoser keeps {'it as a local note' if one else 'them as local notes'}.",
         inventory.LEAVE_OUT: f"{'It is' if one else 'They are'} left out, and nothing reads {'it' if one else 'them'}.",
     }[choice]
     if left is not None:
@@ -392,7 +392,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         if chosen_limit not in setup_page.EXTRACT_BATCH_CHOICES:  # one the select can't show: the box and select both use all
             chosen_limit = None
         chosen_note = text_as_note == "1" if text_as_note is not None else not has_key  # the box's default
-        plan = batch = nothing = None
+        plan = batch = nothing = waits = None
         copies: dict = {"flagged": [], "apart": []}
         authors: dict | None = None
         try:
@@ -403,7 +403,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 cfg, file_type=chosen_type, batch_limit=chosen_limit, text_as_note=chosen_note
             )
             plan = setup_page.extract_plan(cfg, doc_ids, text_as_note=chosen_note, model=transcribe.DEFAULT_MODEL)
-            if not (preview.total_ready or authors["undecided"] or authors["to_check"]):
+            waits = None if preview.total_ready else setup_page.waits_on_inventory(preview)
+            if not (preview.total_ready or authors["undecided"] or authors["to_check"] or waits):
                 nothing = setup_page.nothing_new(state.ctx, cfg, preview)
             error = None
             error_fixes: list[setup_page.FixAction] = []
@@ -429,6 +430,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             authors=authors,
             batch=batch,
             nothing=nothing,
+            waits=waits,
             folder_names={token: path.name for token, path in cfg.raw_roots.items()},
             names=dict(_profiles(cfg.data_root)),
             no_person=setup_page.NO_PERSON,
@@ -514,7 +516,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         return RedirectResponse("/setup#backup", status_code=303)
 
     def _authors(cfg) -> dict:
-        """The Extract page's files and what the owner said of each, one row for a long text."""
+        """The New papers page's files and what the owner said of each, one row for a long text."""
         return long_texts.by_file(setup_page.authors_model(cfg), inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json"))
 
     def _for_whole_files(root: Path, choices: dict[str, str]) -> dict[str, str]:
@@ -846,7 +848,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                     )
                 gates.check_encryption(state.ctx, cfg, what="Look up medication names")
             elif action == "extract":
-                gates.check_encryption(state.ctx, cfg, what="Extract new files")
+                gates.check_encryption(state.ctx, cfg, what="Read new papers")
                 limit = setup_page.parse_batch_limit(batch_limit_raw)
                 doc_ids, preview = setup_page.select_extract_candidates(
                     cfg, file_type=file_type, batch_limit=limit, text_as_note=bool(text_as_note)
@@ -866,7 +868,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 setup_page.check_extract_pages(  # refused here, before the task starts, so the page shows it at once
                     cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages,
                     model=transcribe.DEFAULT_MODEL, file_type=file_type, batch_limit=limit, shown=shown,
-                    sent_ids=preview.sent_ids,
+                    files=preview.files,
                 )
                 count = len(preview.files)
             elif action == "reading-test":
