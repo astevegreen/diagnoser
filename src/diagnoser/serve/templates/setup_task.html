@@ -13,7 +13,7 @@
   {% endif %}
 </header>
 
-<section class="task-status-card" data-task-id="{{ task.task_id }}" data-task-status="{{ task.status }}" data-status-url="/setup/tasks/{{ task.task_id }}/status" aria-live="polite">
+<section class="task-status-card" data-task-id="{{ task.task_id }}" data-task-status="{{ task.status }}" data-status-url="/setup/tasks/{{ task.task_id }}/status"{% if task.next_href %} data-next-shown="1"{% endif %} aria-live="polite">
   <p id="task-progress-text" class="task-progress-text"><strong>{{ task.progress_text }}</strong></p>
   <progress id="task-progress-bar" class="task-progress-bar" value="{{ task.done }}" max="{{ task.total if task.total > 0 else 1 }}">{{ task.progress_text }}</progress>
   <div id="task-result-region">
@@ -34,6 +34,6 @@
     </div>
   </form>
   {% endif %}
-  <p class="setup-actions">{% if task.kind == "restore" %}<span data-task-when="completed"{% if task.status != "completed" %} hidden{% endif %}><a href="{{ task.next_href }}">{{ task.next_label }}</a> · </span><span data-task-when="failed cancelled"{% if task.status not in ("failed", "cancelled") %} hidden{% endif %}><a href="/setup/restore">Try again</a> · </span>{% elif task.next_href %}<a href="{{ task.next_href }}">{{ task.next_label }}</a> · {% endif %}<a href="/setup">Return to Setup</a></p>
+  <p class="setup-actions">{% if task.kind == "restore" %}<span data-task-when="completed"{% if task.status != "completed" %} hidden{% endif %}><a href="{{ task.next_href }}">{{ task.next_label }}</a> · </span><span data-task-when="failed cancelled"{% if task.status not in ("failed", "cancelled") %} hidden{% endif %}><a href="/setup/restore">Try again</a> · </span>{% elif task.next_href %}<a href="{{ task.next_href }}"{% if task.status == "completed" %} class="btn-link"{% endif %}>{{ task.next_label }}</a> · {% endif %}<a href="/setup">Return to Setup</a></p>
 </section>
 {% endblock %}

@@ -1,0 +1,5 @@
+{# The one way in for a new paper (Home and Review): looks in the papers folders, then shows what was found. #}
+{% macro add_papers(back="", secondary=False) %}<form method="post" action="/home/scan-papers" class="add-papers-form">
+  {% if back %}<input type="hidden" name="back" value="{{ back }}">{% endif %}
+  <button type="submit" class="big{% if secondary %} secondary{% endif %}">Add new papers</button>
+</form>{% endmacro %}

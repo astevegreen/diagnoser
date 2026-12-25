@@ -362,7 +362,7 @@ def test_a_files_parts_are_looked_through_and_allowed_together(home, monkeypatch
     page = c.get(url).text
     assert list(marks(page)) == [f"mark-{ids[3]}"] and "question 34" in page
     r = c.post(url, data=marks(page) | {"choice": "send"}, headers=POST)
-    assert r.headers["location"] == "/setup/run/extract?msg=sending_send&parts=1&left=0#authors"
+    assert r.headers["location"] == "/setup/run/extract?msg=sending_send&parts=1&left=0"
     assert "You have answered for every part" in c.get(url).text
     assert home.run(*ids).staged == 4 and len(home.fake.calls) == 4
 

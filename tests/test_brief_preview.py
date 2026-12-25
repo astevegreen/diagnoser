@@ -129,7 +129,7 @@ def test_save_as_pdf_renders_without_the_hidden_sections_and_offers_a_download(p
     assert brief.TITLES["labs"] not in saved and brief.TITLES["issues"] in saved
 
     view = client.get(r.headers["location"]).text
-    assert "Saved" in view and f"/briefs/pa/{today}/brief.pdf?download=1" in view
+    assert "Your brief is saved as a PDF." in view and f"/briefs/pa/{today}/brief.pdf?download=1" in view
     dl = client.get(f"/briefs/pa/{today}/brief.pdf", params={"download": "1"})
     assert dl.headers["content-disposition"] == f'attachment; filename="pa-{today}-brief.pdf"'
     assert dl.content.startswith(b"%PDF")

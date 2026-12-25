@@ -140,6 +140,10 @@ One style each, by class, so templates only choose:
   `.attention-text`, `.attention-action`), most serious first. It replaces stacked banners. At the top it holds only
   what blocks something (disk encryption on a portable machine, unconfirmed agent settings); unfinished setup steps
   have their own row below the health cards.
+- **Add new papers**: `section.add-papers` at the top of Home once a person exists, and the same button on Review
+  (`_add_papers.html`). `.big` (44px at Normal) is for the one button that carries a person to the next step: this one,
+  the confirm page's **Yes, read these papers**, and **Start reviewing**. Each page of that path has one clear next button.
+- **Optional setup steps** are `calm` ("Optional, can wait"), never `warn` or "Next step", and come after new papers and Review.
 - **Loose ends**: `section.loose-ends` on Home, above the cards, for the active person (`serve/loose_ends.py`). It
   speaks about tasks, never about health: one row per health task first (`warn` dot), then a single
   "Records & setup: N pages need you" row (`info` dot) linking to `/records`. "Nothing waiting to be done today" (under the title "To do" when something is) shows only when the database is current and every source was read, with what was

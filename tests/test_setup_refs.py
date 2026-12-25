@@ -135,8 +135,8 @@ def test_the_mappings_step_counts_test_names_waiting_for_a_code(fx):
     (fx.data_root / "verified" / "pa" / f"{'e' * 16}.json").write_text(json.dumps(doc), encoding="utf-8")
     rebuild.run_rebuild(fx.ctx, cfg)
     step = {s.id: s for s in setup_page.build_checklist(state, cfg).steps}["mappings"]
-    assert not step.done and "1 test name(s) waiting for a code" in step.status_text
-    assert "Trends draw only tests that have one" in step.status_text
+    assert not step.done and "1 test name(s) waiting to be matched" in step.status_text
+    assert step.optional and "one chart in Trends" in step.status_text
 
 
 def test_the_non_js_refs_route_also_refuses_in_the_demo(fx, monkeypatch):

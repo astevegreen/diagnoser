@@ -411,6 +411,7 @@ button, a.btn-link {
   transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease), translate var(--dur-fast) var(--ease);
 }
 button[hidden] { display: none; }
+button.big, a.btn-link.big { min-block-size: 2.75rem; padding: var(--space-2) var(--space-5); font-size: var(--text-md); font-weight: 600; white-space: normal; }
 button:hover:not(:disabled), a.btn-link:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
 button:active:not(:disabled), a.btn-link:active { translate: 0 1px; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -869,6 +870,12 @@ details:not([open]):has([data-tour-active]) > summary { outline: 2px solid var(-
 .tour-offer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-5); margin-bottom: var(--space-5); box-shadow: inset 3px 0 0 var(--accent), var(--shadow-1); }
 .tour-offer h2 { margin: 0 0 var(--space-1); }
 .tour-offer p { margin: 0; max-inline-size: 64ch; }
+/* New papers: the first thing on Home. */
+.add-papers { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-5); margin-bottom: var(--space-5); box-shadow: inset 3px 0 0 var(--accent), var(--shadow-1); }
+.add-papers > div { flex: 1 1 20rem; min-inline-size: 0; }
+.add-papers h2 { margin: 0 0 var(--space-1); }
+.add-papers p { margin: 0; max-inline-size: 64ch; }
+.add-papers-form { margin: 0; }
 .tour-chapters { margin: 0; padding-inline-start: 1.4em; }
 .tour-chapters li { margin: var(--space-2) 0; }
 .tour-chapters form { margin-inline-start: var(--space-2); }

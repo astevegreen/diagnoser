@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from diagnoser import setup_page
 from diagnoser import backup, events, followups, issues, medications, rebuild, reconcile, regimen, review, safety_drafts, safety_rules, spotcheck, trends
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import loose_ends, upkeep
@@ -60,6 +61,7 @@ def clean(demo, monkeypatch):
     demo.ctx.save(cfg)
     backup.record_backup_status(demo.ctx, cfg, 1, 1)
     monkeypatch.setattr(upkeep, "reading", reading)
+    monkeypatch.setattr(setup_page, "unread_papers", lambda *a, **k: 0)
     monkeypatch.setattr(medications, "page_model", lambda *a, **k: real_meds(*a, **k) | {"stale": False, "reconcile": []})
     monkeypatch.setattr(trends, "open_follow_ups",
                         lambda *a, **k: [f | {"due": "no_date"} for f in real_follow_ups(*a, **k)])
@@ -72,6 +74,13 @@ def test_nothing_left_says_what_was_checked_and_when(clean):
     assert re.search(r"Checked \d{4}-\d\d-\d\d \d\d:\d\d: overdue follow-ups, medication list confirmation, medication differences to sort out, Review, ", text)
     assert "This is about tasks, not about health." in text
     assert "Couldn't check" not in text
+
+
+@pytest.mark.parametrize("waiting, words", [(1, "1 new paper was found and not read yet"), (4, "4 new papers were found and not read yet")])
+def test_papers_not_read_yet_are_a_loose_end(clean, monkeypatch, waiting, words):
+    monkeypatch.setattr(setup_page, "unread_papers", lambda *a, **k: waiting)
+    block = _build(clean)
+    assert block.upkeep == [{"text": words, "href": "/setup/run/extract"}] and not block.clear
 
 
 def test_no_red_flag_rules_is_said_and_red_flags_are_not_counted_as_checked(clean):

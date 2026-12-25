@@ -14,7 +14,7 @@ import os
 import re
 import sqlite3
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -128,6 +128,20 @@ class SetupStep:
     commands: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class ReadyFile:
+    """A file that the next run would read, as the confirm screen names it."""
+
+    doc_id: str
+    name: str  # a long text's parts share their file's
+    profile: str
+    kind: str  # "pdf", "text", "csv", or "note" for one of the owner's own that stays here
+    pages: int  # the pages Gemini would get
+    file_sha256: str
+    checked: bool = False  # the owner's or an AI chat's own: it goes masked, as the owner saw and allowed it
+    parts: int = 1
+
+
 @dataclass
 class ExtractPreview:
     ready_pdf: int = 0
@@ -138,6 +152,7 @@ class ExtractPreview:
     web_assets: int = 0
     kept_notes: int = 0  # the owner's own documents they chose to keep as local notes; none is sent
     skipped: dict[str, int] = field(default_factory=dict)
+    files: list[ReadyFile] = field(default_factory=list)  # every document counted as ready, one by one
     pdf_pages: int = 0  # the pages of the ready PDFs and images that aren't blank
     pages: int = 0  # the pages Gemini would get: those, plus one for each text note it reads, plus `second_pages`
     second_pages: int = 0  # the most pages that go again, to the second model (extract.second_pages)
@@ -166,6 +181,20 @@ class ExtractPreview:
         return self.ready_pdf + self.ready_text + self.ready_csv + self.kept_notes
 
     @property
+    def by_file(self) -> list[ReadyFile]:
+        """The ready files as the owner knows them, by name: a long text is one, with its parts counted."""
+        out: dict[tuple[str, str], ReadyFile] = {}
+        for f in self.files:
+            key = (f.file_sha256, f.kind)
+            had = out.get(key)
+            out[key] = f if had is None else replace(had, pages=had.pages + f.pages, parts=had.parts + 1)
+        return sorted(out.values(), key=lambda f: f.name.lower())
+
+    @property
+    def sent_ids(self) -> list[str]:
+        return [f.doc_id for f in self.files if f.pages]
+
+    @property
     def total_skipped(self) -> int:
         return self.unmapped_csv + sum(self.skipped.values())
 
@@ -176,10 +205,21 @@ class SetupSummary:
     done_count: int
     total_count: int
     next_step: SetupStep | None
+    unread: int = 0  # papers the last scan found that nobody has read yet
 
     @property
     def incomplete(self) -> bool:
         return self.next_step is not None
+
+    @property
+    def essentials_done(self) -> bool:
+        """Nothing is left but optional upkeep."""
+        return self.next_step is None or self.next_step.optional
+
+    @property
+    def papers_next(self) -> bool:
+        """New papers wait to be read, and no setup step that they need comes before them."""
+        return self.unread > 0 and self.essentials_done
 
 
 def _load_profiles_raw(root: Path) -> tuple[dict[str, dict[str, Any]], str | None]:
@@ -337,25 +377,30 @@ def _cache_current(cache_db: Path, root: Path) -> str:
         conn.close()
 
 
+MAPPINGS_FOR = "Labs print the same test under different names. Matching the names puts that test's results on one chart in Trends."
+
+
 def _mappings_step(state: Any, root: Path, cache_ok: bool) -> tuple[bool, bool, str]:
-    """(done, optional, status) for the Mappings step: test names in the cache that have no code yet."""
+    """(done, optional, status) for the Mappings step: test names in the cache that have no code yet. Never required:
+    results are saved, reviewed and printed in the brief without a code."""
+    first = f"{MAPPINGS_FOR} First press Update database (step 8). It can wait."
     if not cache_ok:
-        return False, False, "Update the database first (step 8), then confirm a code for each test name. Trends draw only tests that have one."
+        return False, True, first
     from diagnoser import mappings, trends
 
     conn = trends.open_cache(state.ctx.cache_db)
     if conn is None:
-        return False, False, "Update the database first (step 8), then confirm a code for each test name. Trends draw only tests that have one."
+        return False, True, first
     try:
         conn.row_factory = None
         confirmed = normalize.load_map(root)
         waiting = len(mappings.waiting_names(conn, confirmed))
     except (UserError, OSError, sqlite3.Error):
-        return False, False, "Could not read the test names yet; open Mappings to see why."
+        return False, True, "Could not read the test names yet; open this step to see why. It can wait."
     finally:
         conn.close()
     if waiting:
-        return False, False, f"{waiting} test name(s) waiting for a code. Trends draw only tests that have one."
+        return False, True, f"{waiting} test name(s) waiting to be matched. {MAPPINGS_FOR} It can wait: your results are saved either way."
     if not confirmed:
         return True, True, "Optional: no test names waiting for a code."
     return True, False, f"All test names have a code ({len(confirmed)} confirmed)."
@@ -593,6 +638,9 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         extract_label = "Open review"
     if inv_err is None and (asked := waiting_for_owner(root, inv)):
         extract_status += f" {asked} file(s) wait for you on Extract new files: say who wrote them, or check what would be sent."
+    unread = 0
+    if inv_err is None and (unread := unread_papers(cfg, inv, owners, tables=unmatched_csv == 0)):
+        extract_status += f" {unread} new paper(s) found and not read yet."
     steps.append(SetupStep(
         id="extract_review",
         number=7,
@@ -651,7 +699,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     steps.append(SetupStep(
         id="mappings",
         number=9,
-        title="Confirm test mappings",
+        title="Match test names for the charts",
         done=map_done,
         optional=map_optional,
         status_text=map_status,
@@ -699,7 +747,8 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
 
     # A pile of records waiting for review never hides the steps after it; it comes back once they are done.
     todo = [s for s in steps if not s.done]
-    next_step = next((s for s in todo if not s.can_wait), todo[0] if todo else None)
+    # Optional upkeep comes last, after everything that waits for the owner.
+    next_step = min(todo, key=lambda s: (s.optional, s.can_wait), default=None)
     if next_step is not None:
         next_step.is_next = True
 
@@ -709,6 +758,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         done_count=done_count,
         total_count=len(steps),
         next_step=next_step,
+        unread=unread,
     )
 
 
@@ -1793,6 +1843,7 @@ def select_extract_candidates(
         preview.skipped[reason] = preview.skipped.get(reason, 0) + 1
 
     personal = textdoc.Masker.from_identities(root / "private" / "identities.json", personal=True) if inv.entries else None
+    ready: dict[str, ReadyFile] = {}
     ready_items: list[tuple[str, str, int, bool]] = []  # doc_id, file type, pages Gemini would get, kept as a local note
     for doc_id, entry in sorted(inv.entries.items()):
         if any((root / "verified").glob(f"*/{doc_id}.json")) or extract.is_staged(root, doc_id):
@@ -1805,8 +1856,11 @@ def select_extract_candidates(
             _skip("pictures not decided yet: say on the Inventory page which are documents" if entry.undecided_picture
                   else "pictures marked as not documents")
             continue
-        if entry.missing or entry.problem or not entry.is_document:
-            _skip("unreadable or missing")
+        if entry.missing:
+            _skip(NO_LONGER_THERE)
+            continue
+        if entry.problem or not entry.is_document:
+            _skip("couldn't be opened, or not a kind of file Diagnoser reads")
             continue
         if entry.source_kind not in (*extract.EXTRACTABLE, pages.TEXT, pages.TABULAR):
             _skip("blank or unclassified")
@@ -1820,7 +1874,7 @@ def select_extract_candidates(
             continue
         prof = inventory.profile_of(entry, owners)
         if prof is None:
-            _skip("needs a profile assigned")
+            _skip(NO_PERSON)
             continue
         base = cfg.raw_roots.get(entry.root)
         path = extract.locate(base, entry.path) if base else None
@@ -1832,6 +1886,9 @@ def select_extract_candidates(
             _skip(SENDING_SKIPS.get(why, why))
             continue
         sent = extract.pages_sent(entry, text_as_note)
+        kind = "note" if entry.kept_as_note else {pages.TEXT: "text", pages.TABULAR: "csv"}.get(entry.source_kind, "pdf")
+        ready[doc_id] = ReadyFile(doc_id, PurePosixPath(entry.path).name, prof, kind, sent, entry.file_sha256,
+                                  checked=uses_gemini and entry.author in inventory.PERSONAL)
         if entry.kept_as_note:
             preview.kept_notes += 1
             ready_items.append((doc_id, "text" if entry.source_kind == pages.TEXT else "pdf", 0, True))
@@ -1854,6 +1911,8 @@ def select_extract_candidates(
     preview.second_pages = sum(second_pages.values())
     preview.pages = sum(n for _, _, n, _ in ready_items) + preview.second_pages
 
+    preview.files = [ready[doc_id] for doc_id, _, _, _ in ready_items]
+
     if file_type == "all" and batch_limit is None:
         return None, preview
 
@@ -1871,6 +1930,7 @@ def select_extract_candidates(
         already_done=preview.already_done,
         web_assets=preview.web_assets,
         skipped=dict(preview.skipped),
+        files=[ready[doc_id] for doc_id, _, _, _ in filtered],
         pdf_pages=sum(n for _, cat, n, _ in filtered if cat == "pdf"),
         pages=sum(n for _, _, n, _ in filtered) + second,
         second_pages=second,
@@ -1880,6 +1940,8 @@ def select_extract_candidates(
     return [item[0] for item in filtered], batch_preview
 
 
+NO_PERSON = "nobody has said whose they are"
+NO_LONGER_THERE = "no longer in the folder"
 # Why a file waits, as the Extract page says it (sending.py gives the reasons an `extract` run prints).
 SENDING_SKIPS = {
     sending.NO_AUTHOR: "nobody has said who wrote it",
@@ -1888,6 +1950,8 @@ SENDING_SKIPS = {
     sending.LEFT_OUT: "left out by you",
     sending.UNREADABLE: "couldn't be opened to show what would be sent",
 }
+# Files that wait for nothing: gone, or set aside by the owner's own word.
+_SETTLED = frozenset({NO_LONGER_THERE, "pictures marked as not documents", SENDING_SKIPS[sending.LEFT_OUT]})
 AUTHOR_LABELS = {"provider": "A clinic, lab or pharmacy", "self": "Me", "ai": "An AI chat, or its summary"}
 
 
@@ -1900,6 +1964,57 @@ def unread_documents(root: Path, inv: inventory.Inventory, staged: bool = False)
          and extract.is_staged(root, e.doc_id) == staged),
         key=lambda e: (e.root, inventory.folder_of(e.path), e.path),
     )
+
+
+def unread_papers(cfg: MachineConfig, inv: inventory.Inventory, owners: dict[str, list[str]], *, tables: bool = True) -> int:
+    """How many files of the last scan could be read now, or wait only for the owner to say who wrote them. Counted from
+    the inventory alone: Home shows it on every visit. `tables`: count spreadsheets too (not while one has no mapping)."""
+    root = cfg.data_root
+    assert root is not None
+    verified = {p.stem for p in (root / "verified").glob("*/*.json")}
+    kept = {p.stem for p in (root / "staging").glob("*/*.json")}
+    ceiling = extract.page_ceiling(cfg)
+    found: set[str] = set()
+    for doc_id, e in inv.entries.items():
+        if doc_id in verified or e.missing or e.problem or not e.is_document or e.left_out:
+            continue
+        if e.source_kind not in (*extract.EXTRACTABLE, pages.TEXT, *((pages.TABULAR,) if tables else ())):
+            continue
+        if inventory.profile_of(e, owners) is None or extract.too_long(e, ceiling):
+            continue
+        if doc_id in kept and (extract.is_staged(root, doc_id) or extract.is_rejected(
+                root, doc_id, e.sha256, transcribe.DEFAULT_MODEL, e.approved)):
+            continue
+        found.add(e.file_sha256)
+    return len(found)
+
+
+def folder_words(ctx: Context, path: Path) -> str:
+    """A papers folder as the owner finds it in File Explorer: from their own user folder on, without its name."""
+    if ".shortcut-targets-by-id" in path.parts:  # where Drive keeps a folder that someone shared; nobody browses there
+        return f"{path.name} (shared with you in Google Drive)"
+    if is_within(path, ctx.home) and (rel := os.path.relpath(path, ctx.home)) != ".":
+        return rel
+    return str(path)
+
+
+def nothing_new(ctx: Context, cfg: MachineConfig, preview: ExtractPreview) -> tuple[str, str]:
+    """(level, text) when a look in the papers folders found nothing to read: which folder, and what to do."""
+    there = [folder_words(ctx, p) for p in cfg.raw_roots.values() if p.is_dir()]
+    gone = [folder_words(ctx, p) for p in cfg.raw_roots.values() if not p.is_dir()]
+    out = []
+    if there:
+        out.append("No new papers were found. Put the new paper in " + (
+            f"this folder: {there[0]}." if len(there) == 1 else f"one of these folders: {'; '.join(there)}."))
+    if gone:
+        out.append(f"{'This folder' if len(gone) == 1 else 'These folders'} couldn't be opened: {'; '.join(gone)}. "
+                   "If that is on another disk or in Google Drive, connect the disk or start Drive.")
+    out.append("Then press Add new papers again.")
+    if waiting := len(review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))):
+        out.append(f"{waiting} paper(s) read earlier {'is' if waiting == 1 else 'are'} ready for your review.")
+    if held := sum(n for why, n in preview.skipped.items() if why not in _SETTLED):
+        out.append(f"{held} other file(s) there can't be read as they are: see why they wait.")
+    return "warn" if gone else "info", " ".join(out)
 
 
 def waiting_for_owner(root: Path, inv: inventory.Inventory) -> int:
@@ -2187,11 +2302,14 @@ class ShownPages:
 
     pages: int
     second_model: str = ""
+    files: frozenset[str] | None = None  # the doc_ids of the files it named; None for a form without them
 
 
-def parse_shown(pages: str | None, second_model: str | None) -> ShownPages | None:
+def parse_shown(pages: str | None, second_model: str | None, files: str | None = None) -> ShownPages | None:
     """The page's own counts from its hidden fields, or None for a form without them. A garbled count is none shown."""
-    return None if pages is None else ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""))
+    if pages is None:
+        return None
+    return ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""), None if files is None else frozenset(files.split()))
 
 
 def model_of(transcriber) -> str:
@@ -2230,9 +2348,10 @@ def check_extract_pages(
     file_type: str = "all",
     batch_limit: int | None = None,
     shown: ShownPages | None = None,
+    sent_ids: list[str] | None = None,
 ) -> None:
     """Refuse a batch over the machine's page ceiling unless the owner's go-ahead was given for its own page count, and
-    any batch that would send more than the page it was started from had `shown`.
+    any batch that would send more than the page it was started from had `shown`, or a file (`sent_ids`) it hadn't named.
 
     The confirm screen sends the count it showed; a different batch, or one that changed since, asks again."""
     plan = extract_plan(cfg, doc_ids, text_as_note=text_as_note, model=model)
@@ -2241,7 +2360,14 @@ def check_extract_pages(
             return
         new_second = bool(plan.second_pages) and plan.second_model != shown.second_model
         if plan.pages <= shown.pages and not new_second:
-            return
+            unnamed = set(sent_ids or ()) - shown.files if shown.files is not None else set()
+            if not unnamed:
+                return
+            raise PagesChanged(
+                f"Nothing was sent: {len(unnamed)} file(s) that this page didn't name would go to Gemini now. "
+                "Look at the new list, then start it.",
+                extract_batch_href(file_type, batch_limit, text_as_note),
+            )
         most = "up to " if plan.second_pages else ""
         raise PagesChanged(
             f"Nothing was sent: what waits for Gemini changed since this page was opened. This batch would now send {most}"
@@ -2297,7 +2423,7 @@ def run_extract_action(
     else:
         tr = transcriber
     check_extract_pages(cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages, model=model,
-                        file_type=file_type, batch_limit=batch_limit, shown=shown)
+                        file_type=file_type, batch_limit=batch_limit, shown=shown, sent_ids=preview.sent_ids)
     extra: dict[str, Any] = {}
     if text_as_note:
         extra["text_as_note"] = True

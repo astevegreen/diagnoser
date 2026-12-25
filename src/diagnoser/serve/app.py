@@ -58,7 +58,7 @@ from urllib.parse import parse_qs, urlsplit
 if TYPE_CHECKING:
     from diagnoser.serve.tasks import TaskState
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
@@ -135,8 +135,8 @@ MESSAGES = {
     "both": ("warn", "Tick both boxes, after checking both settings, to confirm."),
     "noconfig": ("warn", "This computer isn't set up yet. Run `uv run diagnoser init <data root>` first."),
     "reextracted": ("ok", "Re-extracted under the current mapping; check the rows below."),
-    "assigned": ("ok", "Saved. Press Scan record folders on Setup again any time; it keeps these choices."),
-    "pictures_saved": ("ok", "Saved. A picture marked as a document to read is taken in by the next Extract on Setup; a new scan keeps these choices."),
+    "assigned": ("ok", "Saved. Your answers are kept when Diagnoser looks in your folders again."),
+    "pictures_saved": ("ok", "Saved. Pictures you marked as documents can be read now. Your answers are kept when Diagnoser looks in your folders again."),
     "authors_saved": ("ok", "Saved who wrote those files. Files written by you or an AI chat are listed below to check before anything is sent."),
     "folder_authors_saved": ("ok", "Saved folder default authors. New files in those folders will use them; personal files still wait for your approval before sending."),
     "sending_send": ("ok", "Saved. That file is sent as you saw it, at the next extract."),
@@ -1040,17 +1040,20 @@ def create_app(state: ServeState) -> FastAPI:
         return _render_home(request, msg=msg, profile=profile, undo=undo)
 
     @app.post("/home/scan-papers")
-    def home_scan_papers():
+    def home_scan_papers(back: str = Form("")):
+        """Add new papers, on Home and Review: look in the papers folders, then on to the page that shows what was found."""
         from diagnoser import inventory, setup_page
+
+        here = "/review" if back == "review" else "/"
 
         cfg = _load(state)
         if cfg is None or cfg.data_root is None:
             return RedirectResponse("/?msg=noconfig", status_code=303)
         if not state.run_lock.acquire(blocking=False):
             state.set_home_notice("warn", "Another setup task is already running. Wait a moment and try again.")
-            return RedirectResponse("/#dash-records", status_code=303)
+            return RedirectResponse(here, status_code=303)
         try:
-            summary = setup_page.run_inventory_action(state, cfg)
+            setup_page.run_inventory_action(state, cfg)
             preview = setup_page.preview_extract(cfg)
             inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
             owners = inventory.root_owners(cfg.data_root)
@@ -1059,27 +1062,26 @@ def create_app(state: ServeState) -> FastAPI:
                 return RedirectResponse("/setup/run/extract", status_code=303)
             if inventory.needs_profile(inv, owners):
                 return RedirectResponse("/inventory#assign", status_code=303)
-            state.set_home_notice(
-                "ok",
-                f"Checked your folders: no new papers waiting. {setup_page.redact_message(state.ctx, cfg, summary)}",
-            )
-            return RedirectResponse("/#dash-records", status_code=303)
+            if inventory.undecided_pictures(inv):  # a photo of a paper is read only once the owner says it is one
+                return RedirectResponse("/inventory#pictures", status_code=303)
+            state.set_home_notice(*setup_page.nothing_new(state.ctx, cfg, preview))
+            return RedirectResponse(here, status_code=303)
         except GateRefused as exc:
             plain, _ = setup_page.explain_error(
                 state.ctx, cfg, str(exc), action="inventory", status_code=403, is_fixtures=(state.mode == "fixtures"),
             )
             state.set_home_notice("fail", plain)
-            return RedirectResponse("/#dash-records", status_code=303)
+            return RedirectResponse(here, status_code=303)
         except UserError as exc:
             plain, _ = setup_page.explain_error(
                 state.ctx, cfg, str(exc), action="inventory", status_code=422, is_fixtures=(state.mode == "fixtures"),
             )
             state.set_home_notice("warn", plain)
-            return RedirectResponse("/#dash-records", status_code=303)
+            return RedirectResponse(here, status_code=303)
         except Exception as exc:
             state.log(exc)
             state.set_home_notice("fail", "Couldn't check your folders for new papers. Try again from Setup.")
-            return RedirectResponse("/#dash-records", status_code=303)
+            return RedirectResponse(here, status_code=303)
         finally:
             state.run_lock.release()
 
@@ -1197,13 +1199,23 @@ def create_app(state: ServeState) -> FastAPI:
         state.ctx.save(cfg)
         return RedirectResponse("/?msg=revoked", status_code=303)
 
+    def papers_wait(cfg) -> bool:
+        """After an answer on Inventory: whether the Extract page has papers to go on with."""
+        from diagnoser import inventory, setup_page
+
+        try:
+            inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
+            return setup_page.unread_papers(cfg, inv, inventory.root_owners(cfg.data_root)) > 0
+        except (UserError, OSError, AttributeError):  # no data root, or a file that can't be read
+            return False
+
     @app.get("/inventory")
     async def inventory_page(request: Request, msg: str = ""):
         cfg = _load(state)
         model = {"mode": state.mode, "cfg": cfg, "inv": None}
         if cfg is not None and cfg.data_root:
             model["inv"] = inventory_model(cfg)
-        return _render("inventory.html", message=MESSAGES.get(msg), nav=build_nav_context(state, request, cfg), **model)
+        return _render("inventory.html", message=MESSAGES.get(msg), papers_wait=msg in ("assigned", "pictures_saved") and papers_wait(cfg), nav=build_nav_context(state, request, cfg), **model)
 
     @app.post("/inventory/assign")
     async def assign_profiles(request: Request):
@@ -1304,7 +1316,9 @@ def create_app(state: ServeState) -> FastAPI:
             else {"verified": 0, "waiting": 0, "total": 0, "skipped": 0}
         )
         notice = state.pop_rebuild_notice()
+        scan_notice = state.pop_home_notice()  # Add new papers, pressed here, found nothing or couldn't look
         nav = build_nav_context(state, request, cfg)
+        people = bool(cfg is not None and cfg.data_root and _profiles(cfg.data_root))
         if cfg is not None and cfg.data_root:
             nav["skipped"] = skipped.with_review_files(nav["skipped"], cfg.data_root)
         if items:
@@ -1317,6 +1331,8 @@ def create_app(state: ServeState) -> FastAPI:
                 progress=progress,
                 message=MESSAGES.get(msg),
                 rebuild_notice=notice,
+                scan_notice=scan_notice,
+                people=people,
                 error=None,
                 nav=nav,
                 dismissed=dismissed,
@@ -1332,6 +1348,8 @@ def create_app(state: ServeState) -> FastAPI:
             progress=progress,
             message=MESSAGES.get(msg),
             rebuild_notice=notice,
+            scan_notice=scan_notice,
+            people=people,
             error=None,
             nav=nav,
             dismissed=dismissed,

@@ -69,6 +69,29 @@ test("only an address on this site becomes a link", async () => {
   }
 });
 
+async function nextButton(status, dataset = {}) {
+  const box = node("DIV");
+  const card = node("DIV", { dataset: { statusUrl: "/setup/tasks/x/status", ...dataset } });
+  run({ card, status, ids: { "task-result-region": box } });
+  await new Promise((done) => setImmediate(done));
+  return box.children.slice(1).map((row) => [row.children[0].href, row.children[0].textContent, row.children[0].className]);
+}
+
+test("a finished task offers one button to go on with, on this site only, and not twice", async () => {
+  const done = { status: "completed", message: "Done.", next_href: "/review/next", next_label: "Next: check what was read" };
+  assert.deepEqual(await nextButton(done), [["/review/next", "Next: check what was read", "btn-link"]]);
+  assert.deepEqual(await nextButton(done, { nextShown: "1" }), []); // the page has it already
+  assert.deepEqual(await nextButton({ ...done, status: "failed" }), []);
+  for (const next_href of ["", "https://example.com", "//example.com", "/\\example.com", "javascript:alert(1)"]) {
+    assert.deepEqual(await nextButton({ ...done, next_href }), [], next_href);
+  }
+});
+
+test("a task that starts shows the count it was sent, never 0 of 0", () => {
+  assert.ok(!SCRIPT.includes("0 of 0"));
+  assert.match(SCRIPT, /info\.progress_text \|\| "Starting/);
+});
+
 test("the task page shows the next step for how the task ended, without a reload", async () => {
   for (const [status, want] of [["completed", [false, true]], ["failed", [true, false]], ["cancelled", [true, false]]]) {
     const steps = ["completed", "failed cancelled"].map((taskWhen) => node("SPAN", { hidden: true, dataset: { taskWhen } }));

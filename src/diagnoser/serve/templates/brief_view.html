@@ -8,12 +8,14 @@
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
-  {% if saved %}<p class="banner ok" role="status">Saved. Download the PDF, or open it to print.</p>{% endif %}
+  {% if saved %}<p class="banner ok" role="status">Your brief is saved as a PDF. Diagnoser keeps it in the list of saved briefs on the Briefs page.</p>{% endif %}
   <p class="muted">Profile <code>{{ profile }}</code>{% if pages %} · {{ pages }} page(s), the cited pages last{% endif %}</p>
   <p class="setup-btn-row">
-    <a class="btn-link" href="/briefs/{{ profile }}/{{ day }}/brief.pdf?download=1" download>Download PDF</a>
-    <a class="btn-link secondary" href="/briefs/{{ profile }}/{{ day }}/brief.pdf" target="_blank" rel="noopener">Open to print</a>
+    <a class="btn-link" href="/briefs/{{ profile }}/{{ day }}/brief.pdf?download=1" download>Download</a>
+    <a class="btn-link secondary" href="/briefs/{{ profile }}/{{ day }}/brief.pdf" target="_blank" rel="noopener">Print</a>
   </p>
+  <p><strong>Download</strong> puts a copy named <strong class="path">{{ file_name }}</strong> in this computer's Downloads folder, unless you chose another folder in Edge.</p>
+  <p><strong>Print</strong> opens the PDF in a new window. Press the printer button at the top there, or Ctrl and P together.</p>
 </header>
 
 {% if pages %}

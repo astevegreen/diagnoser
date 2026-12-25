@@ -41,13 +41,13 @@ In short: **PDFs, and any pictures you choose to have read, are sent to Google w
 > - Your data root holds transcripts, the log and the list of names to remove, as plain files. If you put it in Google Drive (step 4), Google stores them too, and phone entries (step 8), any ticked warning signs included, pass through Google Forms and stay in the Form's responses.
 > - Everything else stays on this machine.
 
-On the page, the button **Confirm & Extract** does what `extract` does.
+On the page, the button **Yes, read these papers** does what `extract` does.
 
 ## Day to day
 
 1. Open Diagnoser with the icon on the desktop.
-2. Put new papers in your papers folder, then press **Check for new papers** on Home.
-3. Extract them. The page shows how many pages will go to Google and an estimate of the cost before anything is sent.
+2. Put new papers in your papers folder, then press **Add new papers** at the top of Home.
+3. Check the list, then press **Yes, read these papers**. Before anything is sent, the page names each file and shows how many pages will go to Google and an estimate of the cost.
 4. On **Review**, compare each document with what was read, correct it and press **Verify**.
 5. Press **Update database** on Setup.
 6. Before a visit, open **Briefs**, preview, and save as a PDF.

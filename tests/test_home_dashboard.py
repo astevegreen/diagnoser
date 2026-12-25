@@ -753,12 +753,12 @@ def test_agent_data_not_used_settles_ui_but_keeps_cli_gate_blocked(fx):
     assert revoked_cfg.agent_settings.not_used is False
 
 
-def test_home_scan_papers_redirects_and_preserves_setup_notice(fx, bitlocker):
+def test_home_scan_papers_redirects_and_preserves_setup_notice(fx, bitlocker, monkeypatch):
     from diagnoser import setup_page
 
     state, c = _client(fx)
     r_home = c.get("/")
-    assert "Check for new papers" in r_home.text
+    assert "Add new papers</button>" in r_home.text
     assert 'action="/home/scan-papers"' in r_home.text
 
     # 1. With unread files in raw roots, redirects to /setup/run/extract
@@ -775,15 +775,17 @@ def test_home_scan_papers_redirects_and_preserves_setup_notice(fx, bitlocker):
         setup_page.preview_extract = lambda cfg: setup_page.ExtractPreview()
         setup_page.waiting_for_owner = lambda root, inv: 0
         inventory.needs_profile = lambda inv, owners: []
+        assert c.post("/home/scan-papers", headers=POST).headers["location"] == "/inventory#pictures"  # the fixtures' photo
+        monkeypatch.setattr(inventory, "undecided_pictures", lambda inv: [])
         r_none = c.post("/home/scan-papers", headers=POST)
         assert r_none.status_code == 303
-        assert r_none.headers["location"] == "/#dash-records"
+        assert r_none.headers["location"] == "/"
     finally:
         setup_page.preview_extract = orig_preview
         setup_page.waiting_for_owner = orig_waiting
         inventory.needs_profile = orig_needs
 
-    assert "Checked your folders: no new papers waiting." in c.get("/").text
+    assert "No new papers were found." in c.get("/").text
     assert state.pop_setup_notice() == ("ok", "setup sentinel")
 
     # 3. Portable machine with BitLocker off refuses cleanly via home_notice
@@ -793,7 +795,7 @@ def test_home_scan_papers_redirects_and_preserves_setup_notice(fx, bitlocker):
     bitlocker(2)
     r_bl = c.post("/home/scan-papers", headers=POST)
     assert r_bl.status_code == 303
-    assert r_bl.headers["location"] == "/#dash-records"
+    assert r_bl.headers["location"] == "/"
     assert "BitLocker" in c.get("/").text
 
 
@@ -805,7 +807,7 @@ def test_a_fault_after_the_scan_is_a_notice_on_home_not_a_500(fx, monkeypatch, a
     monkeypatch.setattr(setup_page, "run_inventory_action", lambda state, cfg: "counted")
     monkeypatch.setattr(setup_page, after_the_scan, _cant_read)
     r = c.post("/home/scan-papers", headers=POST)
-    assert (r.status_code, r.headers["location"]) == (303, "/#dash-records")
+    assert (r.status_code, r.headers["location"]) == (303, "/")
     assert "Couldn&#39;t check your folders for new papers" in c.get("/").text
     assert state.run_lock.acquire(blocking=False)
 

@@ -10,6 +10,7 @@
 </header>
 
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
+{% if papers_wait %}<p><a href="/setup/run/extract" class="btn-link big">Next: go on to your new papers</a></p>{% endif %}
 
 {% if not cfg or not inv %}
 <section><p class="banner warn">This machine has no data root yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
@@ -116,11 +117,11 @@
 {% if inv.mixed %}
 <section id="assign">
   <h2>Whose is each document?</h2>
-  <p>These raw roots are listed under more than one profile, so each document needs its profile. {% if inv.pending %}<strong>{{ inv.pending }} still undecided.</strong>{% endif %}</p>
+  <p>More than one person's papers go in this folder, so say whose each one is. {% if inv.pending %}<strong>{{ inv.pending }} still undecided.</strong>{% endif %}</p>
   <form method="post" action="/inventory/assign">
     <div class="scroll">
     <table>
-      <tr><th>File</th><th>Pages</th><th>Profile</th></tr>
+      <tr><th>File</th><th>Pages</th><th>Whose it is</th></tr>
       {% for r in inv.mixed %}
       <tr>
         <td><code>{{ r.e.root }}</code> <span class="path">{{ r.e.path }}</span></td>
