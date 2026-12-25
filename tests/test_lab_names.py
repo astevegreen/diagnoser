@@ -128,6 +128,7 @@ def test_a_name_other_fluids_share_gets_its_blood_code_only_from_a_recorded_bloo
     assert got(specimen) == code
     assert got(None) is None and got(specimen, None) is None  # the unit can't say it is blood
     assert got(specimen, any_specimen=True) is None  # it would cover a later urine row too
+    assert lab_names.auto_code(name, None, unit, has_num=True) is None  # and never by itself
     for other in ("Urine", "24 hr urine", "CSF", "Pleural fluid", "Synovial fluid", "Stool"):
         assert got(other) != code and got(specimen, other) != code, other
 
@@ -139,6 +140,21 @@ def test_a_name_other_fluids_rarely_print_is_taken_as_blood_and_its_note_says_so
     assert hint["loinc"] == code and "another fluid" in hint["note"]
     for other in ("Urine", "Pleural fluid", "Stool"):  # one such row in the group, and there is no suggestion
         assert lab_names.suggest(name, [None, other], [unit], any_specimen=True) is None
+
+
+@pytest.mark.parametrize("name, unit, code", [r for r in (*SHARED, *COUNTED) if r[0] != "Vancomycin" and r[1] != "cells/uL"])
+def test_a_shared_name_is_assumed_blood_for_rows_with_no_specimen_only(name, unit, code):
+    hint = lab_names.suggest(name, [None], [unit], any_specimen=True, unrecorded=True)
+    assert hint["loinc"] == code and "assumes blood" in hint["note"]
+    assert lab_names.CODES[code].specimens <= {"serum or plasma", "blood"}
+
+
+@pytest.mark.parametrize("name, units", [
+    ("eGFR", ["mL/min/1.73 m2"]), ("Vancomycin", ["ug/mL"]), ("Cortisol", ["ug/dL"]), ("pH", [None]), ("WBC", ["/uL"]), ("White Blood Cell Count", ["cells/uL"]),
+    ("WBC", ["/HPF"]), ("Protein", ["mg/dL"]), ("Glucose", []), ("Glucose", ["mg/dL", "mg/24 h"]), ("Lymphocytes", ["%", "K/uL"]),
+])
+def test_an_unsure_name_or_unit_gets_no_suggestion_for_rows_with_no_specimen(name, units):
+    assert lab_names.suggest(name, [None], units, any_specimen=True, unrecorded=True) is None
 
 
 def test_no_blood_code_reaches_another_fluid_whatever_the_name():

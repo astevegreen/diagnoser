@@ -156,7 +156,8 @@ One style each, by class, so templates only choose:
 - **KPI**: `.kpi-line`, whose first `strong` is the figure in `--text-kpi` and whose text is its context
   ("1 item currently taken"); `.kpi` for a bare figure.
 - **Segmented**: `.segmented`, a pill of two or three choices: `button`s with `aria-pressed` (the appearance
-  control), or plain links with `aria-current` when the choice is a view in the URL (Trends' range view).
+  control), or plain links with `aria-current` when the choice is a view in the URL (Trends' range view). The links are in a
+  `nav`, which wraps when they don't fit on one line (Trends' vital signs on a phone).
 - **Toolbar**: `.toolbar` above a list: where things stand (`.toolbar-progress`) on the left, the action on the right.
 - **Empty state**: `.empty-state` (`.ok` when empty is good news): a dot, `.empty-state-title`, and one line on what
   would fill it. For "nothing here yet", not for an error.

@@ -181,3 +181,9 @@ def test_calm_cards_carry_no_status_and_counts_are_blue(fx, monkeypatch):
 def test_an_old_backup_turns_the_card_amber(fx, monkeypatch, days, warn):
     html = _home_with(fx, monkeypatch, last_backup={"last_backup_date": "2026-11-01"}, days_ago=days)
     assert ("status-warn" in _card_class(html, "dash-backup")) is warn
+
+
+def test_a_row_of_links_wraps_on_a_phone_and_the_appearance_buttons_dont():
+    assert re.search(r"^nav\.segmented \{ flex-wrap: wrap; \}", CSS, re.M)
+    assert "wrap" not in re.search(r"^\.segmented \{([^}]*)\}", CSS, re.M).group(1)
+    assert '<nav class="segmented"' in (TEMPLATES / "_vitals.html").read_text(encoding="utf-8")

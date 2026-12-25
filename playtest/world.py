@@ -78,7 +78,8 @@ def arrive(world: World, visit: int) -> None:
     notes, person = world.notes(), world.person
     first = date.fromisoformat(notes["first_day"])
     for i, key in enumerate(person.visits[visit].papers):
-        paper, day = PAPERS[key], paper_date(first, person.visits[visit].day, i)
+        paper, at = PAPERS[key], person.visits[visit].day
+        day = paper_date(first, at, i) if paper.ago is None else first + timedelta(days=at - paper.ago)
         path = world.medical / paper.file_name
         draw(path, lines(paper, person, day), paper.scan)
         sha = hashlib.sha256(path.read_bytes()).hexdigest()

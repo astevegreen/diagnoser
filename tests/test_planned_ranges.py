@@ -31,6 +31,10 @@ def plan(*pairs):
     return [{"from": a, "to": b} for a, b in pairs]
 
 
+def shown(fx):
+    return [c["shown"] for c in medications.page_model(fx.data_root, P)["current"]]
+
+
 def replay(*evs):
     log = regimen.Log()
     for e in evs:
@@ -212,7 +216,8 @@ def conn(pfx):
 
 def test_rebuild_stores_the_pieces_with_their_plan(pfx):
     db = sqlite3.connect(pfx.ctx.cache_db)
-    rows = db.execute("SELECT item_id, start_date, stop_date, stop_precision, planned_ranges FROM regimen_periods ORDER BY period_id").fetchall()
+    rows = db.execute("SELECT item_id, start_date, stop_date, stop_precision, planned_ranges FROM regimen_periods "
+                      "ORDER BY period_id % 1000000, period_id").fetchall()
     db.close()
     assert [r[:4] for r in rows] == [(SHOT, day(-20), day(-9), "day"), (SHOT, day(5), day(16), "day"),
                                      (PILL, day(-30), day(0), "day"), (OTHER, day(-400), None, None)]
@@ -342,7 +347,7 @@ def test_the_page_splits_current_planned_for_later_and_ended(pfx):
 
 
 def test_confirming_lists_only_what_is_current(pfx):
-    r = post(client(pfx), {"action": "confirm", "items": [SHOT, PILL, OTHER]})
+    r = post(client(pfx), {"action": "confirm", "items": [SHOT, PILL, OTHER], "shown": shown(pfx)})
     assert "msg=med_confirmed" in r.headers["location"]
     assert medications.load(pfx.data_root, P).confirmed[P]["items"] == [OTHER]
 
@@ -443,7 +448,7 @@ def test_a_stop_logged_for_a_later_day_before_the_refusal_counts_from_its_day(pf
         assert item["active"]
     finally:
         c.close()
-    r = post(client(pfx), {"action": "confirm", "items": [OTHER]})
+    r = post(client(pfx), {"action": "confirm", "items": [OTHER], "shown": shown(pfx)})
     assert "msg=med_confirmed" in r.headers["location"] and medications.load(pfx.data_root, P).confirmed[P]["items"] == [OTHER]
 
 
@@ -474,3 +479,65 @@ def test_confirming_a_proposal_dated_after_today_is_refused(fx, run, dates):
     assert r.status_code == 422 and regimen.AHEAD in r.text
     assert events.read(fx.data_root, regimen.EVENT_KINDS, P) == []
     assert events.read(fx.data_root, ("reconciliation_answered",), P) == []
+
+
+def test_planning_a_course_renumbers_no_other_period(pfx):
+    def ids():
+        db = sqlite3.connect(pfx.ctx.cache_db)
+        try:
+            return {n: (item, start) for n, item, start in db.execute("SELECT period_id, item_id, start_date FROM regimen_periods")}
+        finally:
+            db.close()
+
+    step = regimen.PIECE_STEP
+    before = ids()
+    assert before == {1: (SHOT, day(-20)), 1 + step: (SHOT, day(5)), 2: (PILL, day(-30)), 3: (OTHER, day(-400))}
+    put(pfx, planned(plan((day(-20), day(-10)), (day(5), day(7)), (day(9), day(15))), n=6))
+    put(pfx, ev(regimen.CHANGED, 7, item_id=OTHER, date=day(-1), precision="day", dose_amount=9))
+    run_rebuild(pfx.ctx, pfx.cfg)
+    after = ids()
+    assert after == before | {1 + 2 * step: (SHOT, day(9)), 4: (OTHER, day(-1))}
+    # Readers get the logged order, each period's pieces together, whatever their ids.
+    c = trends.open_cache(pfx.ctx.cache_db)
+    try:
+        assert [p["period_id"] for p in regimen._periods(c, P)] == [1, 1 + step, 1 + 2 * step, 2, 3, 4]
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("one_save", [True, False])
+def test_a_stop_before_the_first_planned_day_shows_as_never_taken(fx, one_save):
+    from diagnoser import evidence, issues, safety_rules
+
+    c = client(fx)
+    stop = {"stop_reason": "changed my mind"}
+    add = {"action": "add", "name": "Exampleject", "item_kind": "rx", "date": day(-20), "dose_amount": "5", "plan_from_1": day(-5), "plan_to_1": day(9)}
+    assert post(c, add | ({"stop_date": day(-10)} | stop if one_save else {})).status_code == 303
+    item_id = next(iter(medications.load(fx.data_root, P).items))
+    if not one_save:
+        assert post(c, {"action": "stop", "item_id": item_id, "date": day(-10)} | stop).status_code == 303
+    model = medications.page_model(fx.data_root, P)
+    [row] = model["history"]
+    assert row["never_taken"] and (row["stop"], row["stop_reason"]) == (day(-10), "changed my mind")
+    assert model["current"] == model["planned"] == [] and model["never_taken"] == {item_id}
+    past = c.get("/medications").text.split('id="past"', 1)[1]
+    assert "never taken</strong>" in past and f"stopped {day(-10)}" in past and "changed my mind" in past
+
+    # Nowhere does it count as taken.
+    log = issues.load(fx.data_root, P).regimen
+    for n in (-20, -15, -10, 0):
+        assert not safety_rules.taken_near(log, P, ["Exampleject"], day(n), None)
+    run_rebuild(fx.ctx, fx.cfg)
+    db = trends.open_cache(fx.ctx.cache_db)
+    try:
+        assert regimen._periods(db, P) == [] and brief._medications(db, P, brief.LIMITS, 0, day(0))["rows"] == []
+        [item] = evidence._medications(db, 1, P, None, day(0))
+        assert item["not_started"] and not item["active"] and item["periods"] == []
+    finally:
+        db.close()
+
+    # Started again and taken: the earlier plan keeps its row, and the item is no longer one never taken.
+    assert post(c, {"action": "start", "item_id": item_id, "date": day(-3)}).status_code == 303
+    model = medications.page_model(fx.data_root, P)
+    assert [h["never_taken"] for h in model["history"]] == [False, True] and model["never_taken"] == set()
+    assert safety_rules.taken_near(issues.load(fx.data_root, P).regimen, P, ["Exampleject"], day(0), None)

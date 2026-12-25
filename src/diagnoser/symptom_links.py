@@ -4,7 +4,9 @@ A verified document's `symptoms` rows say what the person felt; an issue is a pr
 The owner joins the two on the document's Rows page, which the Issues page links to for each symptom in no issue:
 **Start an issue from this** makes a new issue filled in from the row (a closed one with its dates, when it is over), and
 **Add to an existing issue** links the row to one there is. Both are events (`issues.py`: `from_symptom` on `issue_reported`, and `symptom_attached`) that name
-the row by its document and row key (`rowkey.py`), so a correction keeps the link. A row in an issue isn't offered again.
+the row by its document and row key (`rowkey.py`), so a correction keeps the link. A row in an issue isn't offered again, until
+**Take it out** ends the link (`symptom_detached`): the row stays, in no issue, and offers the two forms. That goes for the issue the
+row started too, which stays with its title, dates and check-ins: the owner may have worked on it since.
 
 Nothing is linked by code: two symptoms with the same words can be two problems, and that is the owner's to say. A row
 nobody linked still reaches a differential (`evidence.py`, `other_symptoms`).
@@ -105,16 +107,31 @@ def picked(root: Path, profile: str, book: issues.Book, form: dict) -> dict:
     return named | {"row_key": rowkey.keys(rec, TABLE)[at]}
 
 
+def linked(root: Path, profile: str, book: issues.Book, issue_id: str, form: dict) -> list[dict]:
+    """The links that put the row a form names in this issue, as their events name it. More than one only when two machines
+    each added it, on either side of a correction. Refused when the row isn't there now, or isn't in the issue."""
+    named = {"doc_id": str(form.get("symptom_doc") or ""), "row_key": str(form.get("symptom_key") or "")}
+    rows = Rows(root, profile)
+    at = rows.find(named)
+    if at is None:
+        raise UserError(_GONE)
+    mine = [{"doc_id": x["doc_id"], "row_key": x["row_key"]} for x in book.symptoms
+            if (x["profile"], x["issue_id"], x["doc_id"]) == (profile, issue_id, named["doc_id"]) and rows.find(x) == at]
+    if not mine:
+        raise UserError("that symptom isn't in this issue; reload the page")
+    return mine
+
+
 def for_rows(root: Path, profile: str, doc_id: str, items: list, keys: list[str]) -> tuple[dict[int, dict], list[dict]]:
-    """For a document's Rows page: place -> the issues the symptom is in (`in_issues`), or what the two forms are filled in
-    with (`symptom`); and the profile's issues, to pick one from."""
+    """For a document's Rows page: place -> the row as a form names it (`symptom`), with the issues it is in (`in_issues`) or
+    what the two forms are filled in with (`start`); and the profile's issues, to pick one from."""
     book = issues.load(root, profile)
     links = _links(Rows(root, profile), profile, book)
     out: dict[int, dict] = {}
     for i, item in enumerate(items):
         mine = links.get((doc_id, i))
         if mine:
-            out[i] = {"in_issues": [book.issues[(profile, x)] for x in mine]}
+            out[i] = {"symptom": {"doc_id": doc_id, "row_key": keys[i]}, "in_issues": [book.issues[(profile, x)] for x in mine]}
         elif isinstance(item, dict):
             out[i] = {"symptom": {"doc_id": doc_id, "row_key": keys[i], "start": _start(item)}}
     return out, listed(book, profile)

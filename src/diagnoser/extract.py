@@ -46,6 +46,14 @@ For each inventoried document it extracts:
    cultures.py).
    Anything else that survives scrubbing still stages nothing.
 
+With auto-read on, a digital lab PDF can be read once more, whole and by a second
+Gemini model the owner named on Setup (`SecondReader`). It is sent only when both
+models have passed the reading test and the document holds a result that the
+second reading alone keeps in Review (trust.py: no printed range). It isn't the
+second look at a poor scan page above, which the same model takes. The first
+reading is staged before it, so nothing that goes wrong with it loses anything:
+the rows then wait in Review as they do with one model.
+
 A photo or scan image is read as a scan, one page per picture or TIFF page, from
 its pixels alone (pictures.py). It is read only once the owner has said on the
 Inventory page that it is a document: until then a run skips and counts it.
@@ -75,6 +83,7 @@ from __future__ import annotations
 import contextlib
 import json
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -96,7 +105,7 @@ from diagnoser.paths import atomic_write_text, nfc, rel_key
 from diagnoser.scrub import Scrubber, load_identities
 from diagnoser.sending import each_page
 from diagnoser import transcribe
-from diagnoser.transcribe import READER, PageInput, Transcriber, TranscribeRequest, rejected_slots, transcribe_cached
+from diagnoser.transcribe import READER, SECOND_READER_SLOT, PageInput, Transcriber, TranscribeRequest, rejected_slots, transcribe_cached
 
 DIGITAL_DPI = 150  # the page image beside the text layer; the text layer carries the characters
 SCAN_DPI = 200  # the scan image the transcriber reads (PLAN §6 M1.3: 200-300 dpi)
@@ -155,6 +164,8 @@ class ExtractReport:
     usage: list[str] = field(default_factory=list)  # doc_id: Gemini token counts, for the log
     tokens: dict[str, int] = field(default_factory=dict)  # prompt, output, thinking: totals over the run
     cancelled: bool = False
+    second_read: int = 0  # documents a second model read too, for auto-read
+    second_failed: int = 0  # ... and those it should have read and didn't: their rows wait in Review
     stopped: str = ""  # why the run stopped early on Gemini errors: a key, a quota, or Gemini unavailable
     left: int = 0  # documents the stop left unread (a key or quota stop counts the one it hit); they wait for the next run
 
@@ -546,11 +557,16 @@ def _maybe_auto_read(
     wrong: list[str],
     scrub: Scrubber,
     machine: str,
+    read_again: Callable[[], dict | None] | None = None,
+    second_model: str = "",
 ) -> bool:
     """Write ``verified/<profile>/<doc_id>.json`` (empty ``verified_at`` + ``reading``) when at least one row qualifies.
 
     Strictly gated on ``auto_read=True`` (caller), digital lab PDF, provider author, ``records.check_document``,
     ``Scrubber``, and ``trust.derive_document_tiers`` against existing verified docs, qualifications, and events.
+
+    ``read_again`` has ``second_model`` read the document too, and returns its record, or None when that failed. It is
+    called, and paid for, only when a row waits for nothing but a second reading that agrees.
     """
     from diagnoser import records, trust
 
@@ -587,7 +603,45 @@ def _maybe_auto_read(
     if left:
         return False
 
+    tiers_of = partial(_tiers_now, root, profile, doc_id)
+    tiers = tiers_of(auto_rec)
+    if read_again is not None:
+        def with_second(agreed: list) -> dict:
+            return auto_rec | {"reading": reading | {"second_reader": READER, "second_model": second_model, "second_reader_agreed": agreed}}
+
+        every_row = [[t, i] for t in sorted(trust.AUTO_READ_TABLES) for i in range(len(auto_rec.get(t) or []))]
+        if tiers_of(with_second(every_row)) != tiers:
+            def untouched(staging: dict) -> dict:
+                return {k: v for k, v in staging.items() if k != "transcripts"}
+
+            before = untouched(staging)
+            try:
+                again = read_again()
+            except OwnerChanged:  # what they said about the document no longer holds, so nothing of it counts unseen
+                return False
+            try:  # that took a while: the owner may have opened, verified or dismissed the document on Review meanwhile
+                staging = json.loads(staging_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return False
+            if target.exists() or untouched(staging) != before:
+                return False
+            if again is not None:
+                auto_rec = with_second(trust.agreed_rows(auto_rec, again))
+            tiers = tiers_of(auto_rec)
+    if not any(tier == trust.AUTO_READ for row_tiers in tiers.values() for tier in row_tiers):
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(target, json.dumps(auto_rec, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    staging["status"] = "auto_read"
+    atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    return True
+
+
+def _tiers_now(root: Path, profile: str, doc_id: str, auto_rec: dict) -> dict[str, list[str]]:
+    """The trust tier of each row of a document read automatically, by what is verified, qualified and stopped right now."""
     import re as _re
+
+    from diagnoser import records, trust
     from diagnoser.layout import DOC_ID, PROFILE, is_junk
 
     existing_records: dict[str, dict] = {}
@@ -622,7 +676,7 @@ def _maybe_auto_read(
     confirmed_pos, suspended, wrong_docs = trust.from_events(ev_list, all_records)
     my_pid = sorted(profiles_seen).index(profile) + 1
     doc_confirmed = {t: confirmed_pos.get((my_pid, doc_id, t), set()) for t in records.RECORD_COLUMNS}
-    tiers = trust.derive_document_tiers(
+    return trust.derive_document_tiers(
         doc_id,
         auto_rec,
         enabled=True,
@@ -632,13 +686,63 @@ def _maybe_auto_read(
         suspended=suspended,
         wrong_docs=wrong_docs,
     )
-    if not any(tier == trust.AUTO_READ for row_tiers in tiers.values() for tier in row_tiers):
-        return False
-    target.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(target, json.dumps(auto_rec, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
-    staging["status"] = "auto_read"
-    atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
-    return True
+
+
+def pair_ready(cfg, model: str | None) -> str:
+    """The second model a run sends pages to, or "": auto-read is on, and `model` has passed the reading test alone and
+    together with it, for the prompt and checks this build uses."""
+    from diagnoser import trust
+
+    second = transcribe.second_model(cfg, model)
+    if not (second and model and getattr(cfg, "auto_read_digital_labs", False)):
+        return ""
+    passed = partial(trust.is_qualified, trust.load_qualifications(cfg.data_root), reader=READER, model=model,
+                     prompt_version=PROMPT_VERSION, checks_version=trust.CHECKS_VERSION)
+    return second if passed() and passed(second_reader=READER, second_model=second) else ""
+
+
+class OwnerChanged(UserError):
+    """What the owner says about a document changed between its two readings, so it wasn't sent to the second model."""
+
+
+@dataclass
+class SecondReader:
+    """Another model that reads a document again for auto-read. Whatever goes wrong with it, the first reading stands."""
+
+    transcriber: Transcriber
+    cancel: object = None
+    on_error: Callable | None = None
+    off: bool = False  # Gemini refused the key or the quota, or was unavailable too often: not asked again in this run
+    in_a_row: int = 0
+
+    def read(self, request: TranscribeRequest, staging_path: Path, doc_id: str, rep: ExtractReport) -> Extraction | None:
+        if self.cancel is not None and self.cancel.is_set():
+            return None
+        if self.off:
+            rep.second_failed += 1
+            return None
+        try:
+            ex, _cached = transcribe_cached(self.transcriber, request, staging_path, slot=SECOND_READER_SLOT)
+        except transcribe.Cancelled:
+            rep.cancelled = True
+            return None
+        except AssertionError:  # the tests' network and client guards must stop the run
+            raise
+        except Exception as exc:
+            unavailable = isinstance(exc, transcribe.GeminiError) and exc.unavailable
+            self.in_a_row = self.in_a_row + 1 if unavailable else 0
+            self.off = getattr(exc, "stops", False) or self.in_a_row >= GEMINI_ERRORS_IN_A_ROW
+            why = str(exc)
+            if not isinstance(exc, UserError):
+                why = f"failed ({type(exc).__name__}" + (f", traceback in {self.on_error(exc)}" if self.on_error else "") + ")"
+            rep.second_failed += 1
+            rep.problems.append(f"{doc_id}: second model: {why}")
+            if isinstance(exc, OwnerChanged):
+                raise
+            return None
+        self.in_a_row = 0
+        rep.second_read += 1
+        return ex
 
 
 def extract_document(
@@ -647,9 +751,10 @@ def extract_document(
     *,
     auto_read: bool = False,
     machine: str = "desktop",
+    second: SecondReader | None = None,
 ) -> None:
     """A PDF or an image: its pages to the transcriber, its rows checked against them. `personal` masks one the owner or
-    an AI wrote, of which only what the owner approved is sent."""
+    an AI wrote, of which only what the owner approved is sent. `second` reads it again where auto-read needs that."""
     cleared = sending.require(entry, path, personal)
     read = read_pages(path, entry.page_kinds, engine, entry.picture_format, cleared.masked if cleared else None)
     if not read.inputs:
@@ -691,27 +796,47 @@ def extract_document(
         extra["ocr_engine"] = f"{getattr(engine, 'name', 'ocr')} {engine.version()}"
     if poor:
         again = tuple(p for p in read.inputs if p.page in poor)
-        second, _ = transcribe_cached(
+        reread, _ = transcribe_cached(
             transcriber, TranscribeRequest(entry.sha256, again, hint=SECOND_PASS_HINT, media_resolution=SECOND_PASS_RESOLUTION,
                                            before=partial(still, sent=True), **said),
             staging_path, slot="second", pages=poor,
         )
-        found += compare_passes(rows, [r.model_dump() for r in second.lab_results], poor)
-        found += compare_measured_passes(measured, [r.model_dump() for r in second.measurements], poor)
+        found += compare_passes(rows, [r.model_dump() for r in reread.lab_results], poor)
+        found += compare_measured_passes(measured, [r.model_dump() for r in reread.measurements], poor)
         for t, items in events.items():
-            found += compare_event_passes(t, items, [r.model_dump() for r in getattr(second, t)], poor)
-        found += compare_family_passes(relatives, [r.model_dump() for r in second.family_history], poor)
+            found += compare_event_passes(t, items, [r.model_dump() for r in getattr(reread, t)], poor)
+        found += compare_family_passes(relatives, [r.model_dump() for r in reread.family_history], poor)
         for t, items in others.items():
-            found += compare_other_passes(t, items, [r.model_dump() for r in getattr(second, t)], poor)
+            found += compare_other_passes(t, items, [r.model_dump() for r in getattr(reread, t)], poor)
+
+    def as_record(ex: Extraction, reads: list[dict]) -> dict:
+        rec = to_record(ex, scrub, reads) | _authored(entry)
+        if not rec.get("doc_date"):
+            header_lines = read.inputs[0].text_layer.splitlines() if read.inputs and read.inputs[0].text_layer else None
+            # A photo's name often holds the day it was taken ("IMG_20250314"), which isn't the document's date.
+            detected = detect_doc_date(None if entry.kind == IMAGE else entry.path, header_lines, scrub=scrub)
+            if detected:
+                rec["doc_date"] = detected
+        return rec
+
+    def before_second(sent: bool = True) -> None:
+        try:
+            still(sent=True)
+        except UserError as exc:
+            raise OwnerChanged(str(exc)) from None
+
+    def read_again() -> dict | None:
+        """The second model's record of the same request, taken through the same steps as the first's."""
+        ex = second.read(TranscribeRequest(entry.sha256, tuple(read.inputs), before=before_second, **said), staging_path, entry.doc_id, rep)
+        if ex is None:
+            return None
+        rec = as_record(ex, [])
+        split_pressures(rec, [], [])
+        return rec
+
     reads: list[dict] = []
-    rec = to_record(ex, scrub, reads) | _authored(entry)
+    rec = as_record(ex, reads)
     extra["date_reads"] = reads
-    if not rec.get("doc_date"):
-        header_lines = read.inputs[0].text_layer.splitlines() if read.inputs and read.inputs[0].text_layer else None
-        # A photo's name often holds the day it was taken ("IMG_20250314"), which isn't the document's date.
-        detected = detect_doc_date(None if entry.kind == IMAGE else entry.path, header_lines, scrub=scrub)
-        if detected:
-            rec["doc_date"] = detected
     found += stage(
         staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=entry.source_kind or DIGITAL,
         pages=entry.pages or len(entry.page_kinds), extraction=ex, checks=found, scrub=scrub, model=transcriber.model,
@@ -721,6 +846,7 @@ def extract_document(
         root, profile, entry.doc_id, staging_path,
         model=transcriber.model, unread=unread, candidates=candidates, wrong=wrong,
         scrub=scrub, machine=machine,
+        **({"read_again": read_again, "second_model": second.transcriber.model} if second is not None else {}),
     ):
         rep.auto_read += 1
     rep.staged += 1
@@ -1007,6 +1133,12 @@ def pages_sent(entry, text_as_note: bool = False) -> int:
     return sum(1 for k in entry.page_kinds if k != BLANK)
 
 
+def second_pages(entry, text_as_note: bool = False) -> int:
+    """The pages a second model may be sent: a digital document's from a clinic or a lab. Whether it needs them shows only
+    once the first model has read it, so this is the most, not a forecast."""
+    return pages_sent(entry, text_as_note) if entry.source_kind == DIGITAL and entry.author == "provider" else 0
+
+
 def too_long(entry, ceiling: int, text_as_note: bool = False) -> bool:
     """A PDF or image with more pages than the ceiling, blank ones included: refused, for the owner to split.
 
@@ -1091,6 +1223,7 @@ class Batch:
         self.named = bool(doc_ids)
         self.model = model
         self.text_as_note = text_as_note
+        self.second = pair_ready(cfg, model)
         self.ceiling = page_ceiling(cfg)
         wanted = list(doc_ids) if doc_ids is not None else sorted(self.inv.entries)
         if doc_ids is None and (file_types is not None or limit is not None):
@@ -1150,6 +1283,10 @@ class Batch:
         entry = self.inv.entries.get(doc_id)
         return pages_sent(entry, self.text_as_note) if entry is not None else 0
 
+    def second_pages(self, doc_id: str) -> int:
+        entry = self.inv.entries.get(doc_id)
+        return second_pages(entry, self.text_as_note) if self.second and entry is not None else 0
+
     def _ready(self, doc_id: str, cleared: bool = True) -> bool:
         entry = self.inv.entries.get(doc_id)
         return not (
@@ -1203,7 +1340,9 @@ class DryRun:
     """What a run would send, counted before it sends anything."""
 
     documents: int = 0  # documents that would go to Gemini
-    pages: int = 0  # the pages they send
+    pages: int = 0  # the pages they send, `second_pages` included
+    second_pages: int = 0  # the most pages that go again, to the second model
+    second_model: str = ""  # that model, when a run would use it
     local: int = 0  # documents staged on this computer without Gemini: mapped tables, text kept as notes
     ceiling: int = EXTRACT_PAGE_CEILING
     skipped: dict[str, int] = field(default_factory=dict)  # reason -> count
@@ -1227,7 +1366,7 @@ def dry_run(cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_ty
 
     A named document already staged is counted, though its reply may come from the cache: the count is an upper bound."""
     batch = Batch(cfg, model, doc_ids, text_as_note=text_as_note, file_types=file_types, limit=limit)
-    out = DryRun(ceiling=batch.ceiling)
+    out = DryRun(ceiling=batch.ceiling, second_model=batch.second)
     if batch.waiting_pictures:
         out.skipped[UNDECIDED_PICTURE] = len(batch.waiting_pictures)
     for _, why in batch.waiting_sending:
@@ -1247,7 +1386,8 @@ def dry_run(cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_ty
         else:
             if uses_gemini(entry, text_as_note):
                 out.documents += 1
-                out.pages += batch.pages(doc_id)
+                out.pages += batch.pages(doc_id) + batch.second_pages(doc_id)
+                out.second_pages += batch.second_pages(doc_id)
             else:
                 out.local += 1
             original = read_original(batch.root, entry)
@@ -1281,11 +1421,20 @@ def new_copy_lines(dr: DryRun, *, dry: bool = True) -> list[str]:
     return lines
 
 
+def second_line(dr: DryRun) -> list[str]:
+    """What the page count says about the second model; nothing when it isn't sent any."""
+    if not dr.second_pages:
+        return []
+    return [f"  Up to {dr.second_pages} of those pages may go to the second model ({dr.second_model}), which reads a lab report again when a "
+            "result on it can't be checked. The estimate takes one price a page for both models; another model can cost more."]
+
+
 def dry_run_lines(dr: DryRun) -> list[str]:
     low, high = PAGE_COST_USD
     lines = [
         f"Nothing sent. {dr.documents} document(s) would go to Gemini, {dr.pages} page(s) in all: "
-        f"{estimate(dr.pages)} (an estimate, at ${low:.2f} to ${high:.2f} a page)."
+        f"{estimate(dr.pages)} (an estimate, at ${low:.2f} to ${high:.2f} a page).",
+        *second_line(dr),
     ]
     if dr.local:
         lines.append(f"  {dr.local} document(s) would be staged on this computer without Gemini.")
@@ -1352,12 +1501,14 @@ def run_extract(
     on_progress=None,
     cancel=None,
     reading=None,
+    second_transcriber: Transcriber | None = None,
 ) -> ExtractReport:
     """Extract the given documents (again, if already staged), or every inventoried one not yet staged or verified.
 
     `engine` is the local OCR engine for scans: RapidOCR unless a test hands in another.
     With `text_as_note=True`, text, Word and web-page files are staged locally as scrubbed notes without calling Gemini.
     `reading` (note_reading.Reading) reads its one local note for results; only the page's confirm screen makes one.
+    `second_transcriber` is the owner's second model; it is used only once it and `transcriber` have passed the reading test.
     """
     root = cfg.data_root
     engine = engine or make_engine()
@@ -1383,6 +1534,11 @@ def run_extract(
         on_progress(0, total)
     if cancel is not None and hasattr(transcriber, "cancel"):
         transcriber.cancel = cancel  # Gemini checks it between attempts too
+    second = None
+    if second_transcriber is not None and batch.second and second_transcriber.model == batch.second:
+        second = SecondReader(second_transcriber, cancel, on_error)
+        if cancel is not None and hasattr(second_transcriber, "cancel"):
+            second_transcriber.cancel = cancel
     in_a_row = 0  # documents in a row that Gemini was unavailable for (500/503 after retries, a timeout, the network)
     logged: set[tuple[str, int | None]] = set()  # one traceback per kind of Gemini error, not one per document
 
@@ -1406,7 +1562,8 @@ def run_extract(
             elif sha256_file(path) != entry.sha256:
                 rep.skip(doc_id, "file changed since the inventory; run the inventory again")
             else:
-                paid = len(getattr(transcriber, "usage", None) or [])
+                readers = [transcriber, *([second.transcriber] if second else [])]
+                paid = [len(getattr(r, "usage", None) or []) for r in readers]
                 failed: transcribe.GeminiError | None = None
                 try:
                     if entry.source_kind == TEXT:
@@ -1427,6 +1584,7 @@ def run_extract(
                             path, entry, profile, root, transcriber, scrub, engine, rep, batch.personal,
                             auto_read=bool(getattr(cfg, "auto_read_digital_labs", False)),
                             machine=str(getattr(cfg, "machine_id", "desktop")),
+                            second=second,
                         )
                 except transcribe.Cancelled:
                     rep.cancelled = True
@@ -1439,7 +1597,7 @@ def run_extract(
                 except Exception as exc:  # a PDF or other failure skips this document, not the run
                     log = f", traceback in {on_error(exc)}" if on_error else ""
                     rep.skip(doc_id, f"failed ({type(exc).__name__}{log}); run it again by doc_id")
-                _log_usage(rep, doc_id, list(getattr(transcriber, "usage", None) or [])[paid:])
+                _log_usage(rep, doc_id, [u for r, n in zip(readers, paid) for u in (getattr(r, "usage", None) or [])[n:]])
                 if rep.cancelled:
                     break
                 if failed is None:
@@ -1462,6 +1620,14 @@ def run_extract(
     return rep
 
 
+def second_summary(rep: ExtractReport) -> str:
+    """What came of the second model's readings, in one or two sentences."""
+    said = [f"{rep.second_read} document(s) also read by the second model."] if rep.second_read else []
+    if rep.second_failed:
+        said.append(f"The second model couldn't read {rep.second_failed} document(s), so the results that needed it wait in Review.")
+    return " ".join(said)
+
+
 def summary(rep: ExtractReport) -> list[str]:
     lines = [f"Staged {rep.staged} document(s) ({rep.cached} from the cache), {rep.rows_read()}."]
     if rep.staged:
@@ -1470,6 +1636,8 @@ def summary(rep: ExtractReport) -> list[str]:
         lines.append(f"  By route: {pdf_n} PDF or image, {rep.text_staged} text, Word or web page{tail}.")
     if rep.poor_pages:
         lines.append(f"  {rep.poor_pages} poor scan page(s) extracted twice.")
+    if rep.second_read or rep.second_failed:
+        lines.append("  " + second_summary(rep))
     if rep.uncited_lines:
         lines.append(f"  {rep.uncited_lines} line(s) of text documents hold a number that no row cites.")
     if rep.unread_rows:

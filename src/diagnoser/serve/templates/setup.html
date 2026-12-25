@@ -467,6 +467,13 @@
     {% else %}<p class="banner info" id="auto-read-no-model">No reading model has passed the test set yet, so turning this on changes nothing for now: every result still waits in Review.</p>{% endif %}
     <form method="post" action="/setup/auto-read" class="setup-form">
       <label class="checkbox-row"><input type="checkbox" name="auto_read_digital_labs" value="on"{% if auto_read_digital_labs %} checked{% endif %}> Enable auto-read for qualified digital lab PDFs</label>
+      <div class="form-group">
+        <label for="second-model">Second model (optional)</label>
+        <input type="text" id="second-model" name="second_model" value="{{ second_model.name }}" autocomplete="off" spellcheck="false" maxlength="70" aria-describedby="second-model-hint">
+        <span id="second-model-hint" class="muted hint">Some results print no normal range, so no check can vouch for them and they wait in Review. Name another Gemini model here, exactly as Google lists it, and Diagnoser sends such a report to it as well: all its pages go a second time, to the same Gemini account. A result then counts without you only when both models read it alike. This costs more, and is used only while auto-read is on. Leave it empty for no second model.</span>
+      </div>
+      {% if second_model.same %}<p class="banner warn">This is the model Diagnoser already reads with, so it isn't used as a second one. Name a different model, or empty the box.</p>
+      {% elif second_model.name and not second_model.in_use %}<p class="banner info" id="second-model-waiting">Nothing is sent to the second model for now: auto-read has to be on, and both models have to pass the reading test below.</p>{% endif %}
       <button type="submit" class="secondary">Save auto-read setting</button>
     </form>
 
@@ -485,18 +492,23 @@
     {% endif %}
 
     {% if reading_test %}
+    {% macro verdict(t) %}
+      {% if not t.last %}hasn't taken the test yet.
+      {% elif t.last.passed %}<strong>passed</strong> on {{ t.last.recorded_at | local_day }}.
+      {% else %}<strong>failed</strong> on {{ t.last.recorded_at | local_day }}: {{ t.last.silent_errors }} mistake(s) no check noticed, {{ t.last.caught_errors or 0 }} that a check noticed, {{ t.last.false_alarms }} false alarm(s).{% endif %}
+      {% if t.test_changed %}The made-up reports have changed since then, so a new run would say more.{% endif %}
+    {% endmacro %}
+    {% macro mistakes(t) %}{% if t.last and t.last.mistakes %}
+    <details class="sub"><summary>What went wrong</summary><ul>{% for m in t.last.mistakes %}<li>{{ m }}</li>{% endfor %}</ul></details>
+    {% endif %}{% endmacro %}
     <h3 id="reading-test">The reading test</h3>
     <p class="muted">Before anything counts without your check, the model has to read {{ reading_test.reports }} made-up lab reports without one mistake. The reports come with Diagnoser: nothing of yours is sent.</p>
-    {% with last = reading_test.last %}
-    <p id="reading-test-last"><code>{{ reading_test.model }}</code>
-      {% if not last %}hasn't taken the test yet.
-      {% elif last.passed %}<strong>passed</strong> on {{ last.recorded_at | local_day }}.
-      {% else %}<strong>failed</strong> on {{ last.recorded_at | local_day }}: {{ last.silent_errors }} mistake(s) no check noticed, {{ last.caught_errors or 0 }} that a check noticed, {{ last.false_alarms }} false alarm(s).{% endif %}
-      {% if reading_test.test_changed %}The made-up reports have changed since then, so a new run would say more.{% endif %}</p>
-    {% if last and last.mistakes %}
-    <details class="sub"><summary>What went wrong</summary><ul>{% for m in last.mistakes %}<li>{{ m }}</li>{% endfor %}</ul></details>
+    <p id="reading-test-last"><code>{{ reading_test.model }}</code> {{ verdict(reading_test) }}</p>
+    {{ mistakes(reading_test) }}
+    {% if reading_test.second %}
+    <p id="reading-test-pair">Together with the second model, <code>{{ reading_test.second.model }}</code>, it {{ verdict(reading_test.second) }}</p>
+    {{ mistakes(reading_test.second) }}
     {% endif %}
-    {% endwith %}
     {% if mode == "fixtures" %}
     <p class="banner fixtures">Demo mode: the reading test can't run here, because it calls the live Gemini service.</p>
     {% elif not has_gemini_key %}
@@ -504,7 +516,8 @@
     {% endif %}
     {% if mode == "fixtures" or has_gemini_key %}
     <form method="post" action="/setup/tasks/reading-test" data-async-task-action="/setup/tasks/reading-test" class="setup-form" aria-labelledby="reading-test">
-      <p id="reading-test-cost"><strong>What it costs:</strong> {{ reading_test.pages }} pages go to Gemini, {{ reading_test.cost }} on your own Gemini account. This is an estimate, and each run costs that again.</p>
+      <input type="hidden" name="second_model" value="{{ reading_test.second.model if reading_test.second else "" }}">
+      <p id="reading-test-cost"><strong>What it costs:</strong> {{ reading_test.pages }} pages go to Gemini, {{ reading_test.cost }} on your own Gemini account. This is an estimate, and each run costs that again.{% if reading_test.second %} That is {{ reading_test.second.each }} pages to each of the two models, at one price a page for both; the second model can cost more.{% endif %}</p>
       <button type="submit" aria-describedby="reading-test-cost">Run the reading test</button>
     </form>
     {% endif %}

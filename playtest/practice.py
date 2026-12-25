@@ -28,7 +28,7 @@ READ_SECONDS = 1.5  # how long the stand-in reader takes per call, so that progr
 
 KNOWN_DRUGS = {
     "atorvastatin": "83367", "lisinopril": "29046", "metformin": "6809", "levothyroxine": "10582", "omeprazole": "7646",
-    "ferrous sulfate": "24947", "magnesium": "6574", "vitamin d": "11253",
+    "ferrous sulfate": "24947", "magnesium": "6574", "vitamin d": "11253", "famotidine": "4278",
 }
 
 
@@ -150,6 +150,7 @@ def seal(world) -> None:
     transcribe._make_client = refuse
     Context.discover = classmethod(refuse)
     cli.make_transcriber = lambda: make_reader(world)
+    cli.make_second_transcriber = lambda cfg: None
     cli.rxnav_client = cli.label_client = cli.dsld_client = Names
     gates.reader = lambda drives: {d: 1 for d in drives}
 

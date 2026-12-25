@@ -24,7 +24,14 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
   {% call choice(w.every, focus) %}
     <p>{% if w.choices %}<strong>{{ w.name }}</strong>, any specimen{% else %}<strong>{{ w.name }}</strong>{% endif %} <span class="muted">{{ w.count }} result(s){% if w.choices and w.unrecorded %}, {{ w.unrecorded }} with no specimen recorded{% endif %}{% if w.profiles %} · {% for p in w.profiles %}<code>{{ p }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</span></p>
     {% if w.mix %}<p><span class="tag warn">One code here would cover different specimens: {{ w.mix | join(", ") }}</span></p>{% endif %}
-    {% if w.choices and w.unrecorded %}<p class="muted">The results with no specimen recorded can only take a code from here. A specimen with its own code keeps it.</p>{% endif %}
+    {% if w.choices and w.unrecorded %}<p class="muted">A specimen with its own code keeps it.</p>{% endif %}
+    {% if w.unrecorded > (w.blank.count if w.blank else 0) %}<p class="muted">{{ w.unrecorded - (w.blank.count if w.blank else 0) }} result(s) record no specimen, on a report that also shows urine or another sample or has rows still to review, or in a unit urine counts print too. Diagnoser can't tell what was sampled, so only a code saved here, for any specimen, reaches them.</p>{% endif %}
+  {% endcall %}
+{% endmacro %}
+{% macro blank(w, focus=false) %}
+  {% call choice(w.blank, focus) %}
+    <p><strong>{{ w.name }}</strong>, specimen: <strong>not recorded</strong> <span class="muted">{{ w.blank.count }} result(s)</span></p>
+    <p class="muted">Only results with no specimen recorded take this code. One that says urine never does, and neither does one where Diagnoser sees a sign of another sample on the same report, or rows still to review. It can miss a sign, so check the results if a report mixes samples.</p>
   {% endcall %}
 {% endmacro %}
 {% block body %}
@@ -67,7 +74,7 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
   <h3>One at a time</h3>
   {% endif %}
   <p class="muted">Each test name in the cache with no LOINC code, as of the last rebuild. Confirm the proposed code, type another in its place, or reject the proposal. A code you save fills in after <a href="/setup#update-database">Update database on Setup</a>.</p>
-  <p class="muted">A code can be for a test name with one specimen (blood and urine of one name are different tests), or for the name whatever the specimen. The one with the specimen wins. Serum and plasma count as one specimen, because one code covers both. A result that came with its own code keeps it.</p>
+  <p class="muted">A code can be for a test name with one specimen (blood and urine of one name are different tests), for its results with no specimen recorded, or for the name whatever the specimen. The last one gives way to the others. Serum and plasma count as one specimen, because one code covers both. A result that came with its own code keeps it.</p>
   <p class="muted">A row in a unit the code has no conversion for gets no standard value and stays out of the trend charts; the page says so, and you can still save.</p>
   {% for w in model.waiting %}
   {% set first = loop.first and not model.suggested %}
@@ -76,8 +83,13 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
     <p><strong>{{ w.name }}</strong>, specimen: <strong>{{ c.label }}</strong> <span class="muted">{{ c.count }} result(s)</span></p>
   {% endcall %}
   {% endfor %}
+  {% if w.blank_first %}
+  {{ blank(w, first and not w.choices) }}
+  {% elif w.blank %}
+  <details class="sub"><summary>A code for {{ w.name }} with no specimen recorded</summary>{{ blank(w) }}</details>
+  {% endif %}
   {% if w.every_first %}
-  {{ every(w, first and not w.choices) }}
+  {{ every(w, first and not w.choices and not w.blank_first) }}
   {% else %}
   <details class="sub"><summary>One code for {{ w.name }}, any specimen</summary>{{ every(w) }}</details>
   {% endif %}
@@ -119,7 +131,7 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
         {%- if c.choices %}
         <details class="sub"{% if c.choices | selectattr("proposal") | list or c.choices | selectattr("suggestion") | list %} open{% endif %}><summary>Give a specimen its own code</summary>
         {% for s in c.choices %}{% call choice(s) %}
-          <p>Specimen: <strong>{{ s.label }}</strong> <span class="muted">{{ s.count }} result(s)</span></p>
+          <p>{% if s.key.endswith("|(none)") %}Only the results with <strong>no specimen recorded</strong>{% else %}Specimen: <strong>{{ s.label }}</strong>{% endif %} <span class="muted">{{ s.count }} result(s)</span></p>
         {% endcall %}{% endfor %}
         </details>
         {%- endif %}{% else %}<span class="muted">no rows</span>{% endif %}</td>{% endif %}

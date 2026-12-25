@@ -224,6 +224,14 @@ def make_transcriber():
     return GeminiTranscriber()
 
 
+def make_second_transcriber(cfg):
+    """The transcriber of the owner's second reading model, or None while there is none; tests replace this with a fake."""
+    from diagnoser import transcribe
+
+    model = transcribe.second_model(cfg)
+    return transcribe.GeminiTranscriber(model) if model else None
+
+
 def cmd_extract(ctx: Context, args, out: _Out) -> int:
     from diagnoser import extract
 
@@ -253,10 +261,13 @@ def cmd_extract(ctx: Context, args, out: _Out) -> int:
                         "check the estimate above, then run it again with --yes, or name fewer documents")
     if plan.pages:
         out(f"Sending {plan.pages} page(s) to Gemini: {extract.estimate(plan.pages)} (an estimate).")
+        for line in extract.second_line(plan):
+            out(line)
     for line in extract.new_copy_lines(plan, dry=False):
         out(line)
     rep = extract.run_extract(
         cfg, transcriber, named, on_error=lambda exc: log_exception(ctx.logs_dir, exc), text_as_note=as_note,
+        second_transcriber=make_second_transcriber(cfg) if plan.second_pages else None,
     )
     for line in extract.summary(rep):
         out(line)
@@ -552,7 +563,8 @@ def cmd_map(ctx: Context, args, out: _Out) -> int:
         raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
     conn.row_factory = None
     try:
-        made = mappings.propose(cfg.data_root, conn, args.name, args.loinc, args.unit, cfg.machine_id, specimen=args.specimen)
+        made = mappings.propose(cfg.data_root, conn, args.name, args.loinc, args.unit, cfg.machine_id, specimen=args.specimen,
+                                 no_specimen=args.no_specimen)
     finally:
         conn.close()
     out(f"Proposed a LOINC code for one test name{'' if args.specimen is None else ' and specimen'}, under profile {made.profile}: "
@@ -833,7 +845,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name", help="the test name as printed, quoted")
     p.add_argument("loinc", help="the proposed LOINC code, as 4548-4")
     p.add_argument("--unit", help="the unit the test is printed in, for the owner to see")
-    p.add_argument("--specimen", help="only the results with this specimen, as printed, such as urine")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--specimen", help="only the results with this specimen, as printed, such as urine")
+    which.add_argument("--no-specimen", action="store_true",
+                       help="only the results with no specimen recorded, on reports with no test on urine or another sample")
 
     p = add("source", cmd_source)
     p.add_argument("source_action", choices=("headers", "propose"))

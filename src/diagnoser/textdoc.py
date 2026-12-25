@@ -6,13 +6,17 @@
   web page goes through doclines.py instead. `converter_version` names the step
   and is part of the extraction cache key.
 - **Masking.** Before anything leaves the machine, `Masker` replaces the listed
-  identities of every profile, line by line, with `[redacted]`: names of two
+  identities of every profile with `[redacted]`: names of two
   words or more, addresses, emails, and identifiers and phones of six
   characters or more. A single-word name is never masked, since it would mask
   ordinary words. Matching also ignores accents and invisible characters, as
   the scrubber does, and `Masker.lines` masks a listed text that a hyphen
   breaks at a line's end on both lines, so the line numbers stay. The marks
   doclines.py writes inside a word ("^", "[struck out: ") don't hide one.
+  A listed name or address is also found where only blanks, a line's end, a
+  cell separator or Markdown's marks stand between its words, or marks inside
+  one (`_split_patterns`); its words are masked and what stands between stays,
+  so the lines, the cells and any value beside them do too.
   A document the owner or an AI chat wrote (sending.py) gets more: what looks
   like an email, a phone number, an SSN, a street address or a labelled ID is
   masked too, a listed text of several words also where a line breaks it, and a
@@ -61,7 +65,7 @@ from diagnoser.checks import (_DATE, EVENTS, Check, _bare, _has_phrase, _join_sp
                               check_event_rows, check_family_line, check_family_rows, check_flags,
                               check_homes, check_measurement_flags, check_skin_allergies, parse_range, same_result, signed_number, to_number)
 from diagnoser.errors import UserError
-from diagnoser.scrub import DETECTORS, MASK, capitalised, cover, fold, load_identities, mask_spans, name_parts, term_pattern
+from diagnoser.scrub import DETECTORS, MASK, _is_name, capitalised, cover, edges, fold, load_identities, mask_spans, name_parts, term_pattern
 from diagnoser.textfile import decode, normalize
 
 CONVERTER_VERSION = "text-1"  # of Markdown and plain text; doclines.VERSIONS has the others
@@ -174,12 +178,44 @@ def _over_lines(terms: set[str]) -> re.Pattern | None:
     return re.compile("|".join(out), re.IGNORECASE) if out else None
 
 
-class Masker:
-    """Masks the listed identities a text document may hold before it is sent (PLAN §6.4). With `personal`, for a
-    document the owner or an AI chat wrote, also the `PERSONAL_SHAPES`, a listed text that a line break splits, and the
-    `single` names, those of one word and the words of the longer ones."""
+# Marks that can stand inside a word: Markdown's, a tag, and what doclines.py writes.
+_INLINE = r"[*~`^_\\]|\[struck out: |\]|</?[A-Za-z][^<>\n]*>"
+# What can stand between two words besides blanks and commas and is no text itself: those marks, a cell's separator, a
+# line's end, and what Markdown writes where a line starts (a list's mark, a quote, a heading, a table's dividing row).
+_STRUCTURE = (
+    r"(?<=\n)(?=[^\n]*[|:])[|: \t]*-[-:| \t]*(?=\n)|(?<=\n)[ \t]*[-=]{3,}[ \t]*(?=\n)"  # "|:-:|" has one dash
+    r"|(?:(?<=\n)|(?<=>)|(?<=> ))[ \t]*(?:[-+*]|\d{1,3}[.)])(?=[ \t])"
+    r"|\n|\[text box\] |\]\([^()\n]*\)|\]\[[^\[\]\n]*\]|" + _INLINE + r"|[|>#\[•◦▪●○■‣·]|==|&(?:nbsp|#160|#xa0);"
+)
+_STRUCTURE_RE = re.compile(_STRUCTURE)
 
-    def __init__(self, terms: list[str], personal: bool = False, single: list[str] | None = None):
+
+def _split_patterns(terms: set[str]) -> list[re.Pattern]:
+    """For each listed name or address of several words, the patterns that find it with only blanks, commas and
+    `_STRUCTURE` between its words and only `_INLINE` marks inside them; a name also last word first. One pattern each,
+    so that a match of one never uses up a word of another. All the words must be there: a number is masked only as
+    part of the whole address, and never one that a decimal goes on from."""
+    out = []
+    for term in sorted(terms):
+        words = [w for w in (w.strip("*_`~^|>#[]\\") for w in re.split(r"[\s,]+", term)) if w]
+        if len(words) < 2 or not any(c.isalpha() for c in term):
+            continue
+        name = _is_name(term)
+        for order in ([words, [words[-1], *words[:-1]]] if name else [words]):
+            before, after = edges(order[0], order[-1], term) if name else (r"(?<!\w)(?<!\d[.,])", r"(?!\w)(?![.,]\d)")
+            # A hyphen of the name's own may end a line.
+            inside = [rf"(?:{_INLINE})*+".join(re.escape(c) + (r"(?:[ \t]*\n[ \t>]*)?" if c == "-" else "") for c in w) for w in order]
+            out.append(re.compile(before + rf"(?:{_STRUCTURE}|[\s,])++".join(inside) + after, re.IGNORECASE))
+    return out
+
+
+class Masker:
+    """Masks the listed identities a text document may hold before it is sent (PLAN §6.4). `split` are the listed texts
+    also looked for across lines, cells and marks: the names and addresses, or every text when not given. With
+    `personal`, for a document the owner or an AI chat wrote, also the `PERSONAL_SHAPES`, a listed text of any kind that
+    a line break splits, and the `single` names, those of one word and the words of the longer ones."""
+
+    def __init__(self, terms: list[str], personal: bool = False, single: list[str] | None = None, split: list[str] | None = None):
         self.terms = sorted({t.strip() for t in terms if t and t.strip()}, key=len, reverse=True)
         listed = {unicodedata.normalize("NFC", t) for t in self.terms}
         plain = listed | {f for f in (fold(t).strip() for t in listed) if f}  # "Munoz" for a listed "Muñoz"
@@ -188,6 +224,9 @@ class Masker:
             [re.compile("|".join(map(term_pattern, sorted(terms, key=lambda t: (-len(t), t)))), re.IGNORECASE)]
             for terms in ((listed, plain) if plain != listed else (listed,))
         ] if self.terms else []
+        apart = plain if split is None else {unicodedata.normalize("NFC", t.strip()) for t in split if t and t.strip()}
+        apart |= {f for f in (fold(t).strip() for t in apart) if f}
+        self._split = [[rx] for rx in _split_patterns(apart)]
         self._over_lines = _over_lines(plain) if personal else None
         if personal:
             self._ways.append([DETECTORS[k] for k in PERSONAL_SHAPES])
@@ -198,13 +237,14 @@ class Masker:
     @classmethod
     def from_identities(cls, path: Path, personal: bool = False) -> "Masker":
         terms: list[str] = []
+        split: list[str] = []
         single: list[str] = []
         for person in load_identities(path)["profiles"].values():
-            terms += [n for n in person.get("names", []) if len(n.split()) >= 2]
+            split += [n for n in person.get("names", []) if len(n.split()) >= 2] + person.get("addresses", [])
             single += [p for n in person.get("names", []) for p in ([n] if len(n.split()) == 1 else []) + name_parts(n)]
-            terms += person.get("addresses", []) + person.get("emails", [])
+            terms += person.get("emails", [])
             terms += [t for f in ("identifiers", "phones") for t in person.get(f, []) if len(t.strip()) >= MIN_MASKED]
-        return cls(terms, personal, single)
+        return cls(terms + split, personal, single, split)
 
     def _spans(self, line: str) -> list[tuple[int, int]]:
         found = mask_spans(line, self._ways)
@@ -218,15 +258,29 @@ class Masker:
                         start = i
         return sorted(found)
 
+    def _split_spans(self, text: str) -> list[tuple[int, int]]:
+        """The words of each listed name or address that lines, cells or marks split, without what stands between."""
+        out = []
+        for start, end in mask_spans(text, self._split):
+            at = start
+            for s, e in [*(m.span() for m in _STRUCTURE_RE.finditer(text, start, end)), (end, end)]:
+                part = text[at:s]
+                if bare := part.strip(" \t\r\f\v\u00a0,"):
+                    first = at + part.index(bare)
+                    out.append((first, first + len(bare)))
+                at = e
+        return out
+
     def __call__(self, line: str) -> str:
         line = unicodedata.normalize("NFC", line)
-        return cover(line, self._spans(line))
+        return cover(line, sorted(self._spans(line) + self._split_spans(line)))
 
     def lines(self, lines: list[str]) -> list[str]:
         """Every line masked, still one for one. A listed text broken by a hyphen at a line's end is masked on both
         lines, whether the hyphen is its own ("Fern-Hollow") or only marks the break ("Fern-hollow" for "Fernhollow").
-        A `personal` masker also masks a listed text of several words, a letter among them, where a line ends between
-        two of them. Nothing else is matched across lines: a run of values down a column could read as a listed number."""
+        A listed name or address is masked on every line and in every cell it is split over. A `personal` masker also
+        masks a listed text of any kind of several words, a letter among them, where a line ends between two of them.
+        Nothing else is matched across lines: a run of values down a column could read as a listed number."""
         lines = [unicodedata.normalize("NFC", line) for line in lines]
         spans = [self._spans(line) for line in lines]
         for n, (line, after) in enumerate(zip(lines, lines[1:])):
@@ -239,9 +293,13 @@ class Masker:
                     if start < len(left) < end:
                         spans[n].append((start, len(head)))
                         spans[n + 1].append((indent, indent + end - len(left)))
-        if self._over_lines is not None:
+        if self._split or self._over_lines is not None:
+            text = "\n".join(lines)
             starts = list(itertools.accumulate((len(line) + 1 for line in lines), initial=0))
-            for start, end in mask_spans("\n".join(lines), [[self._over_lines]]):
+            found = self._split_spans(text)
+            if self._over_lines is not None:
+                found += mask_spans(text, [[self._over_lines]])
+            for start, end in found:
                 for n in range(bisect.bisect_right(starts, start) - 1, bisect.bisect_left(starts, end)):
                     first, last = max(start - starts[n], 0), min(end - starts[n], len(lines[n]))
                     if first < last:

@@ -98,17 +98,23 @@
 {% endif %}
 
 <div class="dashboard-grid" aria-label="Dashboard">
-  <article class="dash-card{% if dash.open_flags_count %} status-fail{% endif %}" id="dash-issues">
+  <article class="dash-card{% if dash.open_flags_count %} status-fail{% elif dash.issues_unread %} status-warn{% endif %}" id="dash-issues">
     <header class="dash-card-head">
       <h2>Active issues</h2>
       {% if dash.open_flags_count %}
       <span class="badge fail">{{ dash.open_flags_count }} red flag{{ '' if dash.open_flags_count == 1 else 's' }}</span>
+      {% elif dash.issues_unread %}
+      <span class="badge warn">Couldn't be read</span>
       {% elif active_profile %}
       <span class="badge info">{{ dash.active_issues | length }} active</span>
       {% endif %}
     </header>
     {% if not active_profile %}
     <p class="muted">Add a profile in <code>private/profiles.toml</code> to track issues.</p>
+    {% elif dash.issues_unread %}
+    <div class="dash-card-body">
+      <p class="dash-note warn">The issues couldn't be read just now, so neither they nor any open red flags are shown. Nothing was changed. Reload this page to try again.</p>
+    </div>
     {% elif dash.active_issues %}
     <div class="dash-card-body">
       {% if dash.open_flags_count %}
@@ -138,6 +144,8 @@
       {% if active_profile and dash.active_issues %}
       <a href="{{ dash.active_issues[0].checkin_href }}" class="btn-link">Log a check-in</a>
       <a href="/issues?profile={{ active_profile }}#active">All issues</a>
+      {% elif dash.issues_unread %}
+      <a href="/issues?profile={{ active_profile }}#active" class="btn-link secondary">Open issues</a>
       {% elif active_profile %}
       <a href="/issues?profile={{ active_profile }}#add" class="btn-link secondary">Add an issue</a>
       <a href="/issues?profile={{ active_profile }}#active">Open issues</a>
@@ -185,7 +193,7 @@
         <ul class="dash-list med-confirm-list">
           {% for m in dash.meds_current %}
           <li>
-            <input type="hidden" name="shown" value="{{ m.item_id }}">
+            <input type="hidden" name="shown" value="{{ m.shown }}">
             <label><input type="checkbox" name="items" value="{{ m.item_id }}" checked> <strong>{{ m.name }}</strong>{% if m.dose %} <span class="muted">{{ m.dose }}</span>{% endif %}{% if m.since %} <span class="muted">since {{ m.since }}</span>{% endif %}</label>
           </li>
           {% endfor %}

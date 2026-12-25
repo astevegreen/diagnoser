@@ -25,9 +25,11 @@ def _all_options(parser):
 
 
 def _all_choices(parser):
-    """The fixed words a positional takes (`map propose`, `source headers`, `brief show`), in every subcommand."""
+    """The fixed words a positional takes (`map propose`, `source headers`, `brief show`), in every subcommand, and the
+    names of subcommands at any depth."""
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
+            yield from action.choices
             for sub in action.choices.values():
                 yield from _all_choices(sub)
         elif not action.option_strings and action.choices:
@@ -52,6 +54,13 @@ def test_no_owner_only_actions_in_a_subcommands_own_actions():
     assert {"propose", "headers", "render", "show", "questions"} <= choices  # the walk reaches every subcommand
     for word in FORBIDDEN:
         assert not any(word == c or word in c.split("-") for c in choices), word
+
+
+def test_the_walk_yields_a_nested_subparsers_own_names():
+    parser = argparse.ArgumentParser()
+    nested = parser.add_subparsers().add_parser("map").add_subparsers()
+    nested.add_parser("confirm").add_argument("how", choices=["quietly"])
+    assert set(_all_choices(parser)) == {"map", "confirm", "quietly"}
 
 
 def test_brief_actions_are_only_render_show_and_questions():

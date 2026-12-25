@@ -8,9 +8,13 @@ events are loaded. Files stay the source of truth; nothing here writes them.
    `analyte_key` ("Hemoglobin A1c" -> "hemoglobin a1c"). A key may add the
    specimen, `glucose|urine` (`map_key`): that entry wins for the name's rows with
    that specimen, and the bare name covers the rest, rows with no recorded
-   specimen among them. Specimen spellings are matched by the `SPECIMENS` list.
-   Code from before 21 Dec 2026 refuses a file with such a key (it isn't a
-   normalized name) instead of misreading it, so update both machines. A code already on the
+   specimen among them. `glucose|(none)` (`blank_key`) is only for rows with no
+   recorded specimen, and wins over the bare name there. It never reaches a row
+   that records one, nor one from a report that shows a test on urine or another
+   sample, or has rows still held for review (`lab_names.other_samples`). Specimen spellings are matched by the `SPECIMENS` list.
+   Code that doesn't know a kind of key refuses the whole file instead of misreading
+   it (a name with a specimen: before 21 Dec 2026; `(none)`: before 25 Dec 2026),
+   so update both machines before saving one. A code already on the
    row (FHIR carries its own) is kept. The owner confirms map entries on the
    page; agents only propose (PLAN §4.5). `dump_map` is the one writer's format.
 2. **Units:** a row with a code and a number gets `value_std` and `unit_std`
@@ -88,17 +92,34 @@ def map_key(name: str | None, specimen: str | None = None) -> str:
     return f"{analyte_key(name)}|{sp}" if sp else analyte_key(name)
 
 
-def map_entry(entries: dict[str, str], name: str | None, specimen: str | None) -> str | None:
+# The specimen part of a key for rows that record none. The brackets keep it apart from any printed specimen, "None" included
+# (`analyte_key` leaves none), and make code that doesn't know it refuse the file.
+NO_SPECIMEN = "(none)"
+
+
+def blank_key(name: str | None) -> str:
+    """The map's key for a test name's rows with no recorded specimen: `glucose|(none)`."""
+    return f"{analyte_key(name)}|{NO_SPECIMEN}"
+
+
+def map_entry(entries: dict[str, str], name: str | None, specimen: str | None, *, blank_ok: bool = False) -> str | None:
     """The key of the entry that gives a row its code: the name with its specimen, else the name alone, else None.
+
+    A row with no recorded specimen takes the name's `(none)` entry first, but only with `blank_ok`: the caller has checked
+    that nothing shows it to be of another sample (`lab_names.blank_ok`).
 
     An entry whose specimen is as the row prints it counts too, so one saved before `SPECIMENS` learned a spelling keeps working."""
     bare = analyte_key(name)
-    keys = (map_key(name, specimen), f"{bare}|{analyte_key(specimen)}", bare)
+    if specimen_key(specimen):
+        keys = (map_key(name, specimen), f"{bare}|{analyte_key(specimen)}", bare)
+    else:
+        keys = (blank_key(name), bare) if blank_ok else (bare,)
     return next((k for k in keys if k in entries), None)
 
 
 def _folded(key: str) -> str:
-    return "|".join(analyte_key(part) for part in key.split("|"))
+    name, *rest = key.split("|")
+    return "|".join((analyte_key(name), *(part if part == NO_SPECIMEN else analyte_key(part) for part in rest)))
 
 
 def _key_ok(key: str) -> bool:
@@ -122,7 +143,7 @@ def loinc_ok(code: str) -> bool:
 
 
 def read_map(text: str) -> dict[str, str]:
-    """The map's entries, refusing a file that isn't `{test name: LOINC code}` or `{test name|specimen: LOINC code}`. Errors name no entries."""
+    """The map's entries, refusing the whole file when a key isn't a test name, `name|specimen` or `name|(none)`, or a value isn't a LOINC code. Errors name no entries."""
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
@@ -134,7 +155,8 @@ def read_map(text: str) -> dict[str, str]:
         if not isinstance(code, str) or not loinc_ok(code):
             raise UserError(f"mappings/loinc_map.json entry {n} isn't a valid LOINC code")
         if not _key_ok(name):
-            raise UserError(f"mappings/loinc_map.json entry {n} isn't keyed by the normalized test name, or by name|specimen")
+            raise UserError(f"mappings/loinc_map.json entry {n} isn't keyed by the normalized test name, by name|specimen or by name|(none). "
+                            "If a newer Diagnoser saved the file, update this one")
         out[name] = code
     return out
 
@@ -564,10 +586,11 @@ def apply(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     loinc_map = load_map(root)
     undone = auto_undone(root)
     conn.execute("INSERT OR REPLACE INTO meta VALUES ('loinc_map', ?)", (_digest(loinc_map, undone),))
-    for rid, name, specimen, unit, value_num in conn.execute(
-        "SELECT id, analyte_raw, specimen, unit_raw, value_num FROM lab_results WHERE loinc IS NULL ORDER BY id"
+    others = lab_names.other_samples(conn)
+    for rid, doc_id, name, specimen, unit, value_num in conn.execute(
+        "SELECT id, doc_id, analyte_raw, specimen, unit_raw, value_num FROM lab_results WHERE loinc IS NULL ORDER BY id"
     ).fetchall():
-        entry = map_entry(loinc_map, name, specimen)
+        entry = map_entry(loinc_map, name, specimen, blank_ok=lab_names.blank_ok(name, specimen, unit, doc_id, others))
         if entry:
             conn.execute("UPDATE lab_results SET loinc = ?, loinc_source = 'map' WHERE id = ?", (loinc_map[entry], rid))
             n["loinc_mapped"] += 1

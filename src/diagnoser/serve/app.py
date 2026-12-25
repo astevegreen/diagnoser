@@ -164,6 +164,7 @@ MESSAGES = {
     "lab_not_stopped": ("warn", "Nothing changed: that lab and model weren't stopped any more, or the page was out of date. The list below is up to date."),
     "auto_read_on": ("ok", "Auto-read for digital lab PDFs is on. Unconfirmed rows from qualified models and reviewed labs are now applied."),
     "auto_read_no_model": ("warn", "Auto-read is on, but no reading model has passed the test set yet, so nothing is read automatically: every result still waits in Review."),
+    "auto_read_second_untested": ("warn", "Saved. Auto-read is on, but nothing is sent to the second model yet: both models have to pass the reading test below first."),
     "auto_read_off": ("ok", "Auto-read for digital lab PDFs is off. All unconfirmed auto-read rows have returned to Review without moving any files."),
     "brief_questions_saved": ("ok", "Questions for the doctor saved. They will appear on the brief."),
     "brief_draft_set_aside": ("ok", "Those drafted questions won't be printed. Your own are unchanged, and a new draft would show here."),
@@ -187,7 +188,8 @@ MESSAGES = {
     "med_added": ("ok", "Added to the log."),
     "med_started": ("ok", "Started. It is on the current list."),
     "med_start_corrected": ("ok", "Start date corrected."),
-    "med_start_corrected_planned": ("ok", "Start date saved. The list still shows a planned first day, because an item with planned dates counts only inside them. If that day is wrong, change its planned dates."),
+    "med_start_corrected_planned": ("ok", "Start date saved. The page still shows a planned first day, because an item with planned dates counts only inside them. If that day is wrong, change its planned dates."),
+    "med_start_corrected_past": ("ok", "Start date saved. The history still shows a planned first day, because an item with planned dates counts only inside them."),
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
     "med_confirmed": ("ok", "Current list confirmed for today."),
@@ -204,6 +206,7 @@ MESSAGES = {
     "issue_created": ("ok", "Issue added to the list."),
     "issue_created_closed": ("ok", "Issue added as a closed one, under Closed issues below. An AI tool working on another issue sees it with its dates."),
     "symptom_attached": ("ok", "The document's symptom is now part of that issue."),
+    "symptom_detached": ("ok", "Taken out of that issue. Open the document's symptom again to start an issue from it, or to add it to another one."),
     "issue_updated": ("ok", "Issue saved; its timeline keeps the change."),
     "issue_closed": ("ok", "Issue closed. It stays below, and can be reopened."),
     "issue_reopened": ("ok", "Issue reopened."),
@@ -240,7 +243,7 @@ MESSAGES = {
 # A medication save that raises a red flag says so after its own message (`medications.FLAGGED`).
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
-    for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_planned", "med_plan_cleared",
+    for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
               "rec_added", "rec_confirmed", "phone_mapped", "phone_added")
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
@@ -2287,7 +2290,13 @@ def create_app(state: ServeState) -> FastAPI:
 
         tokens = [t for t, _ in _profiles(cfg.data_root if cfg else None)]
         chosen = _resolve_profile(request, tokens, profile)
-        model = medications.page_model(cfg.data_root, chosen, cache_db=state.ctx.cache_db) if chosen else {}
+        model: dict = {}
+        if chosen:
+            try:
+                model = medications.page_model(cfg.data_root, chosen, cache_db=state.ctx.cache_db)
+            except (UserError, OSError) as exc:
+                state.log(exc)
+                model = {"unread": True}
         names_waiting = 0
         if chosen:
             try:
@@ -2407,12 +2416,8 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
-            try:
-                model = _medications_model(request, cfg, profile)
-            except (UserError, OSError):
-                if form.get("return_to") != "home":
-                    raise
-                # Medications can't be shown either: Home can, and says the list couldn't be read.
+            model = _medications_model(request, cfg, profile)
+            if model.get("unread") and form.get("return_to") == "home":  # back to where it was sent from, which says so too
                 state.set_home_notice("fail", f"Not saved: {reason}.")
                 return RedirectResponse(f"/?profile={profile}#dash-medications", status_code=303)
             return _render(

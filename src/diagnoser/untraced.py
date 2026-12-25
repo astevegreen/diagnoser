@@ -29,7 +29,7 @@ from itertools import product
 from diagnoser import followups, issues, missing_records, reconcile, rowdrop, rowkey
 
 DEDUP = "dedup_override"
-LINKS = (issues.REPORTED, issues.SYMPTOM_ATTACHED)  # what puts a document's symptom in an issue
+LINKS = (issues.REPORTED, issues.SYMPTOM_ATTACHED, issues.SYMPTOM_DETACHED)  # what puts a document's symptom in an issue, or takes it out
 KINDS = (rowdrop.KIND, followups.KIND, DEDUP, reconcile.ANSWERED, missing_records.MARKED, *LINKS)
 
 
@@ -94,7 +94,8 @@ def count(conn: sqlite3.Connection, records: dict[str, dict], drops: dict[tuple[
         if void:
             continue
         name = (pid, *what, table, frozenset(ids))
-        lost[name] = missing and not (ev["kind"] == missing_records.MARKED and ev["status"] == missing_records.OPEN)  # a lost undo leaves it unmarked, as asked
+        undo = ev["kind"] == issues.SYMPTOM_DETACHED or (ev["kind"] == missing_records.MARKED and ev["status"] == missing_records.OPEN)
+        lost[name] = missing and not undo  # a lost undo leaves the row unmarked, or in no issue, as asked
         if ev["kind"] == rowdrop.KIND and not missing:
             in_force[name] = ev["status"]
         elif ev["kind"] == rowdrop.KIND:
