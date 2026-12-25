@@ -342,15 +342,15 @@ def window_end(stop: str, window: Mapping[str, Any]) -> str:
 def taken_near(log: regimen.Log, profile: object, drugs: Iterable[str], day: str, window: Mapping[str, Any] | None) -> bool:
     """Whether the log may have one of `drugs` taken on `day`, or ended no longer before it than `window`. A date known
     only to the month or year, or not at all, counts as the day that keeps the rule on, but never a day before the
-    item's stop from an earlier course: the log takes no start before it."""
+    stop of the item's course before it. The log checks a start against that same day, so no start it took is ruled out."""
     mine = {i for i, item in log.items.items() if item["profile"] == profile and item_matches(item, drugs)}
-    stopped: dict[str, str] = {}  # item id -> the earliest day its stops so far can mean, the latest of them
-    since: dict[int, str] = {}  # course -> that day for the courses before it
+    since: dict[int, str] = {}  # course -> the earliest day the stop of the item's course before it can mean
+    last: dict[str, dict] = {}  # item id -> its period before this one
     for p in log.periods:
-        i = p["item_id"]
-        since.setdefault(p["course"], stopped.get(i, ""))
-        if p["stop_precision"]:
-            stopped[i] = max(stopped.get(i, ""), regimen.bounds(p["stop_date"], p["stop_precision"])[0])
+        prev = last.get(p["item_id"])
+        if p["course"] not in since:
+            since[p["course"]] = regimen.bounds(prev["stop_date"], prev["stop_precision"])[0] if prev else ""
+        last[p["item_id"]] = p
     for p in log.effective():
         if p["item_id"] not in mine or max(regimen.bounds(p["start_date"], p["start_precision"])[0], since[p["course"]]) > day:
             continue

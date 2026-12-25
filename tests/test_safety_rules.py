@@ -444,6 +444,19 @@ def test_vague_dates_and_planned_ranges_keep_the_limit_of_the_last_stop():
     assert days("2026-01-05", planned, undated) == ["2026-01-05"] and days("2026-03-08", planned, undated) == ["2026-03-08"]
 
 
+@pytest.mark.parametrize("earlier", [
+    [at(regimen.CHANGED, "2026-04-01T12:00:00Z", date="2026-03-10", precision="day", dose_amount=5)],
+    [at(regimen.STOPPED, "2026-04-01T12:00:00Z", date="2026-03-10", precision="day"),
+     at(regimen.STARTED, "2026-04-02T12:00:00Z", precision="unknown")],
+], ids=["dose change", "another course"])
+def test_a_vague_stop_never_hides_a_restart_with_an_exact_date(earlier):
+    """The log takes the restart, as "2026" can mean 1 January; a later exact day before that stop doesn't rule it out."""
+    evs = (issue(), accepted(rule("sr-fq-tendon", TENDON)), checkin("2026-01-07", "tendon_new"), drug("Cipro", "2026-03-01", logged="2026-03-15"),
+           earlier, at(regimen.STOPPED, "2026-05-01T12:00:00Z", date="2026", precision="year"))
+    again = at(regimen.STARTED, "2026-05-02T12:00:00Z", date="2026-01-05", precision="day")
+    assert [h["ts"][:10] for h in run(*evs, again).hits] == ["2026-01-07"]
+
+
 def test_a_stop_saved_later_leaves_the_banner_until_it_is_acknowledged():
     evs = [issue(), accepted(rule("sr-fq-tendon", TENDON)), checkin("2026-02-05", "tendon_new"), *drug("Cipro", "2026-01-10", logged="2026-02-20")]
     stop = at(regimen.STOPPED, "2026-02-20T12:00:30Z", date="2026-01-20", precision="day")
