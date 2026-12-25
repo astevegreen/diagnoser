@@ -14,6 +14,9 @@ from what it prints and what is known, the strongest first:
 4. **The person's setting** on Setup (`SETTING_KEY` in `private/profiles.toml`).
 5. Nothing: month first.
 
+3 and 4 are doubted when a document of the same lab is known to have the other order, or when one still waiting in
+Review proves it. A waiting document only ever casts that doubt: it teaches nothing until a person has checked it.
+
 `hold` says a person has to look before anything is read automatically: the signals of 1 to 3 disagree, or nothing
 settles a date that can be read both ways. The setting is a habit, not a fact about the paper, so a stronger signal
 overrides it without a disagreement.
@@ -285,8 +288,10 @@ class Decision:
     hold: bool = False
 
 
-def decide(found: dict, lab: str | None = None, setting: str | None = None) -> Decision:
-    """The order of a document from its `evidence`, its lab's known order and the person's setting (the module's own words)."""
+def decide(found: dict, lab: str | None = None, setting: str | None = None, printed: Iterable[str] = ()) -> Decision:
+    """The order of a document from its `evidence`, its lab's known order and the person's setting (the module's own words).
+
+    `printed`: every order the lab's other documents have, the ones still waiting in Review included (`Lab.printed`)."""
     proof, fits = set(found["proof"]), {OTHER[o] for o in found["ruled_out"]}
     said = proof | fits
     disagree = len(said) > 1 or bool(lab and said - {lab})
@@ -301,6 +306,8 @@ def decide(found: dict, lab: str | None = None, setting: str | None = None) -> D
     else:
         order, basis = MONTH_FIRST, UNSET
     if basis == SETTING and set(found.get("hint") or ()) - {order}:  # one lone number says otherwise: not proof, but a doubt
+        disagree = True
+    if basis in (LAB, SETTING) and found["either"] and set(printed) - {order}:  # the lab has printed the other order too
         disagree = True
     if disagree:
         return Decision(order, CONFLICT, bool(found["numeric"]))
@@ -335,28 +342,72 @@ def _birth(entry: dict) -> date | None:
         return None
 
 
-def _known(root: Path, profile: str) -> list[tuple[str, str, str]]:
-    """(lab key, document, order) of each verified document of a person whose order is known (`KNOWN`) and whose lab is named."""
+def proves(staging: dict) -> str | None:
+    """The one order a document's own dates prove; None when they prove neither, or both."""
+    proof = (of(staging) or {}).get("proof")
+    return proof[0] if isinstance(proof, list) and len(proof) == 1 and proof[0] in ORDERS else None
+
+
+def _waits(staging) -> bool:
+    """Whether a staging file is of a document that still waits for a person, whether or not they have begun."""
+    return isinstance(staging, dict) and staging.get("status") == "staged" and isinstance(staging.get("record"), dict)
+
+
+def _documents(folder: Path) -> list[Path]:
+    """The documents' own files in a folder: a sync program's copy or another stray file isn't one."""
+    from diagnoser.layout import DOC_ID
+
+    return sorted(p for p in folder.glob("*.json") if re.fullmatch(DOC_ID, p.stem))
+
+
+def _known(root: Path, profile: str, *, all_of_it: bool = False) -> list[tuple[str, str, str, bool]]:
+    """(lab key, document, order, whether it teaches) of each document of a person whose order is known and whose lab is named.
+
+    A verified one teaches (`KNOWN`). One waiting in Review whose own dates prove one order doesn't, but it is listed too.
+
+    A file that can't be read is passed over; with `all_of_it` its error is raised instead."""
     from diagnoser import trust
 
     out = []
-    for path in sorted((root / "verified" / profile).glob("*.json")):
+    for path in _documents(root / "staging" / profile):
         try:
             text = path.read_text(encoding="utf-8")
-            rec = json.loads(text) if '"date_order"' in text else None
+            staging = json.loads(text) if all_of_it or ('"date_order"' in text and '"staged"' in text) else None
         except (OSError, ValueError):
+            if all_of_it:
+                raise
+            continue
+        if not _waits(staging) or (root / "verified" / profile / path.name).exists():
+            continue
+        if (order := proves(staging)) and (lab := trust.lab_key(staging["record"])):
+            out.append((lab, path.stem, order, False))
+    for path in _documents(root / "verified" / profile):
+        try:
+            text = path.read_text(encoding="utf-8")
+            rec = json.loads(text) if all_of_it or '"date_order"' in text else None
+        except (OSError, ValueError):
+            if all_of_it:
+                raise
             continue
         if isinstance(rec, dict) and rec.get("date_order") in ORDERS and rec.get("date_order_basis") in KNOWN and (lab := trust.lab_key(rec)):
-            out.append((lab, path.stem, rec["date_order"]))
+            out.append((lab, path.stem, rec["date_order"], True))
     return out
 
 
-def lab_order(root: Path, profile: str, lab: str, *, but: str = "", known: list[tuple[str, str, str]] | None = None) -> str | None:
-    """The order the person's other documents from this lab are known to have; None with none, or with both."""
+@dataclass(frozen=True)
+class Lab:
+    """What the person's other documents from one lab say of its order."""
+
+    order: str | None = None  # the one its verified documents have; None with none, or with both
+    printed: frozenset[str] = frozenset()  # every order known of any of them, the waiting ones included
+
+
+def lab_order(root: Path, profile: str, lab: str, *, but: str = "", known: list[tuple[str, str, str, bool]] | None = None) -> Lab:
     if not lab:
-        return None
-    found = {order for its, doc_id, order in (_known(root, profile) if known is None else known) if its == lab and doc_id != but}
-    return found.pop() if len(found) == 1 else None
+        return Lab()
+    its = [(order, teaches) for key, doc_id, order, teaches in (_known(root, profile) if known is None else known) if key == lab and doc_id != but]
+    taught = {order for order, teaches in its if teaches}
+    return Lab(taught.pop() if len(taught) == 1 else None, frozenset(order for order, _ in its))
 
 
 def _first_read(root: Path, profile: str, doc_id: str) -> date:
@@ -393,14 +444,15 @@ def work_out(root: Path, profile: str, doc_id: str, lines: Iterable[str], extrac
         return None
     if (told := _told(root, profile, doc_id)) is not None:  # a verified note whose results are read now
         return found | _said(Decision(told, PERSON))
-    return found | _said(decide(found, lab_order(root, profile, trust.lab_key({"facility": facility}), but=doc_id), setting_of(entry)))
+    lab = lab_order(root, profile, trust.lab_key({"facility": facility}), but=doc_id)
+    return found | _said(decide(found, lab.order, setting_of(entry), lab.printed))
 
 
 def _said(got: Decision) -> dict:
     return {"order": got.order, "basis": got.basis, "hold": got.hold}
 
 
-def again(root: Path, profile: str, staging: dict, known: list[tuple[str, str, str]] | None = None) -> dict | None:
+def again(root: Path, profile: str, staging: dict, known: list[tuple[str, str, str, bool]] | None = None) -> dict | None:
     """The staging file of a waiting document with its order worked out again; None when that changes nothing."""
     from diagnoser import trust
 
@@ -408,8 +460,23 @@ def again(root: Path, profile: str, staging: dict, known: list[tuple[str, str, s
     if not isinstance(was, dict) or "proof" not in was:
         return None
     lab = lab_order(root, profile, trust.lab_key(staging["record"]), but=str(staging.get("doc_id") or ""), known=known)
-    now = was | _said(decide(was, lab, setting_of(_profile(root, profile))))
+    now = was | _said(decide(was, lab.order, setting_of(_profile(root, profile)), lab.printed))
     return None if now == was else reread(staging, now["order"]) | {"date_order": now}
+
+
+def stands(root: Path, profile: str, staging: dict) -> bool:
+    """Whether a document's order would be decided the same way right now, asked before anything of it is read automatically.
+
+    Another reason for the same order is no change. No while any file of the person can't be read: it may prove that the lab prints the other order. What a person said of
+    this very document always stands."""
+    fact = staging.get("date_order")
+    if not isinstance(fact, dict) or fact.get("basis") == PERSON:
+        return True
+    try:
+        now = again(root, profile, staging, _known(root, profile, all_of_it=True))
+    except (OSError, ValueError):
+        return False
+    return now is None or all(now["date_order"][k] == fact.get(k) for k in ("order", "hold"))
 
 
 def rework(root: Path, profile: str, lifted: list[str] | None = None) -> int:
@@ -424,7 +491,7 @@ def rework(root: Path, profile: str, lifted: list[str] | None = None) -> int:
             staging = json.loads(text) if '"date_order"' in text else None
         except (OSError, ValueError):
             continue
-        if not isinstance(staging, dict) or staging.get("status") != "staged" or staging.get("review") or not isinstance(staging.get("record"), dict):
+        if not _waits(staging) or staging.get("review"):
             continue
         if (root / "verified" / profile / path.name).exists():
             continue

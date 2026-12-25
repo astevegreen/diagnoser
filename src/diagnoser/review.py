@@ -2190,7 +2190,7 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     """Write the verified file and the event, then mark the staging file verified (it is kept). Returns the event.
 
     With `cfg`, reports that waited only for the order this one teaches are read automatically where that is on."""
-    from diagnoser import date_settle, trust
+    from diagnoser import trust
 
     now = now or _now()
     staging = _load_for(root, profile, doc_id, form)
@@ -2281,12 +2281,18 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         atomic_write_text(staging_path(root, profile, doc_id), json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     except OSError:
         pass  # the verified file and its event are saved, so it is verified; a correction's old mark is stale, and `reopen` replaces it
-    if rec.get("date_order_basis") in date_order.KNOWN:  # what this lab's documents still waiting may go by
-        try:
-            date_settle.rework(root, profile, cfg)
-        except OSError:
-            pass  # they keep the order they were read in, which their pages say
+    if rec.get("date_order_basis") in date_order.KNOWN or date_order.proves(staged):  # what this lab's documents still waiting may go by
+        _dates_again(root, profile, cfg)
     return event
+
+
+def _dates_again(root: Path, profile: str, cfg) -> None:
+    from diagnoser import date_settle
+
+    try:
+        date_settle.rework(root, profile, cfg)
+    except OSError:
+        pass  # they keep the order they were read in, which their pages say
 
 
 def _read_verified(path: Path, doc_id: str) -> dict:
@@ -2403,6 +2409,8 @@ def dismiss(root: Path, profile: str, doc_id: str, machine: str, reason: str = "
         if unlinked and removed_auto_before is not None:
             atomic_write_text(vp, removed_auto_before)
         raise
+    if date_order.proves(staging):  # it no longer doubts its lab's order; the others still wait for a person, for this can be undone
+        _dates_again(root, profile, None)
     return event
 
 
@@ -2434,6 +2442,8 @@ def restore(root: Path, profile: str, doc_id: str, machine: str, now: str | None
     except OSError:
         atomic_write_text(path, before)
         raise
+    if date_order.proves(staging):  # it doubts its lab's order again
+        _dates_again(root, profile, None)
     return event
 
 
