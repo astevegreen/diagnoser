@@ -1578,7 +1578,7 @@ def suggest_fixes(
     if "no record folders" in low or "no [raw_roots]" in low:
         return [FixAction("Check machine status", "/#layout")]
     if "no backup key" in low or "backup --new-key" in low or "backup encryption key" in low:
-        return [FixAction("Back to Backup settings", "/setup#backup")]
+        return [FixAction("Make a backup key", "/setup/backup/key"), FixAction("Back to Backup settings", "/setup#backup")]
     if action == "backup" or "backup folder" in low or "external disk" in low:
         return [FixAction("Check Backup folder", "/setup#backup")]
     if "source mapping" in low or "column mapping" in low or "unmapped" in low or "source map" in low:
@@ -1666,8 +1666,7 @@ def explain_error(
         )
     elif "no backup key" in low or "backup --new-key" in low:
         plain = (
-            "No backup encryption key is set up yet. Run `uv run diagnoser backup --new-key` in your own terminal "
-            "to create a key and save the secret recovery key safely."
+            "No backup key is set up yet. Make one on Setup under Encrypted backup, and keep it somewhere safe."
         )
     elif "identities.json" in low and "restore it" in low:
         plain = (

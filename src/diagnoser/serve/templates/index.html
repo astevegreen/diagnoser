@@ -408,7 +408,7 @@
       <p class="muted">Choose an external folder under <a href="/setup#backup">Setup, Backup</a> and run the first one there; after that it runs from here in one click.</p>
       {% elif not dash.backup_unconfirmed %}
       <p class="dash-note warn">No backup key set yet.</p>
-      <p class="muted">Run <code>uv run diagnoser backup --new-key</code> in your own terminal first.</p>
+      <p class="muted"><a href="/setup/backup/key">Make your backup key</a> first.</p>
       {% endif %}
       {% if dash.backup_unconfirmed %}
       <p class="dash-note warn">Backup key(s) this computer doesn't use yet: {% for fp in dash.backup_unconfirmed %}<code>{{ fp }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. <a href="/setup#backup">Check and confirm on Setup</a>.</p>

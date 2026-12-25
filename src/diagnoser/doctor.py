@@ -330,7 +330,7 @@ def _check_backup(ctx: Context, cfg: MachineConfig, checks: list[Check]) -> None
         if keys:
             hint = "run a backup from the page, or `uv run diagnoser backup <folder>`"
         else:
-            hint = "then run a backup from the page" if waiting else "run `uv run diagnoser backup --new-key` in your own terminal"
+            hint = "then run a backup from the page" if waiting else "make one on Setup under Encrypted backup, or run `uv run diagnoser backup --new-key` in your own terminal"
         checks.append(Check("warn", title, redact(f"no backup recorded on any machine ({key_note}); {hint}")))
         return
     days = backup.backup_age_days(status)

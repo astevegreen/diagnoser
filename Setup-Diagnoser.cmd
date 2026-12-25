@@ -224,7 +224,7 @@ function Add-Icons {
         $null = Invoke-Diagnoser @('shortcut', '--dest', $place)
         if ($script:Code -ne 0) { throw "no icon in $place" }
     }
-    # A few rare jobs, such as making a backup key, still need a typed command. This opens a window where they work.
+    # A few rare jobs, such as adding another folder of papers, still need a typed command. This opens a window where they work.
     Set-Content -LiteralPath (Join-Path $Base 'Diagnoser commands.cmd') -Encoding ascii -Value @(
         '@echo off'
         'title Diagnoser commands'

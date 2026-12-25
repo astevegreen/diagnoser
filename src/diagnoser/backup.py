@@ -17,7 +17,8 @@
 - `--new-key` makes an age key pair in the owner's own terminal: the secret
   key is shown once, for the password manager, and only the public key is saved,
   and only after the owner pastes the secret back at a hidden prompt (a mismatch or end of input
-  saves nothing). A second key is added only with `--add-key`.
+  saves nothing). A second key is added only with `--add-key`. The page makes one by the same rules, and
+  restores too (`serve/backup_page.py`, `page_restore.py`), for people who don't use a terminal.
 - The last backup's summary (time, machine, counts, the manifest's hash) and the backup keys' public halves are
   also kept in `private/backup_state.json` in the data root, which Drive shares, so the second machine sees the
   same last backup and is offered the same keys. A key only the shared file lists is not used until the owner
@@ -310,6 +311,24 @@ def import_inbox(ctx: Context, cfg: MachineConfig, say=_quiet, stopped: list[str
         ) from None
 
 
+def make_key() -> tuple[str, str]:
+    """A new age key pair, saved nowhere: (secret, public)."""
+    import pyrage
+
+    ident = pyrage.x25519.Identity.generate()
+    return str(ident), str(ident.to_public())
+
+
+def save_key(ctx: Context, public: str) -> MachineConfig:
+    """Use a key from now on, once the owner has shown they hold its secret. Only the public half ever gets here."""
+    cfg = ctx.require()  # read again: the page may have saved a confirmed key or a folder while the owner was asked
+    if public not in cfg.backup_recipients:
+        cfg.backup_recipients.append(public)
+        ctx.save(cfg)
+    publish_shared(cfg)  # the other machine is then offered this key too; the public half only
+    return cfg
+
+
 def new_key(ctx: Context, stdin=None, say=print, prompt=None, add: bool = False) -> str:
     """Make a key pair; save its public half only after the owner pastes the secret back.
 
@@ -319,12 +338,13 @@ def new_key(ctx: Context, stdin=None, say=print, prompt=None, add: bool = False)
     """
     import getpass
 
-    import pyrage
-
     stdin = sys.stdin if stdin is None else stdin
     prompt = getpass.getpass if prompt is None else prompt
     if stdin is None or not stdin.isatty():
-        raise UserError("Run `uv run diagnoser backup --new-key` in your own terminal; the secret key is shown only there.")
+        raise UserError(
+            "Run `uv run diagnoser backup --new-key` in your own terminal, or make the key on Setup under Encrypted backup; "
+            "the secret key is shown only there."
+        )
     cfg = ctx.require()
     have, waiting = effective_recipients(cfg), unconfirmed_recipients(cfg)
     if (have or waiting) and not add:
@@ -337,9 +357,8 @@ def new_key(ctx: Context, stdin=None, say=print, prompt=None, add: bool = False)
             "that backup, and the old backups still need an old secret. "
             "To add one anyway, run `uv run diagnoser backup --new-key --add-key`. Nothing was saved."
         )
-    ident = pyrage.x25519.Identity.generate()
-    secret = str(ident)
-    name = fingerprint(str(ident.to_public()))
+    secret, public = make_key()
+    name = fingerprint(public)
     say(
         (f"This key is added next to {_prints(have + waiting)}. Backups made before now still need a secret they were made with.\n\n"
          if have or waiting else "")
@@ -357,10 +376,7 @@ def new_key(ctx: Context, stdin=None, say=print, prompt=None, add: bool = False)
             "What you pasted is not the secret key shown above, so the key was not saved. "
             "Run `--new-key` again for a new one, and copy the secret from your password manager this time."
         )
-    cfg = ctx.require()  # read again: the page may have saved a confirmed key or a folder while the prompt waited
-    cfg.backup_recipients.append(str(ident.to_public()))
-    ctx.save(cfg)
-    publish_shared(cfg)  # the other machine is then offered this key too; the public half only
+    cfg = save_key(ctx, public)
     return f"Saved. The pasted secret matched; backup key {name} is now in use on this computer ({len(cfg.backup_recipients)} in all)."
 
 
@@ -449,7 +465,9 @@ def require_key(cfg: MachineConfig) -> None:
             f"The backup key ({_prints(waiting)}) is listed only in the shared backup file, and you haven't confirmed it on this computer. "
             "Open Setup, Encrypted backup, check the fingerprint and confirm the key, then back up. Nothing was archived."
         )
-    raise UserError("No backup key yet. Run `uv run diagnoser backup --new-key` in your own terminal first.")
+    raise UserError(
+        "No backup key yet. Make one on Setup under Encrypted backup, or run `uv run diagnoser backup --new-key` in your own terminal."
+    )
 
 
 def run_backup(
@@ -635,6 +653,16 @@ def decrypt_listing(archive: Path, identity: str) -> list[str]:
 # ---- check and restore -------------------------------------------------------------
 
 _CHUNK = 1 << 20
+
+
+class ArchiveRefused(UserError):
+    """The archive can't be used. `why` is "key", "damaged", "newer" or "foreign", for the page's own words."""
+
+    def __init__(self, message: str, why: str):
+        super().__init__(message)
+        self.why = why
+
+
 MACHINE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 
 
@@ -691,16 +719,20 @@ def _member_parts(name: str) -> tuple[str, str, str]:
             return "data", parts[1], "/".join(parts[2:])
         if parts[0] == "raw" and ROOT_TOKEN_RE.fullmatch(parts[1]):
             return "raw", parts[1], "/".join(parts[2:])
-    raise UserError("the archive holds a file outside data/ and raw/, so it isn't a Diagnoser backup. Nothing was written.")
+    raise ArchiveRefused("the archive holds a file outside data/ and raw/, so it isn't a Diagnoser backup. Nothing was written.", "foreign")
 
 
-def _read_archive(archive: Path, identity, sink=None) -> dict:
+def _read_archive(archive: Path, identity, sink=None, tick=None) -> dict:
     """Decrypt `archive` as a stream and check every file against its manifest; returns the counts.
 
     age decrypts in a thread into an OS pipe; the tar is read from the other end a chunk at a time, so the plaintext
     is never whole in memory and touches no disk unless `sink(name, tarinfo)` returns a file to copy it into.
+    `tick(share)` is called as it goes with the share of the archive read, 0 to 1; it may raise `TaskCancelled` to stop.
     """
     import pyrage
+
+    foreign = lambda text: ArchiveRefused(text, "foreign")
+    damaged = lambda text: ArchiveRefused(text, "damaged")
 
     try:
         src = open(archive, "rb")
@@ -718,6 +750,7 @@ def _read_archive(archive: Path, identity, sink=None) -> dict:
             failure.append(exc)
 
     worker = threading.Thread(target=run, name="backup-decrypt", daemon=True)
+    whole = os.fstat(src.fileno()).st_size or 1
     seen: dict[str, tuple[int, str]] = {}
     folded: set[str] = set()
     manifest = None
@@ -731,21 +764,23 @@ def _read_archive(archive: Path, identity, sink=None) -> dict:
         with tarfile.open(fileobj=r, mode="r|") as tar:
             for info in tar:
                 if manifest is not None:
-                    raise UserError("the archive has files after its manifest, so it isn't a Diagnoser backup. Nothing was written.")
+                    raise foreign("the archive has files after its manifest, so it isn't a Diagnoser backup. Nothing was written.")
                 if info.name == "manifest.json" and info.isreg():
                     manifest = json.loads(tar.extractfile(info).read().decode("utf-8"))
                     continue
                 _member_parts(info.name)
                 if not info.isreg():
-                    raise UserError("the archive holds something other than a plain file, so it isn't a Diagnoser backup. Nothing was written.")
+                    raise foreign("the archive holds something other than a plain file, so it isn't a Diagnoser backup. Nothing was written.")
                 if info.name.casefold() in folded:  # Windows folders don't tell names apart by case
-                    raise UserError("the archive holds one file twice, so it isn't a Diagnoser backup. Nothing was written.")
+                    raise foreign("the archive holds one file twice, so it isn't a Diagnoser backup. Nothing was written.")
                 folded.add(info.name.casefold())
                 fh = tar.extractfile(info)
                 out = sink(info.name, info) if sink is not None else None
                 sha, size = hashlib.sha256(), 0
                 try:
                     while chunk := fh.read(_CHUNK):
+                        if tick is not None:
+                            tick(min(1.0, src.tell() / whole))
                         sha.update(chunk)
                         size += len(chunk)
                         if out is not None:
@@ -762,25 +797,32 @@ def _read_archive(archive: Path, identity, sink=None) -> dict:
         r.close()  # after a refusal, a writer still mid-chunk gets a broken pipe instead of blocking
         worker.join()
         src.close()
-    if isinstance(problem, (UserError, KeyboardInterrupt)):
+    if isinstance(problem, (UserError, KeyboardInterrupt, TaskCancelled)):
         raise problem
     if isinstance(problem, OSError):  # writing a restored file failed; age then only saw the pipe close
         raise UserError(f"a file couldn't be written ({type(problem).__name__}). Nothing was restored.") from None
     if failure:
-        raise UserError(
-            "the archive couldn't be decrypted: this key doesn't open it, or the file is damaged or incomplete. Nothing was written."
+        raise ArchiveRefused(
+            "the archive couldn't be decrypted: this key doesn't open it, or the file is damaged or incomplete. Nothing was written.",
+            "key" if "No matching keys" in str(failure[0]) else "damaged",
         )
     if problem is not None:
-        raise UserError("the archive decrypted, but it isn't a readable Diagnoser backup. Nothing was written.") from None
-    if not isinstance(manifest, dict) or manifest.get("format") != 1 or not isinstance(manifest.get("files"), list):
-        raise UserError("the archive has no manifest Diagnoser can read, so it is incomplete. Nothing was written.")
+        raise foreign("the archive decrypted, but it isn't a readable Diagnoser backup. Nothing was written.") from None
+    made_as = manifest.get("format") if isinstance(manifest, dict) else None
+    if isinstance(made_as, int) and made_as > 1:
+        raise ArchiveRefused(
+            "the archive was made by a newer version of Diagnoser than this one. Update Diagnoser, then try again. Nothing was written.",
+            "newer",
+        )
+    if made_as != 1 or not isinstance(manifest.get("files"), list):
+        raise damaged("the archive has no manifest Diagnoser can read, so it is incomplete. Nothing was written.")
     try:
         listed = {f["name"]: (int(f["size"]), str(f["sha256"])) for f in manifest["files"]}
     except (KeyError, TypeError, ValueError):
-        raise UserError("the archive's manifest is damaged. Nothing was written.") from None
+        raise damaged("the archive's manifest is damaged. Nothing was written.") from None
     if listed != seen:
         differ = len(set(listed) ^ set(seen)) + sum(1 for n in set(listed) & set(seen) if listed[n] != seen[n])
-        raise UserError(
+        raise damaged(
             f"{differ} file(s) in the archive don't match its manifest, so it is damaged. Nothing was written."
         )
     raw = [n for n in seen if n.startswith("raw/")]
@@ -793,6 +835,7 @@ def _read_archive(archive: Path, identity, sink=None) -> dict:
         "raw": len(raw),
         "raw_tokens": sorted({n.split("/")[1] for n in raw}),
         "bytes": sum(size for size, _ in seen.values()),
+        "raw_bytes": sum(seen[n][0] for n in raw),
         "machine": machine if isinstance(machine, str) and MACHINE_RE.fullmatch(machine) else "",
         "created": created if isinstance(created, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", created) else "",
     }
@@ -877,12 +920,14 @@ def run_restore(
     raw_to: Path | None = None,
     skip_raw: bool = False,
     into_existing: bool = False,
+    tick=None,
 ) -> tuple[str, bool]:
     """`diagnoser restore`: check the whole archive first, then unpack it, then lay out the rest as `init` does.
 
     Nothing is written until every file has been decrypted and matched to the manifest. A file already in a target
     is never overwritten (only `init`'s untouched starter files are), and without `into_existing` a target must
     hold no files at all. Each file is written beside its place and moved in only after the second pass checks out.
+    `tick(share)` is called while the archive is read, 0 to 1 over both passes; it may raise `TaskCancelled`.
     """
     from diagnoser.datainit import init_root, is_untouched_skeleton
 
@@ -901,7 +946,7 @@ def run_restore(
                     "Nothing was written."
                 )
 
-    counts = _read_archive(archive, identity)  # pass 1: the whole archive checks out before anything is written
+    counts = _read_archive(archive, identity, tick=tick and (lambda share: tick(share / 2)))  # pass 1: the whole archive checks out before anything is written
     if counts["raw"] and raw_to is None and not skip_raw:
         raise UserError(
             f"the archive holds {counts['raw']} raw file(s) from {len(counts['raw_tokens'])} raw root(s). Give --originals-to "
@@ -989,7 +1034,7 @@ def run_restore(
 
     moved = 0
     try:
-        again = _read_archive(archive, identity, sink)  # pass 2: written beside their places, checked again
+        again = _read_archive(archive, identity, sink, tick and (lambda share: tick(0.5 + share / 2)))  # pass 2: written beside their places, checked again
         if again["names"] != counts["names"] or any(taken(dest) for _tmp, dest, _m in written):
             raise UserError("the archive or a target folder changed during the restore. Nothing was restored; run it again.")
         try:

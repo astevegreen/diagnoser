@@ -32,6 +32,7 @@ PHRASES = {
     "on Setup under Auto-read": "/setup#auto-read",
     "under Auto-read on Setup": "/setup#auto-read",
     "Open Setup, Encrypted backup": "/setup#backup",
+    "Open Restore a backup": "/setup/restore/review",
     "sex is male on Setup": "/setup#profiles",
     "turned off on the Home page": "/#agent-data",
     "ready for your review": "/review",

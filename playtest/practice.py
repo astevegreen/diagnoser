@@ -120,8 +120,8 @@ def _seal_keyring(world) -> None:
 
 
 def _seal_backup_folder(world) -> None:
-    """The one path a person types. It is compared as text, so that a real drive or network folder isn't even looked at."""
-    from diagnoser import setup_page
+    """The paths a person types. They are compared as text, so that a real drive or network folder isn't even looked at."""
+    from diagnoser import page_restore, setup_page
     from diagnoser.errors import UserError
 
     real, base = setup_page.backup_folder, os.path.normcase(os.path.abspath(world.base))
@@ -133,6 +133,13 @@ def _seal_backup_folder(world) -> None:
         return real(ctx, cfg, raw_dest)
 
     setup_page.backup_folder = backup_folder
+    any_path = page_restore.typed_path
+
+    def typed_path(text):  # where a backup is, and the folder for its papers
+        path = any_path(text)
+        return path if path is not None and os.path.normcase(os.path.abspath(path)).startswith(base + os.sep) else None
+
+    page_restore.typed_path = typed_path
 
 
 def seal(world) -> None:

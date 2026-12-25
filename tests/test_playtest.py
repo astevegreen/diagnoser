@@ -53,11 +53,13 @@ print(type(cli.make_transcriber()).__name__, type(cli.rxnav_client()).__name__, 
 cfg = world.context().require()
 print(isinstance(cli.make_transcriber(), transcribe.GeminiTranscriber), refused(lambda: setup_page.backup_folder(world.context(), cfg, "C:/")))
 print(setup_page.backup_folder(world.context(), cfg, str(world.base / "usb")).name)
+from diagnoser import page_restore
+print(page_restore.typed_path("C:/"), page_restore.typed_path(str(world.base / "usb")).name)
 keyring.set_password("diagnoser", "x", "y")
 print(keyring.get_password("diagnoser", "x"), os.environ["USERNAME"], events.now()[:7])
 """)
     assert out.split() == ["True", "True", "True", "True", "Reader", "Names", "Names", "Names", "{'C:':", "1}", "None",
-                           "True", "True", "usb", "y", "home", "2027-03"]
+                           "True", "True", "usb", "None", "usb", "y", "home", "2027-03"]
     assert world.notes()["keyring"] == {"diagnoser/x": "y"}
 
 
