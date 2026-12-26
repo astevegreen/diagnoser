@@ -224,6 +224,27 @@ def test_a_long_symptom_is_printed_to_its_last_word(fx, c):
     assert "".join(title.split()) in flat and "".join(place.split()) in flat, flat
 
 
+@pytest.mark.skipif(brief.find_edge() is None, reason="needs Microsoft Edge")
+@pytest.mark.slow
+def test_a_long_line_still_to_be_done_and_a_long_test_name_are_printed_to_their_last_word(fx):
+    import pymupdf
+
+    todo = ("Repeat the synthetic panel in three months, fasting from the evening before, and bring the list of every tablet, drop and cream "
+            "that is taken at home, with the boxes, to the visit after that one zindlefirst")
+    name = "Synthetic enzyme antibody, second method, measured again in the morning sample after the first one clotted zindlelast"
+    doc = "e" * 15 + "2"
+    row = {"page": 1, "collected_at": "2025-05-01", "analyte_raw": name, "value_raw": "112", "value_num": 112.0, "unit_raw": "U/L", "ref_text": "<100",
+           "ref_high": 100.0, "flag": "H", "specimen": "serum"}
+    (fx.data_root / "verified" / "pa" / f"{doc}.json").write_text(json.dumps(
+        {"doc_id": doc, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-05-01", "pages": 1, "lab_results": [row],
+         "follow_ups": [{"page": 1, "text": todo, "due_by": "2025-08-01"}]}), encoding="utf-8")
+    run_rebuild(fx.ctx, fx.cfg)
+    pdf, counts = brief.render(fx.cfg, fx.ctx.cache_db, "pa")
+    with pymupdf.open(pdf) as doc_pdf:
+        flat = "".join("".join(doc_pdf[i].get_text() for i in range(counts["brief_pages"])).split())
+    assert "".join(todo.split()) in flat and "".join(name.split()) in flat, flat
+
+
 # ---- a run that read nothing ----------------------------------------------------------------
 
 

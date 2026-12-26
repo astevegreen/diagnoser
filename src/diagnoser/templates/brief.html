@@ -6,7 +6,7 @@
 <title>Brief {{ brief.profile }} {{ brief.generated | day_words }}</title>
 <style>
 /* One Letter page; the content box (190 x 257 mm) also fits A4. A medication's name and dose,
-   a lab's flag, everything of an allergy, an issue's name and place, and its history line wrap, so none is ever cut off; the questions wrap too; every other cell is one line, cut with an ellipsis when it is too long.
+   a test's name, a lab's flag, a line still to be done, everything of an allergy, an issue's name and place, and its history line wrap, so none is ever cut off; the questions wrap too; every other cell is one line, cut with an ellipsis when it is too long.
    `render` picks the type size and the row caps that keep it to one page, unless the current medicines and allergies need more. */
 @page { size: Letter; margin: 12mm 12mm 10mm 12mm; }
 * { box-sizing: border-box; }
@@ -166,7 +166,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <table>{{ cols([20, 10, 8, 8, 9, 15, 20, 10]) }}
     <tr><th>Test</th><th>Date</th><th>Value</th><th>Unit</th><th>Range</th><th>Flag</th><th>Earlier</th><th>Page</th></tr>
     {% for r in sec.rows %}
-    <tr><td>{{ r.name }}{% if r.specimen %} ({{ r.specimen }}){% endif %}</td><td>{{ r.day | day_words or "" }}</td><td>{{ r.value }}</td><td>{{ r.unit }}</td><td{% if view == "set" %} class="full"{% endif %}>{{ r.range }}</td><td class="full">{{ [r.flag, r.shown] | select | join("; ") }}</td><td>{{ r.prior | map("day_words") | join("; ") }}</td><td>{{ r.cite or "" }}</td></tr>
+    <tr><td class="full">{{ r.name }}{% if r.specimen %} ({{ r.specimen }}){% endif %}</td><td>{{ r.day | day_words or "" }}</td><td>{{ r.value }}</td><td>{{ r.unit }}</td><td{% if view == "set" %} class="full"{% endif %}>{{ r.range }}</td><td class="full">{{ [r.flag, r.shown] | select | join("; ") }}</td><td>{{ r.prior | map("day_words") | join("; ") }}</td><td>{{ r.cite or "" }}</td></tr>
     {% endfor %}
   </table>
   {% endif %}
@@ -327,7 +327,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <table>{{ cols([78, 14, 8]) }}
     <tr><th>Follow-up</th><th>Due</th><th>Page</th></tr>
     {% for r in sec.rows %}
-    <tr><td>{{ r.text }}{% if r.answer %}<br><small>{% if r.answer.checked %}A later report may answer this{% else %}A later report couldn't be checked for this{% endif %}: {{ r.answer.doc_date | day_words }} ({{ r.answer.holds }})</small>{% endif %}
+    <tr><td class="full">{{ r.text }}{% if r.answer %}<br><small>{% if r.answer.checked %}A later report may answer this{% else %}A later report couldn't be checked for this{% endif %}: {{ r.answer.doc_date | day_words }} ({{ r.answer.holds }})</small>{% endif %}
       {%- if preview and brief.loops_at %}<br><a class="no-print" href="/trends?profile={{ brief.profile }}#fu-{{ brief.loops_at[loop.index0] }}">Already done? Take it off this list</a>{% endif %}</td><td>{{ r.due_by | day_words or "" }}</td><td>{{ r.cite or "" }}</td></tr>
     {% endfor %}
   </table>

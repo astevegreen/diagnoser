@@ -449,6 +449,17 @@ def _render(name: str, status: int = 200, *, headers: dict[str, str] | None = No
     return HTMLResponse(_env.get_template(name).render(**ctx), status_code=status, headers=headers)
 
 
+def _refilled(resp: HTMLResponse, root: Path, action: str, form: dict, fill: bool = True) -> HTMLResponse:
+    """A refused save's page with the sent form still filled in (`refill`), unless what was typed holds an identifier: that is
+    never shown again (`medications.shown_again`)."""
+    from diagnoser import medications
+    from diagnoser.serve import refill
+
+    names = ("action", "item_id", "issue_id", "ask_id", "key", "mode", "symptom_doc", "symptom_key", "shown", "items", "tests")
+    safe = medications.shown_again(root, {k: v for k, v in form.items() if k not in names})
+    return refill.answer(resp, action, form if safe else {}, fill)
+
+
 def _closed(request: Request | None, status: int, title: str, text: str) -> HTMLResponse:
     """A page without the shell (sign-in needed, an error, stopped), in the owner's Appearance and
     Text size picks."""
@@ -2588,7 +2599,7 @@ def create_app(state: ServeState) -> FastAPI:
                 return RedirectResponse(f"/?profile={profile}#dash-medications", status_code=303)
             if form.get("action") == "add":  # keep what was typed: it isn't saved anywhere yet
                 model["typed"] = medications.shown_again(cfg.data_root, form)
-            return _render(
+            resp = _render(
                 "medications.html",
                 422,
                 headers={"Content-Security-Policy": SCRIPT_CSP},
@@ -2599,6 +2610,9 @@ def create_app(state: ServeState) -> FastAPI:
                 nav=build_nav_context(state, request, cfg, model.get("profile", profile)),
                 **model,
             )
+            # A refused confirmation shows the list as it is now, to be read again; the add form is filled in by its template.
+            sent = {} if form.get("action") == "confirm" else form
+            return _refilled(resp, cfg.data_root, f"/medications/{profile}", sent, fill=form.get("action") != "add")
         _refresh_form(state, cfg)
         _auto_rebuild(state, cfg)
         if form.get("action") in ("add", "rename", "reconcile_add", "reconcile_confirm"):
@@ -2657,7 +2671,7 @@ def create_app(state: ServeState) -> FastAPI:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             model = _issues_model(request, cfg, profile)
-            return _render(
+            resp = _render(
                 "issues.html",
                 422,
                 headers={"Content-Security-Policy": SCRIPT_CSP},
@@ -2666,8 +2680,10 @@ def create_app(state: ServeState) -> FastAPI:
                 error=reason,
                 enhance_sri=_enhance_integrity(),
                 nav=build_nav_context(state, request, cfg, model.get("profile", profile)),
+                from_paper=form if form.get("action") == "create" and form.get("symptom_doc") else None,
                 **model,
             )
+            return _refilled(resp, cfg.data_root, f"/issues/{profile}", form)
         if msg != "unchanged":
             _auto_rebuild(state, cfg)
         if msg == "checkin_logged" and written:

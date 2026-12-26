@@ -79,7 +79,7 @@
 </form>
 {% endif %}
 {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
-{% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.<!--typed-again--></p>{% endif %}
 
 {% if not profile %}
 <section><p class="banner warn">No profile yet. <a href="/setup#add-person">Add a person on Setup</a>, then come back to this page.</p></section>
@@ -376,8 +376,15 @@
   <h2>Add an issue</h2>
   <form method="post" action="/issues/{{ profile }}">
     <input type="hidden" name="action" value="create">
+    {% if from_paper %}{# started from a symptom in a paper, and refused: it keeps its tie to that paper #}
+    <input type="hidden" name="symptom_doc" value="{{ from_paper.symptom_doc }}"><input type="hidden" name="symptom_key" value="{{ from_paper.symptom_key }}">
+    {% endif %}
     {% include "_emergency.html" %}
     {{ issue_fields(none, "add", systems) }}
+    {% if from_paper %}
+    <label class="checkbox-row" for="add-over"><input type="checkbox" id="add-over" name="over" value="1"> It's over</label>
+    {{ ended_field("add", "", "Only for one that is over: it goes on the list as a closed issue. Leave it empty if you don't know when.") }}
+    {% endif %}
     <button type="submit">Add</button>
   </form>
 </section>

@@ -13,9 +13,11 @@
   {% endif %}
 </header>
 
-{% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
+{# After a quick note the page opens at its box, far below: what was saved is said there. #}
+{% set note_saved = message and active_profile and msg_key in ("checkin_logged", "note_issue_started") %}
+{% if message and not note_saved %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
 {% if home_notice %}<p class="banner {{ home_notice[0] }}" role="status">{{ home_notice[1] | linked }}</p>{% endif %}
-{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
+{% if rebuild_notice and not note_saved %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
 
 {% if cfg and profiles and not cfg_error %}
 <section class="add-papers" id="add-papers" aria-labelledby="add-papers-title">
@@ -258,7 +260,8 @@
       <h2>Quick note</h2>
     </header>
     <div class="dash-card-body">
-      <p class="muted">Plain rules on this PC (no AI, no network). Nothing is saved until you press Save, and a medicine named here never changes the medication list.</p>
+      {% if note_saved %}<p class="banner {{ message[0] }}" role="status" id="home-note-saved">{{ message[1] | linked }}</p>
+      {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}{% endif %}
       {% if home_note_error %}<p class="banner fail" role="alert">Not saved: {{ home_note_error | linked }}.</p>{% endif %}
       {% if undo_checkin %}
       <form method="post" action="/issues/{{ active_profile }}" class="undo-bar" aria-label="Undo">
@@ -268,6 +271,7 @@
         <button type="submit" class="secondary">Undo this check-in</button>
       </form>
       {% endif %}
+      <p class="muted">Plain rules on this PC (no AI, no network). Nothing is saved until you press Save, and a medicine named here never changes the medication list.</p>
       {% if not home_note and home_note_typed %}
       {% set others = [("How bad", home_note_typed.severity), ("Triggers", home_note_typed.triggers), ("Treatment", home_note_typed.treatment), ("Day", home_note_typed.checkin_date)] | selectattr(1) | list %}
       {% if others %}<p>You also typed: {% for label, value in others %}{{ label }}: {{ value }}{% if not loop.last %}; {% endif %}{% endfor %}.</p>{% endif %}

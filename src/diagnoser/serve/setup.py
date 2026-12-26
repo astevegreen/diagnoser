@@ -13,7 +13,7 @@ from diagnoser import backup, cli, extract, gates, inventory, keystore, long_tex
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.records import AUTHORS
-from diagnoser.serve import tasks
+from diagnoser.serve import refill, tasks
 
 _TASK_LABELS = {
     "inventory": ("file", "Scan record folders"),
@@ -219,7 +219,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             else:
                 reason = "What you entered about this person couldn't be saved; try again."
                 fixes = [setup_page.FixAction("Open About each person", "/setup#profiles")]
-            return _page(request, 422, error=reason, error_fixes=fixes, active_section="profiles")
+            return refill.answer(_page(request, 422, error=reason, error_fixes=fixes, active_section="profiles"), "/setup/profiles", form)
         notes = []
         if read:
             many = len(read) != 1
@@ -258,7 +258,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 state.log(exc)
                 reason = "The new person couldn't be saved; try again."
                 fixes = [setup_page.FixAction("Open About each person", "/setup#add-person")]
-            return _page(request, 422, error=reason, error_fixes=fixes, active_section="profiles")
+            return refill.answer(_page(request, 422, error=reason, error_fixes=fixes, active_section="profiles"), "/setup/profiles/add", form)
         return RedirectResponse("/setup?msg=profile_added#identities", status_code=303)
 
     @router.post("/setup/gemini-key")

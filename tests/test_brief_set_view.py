@@ -177,7 +177,7 @@ def page(fx) -> TestClient:
 def test_the_printed_page_is_what_it_was_but_for_the_ranges_line(case, ready, monkeypatch):
     """The golden: the printed page as main rendered it, with "Ranges: as printed by each lab" added to the labs
     heading, that heading now "Abnormal labs" (it was "Abnormal or drifting labs"), "Open loops" now "Still to be done", dates with the month
-    as a word and a wider Earlier column to hold them, an issue's name and place wrapped, the differences with the papers in plain words, the
+    as a word and a wider Earlier column to hold them, an issue's name and place, a test's name and a line still to be done wrapped, the differences with the papers in plain words, the
     person's token only where the name isn't printed, and nothing else, whether or not the owner's words are in."""
     if ready:
         monkeypatch.setattr(brief, "SET_FLAG_WORDS", dict(WORDS))
@@ -189,7 +189,10 @@ def test_the_printed_page_is_what_it_was_but_for_the_ranges_line(case, ready, mo
     was = html.replace(line, "", 1).replace("<h2>Abnormal labs</h2>", "<h2>Abnormal or drifting labs</h2>", 1)
     was = was.replace("<h2>Still to be done</h2>", "<h2>Open loops</h2>", 1)
     was = was.replace('<td class="full">Synthetic issue</td><td class="full">left zindle</td>', "<td>Synthetic issue</td><td>left zindle</td>")
-    was = was.replace("everything of an allergy, an issue's name and place, and its history line wrap,", "everything of an allergy and an issue's history line wrap,")
+    for cell in ("Synthetic enzyme", "Synthetic marker", "Repeat the synthetic panel."):
+        was = was.replace(f'<td class="full">{cell}</td>', f"<td>{cell}</td>")
+    was = was.replace("a test's name, a lab's flag, a line still to be done, everything of an allergy, an issue's name and place, and its history line wrap,",
+                      "a lab's flag, everything of an allergy and an issue's history line wrap,")
     now, then = ("".join(f'<col style="width: {w}%">' for w in widths) for widths in ((20, 10, 8, 8, 9, 15, 20, 10), (21, 10, 8, 8, 9, 16, 18, 10)))
     assert was.count(now) == 1
     was = was.replace(now, then, 1)
