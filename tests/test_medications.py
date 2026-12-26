@@ -943,3 +943,14 @@ def test_correcting_a_past_start_date_reads_the_checkins_again(fx):
     assert r.headers["location"].endswith("msg=med_start_corrected_flag")
     [hit] = issues.load(fx.data_root, "pa").open_hits("pa")
     assert hit["rule_id"] == "sr-fq-tendon.tendon"
+
+
+def test_the_medicine_list_comes_before_what_is_said_about_looking_names_up(fx, monkeypatch):
+    from diagnoser import rxnorm
+
+    monkeypatch.setattr(rxnorm, "pending_names", lambda root, profile=None: ["Examplestatin"])
+    _state, c = _real_client(fx)
+    _add(c, name="Examplestatin", date="2025-03-01")
+    page = c.get("/medications?profile=pa").text
+    listed, notice, form = (page.index(part) for part in ('id="confirm"', "1 name to look up for this profile", 'id="med-auto-lookup"'))
+    assert listed < page.index('class="med-card"') < notice < form < page.index('id="paper-medicines"')

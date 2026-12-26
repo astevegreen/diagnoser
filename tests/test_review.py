@@ -971,6 +971,40 @@ def test_review_shows_unread_rows_banner_and_adds_lab_result(ofx):
     assert labs[-1]["page"] == 1 and labs[-1]["collected_at"] == "2025-03-14"
 
 
+def test_a_vaccine_card_is_offered_no_one_date_for_all_its_rows(rfx):
+    doc = _id(rfx, "letterhead")
+    spath = review.staging_path(rfx.data_root, "pa", doc)
+    st = json.loads(spath.read_text(encoding="utf-8"))
+    st["record"].pop("lab_results")
+    st["record"]["immunizations"] = [{"page": 1, "vaccine": "Tdap", "status": "given", "given_at": "2019-05-02"},
+                                     {"page": 1, "vaccine": "MMR", "status": "given", "given_at": "2025-03-14"}]
+    st["candidate_dates"] = ["2019-05-02", "2025-03-14"]
+    st["checks"] = [{"kind": "multiple_candidate_dates"}]
+    spath.write_text(json.dumps(st), encoding="utf-8")
+
+    html = _client(rfx).get(f"/review/pa/{doc}").text
+    assert 'value="MMR"' in html
+    assert 'id="candidate-dates"' not in html and "Use this date for all rows" not in html
+    assert "has its collection date" not in html
+
+    # A lab result typed in on the page has no date of its own, so once it is kept the question is back.
+    draft = {"labadd-0-at": "1", "labadd-0-analyte_raw": "Tetanus antibody", "labadd-0-value_raw": "1.2"}
+    review.save_draft(rfx.data_root, "pa", doc, _form(review.screen(rfx.data_root, "pa", doc)) | draft)
+    assert 'id="candidate-dates"' in _client(rfx).get(f"/review/pa/{doc}").text
+
+    # A visit letter that names a vaccination has a day of its own to pick.
+    st["record"]["notes"] = [{"page": 1, "section": "Plan", "text": "Come back in the spring."}]
+    spath.write_text(json.dumps(st), encoding="utf-8")
+    assert 'id="candidate-dates"' in _client(rfx).get(f"/review/pa/{doc}").text
+    del st["record"]["notes"]
+
+    # With a lab result on the same paper there is a row the one date can go on, so it is asked as before.
+    st["record"]["lab_results"] = [{"page": 1, "analyte_raw": "Sodium", "value_raw": "140", "collected_at": None}]
+    spath.write_text(json.dumps(st), encoding="utf-8")
+    html = _client(rfx).get(f"/review/pa/{doc}").text
+    assert 'id="candidate-dates"' in html and "has its collection date" in html
+
+
 def test_review_wrong_person_banner_and_candidate_date_prompt(ofx):
     doc = _id(ofx, "letterhead")
     spath = review.staging_path(ofx.data_root, "pa", doc)
@@ -1241,6 +1275,15 @@ def test_flagged_rows_only_review_with_crops(fx):
     with pymupdf.open("png", full_png.content) as fd, pymupdf.open("png", crop_png.content) as cd:
         assert cd[0].rect.height < fd[0].rect.height
 
+    # Each picture's room is kept before it loads, so no row or button moves under the mouse when it does.
+    imgs = re.findall(r"<img [^>]*>", r.text)
+    sizes = [re.search(r'width="(\d+)" height="(\d+)"', i) for i in imgs]
+    assert len(imgs) == 2 and all(sizes), imgs
+    by_src = {re.search(r'src="([^"]+)"', i)[1]: (int(s[1]), int(s[2])) for i, s in zip(imgs, sizes)}
+    for png, url in ((full_png, f"/review/pa/{doc_id}/page/1.png"), (crop_png, f"/review/pa/{doc_id}/crop/lab_results/1.png")):
+        pix = pymupdf.Pixmap(png.content)
+        assert all(abs(a - b) <= 2 for a, b in zip(by_src[url], (pix.width, pix.height))), url
+
     # Invalid index returns 404
     assert c.get(f"/review/pa/{doc_id}/crop/lab_results/99.png").status_code == 404
 
@@ -1297,3 +1340,47 @@ def test_flagged_rows_only_review_with_crops(fx):
 
 
 
+
+
+def test_a_row_placed_off_a_turned_page_gets_no_picture():
+    """A page stored turned gives its words where they stood before the turn, so a row can fall below the page as shown."""
+    from diagnoser.pdflib import pymupdf
+
+    row = {"analyte_raw": "Ferritin", "value_raw": "12"}
+    with pymupdf.open() as doc:
+        doc.new_page(width=612, height=792).insert_text((72, 740), "Ferritin 12 ng/mL")
+        assert review._boxes_in(doc, [("lab_results", 0, 1, row)])
+        doc[0].set_rotation(90)
+        assert all(y1 > y0 for _, y0, _, y1 in review._boxes_in(doc, [("lab_results", 0, 1, row)]).values())
+        assert review._boxes_in(doc, [("lab_results", 0, 1, row)]) == {}
+
+
+def test_no_picture_size_is_given_for_a_file_that_is_gone_or_changed(rfx):
+    doc = _id(rfx, "letterhead")
+    assert review.page_sizes(rfx.cfg, doc)
+    rfx.files["letterhead"].write_bytes(rfx.files["letterhead"].read_bytes() + b" ")
+    assert review.page_sizes(rfx.cfg, doc) == {}
+    rfx.files["letterhead"].unlink()
+    assert review.page_sizes(rfx.cfg, doc) == {}
+
+
+def test_adding_a_kind_of_row_the_paper_has_none_of_is_folded_away_but_there(rfx):
+    doc = _id(rfx, "letterhead")  # lab results only
+    html = _client(rfx).get(f"/review/pa/{doc}").text
+    fold = html.index('<details class="sub" id="add-more">')  # closed
+    assert html.index('id="add-lab_results"') < fold
+    every = ["add-measurements", "add-immunizations", "add-procedures", "add-family_history",
+             "add-questionnaires", "add-cultures", "add-susceptibilities"]
+    assert all(fold < html.index(f'id="{a}"') for a in every)
+
+    # A kind the paper has rows of keeps its own line, and so does one with a row typed into its boxes.
+    spath = review.staging_path(rfx.data_root, "pa", doc)
+    st = json.loads(spath.read_text(encoding="utf-8"))
+    st["record"]["cultures"] = [{"page": 1, "organism": "Synthetococcus", "test": "Urine culture"}]
+    spath.write_text(json.dumps(st), encoding="utf-8")
+    review.save_draft(rfx.data_root, "pa", doc, _form(review.screen(rfx.data_root, "pa", doc)) | {"measadd-0-at": "1", "measadd-0-name": "Height"})
+    html = _client(rfx).get(f"/review/pa/{doc}").text
+    fold = html.index('<details class="sub" id="add-more">')
+    assert html.index('id="add-cultures"') < fold and '<details class="sub" id="add-measurements" open>' in html[:fold]
+    assert html.count('id="add-cultures"') == 1 and html.count('id="add-measurements"') == 1
+    assert fold < html.index('id="add-susceptibilities"')

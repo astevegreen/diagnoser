@@ -2679,7 +2679,7 @@ def _unexplained(rep: extract.ExtractReport, missed: int) -> int:
 
 def _read_elsewhere(rep: extract.ExtractReport) -> str:
     n = rep.elsewhere
-    return f" {n} {'was' if n == 1 else 'were'} already read on another computer." if n else ""
+    return f" {n} {'was' if n == 1 else 'were'} already read in the meantime." if n else ""
 
 
 def _not_all_read(rep: extract.ExtractReport, more: str) -> NotAllRead | None:
@@ -2687,7 +2687,7 @@ def _not_all_read(rep: extract.ExtractReport, more: str) -> NotAllRead | None:
 
     The main reason and its page come first, then the other reasons, then how many papers none of them covers, then what to do
     about files it never set out to read."""
-    total = rep.to_read - rep.elsewhere  # a paper that another computer read during the run is no failure of this one
+    total = rep.to_read - rep.elsewhere  # a paper read elsewhere during the run is no failure of this one
     read = min(rep.staged, total)
     hints = _skip_hints(rep.skipped)
     if read == total and (total or not hints):
@@ -2806,7 +2806,7 @@ def run_extract_action(
     if counted is not None and (total := rep.to_read - rep.elsewhere):
         counted(min(rep.staged, total), total)
     msg = (f"Extracted {rep.staged} file(s) ({rep.rows_read()}) ready for your review." if rep.staged
-           else "No papers were read here." if rep.elsewhere
+           else "No papers were read." if rep.elsewhere
            else "No new files were read, so there is nothing new to review.")
     msg += _read_elsewhere(rep) + said + dates_note
     if skipped_count:

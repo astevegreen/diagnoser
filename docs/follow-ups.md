@@ -937,6 +937,11 @@ Wanted by several testers, for the owner to pick from (scope):
 - [x] **One large-print card** with tablets, conditions and allergies, and a big "Paper for the doctor" button on Home (the oldest testers asked for both). Decided 26 Dec 2026, the owner: build these two first of this list. Built: `/card` and the two buttons on Home.
   - [ ] **Jargon in the no-cache message** (technical). With no database yet, `/card` and other pages say "there is no cache yet", and name a command.
   - [ ] **Home now has two big primary buttons** (Paper for the doctor, Add new papers). Check in the next playtest round that people pick the right one.
+  - [ ] **The heading "Active issues"** (owner). A diagnosis in a checked letter may not be in that list. Options: 1. keep it (recommended: diagnoses are now offered after Verify); 2. add a sentence in your words; 3. call it "Conditions".
+  - [ ] **The line about unread papers speaks only of "results"** (owner), though an unread paper could name a medicine or an allergy. Options: 1. you word a line (recommended); 2. keep it.
+  - [ ] **What the card says with no issue** (owner, medical wording): "No active issues recorded for this profile." Options: 1. keep it; 2. your own wording.
+  - [ ] **The card leaves out medicines stopped in the last 6 months and test-confirmed negatives** (owner). Options: 1. keep it short (recommended); 2. add the stopped medicines.
+  - [ ] **A card long enough to run onto a second printed page** was never looked at (technical).
 - [ ] **A quicker way to check a pile of papers.** One tester had 14, checked one and gave up. 43 results are 43 blocks of boxes.
 - [ ] **Keep one paper from being sent to the AI reader** ("keep this one here"). A tester claimed to have written a letter so that it wouldn't be sent. Also asked for: a record of what was sent.
 - [ ] **Delete a paper and everything made from it.**
@@ -948,12 +953,15 @@ Wanted by several testers, for the owner to pick from (scope):
 
 Technical, no owner decision needed:
 
-- [ ] **Review shows "Add a culture", "Add an antibiotic result" and the like under every paper.** Four testers would hide them.
-- [ ] **One collection date is offered for every row of a vaccine card.**
-- [ ] **A page on Review moved while rows were being opened, and a press landed on "Drop this row".** The tester noticed. Not reproduced yet.
-- [ ] **The tour card and the "needs you" counts are still there months later**, and the paragraph on drug lookups stands above the medicine list.
-- [ ] **The Extra large text size was back to Normal at a later visit.** It may be kept per browser; not checked.
-- [ ] **"Already read on another computer"** (`setup_page.py`) is also said when the command line on the same computer read the paper. "Already read in the meantime" is true in both cases.
+- [x] **Review shows "Add a culture", "Add an antibiotic result" and the like under every paper.** Four testers would hide them. Done 26 Dec 2026 (`fix/playtest-small`): a kind of row the paper has none of is under one closed line, "Add something else the page prints". A kind it has rows of, or one typed into, keeps its own line. "Add a lab result" stays under Lab results.
+- [x] **One collection date is offered for every row of a vaccine card.** Done 26 Dec 2026 (`fix/playtest-small`): Review asked "which is the collection date?" whenever a paper printed several dates, also with no row one date could go on. A paper with vaccinations or procedures and nothing else is no longer asked. Once a lab result or a measurement is typed in and saved as a draft, it is asked again.
+- [x] **A page on Review moved while rows were being opened, and a press landed on "Drop this row".** The tester noticed. Done 26 Dec 2026 (`fix/playtest-small`): page pictures and row crops loaded as they came near and had no size until then, so what stood under one moved. Each now has its room kept. That this is what the tester hit is not certain: the press was not replayed.
+- [x] **The tour card and the "needs you" counts are still there months later**, and the paragraph on drug lookups stands above the medicine list. Done 26 Dec 2026 (`fix/playtest-small`): the lookup note and setting are under the medicine list. The card could already be hidden for 400 days, by a button that said "Not now"; it now says "Hide this", and the card says the link stays. The playtest also starts each visit with an empty browser (below), so a hidden card came back there. The counts are unchanged: each is work still waiting.
+- [ ] **The Extra large text size was back to Normal at a later visit.** Not reproduced in the app, 26 Dec 2026: the pick is a cookie kept 400 days (now tested), and Diagnoser's Edge window keeps its own profile between visits. The playtest opens a new, empty browser at every visit (`playtest/desk.py`), which loses it.
+- [x] **"Already read on another computer"** (`setup_page.py`) is also said when the command line on the same computer read the paper. "Already read in the meantime" is true in both cases. Done 26 Dec 2026 (`fix/playtest-small`); "No papers were read here" lost its "here" for the same reason.
+- [ ] **Two rare gaps in keeping a picture's room on Review** (technical, small, `pictures.page_sizes`). A PNG with no EXIF block is still decoded to learn its size, because Pillow looks for the block after the pixels, so a large one takes a moment. A TIFF that says its rotation only in XMP gets its room sideways, so the page can move when it loads.
+- [ ] **The playtest forgets the browser between visits** (technical, small). `playtest/desk.py` makes a new browser context each visit, so text size, appearance, the person picked and a hidden tour card are all lost, which testers then report. It could keep the context's storage state with the practice machine.
+- [ ] **A drafted panel or safety rule counts as "needs you" until it is accepted or declined** (technical). That is as designed, and may be why counts were still there months later. Check in the next round which counts stay, and whether people understand that declining clears them.
 
 ## From wrong papers and mistakes (`fix/wrong-person-and-undo`, 26 Dec 2026)
 

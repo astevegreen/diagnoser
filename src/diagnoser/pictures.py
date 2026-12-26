@@ -125,6 +125,37 @@ def _dpi(img: Image.Image) -> tuple[float, float]:
     return SCREEN_DPI, SCREEN_DPI
 
 
+def _turned(img: Image.Image) -> bool:
+    """Whether the camera's rotation swaps width and height."""
+    try:
+        return img.getexif().get(_ORIENTATION) in _SIDEWAYS
+    except Exception:  # a damaged EXIF block doesn't make the picture unreadable
+        return False
+
+
+def _points(w: int, h: int, dpi: tuple[float, float]) -> tuple[float, float]:
+    """The page's size in points for an upright picture of this many pixels, at most `LONG_SIDE_PT` long."""
+    wide, high = w * 72 / dpi[0], h * 72 / dpi[1]
+    scale = min(1.0, LONG_SIDE_PT / max(wide, high))
+    return max(wide * scale, 1.0), max(high * scale, 1.0)
+
+
+def page_sizes(path: Path, fmt: str) -> list[tuple[float, float]]:
+    """The size in points of every page, the same as `load_page` gives, from the headers alone,
+    except that Pillow decodes a PNG with no EXIF block to look for one."""
+    out = []
+    with _opened(path, fmt) as img:
+        for n in _frames(img, fmt):
+            img.seek(n)
+            (w, h), (x_dpi, y_dpi) = img.size, _dpi(img)
+            if _turned(img):
+                x_dpi, y_dpi = y_dpi, x_dpi
+                if fmt != "tif":  # Pillow gives a TIFF's size upright already
+                    w, h = h, w
+            out.append(_points(w, h, (x_dpi, y_dpi)))
+    return out
+
+
 def _plain(img: Image.Image) -> Image.Image:
     """The pixels as RGB on white, 16-bit greys brought down to 8 rather than clipped to white, with nothing attached."""
     if img.mode.startswith("I;16"):
@@ -150,10 +181,7 @@ def load_page(path: Path, fmt: str, page: int) -> tuple[Image.Image, tuple[float
             raise PictureError(f"the picture has no page {page}")
         img.seek(frames[page - 1])
         x_dpi, y_dpi = _dpi(img)
-        try:
-            turned = img.getexif().get(_ORIENTATION) in _SIDEWAYS
-        except Exception:  # a damaged EXIF block doesn't make the picture unreadable
-            turned = False
+        turned = _turned(img)
         img.load()
         try:
             upright = ImageOps.exif_transpose(img)
@@ -162,9 +190,7 @@ def load_page(path: Path, fmt: str, page: int) -> tuple[Image.Image, tuple[float
         if turned:
             x_dpi, y_dpi = y_dpi, x_dpi
         plain = _plain(upright)
-    w, h = plain.width * 72 / x_dpi, plain.height * 72 / y_dpi
-    scale = min(1.0, LONG_SIDE_PT / max(w, h))
-    return plain, (max(w * scale, 1.0), max(h * scale, 1.0))
+    return plain, _points(plain.width, plain.height, (x_dpi, y_dpi))
 
 
 def page_document(path: Path, fmt: str, page: int, *, small: bool = False):

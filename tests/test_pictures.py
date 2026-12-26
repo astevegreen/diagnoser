@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image, ImageDraw, TiffImagePlugin
+from PIL import Image, ImageDraw, ImageFile, TiffImagePlugin
 from PIL.PngImagePlugin import PngInfo
 from test_extract import _reply, no_network  # noqa: F401  (fixture)
 from test_scan import FakeEngine, ocr_words
@@ -101,6 +101,23 @@ def test_a_fax_has_a_page_per_sheet_at_its_true_shape(tmp_path):
         assert doc.page_count == 1 and doc[0].rect.height == pytest.approx(pictures.LONG_SIDE_PT)
     with pytest.raises(pictures.PictureError, match="no page 3"):
         pictures.load_page(path, "tif", 3)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_page_sizes_come_from_the_header_and_match_the_page_drawn(tmp_path, monkeypatch, fmt):
+    paths = []
+    for orientation in range(1, 9):  # a resolution that differs per axis, as a fax's does, where the format can say one
+        kw = {"dpi": (204, 98)} if fmt in ("jpg", "png", "tif") else {}
+        paths.append(save(tmp_path / f"o{orientation}.{fmt}", exif=exif(orientation).tobytes() if fmt == "heic" else exif(orientation), **kw))
+    drawn = [[pictures.load_page(p, fmt, 1)[1]] for p in paths]
+    if fmt == "tif":
+        paths.append(tmp_path / "fax.tif")
+        slip(1728, 1078).convert("1").save(paths[-1], compression="group4", dpi=(204, 98), save_all=True, append_images=[slip(1728, 2156).convert("1")])
+        drawn.append([pictures.load_page(paths[-1], fmt, n)[1] for n in (1, 2)])
+    monkeypatch.setattr(ImageFile.ImageFile, "load", lambda img: pytest.fail("the picture was decoded"))
+    for path, sizes in zip(paths, drawn):
+        got = pictures.page_sizes(path, fmt)
+        assert len(got) == len(sizes) and all(g == pytest.approx(s) for g, s in zip(got, sizes)), path.name
 
 
 def test_a_tiffs_reduced_copy_is_not_a_page(tmp_path):

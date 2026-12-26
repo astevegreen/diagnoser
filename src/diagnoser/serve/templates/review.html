@@ -55,7 +55,8 @@
   <section class="pages" aria-label="The document">
     {% for n in range(1, pages + 1) %}
     <figure>
-      <img src="/review/{{ profile }}/{{ doc_id }}/page/{{ n }}.png" alt="Page {{ n }} of the document" loading="lazy">
+      {% set size = (page_sizes or {}).get(n) %}
+      <img src="/review/{{ profile }}/{{ doc_id }}/page/{{ n }}.png" alt="Page {{ n }} of the document" loading="lazy"{% if size %} width="{{ size[0] }}" height="{{ size[1] }}"{% endif %}>
       <figcaption class="muted">Page {{ n }}</figcaption>
     </figure>
     {% endfor %}
@@ -221,7 +222,7 @@
       <fieldset class="lab{% if lab.checks %} flagged{% endif %}" id="lab-{{ lab.i }}">
         <legend>Row {{ lab.i + 1 }}{% if lab.place %}, {{ lab.place }}{% endif %}</legend>
         {% if lab.checks %}<ul class="checks">{% for c in lab.checks %}<li>{{ c }}</li>{% endfor %}</ul>
-        {% if lab.crop_url %}<figure class="row-crop"><img src="{{ lab.crop_url }}" alt="Crop of page {{ lab.page }} for row {{ lab.i + 1 }}" loading="lazy"><figcaption class="muted">Crop from page {{ lab.page }}</figcaption></figure>
+        {% if lab.crop_url %}<figure class="row-crop"><img src="{{ lab.crop_url }}" alt="Crop of page {{ lab.page }} for row {{ lab.i + 1 }}" loading="lazy"{% if lab.crop_size %} width="{{ lab.crop_size[0] }}" height="{{ lab.crop_size[1] }}"{% endif %}><figcaption class="muted">Crop from page {{ lab.page }}</figcaption></figure>
         {% elif page_images and lab.page %}<p class="muted">Check page {{ lab.page }} of the document.</p>{% endif %}{% endif %}
         {% if lab.page_dropped %}<p class="muted">Dropped on the Rows page, so it stays out of the records database; keep it here, since dropping an earlier row would move it.</p>{% endif %}
         <div class="grid">
@@ -242,7 +243,7 @@
       <fieldset class="lab{% if row.checks %} flagged{% endif %}" id="{{ group.prefix }}-{{ row.i }}">
         <legend>{{ group.heading }}, row {{ row.i + 1 }}{% if row.place %}, {{ row.place }}{% endif %}</legend>
         {% if row.checks %}<ul class="checks">{% for c in row.checks %}<li>{{ c }}</li>{% endfor %}</ul>
-        {% if row.crop_url %}<figure class="row-crop"><img src="{{ row.crop_url }}" alt="Crop of page {{ row.page }} for {{ group.heading }} row {{ row.i + 1 }}" loading="lazy"><figcaption class="muted">Crop from page {{ row.page }}</figcaption></figure>
+        {% if row.crop_url %}<figure class="row-crop"><img src="{{ row.crop_url }}" alt="Crop of page {{ row.page }} for {{ group.heading }} row {{ row.i + 1 }}" loading="lazy"{% if row.crop_size %} width="{{ row.crop_size[0] }}" height="{{ row.crop_size[1] }}"{% endif %}><figcaption class="muted">Crop from page {{ row.page }}</figcaption></figure>
         {% elif page_images and row.page %}<p class="muted">Check page {{ row.page }} of the document.</p>{% endif %}{% endif %}
         {% if row.page_dropped %}<p class="muted">Dropped on the Rows page, so it stays out of the records database; keep it here, since dropping an earlier row would move it.</p>{% endif %}
         <div class="grid other">
@@ -380,7 +381,7 @@
       {% if group.table == "symptoms" and group.rows %}<p class="muted">Once this document is verified, its Rows page can start an issue from a symptom, or add it to one you have.</p>{% endif %}
       {% endfor %}
 
-      {% if adds %}
+      {% macro add_measurements() %}
       <details class="sub" id="add-measurements"{% if adds.typed %} open{% endif %}>
         <summary>Add a measurement the page prints</summary>
         <p class="muted">For a body scan's numbers, a size on an image, or a vital sign, that weren't read. Type each as the page prints it, a minus sign included; a blood pressure goes in whole, as 128/82, with the kind Vital sign. An empty date takes the document's date, except on a home reading; empty rows are ignored, and Save draft gives you more of them.</p>
@@ -410,8 +411,8 @@
         </fieldset>
         {% endfor %}
       </details>
-      {% endif %}
-      {% for add in event_adds %}
+      {% endmacro %}
+      {% macro add_of_table(add) %}
       <details class="sub" id="add-{{ add.table }}"{% if add.typed %} open{% endif %}>
         <summary>Add {{ "an" if add.what[0] in "aeiou" else "a" }} {{ add.what }} the page prints</summary>
         {% if add.table == "family_history" %}
@@ -452,7 +453,23 @@
         </fieldset>
         {% endfor %}
       </details>
-      {% endfor %}
+      {% endmacro %}
+      {# A kind of row the paper has, or one typed into, keeps its own line. The rest are one closed fold together, so
+         a paper with none of them doesn't end in a list of offers, and each is still there to add, without JavaScript too. #}
+      {% if adds %}
+      {% set have = others | map(attribute="table") | list %}
+      {% set measured = adds.typed or "measurements" in have %}
+      {% if measured %}{{ add_measurements() }}{% endif %}
+      {% for add in event_adds if add.typed or add.table in have %}{{ add_of_table(add) }}{% endfor %}
+      {% set folded_adds = event_adds | rejectattr("typed") | rejectattr("table", "in", have) | list %}
+      {% if folded_adds or not measured %}
+      <details class="sub" id="add-more">
+        <summary>Add something else the page prints</summary>
+        {% if not measured %}{{ add_measurements() }}{% endif %}
+        {% for add in folded_adds %}{{ add_of_table(add) }}{% endfor %}
+      </details>
+      {% endif %}
+      {% endif %}
 
       {% if not stale %}
       <footer>
