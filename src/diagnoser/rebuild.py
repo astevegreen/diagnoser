@@ -96,6 +96,9 @@ def _canon_json(obj) -> str:
     return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
+NOBODYS = "nobodys"  # a paper taken out of the records of whoever had it (not_mine.py): its row names nobody
+
+
 def _read_staging(item: tuple[str, Path]) -> tuple[str, str | None]:
     rel, path = item
     raw = path.read_bytes()
@@ -107,7 +110,9 @@ def _read_staging(item: tuple[str, Path]) -> tuple[str, str | None]:
         return rel, None
     if not isinstance(data, dict) or "record" not in data:
         return rel, None
-    return rel, "skipped" if data.get("status") == "skipped" else "staged"
+    if data.get("status") == "skipped":
+        return rel, NOBODYS if data.get("not_mine") else "skipped"
+    return rel, "staged"
 
 
 def _read_verified(item: tuple[str, Path]) -> tuple[str, dict]:
@@ -193,7 +198,8 @@ def build(conn: sqlite3.Connection, root: Path, *, auto_read: bool = False) -> d
         for rel, status in pool.map(_read_staging, staging_files):
             if status:
                 profile, name = rel.split("/")
-                docs.setdefault(name[:-5], {}).update(profile=profile, status=status)
+                said = {"profile": None, "status": "skipped"} if status == NOBODYS else {"profile": profile, "status": status}
+                docs.setdefault(name[:-5], {}).update(said)
         records: dict[str, dict] = {}
         for rel, v in pool.map(_read_verified, verified_files):
             profile, name = rel.split("/")

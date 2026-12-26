@@ -35,6 +35,19 @@
   <p class="muted">Pick one, then press Verify. For someone else's paper, Verify saves nothing in {{ whose.me }}'s records: it opens a page where you take the paper out. If {{ whose.me }} uses this name too, add it to the <a href="/setup#identities">privacy list</a>; if the birth date saved here is wrong, correct it under <a href="/setup#profiles">the people on Setup</a>. Later papers then won't ask.</p>
 </fieldset>
 {% endif %}
+{% if typed_over and not stale %}
+<div class="banner warn" id="typed-over">
+  <p><strong>Is this what you meant to type?</strong> Look at the paper, pick one for each, then press Verify.</p>
+  {% for q in typed_over %}
+  <fieldset>
+    <legend>{{ q.name }}</legend>
+    <p>The paper seems to say {{ q.read }}. You typed {{ q.typed }}.</p>
+    <p><label class="checkbox-row"><input type="radio" name="{{ q.field }}" value="typed:{{ q.typed }}" form="review-form"{% if q.said == "typed" %} checked{% endif %}> Keep {{ q.typed }}, as I typed it</label></p>
+    <p><label class="checkbox-row"><input type="radio" name="{{ q.field }}" value="paper:{{ q.typed }}" form="review-form"{% if q.said == "paper" %} checked{% endif %}> Use {{ q.read }}, as the paper says</label></p>
+  </fieldset>
+  {% endfor %}
+</div>
+{% endif %}
 {% if has_draft and not message %}<p class="banner ok">Opened where you left off: your draft is in the fields.</p>{% endif %}
 
 <div class="review{% if not page_images and source_kind != 'text' %} single{% endif %}">

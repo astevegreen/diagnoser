@@ -78,7 +78,7 @@ _MONTHS = {name: i for i, names in enumerate((
     "sep set", "oct okt out ott", "nov", "dec dez déc dic"), start=1) for name in names.split()}
 _SHORT = [frozenset(s.split()) for s in (
     "william bill will billy willy liam", "robert bob rob bobby robbie bert", "richard dick rick rich ricky", "elizabeth elisabeth liz beth betty lizzie eliza elsie libby lisa",
-    "margaret margarethe peggy maggie meg greta gretchen marge", "john jack johnny jon johannes hans", "edward ted ed eddie ned", "james jim jimmy jamie", "michael mike mick mickey",
+    "margaret margarethe marguerite peggy maggie meg greta gretchen marge", "john jack johnny jon johannes hans", "edward ted ed eddie ned", "james jim jimmy jamie", "michael mike mick mickey",
     "katherine catherine kathryn katharina kate kathy cathy katie kitty karen", "anthony tony", "charles charlie chuck karl", "henry harry hank heinrich", "mary molly polly maria marie",
     "sarah sally sara", "ann anne anna annie nancy hannah", "patricia pat patty tricia trish", "patrick pat paddy", "theodore ted theo", "joseph joe josef sepp", "thomas tom tommy",
     "stephen steven steve stefan", "dorothy dot dolly", "alexander alex sandy sascha xander", "alexandra alex sandra sandy", "eleanor nell ellie nora", "helen nell ellen helena",

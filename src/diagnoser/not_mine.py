@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
 import secrets
 import tomllib
 from pathlib import Path
@@ -179,6 +178,8 @@ def _take_one(root: Path, profile: str, doc_id: str, machine: str, now: str, sta
         away = {"at": now, "machine": machine, "was": "staged"}
         if verified is not None:
             away |= {"was": "verified", "rest": {k: verified[k] for k in review._META if k in verified}, "checked_at": staging.get("verified_at") or verified.get("verified_at")}
+            if "record" in staging:
+                away["read"] = staging["record"]  # as it was read, before anybody corrected it
             kept["record"] = {k: v for k, v in verified.items() if k not in review._META}
             for k in ("review", "reopened", "verified_at"):  # a correction that was open ends with the paper
                 kept.pop(k, None)
@@ -315,6 +316,8 @@ def _put_one(root: Path, profile: str, doc_id: str, machine: str, now: str, path
             back["verified_at"] = away["checked_at"]
         checked.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(checked, _dump(data["record"] | rest))
+        if "read" in away:
+            back["record"] = away["read"]
     try:
         home.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(home, _dump(back))
@@ -330,9 +333,3 @@ def _put_one(root: Path, profile: str, doc_id: str, machine: str, now: str, path
             atomic_write_text(path, before)
         raise
     return was_checked
-
-
-def took(root: Path, profile: str, doc_id: str) -> str:
-    """Who holds a paper taken out of these records: a profile token, or "" for nobody."""
-    found = _where(root, profile, doc_id) if re.fullmatch(review.DOC_ID, doc_id) else None
-    return found[0].parent.name if found and found[0].parent.name != profile else ""

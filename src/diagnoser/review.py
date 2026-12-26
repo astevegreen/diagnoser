@@ -82,7 +82,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, measured_fields, parse_range, signed_number, to_number
-from diagnoser import cultures, date_order, doclines, family, ideas, left_out, markdown_view, measurements, pictures, questionnaires, rowkey, whose_paper
+from diagnoser import cultures, date_order, doclines, family, ideas, left_out, markdown_view, measurements, pictures, questionnaires, rowkey, typed_over, whose_paper
 from diagnoser.dates import date_precision, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
@@ -1446,7 +1446,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "unread_rows": [u for u in staging.get("unread_rows") or [] if u.get("page") not in {x["page"] for x in unread_lines}],
         "doc_checks": ([here_waiting["_date_doubt_said"]] if doubt else [])
         + [DOC_CHECK_LABELS[k] for k in DOC_CHECK_LABELS if any(c.get("kind") == k for c in staging.get("checks") or [])],
-        "whose": _whose(root, profile, staging, typed),
+        "whose": _whose(root, profile, staging, draft),
+        "typed_over": typed_over.questions(staging, draft, cfg=cfg, doc_id=doc_id, reopened=reopened),
         "second_notes": second_notes,
         "candidate_dates": _shown_candidate_dates(staging, labs, others),
         "date_order": date_order.shown(staging, said_order),
@@ -1474,15 +1475,15 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     }
 
 
-def _whose(root: Path, profile: str, staging: dict, typed: dict | None) -> dict | None:
-    """The notice that a paper may be somebody else's, or None. `said`: what was picked on a page that wasn't saved."""
+def _whose(root: Path, profile: str, staging: dict, draft: dict) -> dict | None:
+    """The notice that a paper may be somebody else's, or None. `said`: "mine" when that was picked on a page that wasn't saved."""
     from diagnoser import not_mine
 
     if (found := whose_paper.asks(root, profile, staging)) is None:
         return None
     names = not_mine.household(root)
     me = names.get(profile, profile)
-    return {"me": me, "several": len(names) > 1, "says": whose_paper.words(found, me, names), "said": (typed or {}).get("whose", "")}
+    return {"me": me, "several": len(names) > 1, "says": whose_paper.words(found, me, names), "said": draft.get("whose", "")}
 
 
 def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
@@ -1544,7 +1545,7 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "pages": 1, "lines": 0, "tabular_full": False, "mapping": None,
         "page_images": False, "text_lines": None, "rendered_markdown": None, "source_issue": None,
         "redacted_count": 0,
-        "uncited_lines": [], "unread_lines": [], "unread_rows": [], "doc_checks": [], "whose": None, "candidate_dates": [], "encoding": None,
+        "uncited_lines": [], "unread_lines": [], "unread_rows": [], "doc_checks": [], "whose": None, "typed_over": [], "candidate_dates": [], "encoding": None,
         "labs": labs, "first_check": None, "flagged": 0, "total_rows": len(labs) + sum(len(g["rows"]) for g in others),
         "folded": {}, "folded_total": 0, "focused_review": False, "focus": None,
         # Posted again as they came, so a row nobody checked doesn't become checked on the way through this page.
@@ -1812,6 +1813,9 @@ def _form_values(form: dict[str, str], record: dict) -> dict[str, str]:
                         keep[key] = resolve_date_form(form, key)
                 elif key in form:
                     keep[key] = form[key]
+    keep |= {k: v for k, v in form.items() if re.fullmatch(r"over-(?:lab|meas)-[0-9]{1,4}", k)}  # which value was meant (typed_over.py)
+    if form.get("whose") == whose_paper.MINE:
+        keep["whose"] = whose_paper.MINE
     keep |= {f"checked-{t}": "on" for t in FOLDED if form.get(f"checked-{t}") == "on"}
     return keep
 
@@ -2419,7 +2423,8 @@ def _check_pins(root: Path, profile: str, doc_id: str, record: dict, form: dict[
 def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine: str, now: str | None = None, *, cfg=None) -> dict:
     """Write the verified file and the event, then mark the staging file verified (it is kept). Returns the event.
 
-    With `cfg`, reports that waited only for the order this one teaches are read automatically where that is on."""
+    With `cfg`, as the page calls it, a value typed over one that stands on the paper is asked about first (typed_over.py), and
+    reports that waited only for the order this one teaches are read automatically where that is on."""
     from diagnoser import trust
 
     now = now or _now()
@@ -2465,6 +2470,10 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         revision, current = 1, None
     known = ({}, {}) if reopened else known_fact_decisions(root, profile, exclude_doc=doc_id)  # as `screen` shows them
     staged, staging = staging, date_order.reread(staging, form.get("date_order"))  # as the page gave its dates
+    over = typed_over.questions(staging, form, cfg=cfg, doc_id=doc_id, reopened=reopened) if cfg is not None else []
+    if any(not q["said"] for q in over):
+        raise UserError(typed_over.SAY_FIRST)
+    form = typed_over.settled(form, over)
     rec = verified_record(staging, form, machine, now, revision, _author(root, doc_id, staging), known=known, current=current if reopened else None)
     rec = {k: v for k, v in rec.items() if k not in ("reading", "date_order", "date_order_basis")}
     rec |= _order_fields(staged, form, checked=not rec.get(trust.NOT_CHECKED))
