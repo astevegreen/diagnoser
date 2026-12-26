@@ -90,6 +90,7 @@ PROFILE_SCOPED_PATHS = frozenset({
     "/medications",
     "/trends",
     "/trends/microbiome",
+    "/diaries",
     "/duplicates",
     "/possibilities",
     "/briefs",
@@ -103,7 +104,7 @@ PROFILE_SCOPED_PATHS = frozenset({
 NAV_GROUPS = (
     ("Home", (("/", "Home"),)),
     # What the records say first; the work of getting records in second.
-    ("Health", (("/issues", "Issues"), ("/medications", "Medications"), ("/trends", "Trends"), ("/briefs", "Briefs"), ("/possibilities", "Possibilities"), ("/garmin", "Garmin"), ("/genome", "Genome"))),
+    ("Health", (("/issues", "Issues"), ("/medications", "Medications"), ("/trends", "Trends"), ("/diaries", "Diaries"), ("/briefs", "Briefs"), ("/possibilities", "Possibilities"), ("/garmin", "Garmin"), ("/genome", "Genome"))),
     ("Records", (("/review", "Review"), ("/spot-check", "Spot-check"), ("/duplicates", "Duplicates"), ("/inventory", "Inventory"))),
     ("Settings", (("/setup", "Setup"), ("/mappings", "LOINC map"), ("/ranges", "Set ranges"), ("/panels", "Panel names"), ("/safety", "Safety rules"), ("/sources", "Source map"), ("/phone", "Phone queue"), ("/share-check", "Share check"))),
 )
@@ -182,6 +183,12 @@ MESSAGES = {
     "reading_saved": ("ok", "Reading saved. It is on its chart and in the list of readings you typed."),
     "reading_removed": ("ok", "Reading removed. Its entry stays in the saved entries, marked removed."),
     "reading_restored": ("ok", "Reading brought back."),
+    "diary_saved": ("ok", "Entry saved. It is in the list below."),
+    "diary_corrected": ("ok", "Entry corrected. The earlier version stays in the saved entries, marked corrected."),
+    "diary_removed": ("ok", "Entry removed. It stays in the saved entries, marked removed."),
+    "diary_restored": ("ok", "Entry brought back."),
+    "diary_linked": ("ok", "Saved. This diary shows on that issue's timeline chart."),
+    "diary_unlinked": ("ok", "Saved. This diary isn't kept with an issue now."),
     "missing_marked": ("ok", "Saved. Marked items are listed below the open ones, each with Undo."),
     "missing_open": ("ok", "Mark removed: the item is on the open list again."),
     "row_confirmed": ("ok", "Value confirmed. It now counts as confirmed on Trends, Briefs, and context."),
@@ -2750,12 +2757,14 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse(f"/medications?profile={profile}&msg={msg}{undo}", status_code=303)
 
     def _issues_model(request: Request | None, cfg, profile: str) -> dict:
+        from diagnoser import diaries as diary_log
         from diagnoser import issues
 
         tokens = [t for t, _ in _profiles(cfg.data_root if cfg else None)]
         chosen = _resolve_profile(request, tokens, profile)
         model = issues.page_model(cfg.data_root, chosen, cache_db=state.ctx.cache_db) if chosen else {}
-        return {"profiles": tokens, "profile": chosen, **model}
+        kept = diary_log.load(cfg.data_root, chosen) if chosen else None
+        return {"profiles": tokens, "profile": chosen, "diaries_of": lambda issue_id: list(diary_log.linked(kept, issue_id)) if kept else [], **model}
 
     @app.get("/issues")
     async def issues_page(request: Request, profile: str = "", msg: str = "", undo: str = ""):
@@ -2887,7 +2896,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(share_router(state, _render, _load))
     app.include_router(card_router(state, _render, _load))
 
-    from diagnoser.serve import briefs, genome, missing, panels, possibilities, ranges, results, safety, search, spotcheck, timelines, whose
+    from diagnoser.serve import briefs, diaries, genome, missing, panels, possibilities, ranges, results, safety, search, spotcheck, timelines, whose
 
     app.include_router(briefs.router(state))
     app.include_router(possibilities.router(state))
@@ -2897,6 +2906,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(marks_page.router(state))
     app.include_router(results.router(state))
     app.include_router(timelines.router(state))
+    app.include_router(diaries.router(state))
     app.include_router(genome.router(state))
     app.include_router(_tour.router(state))
     app.include_router(ranges.router(state))

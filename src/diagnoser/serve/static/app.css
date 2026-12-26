@@ -908,6 +908,15 @@ details:not([open]):has([data-tour-active]) > summary { outline: 2px solid var(-
 .tour-chapters li { margin: var(--space-2) 0; }
 .tour-chapters form { margin-inline-start: var(--space-2); }
 
+/* A diary's entry form (diaries.html), whatever its questions are. */
+.diary-form { margin-block: var(--space-3); }
+.diary-form :where(input:not([type]), input[type="text"]) { display: block; inline-size: min(100%, 60ch); }
+.diary-when { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: end; }
+.diary-options { display: grid; gap: var(--space-1); margin: var(--space-1) 0; }
+.diary-options label { display: flex; align-items: center; gap: var(--space-2); min-block-size: 40px; font-weight: 400; cursor: pointer; }
+.diary-picture { flex: none; fill: var(--ink-3); }
+.diary-picture .crack { fill: none; stroke: var(--surface); stroke-width: 2; }
+
 /* ---- 17. Motion off when asked ------------------------------------------------------------ */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; scroll-behavior: auto !important; }

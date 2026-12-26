@@ -73,6 +73,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
     {% for name in brief.order %}
     <label><input type="checkbox" name="show" value="{{ name }}"{% if name not in hidden %} checked{% endif %}> {{ brief.titles[name] }}</label>
     {% endfor %}
+    {% if preview.diaries %}<label><input type="checkbox" name="show" value="diaries"{% if "diaries" not in hidden %} checked{% endif %}> Diaries</label>{% endif %}
     <input type="hidden" name="picked" value="1">
     {% if offer_set %}
     <span role="radiogroup" aria-label="Ranges for the labs">Ranges:
@@ -292,6 +293,16 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
       {% endif %}
     </div>
   </div>
+</section>
+{% endif %}
+
+{% if kept.rows or kept.unread %}
+<section id="diaries">
+  <h2>Diaries <small>counted from the patient's own entries</small></h2>
+  {% for d in kept.rows %}
+  <div class="line"><b>{{ d.label }}, {{ d.first | day_words }} to {{ d.last | day_words }}:</b> {{ d.lines | join(" ") }}</div>
+  {% endfor %}
+  {% if kept.unread %}<div class="line">{{ kept.unread }} diary entr{{ "y" if kept.unread == 1 else "ies" }} couldn't be read and {{ "isn't" if kept.unread == 1 else "aren't" }} counted.</div>{% endif %}
 </section>
 {% endif %}
 

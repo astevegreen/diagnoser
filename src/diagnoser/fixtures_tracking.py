@@ -9,9 +9,9 @@ it before the cache is built; tests use it for the timeline charts.
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
-from diagnoser import events, garmin, history_form, home_readings, issues, phone, regimen, rxnorm, wearables
+from diagnoser import diaries, events, garmin, history_form, home_readings, issues, phone, regimen, rxnorm, wearables
 
 ISSUE, SPOUSE_ISSUE = "is-00000000000000a1", "is-00000000000000b1"
 ASK = "ask-00000000000000c1"
@@ -35,6 +35,18 @@ READINGS = [
     ("blood-pressure", ["126", "81"], "mmHg", "2026-11-09T07:32", {"site": "Right arm", "position": "Standing", "device": "Synthetic arm cuff"}),
     ("weight", ["171.2"], "lb", "2026-11-02T07:20", {}),
     ("weight", ["77.4"], "kg", "2026-11-16T07:15", {}),
+]
+# Diary entries as the Diaries form saves them: (diary, form). A blank day stays blank, and one day is said to have none.
+DIARY_ENTRIES = [
+    ("bowel", {"at_date": ["2026-11-09"], "at_time": ["07:40"], "f:type": ["3"]}),
+    ("bowel", {"at_date": ["2026-11-10"], "at_time": ["08:05"], "f:type": ["4"]}),
+    ("bowel", {"at_date": ["2026-11-10"], "at_time": ["18:20"], "f:type": ["5"], "f:signs": ["urgent"], "f:notes": ["After the synthetic picnic"]}),
+    ("bowel", {"none": ["1"], "at_date": ["2026-11-11"]}),
+    ("bowel", {"at_date": ["2026-11-13"], "at_time": ["07:15"], "f:type": ["2"], "f:signs": ["straining"]}),
+    ("bowel", {"at_date": ["2026-11-14"], "f:type": ["4"]}),
+    ("headache", {"at_date": ["2026-11-05"], "at_time": ["14:00"], "until_date": ["2026-11-05"], "until_time": ["18:30"], "f:worst": ["6"], "f:where": ["left"],
+                  "f:signs": ["nausea", "light"], "f:taken": ["Synthetic tablet"], "f:helped": ["some"], "f:before": ["Slept badly"]}),
+    ("headache", {"at_date": ["2026-11-14"], "at_time": ["21:00"], "until_date": ["2026-11-15"], "until_time": ["06:00"], "f:worst": ["4"], "f:where": ["front"]}),
 ]
 _SEVERITY = [6, 5, 5, None, 4, 3, 4, 2, 3, 2]
 
@@ -101,6 +113,9 @@ def band_extract() -> dict:
 def write_demo_tracking(fx) -> None:
     for profile, ev in _events():
         events.append(fx.data_root, profile, "desktop", ev)
+    for n, (key, form) in enumerate(DIARY_ENTRIES):
+        fields = diaries.entry_fields(fx.data_root, diaries.by_key(key), form, datetime(2026, 11, 20, 12, tzinfo=timezone.utc))
+        events.append(fx.data_root, "pa", "desktop", events.new(diaries.LOGGED, f"2026-11-17T19:00:{n:02d}Z", **fields))
     rxnorm.store(fx.data_root, "ibuprofen", [{"rxcui": "5640", "name": "ibuprofen"}], "2026-11-20")  # as `import --refs` leaves it
     folder = fx.data_root / "imports" / "pa" / garmin.SOURCE / "2026-11-23-00000000"
     folder.mkdir(parents=True, exist_ok=True)

@@ -74,7 +74,10 @@ def test_show_prints_the_brief_as_render_would_save_it(bfx, run, monkeypatch):
     assert [r["name"] for r in shown["sections"]["labs"]["rows"]] == ["LDL cholesterol"]
     assert not (bfx.data_root / "exports" / "pa").exists()  # show writes nothing
     path, _ = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", shown["generated"])
-    assert json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8")) == shown | {"brief_pages": 1}
+    kept = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))
+    assert kept.pop(brief.FOR_AGENTS) == shown and kept == shown | {"brief_pages": 1}
+    code, out, err = run(bfx.ctx, "brief", "show", "pa", shown["generated"])
+    assert code == 0 and json.loads(out) == shown, err
 
 
 def test_show_never_prints_what_render_puts_in_the_pdf(leaky, run, monkeypatch):
