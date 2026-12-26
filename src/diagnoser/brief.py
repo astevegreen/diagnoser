@@ -1449,11 +1449,15 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
     said, _papers = allergies_now(cfg.data_root, cache_db, profile)
     if view == "set":  # at the full caps: the step that fits the owner's page follows the owner's verdicts
         extra = {FOR_AGENTS: current(cfg.data_root, cache_db, profile, today, open_loops, None, hidden, view, agents=True, said=said)}
+    html = None
     for size, limits in FITS:
         brief = current(cfg.data_root, cache_db, profile, today, open_loops, limits, hidden, view, said=said)
+        if (now := render_html(brief, who, size, view=view)) == html:
+            continue  # the step had nothing to cut, so it would print the same pages
+        html = now
         folder.mkdir(parents=True, exist_ok=True)
         atomic_write_text(folder / INPUT, json.dumps(brief | extra, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
-        atomic_write_text(folder / HTML, render_html(brief, who, size, view=view))
+        atomic_write_text(folder / HTML, html)
         data = _printed(folder / HTML)
         with pymupdf.open("pdf", data) as doc:
             brief_pages = doc.page_count

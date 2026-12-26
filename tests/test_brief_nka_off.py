@@ -5,7 +5,7 @@ import json
 
 import pytest
 from test_brief import _verified
-from test_brief_allergies import DAY, DOC, NKA, NOT_RECORDED, PEANUT, POST, _act, _event, _two_pages, afx, page  # noqa: F401
+from test_brief_allergies import DAY, DOC, NKA, NOT_RECORDED, PEANUT, POST, _act, _event, _staged, _two_pages, afx, page  # noqa: F401
 
 from diagnoser import allergy_log, brief, brief_agent, events
 from diagnoser.errors import UserError
@@ -100,3 +100,26 @@ def test_a_papers_allergy_is_listed(page):  # noqa: F811
     run_rebuild(fx.ctx, fx.cfg)
     assert "Synthetic peanut" in client.get("/briefs/pa/preview").text and "From your papers: Synthetic peanut." in client.get("/briefs?profile=pa").text
     assert NKA not in client.get("/briefs/pa/preview").text
+
+
+@pytest.mark.parametrize("where", ["paper", "own words", "waiting in Review", "nothing", "denial"])
+def test_the_brief_says_not_confirmed_only_when_something_may_name_one(answered, where):
+    fx, client = answered
+    if where == "paper":
+        _verified(fx, DOC, notes=[{"page": 1, "text": "Rash with zindol."}])
+    elif where == "own words":
+        _event(fx, "checkin_logged", issue_id="is-1", severity=3, note="Hives after zindol")
+    elif where == "waiting in Review":
+        _staged(fx, allergies=[{"substance": "zindol", "page": 1}])
+    elif where == "denial":
+        _verified(fx, DOC, allergies=[{"substance": "No known allergies", "page": 1}])
+    run_rebuild(fx.ctx, fx.cfg)
+    want = NOT_RECORDED if where in ("nothing", "denial") else MAY_BE
+    html = client.get("/briefs/pa/preview").text
+    assert want in html and "zindol" not in html
+    said = allergy_log.standing(fx.data_root, "pa")
+    assert said.maybe == (want == MAY_BE) and not (said.mentions or said.recorded or said.waiting)
+    assert json.loads(brief_agent.show(fx.data_root, fx.ctx.cache_db, "pa", today=DAY))["sections"]["allergies"]["instead"] == "not recorded"
+    _act(fx, "add", substance="Synthetic peanut")  # one on the list ends it
+    run_rebuild(fx.ctx, fx.cfg)
+    assert want not in client.get("/briefs/pa/preview").text

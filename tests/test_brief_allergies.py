@@ -25,6 +25,7 @@ DAY = "2026-11-30"
 DOC = "e000000000000001"
 PEANUT = {"substance": "Synthetic peanut", "basis": "clinician", "page": 1}
 NKA, NOT_RECORDED = "<h3>Allergies: NKA</h3>", "<h3>Allergies: not recorded</h3>"
+NOT_CONFIRMED = "<h3>Allergies: not confirmed. Please ask the patient.</h3>"
 
 
 def _act(fx, action, **form):
@@ -132,7 +133,7 @@ def test_a_correction_that_takes_a_papers_allergy_out_asks_again(afx):
 def test_a_paper_waiting_in_review_that_names_an_allergy_holds_nka(afx, record):
     _act(afx, "none")
     _staged(afx, **record)
-    assert NOT_RECORDED in _printed(afx, rebuild=False)
+    assert NOT_CONFIRMED in _printed(afx, rebuild=False)
     _staged(afx, "skipped", **record)  # dismissed: not this person's record
     assert NKA in _printed(afx, rebuild=False)
 
@@ -162,7 +163,7 @@ def test_a_file_that_may_hold_one_and_cant_be_read_holds_nka(afx, where):
 
 def test_a_paper_that_says_nkda_is_never_the_persons_answer(afx):
     _verified(afx, DOC, notes=[{"page": 1, "text": "NKDA"}])
-    assert NOT_RECORDED in _printed(afx)
+    assert NOT_CONFIRMED in _printed(afx)
 
 
 @pytest.mark.parametrize("text", ["none", "NKDA", "NKA", "No known allergies", "no known drug allergies", "N/A"])
@@ -744,7 +745,7 @@ def test_the_person_can_say_a_text_isnt_an_allergy_of_theirs_and_take_it_back(pa
     assert "latex" not in json.dumps([e for _who, e in events.read(fx.data_root, allergy_log.KINDS, "pa")])  # named by a hash, never quoted
     assert "Not an allergy of yours (1)" in client.get("/briefs?profile=pa").text
     client.post("/briefs/pa/allergies", data={"action": "undo_not_mine", "sentence": key}, headers=POST)
-    assert NOT_RECORDED in _printed(fx)
+    assert NOT_CONFIRMED in _printed(fx)
     r = client.post("/briefs/pa/allergies", data={"action": "not_mine", "sentence": "0" * 16}, headers=POST)
     assert r.status_code == 422 and "that text changed" in r.text
 
