@@ -158,3 +158,32 @@ def test_a_database_of_an_older_version_that_ignored_a_taken_back_dose_isnt_used
         assert conn.execute("SELECT dose_amount FROM regimen_periods WHERE item_id = ?", (item,)).fetchall() == [(20,)]
     finally:
         conn.close()
+
+
+def _mistakes(client):
+    return client.get("/medications?profile=pa").text.split('id="mistakes"')[1]
+
+
+def test_the_list_names_the_corrected_start_date_and_the_planned_dates_that_go(client, log):
+    _post(client, action="fix_start", item_id=ITEM, date="2023-12-01")
+    page = _mistakes(client)
+    assert "Start, 1 Dec 2023" in page and "5 Jan 2024" not in page and "Planned dates that go" not in page
+    _post(client, action="plan", item_id=ITEM, plan_from_1="2024-01-05", plan_to_1="2099-01-05")
+    rows = _mistakes(client).split("<li>")
+    [row] = [r for r in rows if "Planned dates that go with it" in r]  # the dose change alone leaves them
+    assert "<strong>Start, 1 Dec 2023</strong>" in row and "5 Jan 2024 to 5 Jan 2099" in row
+
+
+def test_only_an_undo_of_one_of_two_entries_from_one_phone_answer_settles_them(client, log):
+    third = "it-00000000000000e3"
+    events.append(log, "pa", "desktop", events.new(regimen.ADDED, item_id=third, name="Samplezole", item_kind="otc", ingredients=[]) | {"ts": "2025-03-01T09:00:00Z"})
+    _back(client, log, regimen.STARTED, OTHER)
+    for machine, item in (("desktop", OTHER), ("laptop", third)):
+        events.append(log, "pa", machine, events.new(regimen.STARTED, item_id=item, date="2025-03-02", precision="day", via="phone", response_id="resp-twin-9"))
+    note = "is logged for both"
+    assert note in client.get("/medications?profile=pa").text
+    _post(client, action="change", item_id=third, date="2025-04-01", dose_amount="30", dose_unit="mg")
+    assert _back(client, log, regimen.CHANGED, third).status_code == 303
+    assert note in client.get("/medications?profile=pa").text  # a dose change taken back says nothing about the start
+    assert _back(client, log, regimen.STARTED, third).status_code == 303
+    assert note not in client.get("/medications?profile=pa").text

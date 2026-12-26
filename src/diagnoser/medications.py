@@ -125,7 +125,8 @@ def _can_take_back(log: regimen.Log, items: dict) -> list[dict]:
         for n in reversed(range(len(mine))):
             if mine[n]["id"] is None:
                 break
-            rows.append({"id": mine[n]["id"], "said": said[n], "with": said[:n:-1], "kind": _ENTRY_LABELS[mine[n]["kind"]]})
+            rows.append({"id": mine[n]["id"], "said": said[n], "with": said[:n:-1], "kind": _ENTRY_LABELS[mine[n]["kind"]],
+                         "plan": [{"first": a, "last": b} for e in mine[n:] if e["kind"] == regimen.STARTED for a, b in log.plans.get(e["course"], ())]})
         if rows:
             out.append({"item_id": item_id, "name": items[item_id]["name_entered"], "newest": mine[-1]["id"], "rows": rows})
     return out
@@ -819,7 +820,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         "withdrawn": withdrawn, "take_back": _can_take_back(log, items),
         "past_starts": past_starts, "never_taken": {p["item_id"] for p in never} - taken,
         "confirmed": confirmed, "confirmed_age": age, "stale": age is None or age > STALE_DAYS,
-        "twins": _phone_twins(root, profile, items),
+        "twins": _phone_twins(root, profile, items, log),
         "files_skipped": log.files_skipped, "files_said": events.files_said(log.files_skipped),
         "skipped": log.skipped, "kinds": KIND_LABELS, "frequencies": [k for k in FREQUENCIES if k], "today": today,
         # a question about a paper's medicine line is asked on that paper's page, but for the naming of units that only this page has
@@ -833,15 +834,15 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
     }
 
 
-# what each kind of twin is called, and the entries on the page that settle it
+# what each kind of twin is called, and the entries on the page that settle it; taking one of the twins back always does
 _TWIN_CHANGES = {
-    regimen.STARTED: ("a start", (regimen.STOPPED, regimen.ENTRY_UNDONE), "stop one of them"),
-    regimen.CHANGED: ("a dose change", (regimen.CHANGED, regimen.STOPPED, regimen.ENTRY_UNDONE), "change the dose of one of them or stop it"),
-    regimen.STOPPED: ("a stop", (regimen.STARTED, regimen.STOP_UNDONE), "start one of them again"),
+    regimen.STARTED: ("a start", (regimen.STOPPED,), "stop one of them"),
+    regimen.CHANGED: ("a dose change", (regimen.CHANGED, regimen.STOPPED), "change the dose of one of them or stop it"),
+    regimen.STOPPED: ("a stop", (regimen.STARTED,), "start one of them again"),
 }
 
 
-def _phone_twins(root: Path, profile: str, items: dict) -> list[dict]:
+def _phone_twins(root: Path, profile: str, items: dict, log: regimen.Log) -> list[dict]:
     """Phone answers logged against two items: each machine imported the answer before Drive synced and the owner
     mapped its two copies differently, so `events.once_per_answer` keeps both. Which is right is the owner's; a
     flag goes once an entry that undoes one of the twins is made here (not just any: an everyday dose change may
@@ -856,7 +857,7 @@ def _phone_twins(root: Path, profile: str, items: dict) -> list[dict]:
         what, settles, how = _TWIN_CHANGES[kind]
         ids = {ev["item_id"] for ev in twins}
         last = max(str(ev.get("ts")) for ev in twins)
-        if len(ids) > 1 and not any(
+        if len(ids) > 1 and not any(ev.get("id") in log.undone for ev in twins) and not any(
                 ev.get("item_id") in ids and ev.get("via") != "phone" and ev.get("kind") in settles and str(ev.get("ts")) > last for ev in evs):
             out.append({"what": what, "how": how, "names": sorted((items[i]["name_entered"] for i in ids), key=str.casefold)})
     return out

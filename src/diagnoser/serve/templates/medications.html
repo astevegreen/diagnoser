@@ -539,7 +539,7 @@
       <ul class="dash-list">
         {% for r in m.rows %}
         <li>
-          <span><strong>{{ r.said[:1] | upper }}{{ r.said[1:] }}</strong>{% if r.with %}<br><span class="muted">Also takes back what was entered after it: {{ r.with | join("; ") }}.</span>{% endif %}</span>
+          <span><strong>{{ r.said[:1] | upper }}{{ r.said[1:] }}</strong>{% if r.with %}<br><span class="muted">Also takes back what was entered after it: {{ r.with | join("; ") }}.</span>{% endif %}{% if r.plan %}<br><span class="muted">Planned dates that go with it: {{ plan_text(r.plan) }}.</span>{% endif %}</span>
           <form method="post" action="/medications/{{ profile }}" class="inline">
             <input type="hidden" name="action" value="take_back"><input type="hidden" name="item_id" value="{{ m.item_id }}">
             <input type="hidden" name="entry_id" value="{{ r.id }}"><input type="hidden" name="newest" value="{{ m.newest }}">

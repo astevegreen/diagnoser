@@ -959,5 +959,6 @@ Technical, no owner decision needed:
 - [ ] **A paper that came in a health-record (FHIR) file can't be taken out on its own** (technical). The file is one person's as a whole; its rows can be dropped.
 - [ ] **A medicine's planned dates and a corrected start date can't be taken back with "That was a mistake"** (technical, small). Each has its own form that sets them again.
 - [ ] **An AI tool's suggestion whose save was cut short, then taken back** (technical, rare). Confirming the suggestion again says "it is on the log", though its start was taken back. `medications._write_answer` should leave out entries that were taken back, as a paper's medicine line does (`paper_medicines._standing`).
+- [ ] **The phone Form still offers a medicine whose only start was taken back** (technical, small). `phone.current_items` lists every item without a period, as it does one that was never started; it could leave out those in `Log.withdrawn`.
 - [ ] **A medicine whose start was taken back is offered as "one you took before"** (wording, low) when a paper's line is answered with "I take this now".
 - [ ] **A typed value isn't questioned on a scan whose reading was in doubt, or in a correction of one** (technical, known limit). There is no text to hold it against.

@@ -455,6 +455,10 @@ class Log:
             wanted = open_course
         return [p for p in self.periods if p["course"] == wanted] if wanted is not None else []
 
+    def stands(self, course: int) -> bool:
+        """Whether a course is still on the log: its start wasn't taken back."""
+        return any(p["course"] == course for p in self.periods)
+
     def surely_untaken(self, course: int) -> bool:
         """Whether a course surely had no day taken: every day its stop can mean is before its first planned day, and
         nothing else on it says otherwise. Stricter than `never_taken`, as a red flag hangs on it. Any doubt is a no: a course still
@@ -601,7 +605,7 @@ class Log:
             self.courses += 1
             self._open(period | {"course": self.courses})
             self.withdrawn.discard(item["item_id"])
-            self._entered(item, ev, start, ended=ended)
+            self._entered(item, ev, start, course=self.courses, ended=ended)
         elif kind == CHANGED:
             item = self._item(profile, ev)
             current = self.open.get(item["item_id"])
@@ -624,7 +628,7 @@ class Log:
                 nxt["source"] = ev["source"]
             self._close(current, day, ev["precision"], None, False)
             self._open(nxt)
-            self._entered(item, ev, day)
+            self._entered(item, ev, day, course=current["course"])
         elif kind == STOPPED:
             item = self._item(profile, ev)
             current = self.open.get(item["item_id"])
@@ -635,7 +639,7 @@ class Log:
             if not isinstance(ev.get("side_effect", False), bool):
                 raise Skip("`side_effect` isn't true or false")
             self._close(current, day, ev["precision"], _text(ev, "stop_reason"), ev.get("side_effect", False))
-            self._entered(item, ev, day)
+            self._entered(item, ev, day, course=current["course"])
         elif kind == STOP_UNDONE:
             item = self._item(profile, ev)
             if not isinstance(ev.get("stop_id"), str) or self.stops.get(item["item_id"]) != ev["stop_id"]:
@@ -699,6 +703,9 @@ class Log:
                 raise Skip("the start is after the item's planned dates end")
             first["start_date"] = day
             first["start_precision"] = ev["precision"]
+            mine = self.entries.get(item["item_id"], [])
+            self.entries[item["item_id"]] = [
+                e | {"date": day, "precision": ev["precision"]} if e["kind"] == STARTED and e["course"] == first["course"] else e for e in mine]
         elif kind == RENAMED:
             item = self._item(profile, ev)
             name = _text(ev, "name")
@@ -730,10 +737,11 @@ class Log:
         self.open[period["item_id"]] = period
         self.periods.append(period)
 
-    def _entered(self, item: dict, ev: dict, day: str | None, *, ended: bool = False) -> None:
+    def _entered(self, item: dict, ev: dict, day: str | None, *, course: int, ended: bool = False) -> None:
         """Remember an entry that can be taken back. `ended`: it closed the course before it, whose planned dates were over."""
         eid = ev.get("id") if isinstance(ev.get("id"), str) else None
-        self.entries.setdefault(item["item_id"], []).append({"id": eid, "kind": ev["kind"], "date": day, "precision": ev["precision"], "ended": ended})
+        self.entries.setdefault(item["item_id"], []).append(
+            {"id": eid, "kind": ev["kind"], "date": day, "precision": ev["precision"], "course": course, "ended": ended})
 
     def _reopen(self, item_id: str) -> None:
         """The item's last period runs on, as if it had never been closed."""
