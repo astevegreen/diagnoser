@@ -410,3 +410,17 @@ def test_a_note_read_again_says_why_it_wasnt_read(fx, monkeypatch):
     assert "The AI reader key saved on this computer was refused" in said and "The note is as it was." in said
     assert 'href="/setup#gemini-key"' in page and "couldn't finish" not in said and doc.but_transcripts() == before
     assert inventory.Inventory.load(fx.data_root / "private" / "inventory.json").entries[doc.id]
+
+
+def test_a_paper_that_may_be_somebody_elses_is_named_before_it_goes_again(papers, monkeypatch):
+    papers.read()
+    old = papers.form()
+    first = next(iter(papers.good))[:16]
+    monkeypatch.setattr(setup_page, "whose_doubts", lambda cfg, files, **k: setup_page.Doubts({f.doc_id: ["The name on it differs."] for f in files if f.doc_id == first}))
+    before = papers.sent
+    r = papers.client.post("/setup/run/extract", data=old, headers=POST)  # a page that didn't say so yet
+    assert papers.sent == before and "1 paper(s) may be somebody else's" in papers.words(r)
+    section = re.search(r'<section id="send-again".*?</section>', papers.page(), re.DOTALL)[0]
+    assert section.count("<strong>Look first:</strong> The name on it differs.") == 1 and papers.form()["shown_doubts"] == first
+    papers.again()  # said on the page now, so it goes
+    assert papers.sent == before + 2

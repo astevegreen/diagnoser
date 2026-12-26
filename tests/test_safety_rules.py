@@ -531,6 +531,35 @@ def test_a_medicine_start_follows_the_checkins_it_was_raised_for():
     assert fired(run(issue(), live, start, checkin("2026-02-06", "tendon_new"))) == []  # ticked after the start
 
 
+def test_a_start_that_was_taken_back_raises_nothing_more():
+    tick = checkin("2025-12-10", "tendon_new")
+    start = drug("Zorplex", "2025-12-20")
+    mistake = ev(regimen.ENTRY_UNDONE, "2025-12-21", item_id=start[1]["item_id"], entry_id=start[1]["id"])
+    late = accepted(rule("sr-fq-start", earlier=True), "2026-01-05")
+    named = ev(regimen.RENAMED, "2026-01-06", item_id=start[1]["item_id"], name="Cipro", ingredients=["Ciprofloxacin"])
+    called = drug("Cipro", "2025-12-20", item="it-00000000000000d2")
+    gone = ev(regimen.ENTRY_UNDONE, "2025-12-21", item_id=called[1]["item_id"], entry_id=called[1]["id"])
+    hit = ["sr-fq-start.start"]
+
+    # a rule accepted later that reads earlier entries too
+    assert fired(run(issue(), tick, called, late)) == hit and fired(run(issue(), tick, called, gone, late)) == []
+    # a check-in made before the start and put back after it was taken back
+    live = accepted(rule("sr-fq-start"), "2025-12-02")
+    out, back = ev(issues.CHECKIN_RETRACTED, "2025-12-15", checkin_id=tick["id"]), ev(issues.CHECKIN_RESTORED, "2025-12-25", checkin_id=tick["id"])
+    assert fired(run(issue(), live, tick, out, called, back)) == hit and fired(run(issue(), live, tick, out, called, gone, back)) == []
+    # a corrected name that a rule knows
+    assert fired(run(issue(), live, tick, start, named)) == hit and fired(run(issue(), live, tick, start, mistake, named)) == []
+
+
+def test_what_a_start_raised_before_it_was_taken_back_stays_and_a_new_start_counts():
+    start = drug("Cipro", "2025-12-20")
+    evs = [issue(), accepted(rule("sr-fq-start"), "2025-12-02"), checkin("2025-12-10", "tendon_new"), start,
+           ev(regimen.ENTRY_UNDONE, "2025-12-21", item_id=start[1]["item_id"], entry_id=start[1]["id"])]
+    assert fired(run(*evs)) == ["sr-fq-start.start"]
+    again = ev(regimen.STARTED, "2025-12-22", item_id=start[1]["item_id"], date="2025-12-22", precision="day")
+    assert [h["event_id"] for h in run(*evs, again).hits] == [start[1]["id"], again["id"]]
+
+
 def test_an_open_start_banner_of_a_withdrawn_rule_still_follows_its_checkin():
     tick = checkin("2026-02-01", "tendon_new")
     evs = (issue(), accepted(rule("sr-fq-start")), tick, drug("Cipro", "2026-02-05"), ev(sf.WITHDRAWN, "2026-02-06", rule_id="sr-fq-start"))

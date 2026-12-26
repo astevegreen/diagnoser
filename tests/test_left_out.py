@@ -303,7 +303,7 @@ def test_review_quotes_the_line_and_its_button_fills_a_row_in(report):
     report.post(**report.form(action=action))  # pressed again on an old page
     assert report.screen()["lab_adds"]["typed"] == 1
 
-    assert report.post(**report.form(action="verify")).status_code == 303
+    assert report.post(**report.form(action="verify", **{"over-lab-0": "typed:92"})).status_code == 303  # 91 is what the page prints
     rec = report.verified()
     assert [r["analyte_raw"] for r in rec["lab_results"]] == [r[0] for r in ROWS] and "unread_lines" not in rec
     review.reopen(report.root, "pa", report.doc, "desktop")

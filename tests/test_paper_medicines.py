@@ -1543,3 +1543,75 @@ def test_nothing_taken_isnt_offered_while_another_papers_line_waits(home, later)
     (line,) = _step(home, second).paper.waiting
     _press(c, line, "leave")
     assert _offers_nothing_taken(home, c) == [True] * 3
+
+
+# ---- taken back on Medications ("That was a mistake"), and a paper that turns out to be somebody else's ------------
+
+
+def _take_back(c, fx, item_id):
+    (*_, last) = medications.load(fx.data_root, "pa").entries[item_id]
+    r = c.post("/medications/pa", data={"action": "take_back", "item_id": item_id, "entry_id": last["id"], "newest": last["id"]}, headers={"Origin": ORIGIN})
+    assert r.status_code == 303 and "msg=med_entry_undone" in r.headers["location"], r.text
+
+
+@pytest.mark.parametrize("answer", [
+    {"do": "change", "item_id": MET, "dose_amount": "1000", "dose_unit": "mg", "frequency": "twice a day", "day": "paper"},
+    {"do": "stop", "item_id": MET, "day": "paper"},
+    {"do": "now", "item_id": "new", "name": "Metformin XR", "item_kind": "rx", "dose_amount": "1000", "dose_unit": "mg", "frequency": "twice a day", "day": "paper"},
+])
+def test_a_line_waits_again_once_its_change_is_taken_back(home, answer):
+    _item(home, MET, "Metformin")
+    if answer["do"] == "now":  # the question whether it is new is asked only beside one taken before
+        _put(home, regimen.STOPPED, "2026-01-01T10:00:00Z", item_id=MET, date="2026-02-01", precision="day")
+    was, line, c = _list(home), _same_words(home), _client(home)
+    old = _fields(c, line, **answer)
+    _answer(c, line, **answer)
+    assert _status(home) == ["answered"] and _status(home, OTHER) == ["carried"] and _list(home) != was
+    item_id = _events(home, reconcile.ANSWERED)[-1]["item_id"]
+    _take_back(c, home, item_id)
+    assert _list(home) == was and _status(home) == ["waiting"] and _status(home, OTHER) == ["waiting"]
+    page = _text(_page(c))
+    assert "As read from the paper: " not in page and "cut short" not in page and "answered and saved" not in page  # nothing is listed as changed
+    assert _save(c, line, old).status_code == 409 and _list(home) == was  # the page from before says nothing new
+    (line,) = _step(home).paper.waiting
+    _answer(c, line, **(answer | ({"item_id": item_id} if answer["do"] == "now" else {})))  # and the same can be said again
+    assert _status(home) == ["answered"] and _list(home) != was
+
+
+def test_a_save_cut_short_and_taken_back_leaves_the_line_open_to_any_answer(home, monkeypatch):
+    _item(home, MET, "Metformin")
+    line, c = _one(home), _client(home)
+    fields = _fields(c, line, **_dose("1000"))
+    mend = _cut(monkeypatch, 1)
+    assert _save(c, line, fields).status_code == 422
+    mend()
+    _take_back(c, home, MET)
+    assert "cut short" not in _text(_page(c)) and _list(home) == {"Metformin": "500 mg"}
+    _answer(c, _step(home).paper.waiting[0], **_dose("850"))
+    assert _list(home) == {"Metformin": "850 mg twice a day"}
+
+
+def test_a_paper_taken_out_takes_its_lines_along_and_brings_them_back_as_they_were(home):
+    from diagnoser import not_mine, review
+
+    row = {"page": 1, "name_raw": "Metformin", "dose_raw": "1000 mg", "sig_raw": "twice a day", "context": "med_list"}
+    _item(home, MET, "Metformin")
+    _mark(home, "name_not_on_page", {"name_raw": "Dropped"}, row, index=1)
+    _write(home, PAPER, row, {"name_raw": "Lisinopril", "dose_raw": "10 mg", "context": "med_list"})
+    kept = review.staging_path(home.data_root, "pa", PAPER)
+    kept.write_text(json.dumps(json.loads(kept.read_text(encoding="utf-8")) | {"unread_medicines": [{"page": 1, "about": "medicine"}]}), encoding="utf-8")
+    c = _client(_build(home))
+    _press(c, _step(home).paper.lines[0], "listed", MET)
+    before = _step(home).paper
+    assert [x.status for x in before.lines] == ["answered", "waiting"] and before.lines[0].marks
+
+    not_mine.take_out(home.data_root, "pa", PAPER, "desktop", to="pb")
+    _build(home)
+    assert _step(home) is None and medications.page_model(home.data_root, "pa", cache_db=home.ctx.cache_db)["from_papers"] == 0
+    # Whoever it is filed under checks it anew: what was doubted about the words is still said, and no line is said to be hidden there.
+    theirs = json.loads(review.staging_path(home.data_root, "pb", PAPER).read_text(encoding="utf-8"))
+    assert list(paper_medicines.marks(home.data_root, "pb", PAPER)) == [before.lines[0].id] and "unread_medicines" not in theirs
+
+    not_mine.put_back(home.data_root, "pa", PAPER, "desktop")
+    _build(home)
+    assert _step(home).paper == before

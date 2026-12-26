@@ -26,6 +26,28 @@
 {% if reading %}<p class="banner warn">Results read from your note: check the rows below. {% if reopened %}The verified note stays in force until you press Verify, which saves revision {{ reopened.from_revision + 1 }} and keeps revision {{ reopened.from_revision }}.{% else %}Nothing counts until you press Verify.{% endif %}</p>
 <p class="muted">{% if reading.carried %}Your note's text is kept as the first row under Notes, with anything you typed. Tick its Drop box if you don't want it beside the rows. {% endif %}The type, date and author you had set are kept.{% if reading.doc_date %} Gemini read the date as {{ reading.doc_date }}; yours is kept, so change it below if Gemini is right.{% endif %}{% if reading.doc_type %} Gemini read the type as {{ reading.doc_type }}; yours is kept.{% endif %}</p>
 {% elif reopened %}<p class="banner warn">Correcting revision {{ reopened.from_revision }}: Verify saves revision {{ reopened.from_revision + 1 }}, and revision {{ reopened.from_revision }} is kept. Until then the records database keeps revision {{ reopened.from_revision }}. <a href="/review/{{ profile }}/{{ doc_id }}/ai-view">See what AI sees</a></p>{% endif %}
+{% if whose and not stale %}
+<fieldset class="banner warn" id="whose-paper">
+  <legend>Whose paper is this?</legend>
+  <p><strong>{{ whose.says | join(" ") }}</strong> Look at the name on the page before you save it.</p>
+  <p><label class="checkbox-row"><input type="radio" name="whose" value="mine" form="review-form"{% if whose.said == "mine" %} checked{% endif %}> Yes, it's mine{% if whose.several %} (for {{ whose.me }}'s records){% endif %}</label></p>
+  <p><label class="checkbox-row"><input type="radio" name="whose" value="other" form="review-form"{% if whose.said == "other" %} checked{% endif %}> It's someone else's</label></p>
+  <p class="muted">Pick one, then press Verify. For someone else's paper, Verify saves nothing in {{ whose.me }}'s records: it opens a page where you take the paper out. If {{ whose.me }} uses this name too, add it to the <a href="/setup#identities">privacy list</a>; if the birth date saved here is wrong, correct it under <a href="/setup#profiles">the people on Setup</a>. Later papers then won't ask.</p>
+</fieldset>
+{% endif %}
+{% if typed_over and not stale %}
+<div class="banner warn" id="typed-over">
+  <p><strong>Is this what you meant to type?</strong> Look at the paper, pick one for each, then press Verify.</p>
+  {% for q in typed_over %}
+  <fieldset>
+    <legend>{{ q.name }}</legend>
+    <p>The paper seems to say {{ q.read }}. You typed {{ q.typed }}.</p>
+    <p><label class="checkbox-row"><input type="radio" name="{{ q.field }}" value="typed:{{ q.typed }}" form="review-form"{% if q.said == "typed" %} checked{% endif %}> Keep {{ q.typed }}, as I typed it</label></p>
+    <p><label class="checkbox-row"><input type="radio" name="{{ q.field }}" value="paper:{{ q.typed }}" form="review-form"{% if q.said == "paper" %} checked{% endif %}> Use {{ q.read }}, as the paper says</label></p>
+  </fieldset>
+  {% endfor %}
+</div>
+{% endif %}
 {% if has_draft and not message %}<p class="banner ok">Opened where you left off: your draft is in the fields.</p>{% endif %}
 
 <div class="review{% if not page_images and source_kind != 'text' %} single{% endif %}">
@@ -80,12 +102,11 @@
     {% endif %}
     {% if encoding == "cp1252" %}<p class="banner warn">This file was decoded as Windows-1252 rather than UTF-8; check accented characters and units.</p>{% endif %}
     {% if uncited_lines %}<p class="banner warn">Lines holding a number that no row cites: {{ uncited_lines | join(", ") }}.</p>{% endif %}
-    {% if wrong_person %}<p class="banner warn" id="wrong-person">This document prints another person's name ({% for w in wrong_person %}{{ w | person(nav) }}{% if not loop.last %}, {% endif %}{% endfor %}) and not {{ profile | person(nav) }}'s. Check that it is in the right person's folder before verifying.</p>{% endif %}
     {% if second_notes %}<div class="banner warn" id="second-model"><p>The second model read this document differently. The fields below hold what the first model read; nothing from the second is filled in, so check the page. It read:</p><ul>{% for n in second_notes %}<li>{{ n }}</li>{% endfor %}</ul></div>{% endif %}
     {% for said in doc_checks %}<p class="banner warn">{{ said }}</p>{% endfor %}
     {% if unchecked_medicine_pages %}<p class="banner warn" id="unchecked-medicines">The app couldn't double-check the medicines and allergies {% if unchecked_medicine_pages == [0] %}in this text. Check them against it.{% else %}on page{{ "s" if unchecked_medicine_pages | length > 1 }} {{ unchecked_medicine_pages | join(", ") }}. Check them against the paper.{% endif %}</p>{% endif %}
     {% if unread_rows %}<p class="banner warn" id="unread-rows">Results-table rows with numbers weren't read on: {% for u in unread_rows %}page {{ u.page }}{% if u.count %} ({{ u.count }} row(s)){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}. Check the page and add any missing results below.</p>{% endif %}
-    <form method="post" action="/review/{{ profile }}/{{ doc_id }}">
+    <form method="post" action="/review/{{ profile }}/{{ doc_id }}" id="review-form">
       {# What Enter in a box presses, so it never picks a date or an order. #}
       <button type="submit" name="action" value="draft" tabindex="-1" aria-hidden="true" hidden>Save draft</button>
       <input type="hidden" name="drawn_from" value="{{ drawn_from }}">
@@ -442,6 +463,7 @@
         {% elif not reopened %}
         <button type="submit" name="action" value="dismiss" class="secondary" formnovalidate>Dismiss / Not a health record</button>
         {% endif %}
+        {% if not reading and source_kind != "fhir" %}<a href="/review/{{ profile }}/{{ doc_id }}/not-mine">This paper isn't mine</a>{% endif %}
         {% if next %}<a href="/review/{{ next[0] }}/{{ next[1] }}" accesskey="n">Skip to the next document</a>{% endif %}
       </footer>
       {% if reading %}<p class="muted">Set this reading aside puts the note back as it was and drops changes made here. Reading it again later is free.</p>{% endif %}

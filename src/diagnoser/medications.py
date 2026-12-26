@@ -83,7 +83,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from diagnoser import events, regimen
-from diagnoser.dates import normalize_compact_date, resolve_date_form
+from diagnoser.dates import day_words, normalize_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 
 STALE_DAYS = 30  # the stale-log gate (owner, 9a)
@@ -100,6 +100,36 @@ def load(root: Path, profile: str) -> regimen.Log:
     log = regimen.replay(evs)
     log.files_skipped = files_skipped
     return log
+
+
+_ENTRY_LABELS = {regimen.STARTED: "start", regimen.CHANGED: "dose change", regimen.STOPPED: "stop"}
+
+
+def _taken_back(log: regimen.Log, item_id: str, entry_id: str, newest: str) -> list[dict]:
+    """The events that take back one entry of an item, and those made after it, newest first: each was made on what the one
+    before it left. `newest` is the last entry the page showed, so that nothing entered since goes along unseen."""
+    mine = log.entries.get(item_id) or []
+    at = next((n for n, e in enumerate(mine) if entry_id and e["id"] == entry_id), None)
+    if at is None or mine[-1]["id"] != newest or any(e["id"] is None for e in mine[at:]):
+        raise UserError("that entry was taken back already, or something was entered for the medicine since. Reload the page")
+    return [events.new(regimen.STOP_UNDONE, item_id=item_id, stop_id=e["id"]) if e["kind"] == regimen.STOPPED
+            else events.new(regimen.ENTRY_UNDONE, item_id=item_id, entry_id=e["id"]) for e in reversed(mine[at:])]
+
+
+def _can_take_back(log: regimen.Log, items: dict) -> list[dict]:
+    """Each item's entries that "That was a mistake" can take back, newest first, for the page."""
+    out = []
+    for item_id in sorted((k for k in items if log.entries.get(k)), key=lambda k: (items[k]["name_entered"].casefold(), k)):
+        mine, rows = log.entries[item_id], []
+        said = [f"{_ENTRY_LABELS[e['kind']]}, {day_words(_when(e['date'], e['precision']))}" for e in mine]
+        for n in reversed(range(len(mine))):
+            if mine[n]["id"] is None:
+                break
+            rows.append({"id": mine[n]["id"], "said": said[n], "with": said[:n:-1], "kind": _ENTRY_LABELS[mine[n]["kind"]],
+                         "plan": [{"first": a, "last": b} for e in mine[n:] if e["kind"] == regimen.STARTED for a, b in log.plans.get(e["course"], ())]})
+        if rows:
+            out.append({"item_id": item_id, "name": items[item_id]["name_entered"], "newest": mine[-1]["id"], "rows": rows})
+    return out
 
 
 def last_stop(root: Path, profile: str, item_id: str) -> str:
@@ -381,8 +411,8 @@ def _open_flags(root: Path, profile: str) -> set[str]:
 
 # The saves that can raise a red flag: a start, or a change of the days an item was taken. `<key>_flag` is the message then.
 FLAGGED = ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-           "med_renamed", "med_stop_undone", "rec_confirmed", "paper_added", "phone_mapped", "phone_mapped_once", "phone_added")
-_MAY_FLAG = ("add", "start", "fix_start", "plan", "rename", "undo_stop", "reconcile_confirm")
+           "med_renamed", "med_stop_undone", "med_entry_undone", "rec_confirmed", "paper_added", "phone_mapped", "phone_mapped_once", "phone_added")
+_MAY_FLAG = ("add", "start", "fix_start", "plan", "rename", "undo_stop", "take_back", "reconcile_confirm")
 
 
 def say_flag(root: Path, profile: str, save: Callable[[], str]) -> str:
@@ -430,7 +460,7 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         _write(root, log, profile, machine, evs)
         return "med_added"
     item_id = str(form.get("item_id") or "")
-    if action in ("start", "change", "stop", "undo_stop", "plan", "fix_start", "rename") and item_id not in log.items:
+    if action in ("start", "change", "stop", "undo_stop", "take_back", "plan", "fix_start", "rename") and item_id not in log.items:
         raise UserError("that item isn't on this profile's log")
     if action == "rename":
         return _rename(root, profile, form, machine, log, log.items[item_id])
@@ -487,6 +517,9 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
     if action == "undo_stop":
         _write(root, log, profile, machine, [events.new(regimen.STOP_UNDONE, item_id=item_id, stop_id=str(form.get("stop_id") or ""))])
         return "med_stop_undone"
+    if action == "take_back":
+        _write(root, log, profile, machine, _taken_back(log, item_id, str(form.get("entry_id") or ""), str(form.get("newest") or "")))
+        return "med_entry_undone"
     if action == "confirm":
         today = date.today().isoformat()
         try:
@@ -761,7 +794,8 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
             "planned": regimen.planned_last_day(p) is not None, "never_taken": p["course"] in never_courses,
         })
     with_periods = {p["item_id"] for p in log.periods}
-    not_started = sorted((v for k, v in items.items() if k not in with_periods), key=lambda v: v["name_entered"].casefold())
+    not_started = sorted((v for k, v in items.items() if k not in with_periods and k not in log.withdrawn), key=lambda v: v["name_entered"].casefold())
+    withdrawn = sorted((v for k, v in items.items() if k in log.withdrawn), key=lambda v: v["name_entered"].casefold())
     stopped = sorted((v for k, v in items.items() if k in with_periods and (k not in states or k in ended)),
                      key=lambda v: v["name_entered"].casefold())
     # What Past medications offers to correct: the first start of each item's last course (one whose plan has ended is still open).
@@ -783,9 +817,10 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         "from_papers": from_papers, "unlisted": unlisted_said(from_papers),
         "unsure": "" if current else papers_unsure(root, profile, cache_db),
         "current": current, "planned": planned, "ended": ended, "history": history, "not_started": not_started, "stopped": stopped,
+        "withdrawn": withdrawn, "take_back": _can_take_back(log, items),
         "past_starts": past_starts, "never_taken": {p["item_id"] for p in never} - taken,
         "confirmed": confirmed, "confirmed_age": age, "stale": age is None or age > STALE_DAYS,
-        "twins": _phone_twins(root, profile, items),
+        "twins": _phone_twins(root, profile, items, log),
         "files_skipped": log.files_skipped, "files_said": events.files_said(log.files_skipped),
         "skipped": log.skipped, "kinds": KIND_LABELS, "frequencies": [k for k in FREQUENCIES if k], "today": today,
         # a question about a paper's medicine line is asked on that paper's page, but for the naming of units that only this page has
@@ -795,19 +830,19 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),
         "undo_stops": {stop: {"item_id": k, "name": items[k]["name_entered"]} for k, stop in log.stops.items() if k in items},
         "typed": {},  # what a refused add form held
-        "startable": not_started + stopped, "plan_blank_rows": PLAN_BLANK_ROWS,
+        "startable": not_started + stopped + withdrawn, "plan_blank_rows": PLAN_BLANK_ROWS,
     }
 
 
-# what each kind of twin is called, and the entries on the page that settle it
+# what each kind of twin is called, and the entries on the page that settle it; taking one of the twins back always does
 _TWIN_CHANGES = {
     regimen.STARTED: ("a start", (regimen.STOPPED,), "stop one of them"),
     regimen.CHANGED: ("a dose change", (regimen.CHANGED, regimen.STOPPED), "change the dose of one of them or stop it"),
-    regimen.STOPPED: ("a stop", (regimen.STARTED, regimen.STOP_UNDONE), "start one of them again"),
+    regimen.STOPPED: ("a stop", (regimen.STARTED,), "start one of them again"),
 }
 
 
-def _phone_twins(root: Path, profile: str, items: dict) -> list[dict]:
+def _phone_twins(root: Path, profile: str, items: dict, log: regimen.Log) -> list[dict]:
     """Phone answers logged against two items: each machine imported the answer before Drive synced and the owner
     mapped its two copies differently, so `events.once_per_answer` keeps both. Which is right is the owner's; a
     flag goes once an entry that undoes one of the twins is made here (not just any: an everyday dose change may
@@ -822,7 +857,7 @@ def _phone_twins(root: Path, profile: str, items: dict) -> list[dict]:
         what, settles, how = _TWIN_CHANGES[kind]
         ids = {ev["item_id"] for ev in twins}
         last = max(str(ev.get("ts")) for ev in twins)
-        if len(ids) > 1 and not any(
+        if len(ids) > 1 and not any(ev.get("id") in log.undone for ev in twins) and not any(
                 ev.get("item_id") in ids and ev.get("via") != "phone" and ev.get("kind") in settles and str(ev.get("ts")) > last for ev in evs):
             out.append({"what": what, "how": how, "names": sorted((items[i]["name_entered"] for i in ids), key=str.casefold)})
     return out

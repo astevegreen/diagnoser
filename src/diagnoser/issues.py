@@ -443,7 +443,7 @@ class Book:
         banner does. The hits are kept while they are held, so whatever happens to them in between (a check-in removed, a
         rule withdrawn) is as if they had been shown."""
         for n, start in enumerate(self._starts):
-            if n >= first or start["held"]:
+            if (n >= first or start["held"]) and self.regimen.stands(start["course"]):  # one taken back stays as it was
                 start["held"] = self.regimen.surely_untaken(start["course"])
 
     def _apply_one(self, profile, ev: dict) -> None:
@@ -841,6 +841,10 @@ class Book:
                 for k in c["signs"]}
 
     def _safety_start(self, start: dict) -> None:
+        """Run the accepted rules on a medicine's start. One that was taken back raises nothing more: the medicine counts as
+        not started then. What it raised before stays until it is acknowledged, as every banner does."""
+        if not self.regimen.stands(start["course"]):
+            return
         for rule in self._safety_rules(start["profile"], start["pos"]):
             for issue_id in start["issues"]:
                 for clause in safety_rules.start_clauses(rule, start["item"], self._signs_before(start, issue_id)):

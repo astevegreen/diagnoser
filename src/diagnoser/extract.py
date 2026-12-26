@@ -94,7 +94,7 @@ from pathlib import Path
 from diagnoser.config import EXTRACT_PAGE_CEILING
 from diagnoser.checks import (EVENTS, Check, check_dates, check_events, check_family, check_flags, check_homes, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, check_doubts,
                               check_skin_allergies, check_wrong_person, comparator, page_dates, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number, unread_result_rows)
-from diagnoser import cultures, date_order, doclines, family, ideas, left_out, medicine_lines, questionnaires, sending, textdoc
+from diagnoser import cultures, date_order, doclines, family, ideas, left_out, medicine_lines, questionnaires, sending, textdoc, whose_paper
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, is_iso_day, read_event_date
 from diagnoser.errors import UserError
@@ -535,7 +535,9 @@ def stage(
     } | ({"quality": quality} if quality else {})
     blanked = blank_identity_rows(full_record, scrub)
     checks = [*checks, *blanked]
-    for k in ("date_reads", "date_order", "unread_rows", "unread_lines", "unread_medicines", "allergy_lines", "unchecked_medicine_pages"):  # of the reading before this one
+    # Of the reading before this one, with where it was put then.
+    for k in ("date_reads", "date_order", "unread_rows", "unread_lines", "unread_medicines", "allergy_lines", "unchecked_medicine_pages",
+              "wrong_person", whose_paper.FIELD, whose_paper.CHECKED, "not_mine"):
         staging.pop(k, None)
     if extra.get("date_order") is None:
         extra.pop("date_order", None)
@@ -552,7 +554,7 @@ def stage(
     staging.pop("dismissed_at", None)
     staging.pop("dismissed_machine", None)
     staging.pop("dismissed_review", None)
-    kept = {"transcripts"}  # local only, never shown: not checked
+    kept = {"transcripts", "moved_from"}  # local only, never shown: not checked. The second holds the files of whoever had the paper before
     if reading is not None:
         staging = reading.onto(full_record, [c.as_dict() for c in checks], extra | {"date_reads": reads}) | {"sha256": sha256}
         kept.add("revisions")  # what the note was before stays as it was, here and under `before`
@@ -599,11 +601,13 @@ def _maybe_auto_read(
     from diagnoser import records, trust
 
     target = root / "verified" / profile / f"{doc_id}.json"
-    if target.exists():
+    if target.exists() or any((root / "verified").glob(f"*/{doc_id}.json")):
         return False
     staging = json.loads(staging_path.read_text(encoding="utf-8")) if staging is None else staging
     rec = dict(staging.get("record") or {})
     if rec.get("source_kind") != DIGITAL or rec.get("authored_by") != "provider" or rec.get("doc_type") not in trust.LAB_TYPES:
+        return False
+    if staging.get("filed_by_hand") or not staging.get(whose_paper.CHECKED):  # a person moved it here, or its name was never compared
         return False
     # A result may be missing, or a line on medicines or allergies has no match or couldn't be double-checked: the whole report waits for a person to look (left_out.py, medicine_lines.py)
     if staging.get("unread_lines") or staging.get("unread_medicines") or staging.get("unchecked_medicine_pages"):
@@ -908,10 +912,7 @@ def extract_document(
         extra["unread_rows"] = unread
     if len(candidates) >= 2:
         extra["candidate_dates"] = candidates
-    wrong = _wrong_person(root, profile, "\n".join(all_lines))
-    if wrong:
-        extra["wrong_person"] = wrong
-        rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
+    wrong = _whose(root, profile, all_lines, extra, rep, scan=bool(read.scans))
     if read.scans:
         extra["ocr_engine"] = f"{getattr(engine, 'name', 'ocr')} {engine.version()}"
     if poor:
@@ -1021,6 +1022,25 @@ def _wrong_person(root: Path, profile: str, text: str) -> list[str]:
     return check_wrong_person(text, profile, load_identities(root / "private" / "identities.json"))
 
 
+def _whose(root: Path, profile: str, lines: list[str], extra: dict, rep: ExtractReport, *, scan: bool = False) -> list[str]:
+    """Put into `extra` what the page says about whose it is (whose_paper.py), and count it. Returns something when it
+    may be somebody else's, so that nothing of it is read automatically. That it was looked at is kept too: a paper read
+    before there was such a look is never read automatically without it."""
+    extra[whose_paper.CHECKED] = True
+    found = whose_paper.look(lines, profile, whose_paper.people(root), scan=scan)
+    wrong = [] if found.own else _wrong_person(root, profile, "\n".join(lines))
+    if block := found.staged():
+        if not found.like and whose_paper.known(root, profile, found.key):  # said to be theirs on an earlier paper
+            extra[whose_paper.FIELD] = block | {"said": whose_paper.MINE}
+            return []
+        extra[whose_paper.FIELD] = block
+    if wrong:
+        extra["wrong_person"] = wrong
+    if wrong or found.why:
+        rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
+    return [*wrong, *found.why]
+
+
 def extract_tabular_document(path: Path, entry, profile: str, root: Path, scrub: Scrubber, rep: ExtractReport) -> None:
     """A CSV or TSV lab export matched to a `labs` mapping of its own profile (route A, never sent to Gemini)."""
     from diagnoser import sources
@@ -1089,10 +1109,7 @@ def extract_pages_as_note(
         record["doc_date"] = detected
     extra: dict = {"ocr_engine": f"{getattr(engine, 'name', 'ocr')} {engine.version()}"} if scans else {}
     extra["date_order"] = date_order.work_out(root, profile, entry.doc_id, raw_texts)
-    wrong = _wrong_person(root, profile, "\n".join(raw_texts))
-    if wrong:
-        extra["wrong_person"] = wrong
-        rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
+    _whose(root, profile, raw_texts, extra, rep, scan=bool(scans))
     found = stage(
         root / "staging" / profile / f"{entry.doc_id}.json", doc_id=entry.doc_id, profile=profile, sha256=entry.sha256,
         source_kind=entry.source_kind or DIGITAL, pages=entry.pages or len(entry.page_kinds), record=record, checks=[],
@@ -1111,7 +1128,8 @@ def extract_text_as_note(
     read = textdoc.read_entry(path, entry)
     lines, encoding = read.lines, read.encoding
     order = date_order.work_out(root, profile, entry.doc_id, lines)
-    wrong = _wrong_person(root, profile, "\n".join(lines))
+    whose: dict = {}
+    _whose(root, profile, lines, whose, rep)
     converter = textdoc.converter_version(entry.format)
     # A converter's mark inside a listed name, or a part's cut through one, hides it from the scrubber.
     if entry.format in doclines.VERSIONS or entry.author in PERSONAL or entry.part:
@@ -1125,10 +1143,7 @@ def extract_text_as_note(
     if detected:
         record["doc_date"] = detected
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
-    extra = {"converter": converter, "encoding": encoding, "uncited_lines": [], "date_order": order}
-    if wrong:
-        extra["wrong_person"] = wrong
-        rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
+    extra = {"converter": converter, "encoding": encoding, "uncited_lines": [], "date_order": order} | whose
     found = stage(
         staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=TEXT, pages=None,
         record=record, checks=[], scrub=scrub, extra=extra, lines=len(lines),
@@ -1177,7 +1192,6 @@ def extract_text_document(
     cleared = sending.require(entry, path, personal)
     read = textdoc.read_entry(path, entry)
     lines, encoding = read.lines, read.encoding
-    wrong = _wrong_person(root, profile, "\n".join(lines))
     masked = list(cleared.lines) if cleared else textdoc.masked_entry(path, entry, masker)
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
     request = replace(_text_request(entry, masked, cleared), before=partial(sending.recheck, root, entry, path, held))
@@ -1188,9 +1202,7 @@ def extract_text_document(
     medicines = _compare_medicines(medicine_lines.check_text, ex.model_dump(), masked, rep, entry.doc_id, headings_only=ex.doc_type in trust.LAB_TYPES or cleared is not None, scrub=scrub)
     found += medicines.checks
     extra = _medicines_left(medicines, rep) | {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited, "speaker_marks": ideas.shows_speakers(masked), "date_order": order}
-    if wrong:
-        extra["wrong_person"] = wrong
-        rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
+    _whose(root, profile, lines, extra, rep)
     reads = []
     rec = to_record(ex, scrub, reads, order) | _authored(entry)
     extra["date_reads"] = reads
@@ -1233,6 +1245,19 @@ def is_staged(root: Path, doc_id: str) -> bool:
         except (OSError, ValueError):
             continue
     return False
+
+
+def taken_out(root: Path, doc_id: str) -> str:
+    """The profile a paper was taken out of (not_mine.py) while it is in nobody's records, or "". Its staging file holds the
+    version that was checked, which another reading would replace."""
+    for path in (root / "staging").glob(f"*/{doc_id}.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("status") == "skipped" and data.get("not_mine"):
+            return path.parent.name
+    return ""
 
 
 def has_open_reading(root: Path, doc_id: str) -> bool:
@@ -1480,6 +1505,8 @@ class Batch:
         if self.reading is None:
             if any((root / "verified").glob(f"*/{doc_id}.json")):
                 return ALREADY_VERIFIED
+            if self.named and (who := taken_out(root, doc_id)):
+                return f"taken out of {who}'s records as somebody else's; put it back or file it under its owner on Review first"
             if self.named and has_open_reading(root, doc_id):
                 return "results read from its note wait on Review; verify them or set the reading aside there"
         if not self.named and is_staged(root, doc_id):
@@ -1521,6 +1548,7 @@ class DryRun:
     local: int = 0  # documents staged on this computer without Gemini: mapped tables, text kept as notes
     ceiling: int = EXTRACT_PAGE_CEILING
     skipped: dict[str, int] = field(default_factory=dict)  # reason -> count
+    send_ids: list[str] = field(default_factory=list)  # the documents that would go to Gemini
     new_copy_ids: list[tuple[str, str]] = field(default_factory=list)  # (doc_id, the read doc_id it looks like a new copy of); a warning only
 
     @property
@@ -1561,6 +1589,7 @@ def dry_run(cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_ty
         else:
             if uses_gemini(entry, text_as_note):
                 out.documents += 1
+                out.send_ids.append(doc_id)
                 out.pages += batch.pages(doc_id) + batch.second_pages(doc_id)
                 out.second_pages += batch.second_pages(doc_id)
             else:
@@ -1593,6 +1622,19 @@ def new_copy_lines(dr: DryRun, *, dry: bool = True) -> list[str]:
     lines += [f"    {new} looks like a new copy of {old}" for new, old in dr.new_copy_ids[:NEW_COPY_LIST_CAP]]
     if dr.new_copies > NEW_COPY_LIST_CAP:
         lines.append(f"    +{dr.new_copies - NEW_COPY_LIST_CAP} more")
+    return lines
+
+
+def doubted_lines(doc_ids: list[str], *, dry: bool = True) -> list[str]:
+    """The documents that would go to Gemini though they may be somebody else's, as doc_ids only. A notice: only the page asks."""
+    if not doc_ids:
+        return []
+    leave = "to leave them out, name the doc_ids you do want" if dry else "to leave them out, cancel (Ctrl+C) and name the doc_ids you do want"
+    lines = [f"  {len(doc_ids)} of these may be somebody else's: the name or birth date printed on them isn't that of the person they are "
+             f"down as. Nothing is skipped; {leave}, or read them from the page, which asks first."]
+    lines += [f"    {d}" for d in doc_ids[:NEW_COPY_LIST_CAP]]
+    if len(doc_ids) > NEW_COPY_LIST_CAP:
+        lines.append(f"    +{len(doc_ids) - NEW_COPY_LIST_CAP} more")
     return lines
 
 

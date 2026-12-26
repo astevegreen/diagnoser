@@ -300,11 +300,16 @@ def _current_list(page):
     return page.split('id="confirm"', 1)[1].split("</form>", 1)[0]
 
 
+def _forms(page):
+    """The page without the current list and without what takes an entry back, which a later day's entry has too."""
+    return re.sub(r'<div id="mistakes">.*?</div>', "", page.replace(_current_list(page), ""), flags=re.S)
+
+
 def test_a_stop_stored_for_a_later_day_shows_when_it_takes_effect_and_no_forms(fx):
     item_id = _stored_later(fx, regimen.STOPPED, date=LATER, precision="day")
     page = _client(fx).get("/medications").text
     assert f"Its stop takes effect on {day_words(LATER)}" in _current_list(page)
-    assert f'name="item_id" value="{item_id}"' not in page.replace(_current_list(page), "")
+    assert f'name="item_id" value="{item_id}"' not in _forms(page)
 
 
 def test_a_dose_change_stored_for_a_later_day_counts_from_its_day(fx):
@@ -315,7 +320,7 @@ def test_a_dose_change_stored_for_a_later_day_counts_from_its_day(fx):
     current = _current_list(page)
     assert "10 mg" in current and "since 1 Jan 2020" in current
     assert f"A dose change takes effect on {day_words(LATER)}" in current
-    assert f'name="item_id" value="{item_id}"' not in page.replace(current, "")
+    assert f'name="item_id" value="{item_id}"' not in _forms(page)
     log = _log(fx)
     assert log.state(item_id, LATER)[1]["dose_amount"] == 40.0  # from its day
 

@@ -154,6 +154,16 @@ def test_extract_maybe_auto_read_off_and_on(fx):
     )
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
 
+    def write(**more):
+        _write_json(staging_path, json.loads(staging_path.read_text(encoding="utf-8")) | more)
+
+    # A paper whose name was never compared with the household's waits for a person, and so does one filed here by hand.
+    for more in ({}, {"name_looked_at": True, "filed_by_hand": True}):
+        write(**more)
+        assert extract._maybe_auto_read(root, "pa", doc_id, staging_path, model="fake-1", unread=[], candidates=["2026-03-14"], wrong=[],
+                                        scrub=scrub, machine="desktop") is False
+    write(filed_by_hand=False)
+
     promoted = extract._maybe_auto_read(
         root, "pa", doc_id, staging_path,
         model="fake-1", unread=[], candidates=["2026-03-14"], wrong=[],

@@ -45,6 +45,7 @@ writes only when the digest is the same, all under one lock (`events.WRITE`). So
 (another tab, midnight, a corrected paper, an entry logged since) refuses the save. Each event written keeps a digest of the form that was confirmed (`confirms`):
 
 - the same page sent twice is known by it, and says "Saved" only while the list still holds what it saved;
+- one whose change was taken back on Medications ("That was a mistake", "Undo the stop") counts as never given: the line waits again;
 - a save that was cut short is finished only by the same page (its button is shown again); any other answer is refused, but for "It's already
   on my list" and "Leave my list as it is".
 
@@ -80,7 +81,7 @@ NOT_SURE = "not sure"  # the answer to "How often?" that leaves it out
 _NO_DOSE = medications._dose_text({})
 _REASON = "answered with the paper's medicine lines"
 _WAITING = "waiting"
-_CHANGES = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED, regimen.PLANNED)
+_CHANGES = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED, regimen.PLANNED, regimen.STOP_UNDONE, regimen.ENTRY_UNDONE)
 MESSAGES = {
     "paper_verified": ("ok", "Checked and saved. Next, the medicines on it."),
     "paper_added": ("ok", "Added to your list."),
@@ -343,9 +344,12 @@ def _settle(conn: sqlite3.Connection, root: Path, profile: str, mine: _List, lin
     answers = [ev for ev in evs if ev["kind"] == reconcile.ANSWERED and isinstance(ev.get("key"), str) and ev.get("action") in reconcile.ACTIONS]
     own: dict[tuple[str, str], dict] = {}
     words: dict[str, dict] = {}  # line id -> the latest answer to those words, on any paper
+    undone = {(ev["reconciles"], ev["confirms"]) for ev in evs if ev.get("id") in mine.log.undone and ev.get("reconciles") and ev.get("confirms")}
     for ev in answers:
         if (at := _line_key(ev, "key")) and ev.get("choice") in CHOICES:
-            own[at] = words[at[1]] = ev
+            own[at] = ev
+            if (ev["key"], ev.get("confirms")) not in undone:
+                words[at[1]] = ev
     touched: dict[str, str] = {}
     for ev in evs:
         if ev["kind"] in _CHANGES:
@@ -359,9 +363,13 @@ def _settle(conn: sqlite3.Connection, root: Path, profile: str, mine: _List, lin
         ev = own.get((doc_id, lid))
         line.marks = doubts[doc_id].get(lid, [])
         if ev is not None:
-            line.status, line.choice, line.item_id, line.seen, line.answered = "answered", ev["choice"], ev.get("item_id"), str(ev.get("id") or ""), ev
+            line.seen, line.answered = str(ev.get("id") or ""), ev
+            if (ev["key"], ev.get("confirms")) in undone:
+                ev = None  # what it changed was taken back: it waits, and a page from before that is refused by `seen`
+        if ev is not None:
+            line.status, line.choice, line.item_id = "answered", ev["choice"], ev.get("item_id")
         line.did = "; ".join(did for did, _ts in changed.get(line.key, ()))
-        line.cut = "; ".join(did for did, ts in changed.get(line.key, ()) if ts > str((ev or {}).get("ts", "")))
+        line.cut = "; ".join(did for did, ts in changed.get(line.key, ()) if ts > str((line.answered or {}).get("ts", "")))
         if ev is not None:
             continue
         if (hit := mine.same(line)) is not None:
@@ -522,13 +530,19 @@ def marked(kept: dict) -> list[dict]:
     return out
 
 
+def _standing(evs: list[dict], log: regimen.Log) -> list[dict]:
+    """The events less those that were taken back on Medications, and the entry that a line made for a start taken back."""
+    made = {(ev["reconciles"], ev.get("item_id")) for ev in evs if ev["kind"] == regimen.STARTED and ev.get("id") in log.undone and ev.get("reconciles")}
+    return [ev for ev in evs if ev.get("id") not in log.undone and not (ev["kind"] == regimen.ADDED and (ev.get("reconciles"), ev.get("item_id")) in made)]
+
+
 def _changes(evs: list[dict], log: regimen.Log) -> dict[tuple[str, str], tuple[str, str]]:
     """(line key, entry) -> (what was changed on the list from that line, as it was saved; when). A line has two entries when a save
     of the one was cut short and settled as it stood, and the line was answered again."""
     out: dict[tuple[str, str], tuple[str, str]] = {}
     dose: dict[str, str] = {}
     new: set[str] = set()
-    for ev in evs:
+    for ev in _standing(evs, log):
         if ev["kind"] == reconcile.ANSWERED:
             continue
         item_id, key, kind = str(ev.get("item_id")), str(ev.get("reconciles") or ""), ev["kind"]
@@ -950,7 +964,7 @@ def save(cache_db: Path | None, root: Path, profile: str, machine: str, doc_id: 
         if line.answered and line.answered.get("confirms") == sent and _held(line, mine, sent):
             return _SAVED[line.choice]  # the same page sent twice: it is saved, and the list still holds it
         ready(now, line, form)
-        done = [ev for ev in mine if ev.get("reconciles") == line.key and str(ev.get("ts", "")) > str((line.answered or {}).get("ts", ""))]
+        done = [ev for ev in _standing(mine, now.log) if ev.get("reconciles") == line.key and str(ev.get("ts", "")) > str((line.answered or {}).get("ts", ""))]
         if done and do not in ("listed", "leave"):
             return _finish(cache_db, root, profile, machine, now, line, form, sent, mine, done)
         made = plan(root, profile, now, line, form)

@@ -8,7 +8,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import cli, events, extract, fixtures, gates, inventory, note_reading, rebuild, review, rowdrop, rowkey, transcribe
+from diagnoser import cli, events, extract, fixtures, gates, inventory, note_reading, rebuild, review, rowdrop, rowkey, transcribe, whose_paper
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.inventory import sha256_file
 from diagnoser.serve.app import ServeState, create_app
@@ -504,7 +504,7 @@ def test_the_two_profiles_stay_apart(fx, monkeypatch):
     owners = inventory.root_owners(fx.data_root)
     root = next(r for r in fx.cfg.raw_roots if owners.get(r) == ["pb"])
     a = Doc(fx, monkeypatch)
-    b = Doc(fx, monkeypatch, root=root, profile="pb", name="other.md", text=TEXT.replace("38", "39"))
+    b = Doc(fx, monkeypatch, root=root, profile="pb", name="other.md", text=TEXT.replace("38", "39").replace(fixtures.OWNER, fixtures.SPOUSE))
     a.verify()
     b.verify()
     wrong = b.client.post(f"/review/pa/{b.id}/results", data={"confirm_pages": "1", "author": "provider"}, headers=POST)
@@ -528,3 +528,38 @@ def test_the_demo_holds_a_note_to_read(tmp_path, bitlocker):
     (item,) = note_reading.verified_notes(fx.data_root)
     assert item["profile"] == "pa" and item["filename"] == fixtures.DEMO_NOTE
     note_reading.source(fx.cfg, "pa", item["doc_id"])
+
+
+# ---- a note that may be somebody else's ---------------------------------------------------------------------------
+def _doubted(doc):
+    path = review.staging_path(doc.fx.data_root, "pa", doc.id)
+    path.write_text(json.dumps(doc.staging | {whose_paper.FIELD: {"why": [whose_paper.OTHER_NAME], "like": ["pb"], "key": "ghij"}}), encoding="utf-8")
+
+
+def test_a_note_that_may_be_somebody_elses_isnt_sent_before_the_answer(doc):
+    _doubted(doc)
+    page = doc.client.get(f"{doc.url}/results").text
+    assert "may be somebody else" in page and f'href="{doc.url}#whose-paper"' in page and 'name="confirm_pages"' not in page
+    r = doc.client.post(f"{doc.url}/results", data={"confirm_pages": "1", "author": "provider"}, headers=POST)
+    assert r.status_code == 422 and doc.fake.calls == [] and not doc.state.tasks
+    assert 'id="whose-paper"' in doc.client.get(doc.url).text
+
+
+def test_yes_its_mine_lets_the_note_be_read_from_a_saved_draft(doc):
+    _doubted(doc)
+    form = doc.screen_form() | {"authored_by": "provider", "whose": "mine"}
+    assert doc.client.post(doc.url, data=form | {"action": "draft"}, headers=POST).status_code == 303
+    assert doc.read()["status"] == "completed" and len(doc.fake.calls) == 1
+    page = doc.client.get(doc.url).text
+    assert re.search(r'value="mine" form="review-form" checked', page)  # the answer is still picked, to be saved with Verify
+    assert doc.client.post(doc.url, data=doc.screen_form() | {"action": "verify", "authored_by": "provider", "whose": "mine"}, headers=POST).status_code == 303
+    assert len(doc.verified["lab_results"]) == 2
+
+
+def test_a_note_verified_as_theirs_is_read_and_not_asked_about_again(doc, monkeypatch):
+    _doubted(doc)
+    doc.verify(whose="mine")
+    found = whose_paper.Found((whose_paper.OTHER_NAME,), ("pb",), key="ghij")
+    monkeypatch.setattr(whose_paper, "look", lambda *a, **k: found)
+    assert doc.read()["status"] == "completed"
+    assert 'id="whose-paper"' not in doc.client.get(doc.url).text

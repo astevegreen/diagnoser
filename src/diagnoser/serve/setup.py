@@ -400,8 +400,11 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         again_mark = ""
         copies: dict = {"flagged": [], "apart": []}
         authors: dict | None = None
+        doubts: dict[str, list[str]] = {}
+        again_doubts: dict[str, list[str]] = {}
         try:
             preview = setup_page.preview_extract(cfg)
+            doubts = setup_page.whose_doubts(cfg, preview.files)
             copies = setup_page.new_copy_rows(cfg)
             authors = _authors(cfg)
             doc_ids, batch = setup_page.select_extract_candidates(
@@ -421,6 +424,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 again_ids, send_again = setup_page.select_extract_candidates(cfg, file_type=setup_page.SEND_AGAIN)
                 again_plan = setup_page.extract_plan(cfg, again_ids, text_as_note=False, model=transcribe.DEFAULT_MODEL)
                 again_mark = setup_page.again_mark(state, cfg, again_ids)
+                again_doubts = setup_page.whose_doubts(cfg, send_again.files)
             error = None
             error_fixes: list[setup_page.FixAction] = []
         except UserError as exc:
@@ -453,6 +457,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             unusable=setup_page.UNUSABLE,
             folder_names={token: path.name for token, path in cfg.raw_roots.items()},
             names=dict(_profiles(cfg.data_root)),
+            doubts=doubts,
+            again_doubts=again_doubts,
             no_person=setup_page.NO_PERSON,
             nobodys_folder=setup_page.NOBODYS_FOLDER,
             author_reasons=[setup_page.SENDING_SKIPS[r] for r in sending.WAITING],
@@ -478,6 +484,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         shown_second_model: str = Form(""),
         shown_files: str | None = Form(None),
         shown_batch: str = Form(""),
+        shown_doubts: str = Form(""),
         shown_mark: str = Form(""),
     ):
         local_note = text_as_note == "1"
@@ -487,7 +494,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             return setup_page.run_extract_action(
                 s, c, text_as_note=local_note, file_type=file_type, batch_limit=limit,
                 confirm_pages=setup_page.parse_confirm_pages(confirm_pages),
-                shown=setup_page.parse_shown(shown_pages, shown_second_model, shown_files, shown_batch, shown_mark),
+                shown=setup_page.parse_shown(shown_pages, shown_second_model, shown_files, shown_batch, shown_mark, shown_doubts),
             )
 
         return _run_action(request, _do, action="extract")
@@ -816,7 +823,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         text_as_note = str(form.get("text_as_note") or "") == "1" and file_type != setup_page.SEND_AGAIN
         confirm_pages = setup_page.parse_confirm_pages(str(form.get("confirm_pages") or ""))
         shown = setup_page.parse_shown(form.get("shown_pages"), form.get("shown_second_model"), form.get("shown_files"), form.get("shown_batch"),
-                                       form.get("shown_mark"))
+                                       form.get("shown_mark"), form.get("shown_doubts"))
         backup_dest = str(form.get("backup_dest") or "")
 
         cfg = load(state)
