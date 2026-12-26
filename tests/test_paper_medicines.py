@@ -567,9 +567,10 @@ def test_each_line_stands_beside_its_picture_on_every_page_with_a_button(home):
     assert r.status_code == 200 and r.content.startswith(b"\x89PNG")
     assert c.get(f"{_url(lost)}/page/1.png").status_code == 404 and c.get(f"{_url(line)}/page/2.png").status_code == 404
     for do in ("now", "change", "stop", "listed"):
-        assert crop in c.get(f"{_url(line)}?do={do}").text
+        form = c.get(f"{_url(line)}?do={do}").text
+        assert form.index(crop) < form.index("Compare the two first.") < form.index('id="answer"')
     checked = _check(c, line, do="change", item_id=MET, dose_amount="1000", dose_unit="mg", frequency="not sure", day="today")
-    assert checked.index(crop) < checked.index("Compare the two first.") < checked.index('value="save"')
+    assert checked.index('value="save"') < checked.index(crop) < checked.index("Compare the two.")  # compared twice by now: the button comes first
 
 
 def test_with_no_picture_the_person_is_sent_to_the_paper_itself(home):
@@ -1121,7 +1122,7 @@ def test_one_answer_cut_short_after_its_older_question_says_that_it_isnt_finishe
     mend = _cut(monkeypatch, 1)
     r = _post(c, _url(line), **fields)
     mend()
-    assert r.status_code == 422 and "Not finished: the disk couldn't be written, so your answer isn't saved yet; your list stays as it is" in _text(r.text)
+    assert r.status_code == 422 and "Not finished: the computer couldn't save this just now, so your answer may not be saved yet; your list stays as it is" in _text(r.text)
     assert "Not saved" not in r.text and _status(home) == ["waiting"] and len(_events(home, reconcile.ANSWERED)) == 1
     assert _post(c, _url(line), **fields).status_code == 303 and _status(home) == ["answered"]
 
@@ -1187,7 +1188,11 @@ def test_a_second_press_after_the_first_saved_says_only_what_that_press_did(home
     {"name_raw": "Metformin 2 tablets", "dose_raw": "500 mg"}, {"name_raw": "Metformin 500 mg 500 mg", "dose_raw": "500 mg"},
     {"name_raw": "Metformin 1500 mg", "dose_raw": "500 mg"}, {"name_raw": "Metformin, take two tablets", "dose_raw": "500 mg"},
     {"name_raw": "Insulin glargine", "dose_raw": "100 units/mL"}, {"name_raw": "Insulin glargine 100 units/mL", "dose_raw": "100 units/mL"},
-    {"name_raw": "Insulin glargine", "dose_raw": "100 units/ML"},
+    {"name_raw": "Insulin glargine", "dose_raw": "100 units/ML"}, {"name_raw": "Insulin 100 units per mL", "dose_raw": "100 units"},
+    {"name_raw": "Metformin ½ tablet", "dose_raw": "500 mg"}, {"name_raw": "Metformin, ¼ tablet", "dose_raw": "500 mg"},
+    {"name_raw": "Metformin ¾ tablet", "dose_raw": "500 mg"}, {"name_raw": "Prednisone, take eight tablets", "dose_raw": "5 mg"},
+    {"name_raw": "Prednisone twenty tablets", "dose_raw": "5 mg"}, {"name_raw": "Metformin", "dose_raw": "500 mg/tablet"},
+    {"name_raw": "Metformin", "dose_raw": "500 mg/tab"}, {"name_raw": "Metformin", "dose_raw": "500 mg/Capsule"}, {"name_raw": "Metformin", "dose_raw": "500 mg/cap"},
 ])
 def test_no_amount_is_filled_in_beside_another_number_or_from_a_strength(home, mention):
     fill = paper_medicines.first_fill(_one(home, sig_raw=None, **mention), "change")
@@ -1218,6 +1223,7 @@ def test_a_large_dose_is_printed_in_full_and_a_small_change_of_it_is_saved(home)
 @pytest.mark.parametrize("have, typed, same", [
     ({"dose_amount": 500, "dose_unit": "mg", "frequency": {"per_day": 1}}, {"dose_amount": "500.0", "dose_unit": "mg", "frequency": "once a day"}, True),
     ({"dose_amount": 500, "dose_unit": "mg", "frequency": {"per_day": 1, "text": "Once a day"}}, {"dose_amount": "500", "dose_unit": "mg", "frequency": "once a day"}, True),
+    ({"dose_amount": 500, "dose_unit": "MG", "frequency": {"per_day": 1}}, {"dose_amount": "500", "dose_unit": "mg", "frequency": "once a day"}, True),
     ({"dose_amount": 500, "dose_unit": "mg", "frequency": {"per_day": 5}}, {"dose_amount": "500", "dose_unit": "mg", "frequency": "not sure"}, False),
     ({"dose_amount": 500, "dose_unit": "mg", "frequency": {"per_day": 1, "text": "with food"}}, {"dose_amount": "500", "dose_unit": "mg", "frequency": "once a day"}, False),
 ])
@@ -1246,6 +1252,33 @@ def test_the_check_page_names_the_entry_the_list_has_and_all_that_will_be_saved(
     assert _events(home, regimen.ADDED)[-1]["item_kind"] == "supplement" and _events(home, regimen.STARTED)[-1]["reason"] == "blood sugar"
 
 
+def test_an_entry_still_taken_until_a_later_stop_is_named_as_on_the_list(home):
+    _item(home, MET, "Metformin")
+    _put(home, regimen.STOPPED, "2026-01-02T09:00:00Z", item_id=MET, date=(date.today() + timedelta(days=30)).isoformat(), precision="day")
+    page = _check(_client(home), _one(home), do="now", name="Metformin", item_kind="rx", frequency="not sure", day="today")
+    assert _rows(page)["Now"].startswith("Already on your list: Metformin, 500 mg") and "This adds a second entry beside it." in _text(page)
+
+
+def test_a_refreshed_database_is_said_only_when_nothing_else_is(home):
+    _one(home)
+    state = ServeState(ctx=home.ctx, port=PORT, mode="fixtures")
+    c = TestClient(create_app(state), base_url=ORIGIN, follow_redirects=False)
+    for level, words, msg, shown in (("ok", "Database refreshed.", "?msg=paper_verified", False), ("ok", "Database refreshed.", "", True),
+                                     ("warn", "Not refreshed.", "?msg=paper_verified", True)):
+        state.set_rebuild_notice(level, words)
+        assert (words in c.get(f"/review/pa/{PAPER}/medicines{msg}").text) is shown
+
+
+def test_the_check_page_has_its_button_above_the_paper_and_the_form_has_the_paper_first(home):
+    line, c = _one(home), _client(home)
+    page = _check(c, line, do="now", name="Metformin", item_kind="rx", frequency="not sure", day="today")
+    assert 0 < page.index('value="save"') < page.index('id="paper-line"') and page.count('id="paper-line"') == 1
+    assert "Compare this with the paper itself." in page  # not "first": the button is above it
+    form = c.get(f"{_url(line)}?do=now").text
+    assert 0 < form.index('id="paper-line"') < form.index('value="check"') and form.count('id="paper-line"') == 1
+    assert "Compare this with the paper itself first." in form
+
+
 def test_with_no_like_entry_the_check_page_says_that_it_isnt_on_the_list(home):
     _item(home, LIS, "Lisinopril")
     assert _rows(_check(_client(home), _one(home), do="now", name="Metformin", item_kind="rx", frequency="not sure", day="today"))["Now"] == "Not on your list of what you take"
@@ -1260,24 +1293,24 @@ def test_the_name_the_person_typed_is_looked_for_on_the_list_too(home):
 
 @pytest.mark.parametrize("where", ["paper", "medications"])
 def test_leaving_several_lines_cut_short_says_that_some_may_be_saved(home, monkeypatch, where):
-    _write(home, PAPER, {"name_raw": "Metformin", "context": "med_list"}, {"name_raw": "Lisinopril", "context": "med_list"})
+    lines = [{"name_raw": "Metformin", "context": "med_list"}, {"name_raw": "Lisinopril", "context": "med_list"}]
+    _write(home, PAPER, *(lines if where == "paper" else lines[:1]))
+    if where == "medications":
+        _write(home, OTHER, *lines[1:])
     c = _client(_build(home))
-    ids = [x.id for x in _step(home).paper.waiting]
-
-    def press(ids):
-        if where == "paper":
-            return _post(c, f"/review/pa/{PAPER}/medicines", lines=" ".join(ids))
-        return _post(c, "/medications/pa", action="papers_leave", lines=" ".join(f"{PAPER}:{x}" for x in ids))
-
+    page = _page(c) if where == "paper" else c.get("/medications?profile=pa").text
+    (form,) = [f for f in re.findall(r"<form.*?</form>", page, re.S) if re.search("Leave my list as it is for (these 2 lines|all 2 papers)", f)]
+    fields = {k: html.unescape(v) for k, v in re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)">', form)}
     mend = _cut(monkeypatch, 2)  # a line's older question, then its answer
-    r = press(ids)
+    r = _post(c, re.search(r'action="([^"]+)"', form).group(1), **fields)
     mend()
-    said = "Not finished: the disk couldn't be written, so some of these lines may be saved already; press the button again for the rest."
+    said = "Not finished: the computer couldn't save this just now, so some of these lines may be saved already; answer the lines that still wait below."
     assert r.status_code == 422 and said in _text(r.text) and "event file" not in r.text and "Not saved" not in r.text
-    (left,) = [x.id for x in _step(home).paper.waiting]
-    assert press([left]).status_code == 303
+    (left,) = [x for p in _papers(home) for x in p.waiting]
+    assert (f'id="line-{left.id}"' if where == "paper" else f"/review/pa/{left.doc_id}/medicines") in r.text  # it waits on that same page
+    _press(c, left, "leave")
     keys = [ev["key"] for ev in _events(home, reconcile.ANSWERED)]
-    assert _status(home) == ["answered", "answered"] and len(keys) == len(set(keys)) == 4  # nothing is written twice
+    assert [x.status for p in _papers(home) for x in p.lines] == ["answered", "answered"] and len(keys) == len(set(keys)) == 4  # nothing is written twice
 
 
 class _Wander:
@@ -1474,6 +1507,7 @@ def test_any_order_of_presses_saves_what_was_confirmed_or_nothing(home, monkeypa
             done += w.go()
         except AssertionError as exc:
             raise AssertionError(f"seed {seed}: {w.trail}") from exc
-    assert done["saved change"] and done["refused"] and done["cut"] and done["gone"], done
-    if "WANDER_SEEDS" in os.environ:
+    if "WANDER_SEEDS" in os.environ:  # one seed run again needn't meet every kind of press
         print(dict(done))
+    else:
+        assert done["saved change"] and done["refused"] and done["cut"] and done["gone"], done

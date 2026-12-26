@@ -648,7 +648,7 @@ def _same_dose(a: dict, b: dict) -> bool:
         f = json.loads(f) if isinstance(f, str) else f
         text = " ".join(str(f.get("text") or "").split())
         amount = p.get("dose_amount")
-        return (None if amount is None else float(amount), p.get("dose_unit") or None, {k: v for k, v in f.items() if k != "text"},
+        return (None if amount is None else float(amount), (p.get("dose_unit") or "").casefold(), {k: v for k, v in f.items() if k != "text"},
                 "" if text.casefold() == _often(f) else text)
 
     return fields(a) == fields(b)

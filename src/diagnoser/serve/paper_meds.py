@@ -17,7 +17,7 @@ from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE
 
 _DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
-_WRITE_FAILED = "the disk couldn't be written; try again"
+_WRITE_FAILED = "the computer couldn't save this just now; try again"
 
 
 def error_prefix(exc: Exception) -> str:

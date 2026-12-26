@@ -21,7 +21,7 @@
 </header>
 {% if message %}<p class="banner {{ message[0] }}" role="status">{{ message[1] | linked }}</p>{% endif %}
 {% include "_undo.html" %}
-{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
+{% if rebuild_notice and not (message and rebuild_notice[1] == "Database refreshed.") %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">{{ error_prefix }}{{ error | linked }}.</p>{% endif %}
 {% if files_said %}<p class="banner warn">{{ files_said }} just now, so your list may lack something, and nothing can be answered here until everything opens. Reload this page in a moment. If this stays, check that Google Drive has finished syncing.</p>{% endif %}
 {% if step.behind %}<p class="banner warn">This paper was changed on Review, and the lines below are from before that. Press <a href="/setup#update-database">Update database on Setup</a>, then open this page again.</p>{% endif %}

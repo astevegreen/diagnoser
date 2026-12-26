@@ -147,7 +147,8 @@ One style each, by class, so templates only choose:
   (two thirds) beside the list. Each line is a `details.issue` with its picture, then `.answer-list`, one full-width `.big`
   answer per row. No answer looks preferred, since the app has no opinion: none is primary and nothing is preselected.
   `.paper-words` is what was read, always under "As read from the paper". `fieldset.pick` holds radio rows of at least 44px.
-  `dl.change` shows Now and After above the one primary button, which says the change in full. A save that is refused because
+  `dl.change` shows Now and After above the one primary button, which says the change in full; the paper's line and picture
+  come below it there, so the button is in sight at a large zoom. A save that is refused because
   something changed since shows this page again, as it stands now, under the reason. On Home it is a calm `info` line, never a To do row.
 - **Optional setup steps** are `calm` ("Optional, can wait"), never `warn` or "Next step", and come after new papers and Review.
 - **Loose ends**: `section.loose-ends` on Home, above the cards, for the active person (`serve/loose_ends.py`). It

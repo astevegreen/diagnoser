@@ -91,15 +91,15 @@ MESSAGES = {
     "papers_left": ("ok", "Saved. Your list stays as it is, and those papers are settled."),
     "papers_some": ("warn", "Saved for some of the lines, and your list stays as it is. The others were settled already, or their paper was changed since or can't be found now."),
     "papers_none": ("warn", "Nothing was saved: those lines were settled already, or their paper was changed since or can't be found now."),
-    "papers_cut": ("warn", "Not finished: the disk couldn't be written, and this paper's medicines can't be found now. Some of its lines may be saved already."),
+    "papers_cut": ("warn", "Not finished: the computer couldn't save this just now, and this paper's medicines can't be found now. Some of its lines may be saved already."),
     "paper_gone": ("warn", "That press saved nothing, because this paper's medicines can't be found now. Your list below is as it stands."),
 }
 _SAVED = {"now": "paper_added", "change": "paper_changed", "stop": "paper_stopped", "listed": "paper_listed", "leave": "paper_left"}
 _SINCE = "your list, the paper or the day has changed since that page was shown; this is what the button would save now, so look at it again before you press it"
 _SINCE_PICK = "your list or the paper has changed since that page was shown; look at it again, then press the button"
-_HALF = "the disk couldn't be written, so some of these lines may be saved already; press the button again for the rest"
-_ONE = "the disk couldn't be written, so your answer isn't saved yet; your list stays as it is, and you can press the button again"
-_CUT = ("the disk couldn't be written, so this isn't finished, and part of it may be on your list already; press the same button again to "
+_HALF = "the computer couldn't save this just now, so some of these lines may be saved already; answer the lines that still wait below"
+_ONE = "the computer couldn't save this just now, so your answer may not be saved yet; your list stays as it is, and you can press the button again"
+_CUT = ("the computer couldn't save this just now, so this isn't finished, and part of it may be on your list already; press the same button again to "
         "finish it")
 BEHIND = ("this paper was changed on Review, and the lines here are from before that; press Update database on Setup, then open this page again")
 
@@ -695,15 +695,15 @@ def where(line: Line) -> str:
 
 
 _ONE_DOSE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*([^\W\d_]+(?:/[^\W\d_]+)?)")
-_STRENGTH = re.compile(r"/(?:m?l|cc|millilit\w*)$", re.I)  # 100 units/mL is how strong it is, not how much is taken
-_COUNT = re.compile(r"\d|\b(?:half|one|two|three|four|five|six)\b", re.I)
+_STRENGTH = re.compile(r"/(?:m?l|cc|millilit\w*|tab(?:let)?s?|cap(?:sule)?s?)$", re.I)  # 100 units/mL is how strong it is, not how much is taken
+_COUNT = re.compile(r"\d|[¼-¾⅐-⅞]|\b(?:per|quarter|half|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand)\b", re.I)
 
 
 def first_fill(line: Line, do: str) -> dict:
     """What a form holds when it opens: what was read, where the record has each in a field of its own. A line with a mark
     leaves the dose to the person, and so does any doubt that the amount read is the amount taken each time: directions that say more
-    than how often ("take 2 tablets twice a day" beside 500 mg), any number in the name but the dose itself said once, or a unit that
-    says a strength."""
+    than how often ("take 2 tablets twice a day" beside 500 mg), any number or "per" in the name but the dose itself said once, or a unit
+    that says a strength."""
     often, dose = "" if line.marks else _squash(line.sig), _squash(line.dose)
     m = _ONE_DOSE.fullmatch((line.dose or "").strip())
     rest = re.sub(rf"(?<!\S){re.escape(dose)}(?!\S)", " ", _squash(line.name), count=1)
@@ -884,7 +884,7 @@ def _plan_now(root: Path, profile: str, step: Step, line: Line, form: dict) -> P
     since = f"since {plain_day(day)}" if day else "start date not known"
     what = ", ".join(x for x in (name, form_route, said, since) if x)
     notes = _lost({}, dose, line)
-    about = {e["item_id"]: e for e in (*step.alike(line), *step.named(name)) if e["open"] and e is not again}
+    about = {e["item_id"]: e for e in (*step.alike(line), *step.named(name)) if e["state"] in ("current", "planned") and e is not again}
     like = step._sorted(about.values())
     for e in reversed(like):
         notes.insert(0, f"Your list already has {entry_text(e)}. This {'puts back' if again else 'adds'} a second entry beside it. If it is the same "
