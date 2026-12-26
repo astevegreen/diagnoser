@@ -42,7 +42,7 @@ Three steps, each its own function so tests can run them apart:
    Each section but the current medicines and the allergies is capped (`LIMITS`); what is left out is counted. Every
    current medicine is listed with its whole name, dose and how often (`_dose`), and so is, apart from them, every one with
    planned dates to come and none today. Every recorded allergy is listed, whole:
-   its name, each different reaction and severity, and how many papers record it (`_merged`). Every row that came from a document page cites it, and the
+   its name, reaction and severity as recorded, and how many papers say exactly that (`_merged`). Every row that came from a document page cites it, and the
    cited pages are numbered A1, A2, ... in the order the brief cites them. A row of a text or tabular document cites its
    lines under one label per document ("A3, lines 12-14"), and the label's entry in `cited` lists every run of lines
    the brief cites from it.
@@ -674,7 +674,7 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
 
 
 def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int], said: allergy_log.Standing | None = None) -> dict:
-    """Every recorded allergy: the stated ones, then those only suspected (`_recorded`), one row for each allergen (`_merged`).
+    """Every recorded allergy, stated or only suspected (`_recorded`), each as recorded; only what says the same is one row (`_merged`).
 
     `said` is what the person says on the page, from the event files, which stands in for the cache's copy of it.
     `none_known` is the day they said there are none, and only while nothing at all is recorded (`Standing.nka`)."""
@@ -749,53 +749,32 @@ def _same(text: str | None) -> str:
     return " ".join((text or "").split()).casefold()
 
 
-def _rated(reaction: str | None, severity: str | None) -> str | None:
-    """A reaction with its severity beside it; one severity for several reactions is said of all of them."""
-    if not severity or not _same(reaction):
-        return f"severity: {severity.strip()}" if severity else reaction
-    return f"{reaction.strip()} ({'all ' if ';' in reaction else ''}{severity.strip()})"
-
-
 def _merged(rows: list[dict], cites: _Cites | None = None) -> list[dict]:
-    """One row for each allergen, the stated ones first. Two rows are one allergen only when their names are the same but
-    for case and spaces, or their RxCUIs are. A merged row keeps every different name, reaction and severity, the strongest
-    basis and the number of papers, and cites the papers that those came from. What only a suspected row says of an
-    allergen that another states is marked as not confirmed. Where the rows differ in severity, each stands beside its own
-    reaction ("hives (mild); wheeze (severe)", "severity: severe" with no reaction) and none on its own."""
-    groups: list[tuple[set[str], list[dict]]] = []
+    """The rows as recorded, where only those whose name, reaction and severity are all the same, but for case and spaces,
+    are one: with the strongest basis and the number of papers. Rows of one name or one RxCUI stand next to each other,
+    the confirmed first. Nothing else is combined, so no line ever holds what two different records say."""
+    same: dict[tuple, list[dict]] = {}
     for r in rows:
-        name = _same(r["substance"])
-        keys = {f"{name}\n{_same(r['reaction'])}" if name == allergy_words.UNNAMED else name, *([f"\nrxcui {r['rxcui']}"] if r["rxcui"] else [])}
-        found = [g for g in groups if g[0] & keys]
-        groups = [g for g in groups if g not in found] + [(keys.union(*(g[0] for g in found)), [*(x for g in found for x in g[1]), r])]
-    out = []
-    for _keys, group in groups:
-        group.sort(key=lambda r: (r["certainty"] is not None, _same(r["substance"])))  # stable: else in the order they were read
-        lead, told = group[0], []  # `told`: the rows that add something
-        row, said = {k: lead[k] for k in _ALLERGY_ROW}, group
-        rated = {_same(r["reaction"]) for r in group if r["severity"] and r["certainty"] == lead["certainty"]}  # said again without one: nothing new
-        if len({_same(r["severity"]) for r in group if r["severity"] or _same(r["reaction"]) and _same(r["reaction"]) not in rated}) > 1:
-            said = [r | {"reaction": _rated(r["reaction"], r["severity"]), "severity": None} for r in group if r["severity"] or _same(r["reaction"]) not in rated]
-        for key in ("substance", "reaction", "severity"):
-            parts: dict[str, str] = {}
-            for r in said:
-                if (same := _same(r[key])) and same not in parts:
-                    parts[same] = r[key].strip() + (" (not confirmed)" if key != "substance" and r["certainty"] and not lead["certainty"] else "")
-                    if not any(r is t for t in told):
-                        told.append(r)
-            if key == "substance" and (named := [n for n in parts.values() if not n.startswith(allergy_words.UNNAMED)]):
-                row[key] = "; ".join(named)
-            else:
-                row[key] = "; ".join(parts.values()) or None
-        firm = [r["basis"] for r in group if r["certainty"] == lead["certainty"] and r["basis"]]
+        same.setdefault(tuple(_same(r[k]) for k in ("substance", "reaction", "severity")), []).append(r)
+    kin: list[tuple[set[str], list[dict]]] = []  # the lines that stand together, by their names and codes
+    for group in same.values():
+        group.sort(key=lambda r: r["certainty"] is not None)  # stable: else in the order they were read
+        row = {k: group[0][k] for k in _ALLERGY_ROW}
+        firm = [r["basis"] for r in group if r["certainty"] == row["certainty"] and r["basis"]]
         row["basis"] = min(firm, key=lambda b: _BASES.index(b) if b in _BASES else len(_BASES), default=None)
-        row["rxcui"] = next((r["rxcui"] for r in group if r["rxcui"]), None)
         row["papers"] = len({r["doc_id"] for r in group if r["doc_id"]})
-        out.append((row, told))
-    out.sort(key=lambda x: (x[0]["certainty"] is not None, x[0]["substance"].casefold()))
-    for row, told in out if cites is not None else ():
-        row["cite"] = "; ".join(dict.fromkeys(filter(None, map(cites.label, told)))) or None
-    return [row for row, _told in out]
+        row["from"] = group
+        keys = {_same(row["substance"]), *(f"\nrxcui {r['rxcui']}" for r in group if r["rxcui"])}
+        found = [k for k in kin if k[0] & keys]
+        kin = [k for k in kin if k not in found] + [(keys.union(*(k[0] for k in found)), [*(x for k in found for x in k[1]), row])]
+    for _keys, lines in kin:
+        lines.sort(key=lambda r: (r["certainty"] is not None, _same(r["substance"])))
+    out = [r for _keys, lines in sorted(kin, key=lambda k: (k[1][0]["certainty"] is not None, _same(k[1][0]["substance"]))) for r in lines]
+    for row in out:
+        group = row.pop("from")
+        if cites is not None:
+            row["cite"] = next(filter(None, map(cites.label, group)), None)  # one paper that says it; `papers` counts the rest
+    return out
 
 
 def _ref_key(e: dict) -> tuple:
@@ -1317,7 +1296,10 @@ def export_dir(root: Path, profile: str, day: str) -> Path:
 
 def paper_allergies(conn: sqlite3.Connection, profile: str) -> list[str]:
     """What the documents in the cache record an allergy to, as the brief lists it."""
-    return [r["substance"] + (" (not confirmed)" if r["certainty"] else "") for r in _merged(_recorded(conn, profile))]
+    names: dict[str, str] = {}
+    for r in _merged(_recorded(conn, profile)):  # each name once, as confirmed where one row is
+        names.setdefault(_same(r["substance"]), r["substance"] + (" (not confirmed)" if r["certainty"] else ""))
+    return list(names.values())
 
 
 def papers_behind(conn: sqlite3.Connection, root: Path, cache_db: Path, profile: str) -> bool:
