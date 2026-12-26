@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% from "_paper_line.html" import words, place, compare, entry, answers %}
+{% block title %}Medicines on this paper · Diagnoser{% endblock %}
+{% block main_attrs %} class="wide"{% endblock %}
+{# After Verify: every medicine line of a paper beside the person's list (paper_medicines.py). The person says what each one is. #}
+{% block body %}
+{% set waiting = paper.waiting %}
+{% set later = waiting or step.behind %}
+{% set to_look_at = paper.gone | selectattr("stands") | list %}
+{% macro onward() -%}
+{% if queue %}<a class="btn-link{{ ' secondary' if later }} big" href="/review/next">{{ "Do this later" if later else "Check the next paper" }}</a>
+{%- else %}<a class="btn-link{{ ' secondary' if later }} big" href="/medications?profile={{ profile }}">{{ "Do this later" if later else "See my medicine list" }}</a>{% endif %}
+{%- endmacro %}
+<header class="page-head">
+  <h1>{% if later %}Medicines on this paper{% else %}This paper’s medicines are settled{% endif %}</h1>
+  <p class="page-lede">{% if step.behind %}Nothing can be answered here yet.{% elif waiting %}Go through the lines one by one, and say what each is for you. Nothing on your list changes until you say so.{% else %}There is nothing more to answer here. {% if paper.changed or paper.gone %}Look over what changed.{% else %}Your list stays as it was.{% endif %}{% endif %}</p>
+  <p class="muted">Paper: {{ paper.doc_type | doc_label(none) }}{% if paper.day %} of {{ day(paper.day) }}{% endif %}</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}" role="status">{{ message[1] | linked }}</p>{% endif %}
+{% include "_undo.html" %}
+{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">{{ error_prefix }}{{ error | linked }}.</p>{% endif %}
+{% if files_said %}<p class="banner warn">{{ files_said }} just now, so your list may lack something, and nothing can be answered here until everything opens. Reload this page in a moment. If this stays, check that Google Drive has finished syncing.</p>{% endif %}
+{% if step.behind %}<p class="banner warn">This paper was changed on Review, and the lines below are from before that. Press <a href="/setup#update-database">Update database on Setup</a>, then open this page again.</p>{% endif %}
+
+{% macro what_changed() -%}
+{% if paper.changed or paper.gone %}
+<section id="what-changed">
+  <h2>What {{ "you have changed so far" if waiting else "changed on your list" }}</h2>
+  <ul class="med-list">{% for g in paper.gone %}<li>{{ g.did }}<br><span class="muted">You saved this from words that this paper doesn’t have now: it was corrected since.</span>{% if g.stands %} <strong>Check that your list is still right.</strong>{% endif %}</li>{% endfor %}
+  {% for x in paper.changed %}<li>{{ x.did }}<br><span class="muted">As read from the paper: {{ words(x) }}{% if x.cut %} This save was cut short, so the line still waits.{% endif %}</span></li>{% endfor %}</ul>
+  <p>Something wrong here? <a href="/medications?profile={{ profile }}">Put it right on Medications</a>.</p>
+</section>
+{% endif %}
+{%- endmacro %}
+{% if not waiting or to_look_at %}{{ what_changed() }}{% endif %}
+<div class="review beside-list">
+<section id="paper-lines">
+  <h2>{% if waiting %}{{ waiting | length }} line{{ "" if waiting | length == 1 else "s" }} to answer{% else %}All its lines{% endif %}</h2>
+  {% if not paper.lines %}<p class="muted">This paper has no medicine line now.</p>{% endif %}
+  {% if waiting and paper.settled %}<p class="muted">{{ paper.settled | length }} answered and saved.</p>{% endif %}
+  {% for x in waiting %}
+  <details class="issue" id="line-{{ x.id }}"{% if loop.first %} open{% endif %}>
+    <summary>{{ words(x) }}{% if x.marks %} <span class="tag">Marked on Review</span>{% endif %} <span class="muted">As read from the paper</span></summary>
+    <p>{{ place(x, where) }}{% if x.day and x.day != paper.day %} <span class="muted">Dated {{ day(x.day) }}.</span>{% endif %}</p>
+    {{ compare(x, beside[x.id], paper.kind, profile) }}
+    {% if x.cut %}<p class="banner warn">An earlier try at this line was cut short after this was saved: {{ x.cut }}. Look at your list. If it is right, pick “It’s already on my list”.</p>{% endif %}
+    {% set alike = step.alike(x) %}
+    {% if x.hint == "same" %}<p>As read, this is the same as {{ "your list said on the paper’s date" if x.then else "your list" }}. It is asked because of the mark: if the paper itself says the same, leave your list as it is.</p>
+    {% elif x.hint == "carried" %}<p>You answered the same words on another paper. It is asked again because of the mark: if nothing is different, leave your list as it is.</p>{% endif %}
+    {% if alike %}
+    <p>On your list with a name like this:</p>
+    <ul>{% for e in alike %}<li>{{ entry(e, day) }}</li>{% endfor %}</ul>
+    {% elif step.entries %}
+    <p class="muted">No name on your list looks like this one. It may be there under another name.</p>
+    {% endif %}
+    {% if x.context == "stopped" and not alike %}<p>This was read as a medicine that was stopped. If you took it before and want to keep a record of it, <a href="/medications?profile={{ profile }}#add">add it on Medications</a> and pick “No, I took it before”. Then come back and pick “It’s already on my list”.</p>{% endif %}
+    {% if not step.locked %}
+    <p><strong>What is it for you?</strong></p>
+    {{ answers(x, step, home) }}
+    {% endif %}
+  </details>
+  {% endfor %}
+  <div class="form-actions">
+    {{ onward() }}
+    {% if waiting | length > 1 and not step.locked %}
+    <form method="post" action="{{ home }}">
+      <input type="hidden" name="lines" value="{{ waiting | map(attribute='id') | join(' ') }}">
+      <button type="submit" class="secondary big">Leave my list as it is for these {{ waiting | length }} lines</button>
+    </form>
+    {% endif %}
+    {% if others and not waiting %}<a class="btn-link secondary big" href="{{ others_href }}">Medicines on another paper ({{ others | length }} to do)</a>{% endif %}
+  </div>
+  {% if waiting %}<p class="muted">You can stop at any time. What you answered is saved, and the rest waits for you on Home and on Medications.</p>
+  {% if paper.kind != "fhir" and not step.locked %}<form method="post" action="/review/{{ profile }}/{{ paper.doc_id }}/reopen"><p>Was something read wrong, or left out? <button type="submit" class="secondary big">Correct it on Review</button></p></form>{% endif %}{% endif %}
+
+  {% if paper.same %}
+  <details class="more-fields" id="same-lines">
+    <summary>{{ paper.same | length }} line{{ "" if paper.same | length == 1 else "s" }}, as read, word for word the same as your list</summary>
+    <ul class="med-list">{% for x in paper.same %}<li>{{ words(x) }} {{ place(x, where) }}{% if x.then %} <span class="muted">Your list said this on the paper’s date.</span>{% endif %}
+      <details class="sub"><summary>Compare it with the paper</summary>{{ compare(x, beside[x.id], paper.kind, profile) }}
+      {% if not step.locked %}<p>Does the paper say something else? Then answer it:</p>{{ answers(x, step, home) }}{% endif %}</details></li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+  {% if paper.settled %}
+  <details class="more-fields" id="settled-lines">
+    <summary>{{ paper.settled | length }} line{{ "" if paper.settled | length == 1 else "s" }} you have answered</summary>
+    <ul class="med-list">
+      {% for x in paper.settled %}
+      {% set e = step.entries.get(x.item_id) %}
+      <li>{{ words(x) }} {{ place(x, where) }}<br>
+        {% if x.status == "before" %}<span class="muted">You answered a question about it before.</span>
+        {% else %}<span class="muted">{% if x.status == "carried" %}You answered the same words on another paper{% else %}You said{% endif %}:</span>
+        {% if x.choice == "now" %}I take this now{% elif x.choice == "change" %}My dose changed{% elif x.choice == "stop" %}I stopped this{% elif x.choice == "listed" %}It’s already on my list{% else %}Leave my list as it is{% endif %}{% if e %} ({{ e.name }}){% endif %}.{% endif %}
+        {% if x.again and not step.locked %}
+        <details class="sub"><summary>Answer it again</summary>{{ compare(x, beside[x.id], paper.kind, profile) }}{{ answers(x, step, home) }}</details>
+        {% elif not x.again %}<a href="/medications?profile={{ profile }}">Put it right on Medications</a>
+        {% endif %}</li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>
+
+<section id="your-list">
+  <h2>Your list now</h2>
+  {% if step.current %}
+  <ul class="med-list">{% for e in step.current %}<li>{{ entry(e, day) }}</li>{% endfor %}</ul>
+  {% else %}
+  <p class="muted">Nothing is on your list of what you take now{% if waiting %}, so there is nothing to change or stop{% endif %}.</p>
+  {% endif %}
+  <p><a href="/medications?profile={{ profile }}">Open Medications</a></p>
+</section>
+</div>
+{% if waiting and not to_look_at %}{{ what_changed() }}{% endif %}
+{% endblock %}

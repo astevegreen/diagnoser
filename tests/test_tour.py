@@ -354,9 +354,10 @@ def test_take_the_tour_on_the_real_page_starts_the_demo_window(fx):
     assert "somewhere" not in c.get("/", params={"msg": "tour_failed"}).text
 
 
-def test_without_a_launcher_the_real_page_gives_the_command(fx):
+def test_without_a_launcher_the_real_page_says_whom_to_ask(fx):
     state, c = _client(fx, "real")
-    assert "uv run diagnoser serve --fixtures --tour" in c.get("/tour").text
+    html = c.get("/tour").text
+    assert "Ask the person who set this up to start it." in html and "uv run" not in html
 
 
 def test_the_real_page_never_runs_the_tour(fx):

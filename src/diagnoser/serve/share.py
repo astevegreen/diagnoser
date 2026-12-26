@@ -36,7 +36,7 @@ def share_router(state, render, load) -> APIRouter:
     def share_run(request: Request):
         cfg = load(state)
         if cfg is None or not cfg.data_root:
-            return page(request, 422, error="this machine has no config yet: run `uv run diagnoser init <data root>` first")
+            return page(request, 422, error="this computer isn't set up yet: ask the person who set this up to finish it")
         try:
             return page(request, rep=share_check.run(state.ctx, cfg))
         except UserError as exc:

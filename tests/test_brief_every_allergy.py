@@ -33,7 +33,7 @@ def _words(text: str | None) -> str:
 
 def _lines(html: str) -> list[tuple[str, str, str]]:
     """(name, reaction, severity) of each printed line, without the mark of one that isn't confirmed."""
-    cells = [re.findall(r'<td class="full">(.*?)</td>', tr, re.S) for tr in re.findall(r"<tr>(<td.*?)</tr>", _box(html), re.S)]
+    cells = [re.findall(r'<td>(.*?)</td>', tr, re.S) for tr in re.findall(r"<tr>(<td.*?)</tr>", _box(html), re.S)]
     return [(_words(unescape(c[0]).removesuffix(" (not confirmed)")), _words(unescape(c[1])), _words(unescape(c[2]))) for c in cells]
 
 

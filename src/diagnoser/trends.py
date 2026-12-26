@@ -47,6 +47,7 @@ from html import escape
 from pathlib import Path
 
 from diagnoser import signals, trust
+from diagnoser.dates import local_day
 
 LOINC_PATTERN = r"\d{1,7}-\d"
 
@@ -104,6 +105,7 @@ SET_SUFFIX = " · My set range"  # the set view's chart title and tab title end 
 
 _SERIES_SQL = """
 SELECT substr(r.collected_at, 1, 10) AS day, r.value_std, r.comparator, r.ref_low_std, r.ref_high_std,
+       r.loinc, r.unit_raw, r.value_raw, r.value_num,
        r.analyte_raw, r.unit_std, r.doc_id, r.trust, d.source_kind, d.doc_type, d.authored_by{columns}
 FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id){joins}
 WHERE p.token = ? AND r.loinc = ? AND r.duplicate_of IS NULL AND r.value_std IS NOT NULL
@@ -171,10 +173,13 @@ def held_rows(conn: sqlite3.Connection, profile: str) -> int:
 
 def tests(conn: sqlite3.Connection, profile: str) -> list[dict]:
     """One entry per LOINC code with a series: its most common printed name, standard unit, count and latest point."""
+    # The set range only settles how many decimals the latest value needs (`_shown`), so that the list and both charts agree.
+    judged = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('set_ranges', 'set_range_verdicts')").fetchone()[0] == 2
     rows = conn.execute(
-        """
-        SELECT r.loinc, r.analyte_raw, r.unit_std, substr(r.collected_at, 1, 10) AS day, r.value_std, r.comparator, r.trust
-        FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+        f"""
+        SELECT r.loinc, r.analyte_raw, r.unit_std, substr(r.collected_at, 1, 10) AS day, r.value_std, r.comparator, r.trust,
+               r.unit_raw, r.value_raw, r.value_num, r.ref_low_std, r.ref_high_std{", v.status AS set_status, s.low AS set_low, s.high AS set_high" if judged else ""}
+        FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id){_SET_JOINS if judged else ""}
         WHERE p.token = ? AND r.loinc IS NOT NULL AND r.duplicate_of IS NULL AND r.value_std IS NOT NULL
           AND r.collected_at IS NOT NULL AND r.collected_at != ''
         ORDER BY r.loinc, day, r.id
@@ -189,18 +194,96 @@ def tests(conn: sqlite3.Connection, profile: str) -> list[dict]:
         last = rs[-1]
         out.append({
             "loinc": code, "name": _name(rs), "unit": last["unit_std"], "points": len(rs),
-            "first": rs[0]["day"], "last": last["day"], "latest": _shown(last["comparator"], last["value_std"]),
+            "first": rs[0]["day"], "last": last["day"], "latest": _shown(last),
             "latest_mark": trust.mark(last["trust"]),
         })
     return sorted(out, key=lambda t: t["name"].casefold())
+
+
+# Why a result is on no chart, and what there is to do about it (`not_charted`).
+CONFIRM, NO_CODE, SAVED, NO_TEST_UNIT, NO_CONVERSION, NO_DATE, WORDS = "confirm", "no_code", "saved", "no_test_unit", "no_conversion", "no_date", "words"
+
+
+def not_charted(conn: sqlite3.Connection, profile: str, suggested: list[dict], confirmed: dict[str, str]) -> list[dict]:
+    """The lab results that `tests` leaves out, one entry per test name, specimen and reasons, each with its latest result:
+    {"name", "specimen", "count", "day", "result", "unit", "flag", "mark", "why", "suggestion", "doc_id", "doc_type", "doc_date"}.
+
+    `suggested` is what the LOINC map page offers to save (`mappings.page_model`) and `confirmed` the saved map: a name with a
+    likely code waits for the person's yes, which this only reports. A copy of a result counts with the one it repeats."""
+    from diagnoser import lab_names, normalize
+
+    rows = conn.execute(
+        """
+        SELECT r.*, substr(r.collected_at, 1, 10) AS day, d.doc_type, d.doc_date, d.doc_id AS doc
+        FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+        WHERE p.token = ? AND r.duplicate_of IS NULL
+          AND (r.loinc IS NULL OR r.value_std IS NULL OR r.collected_at IS NULL OR r.collected_at = '')
+        ORDER BY COALESCE(NULLIF(r.collected_at, ''), d.doc_date, ''), r.id
+        """,
+        (profile,),
+    ).fetchall()
+    offers = {s["key"]: s for s in suggested}
+    try:
+        others = lab_names.other_samples(conn) if any(r["loinc"] is None for r in rows) else set()
+    except sqlite3.OperationalError:  # a cache from before one of its tables: until the next rebuild, no `(none)` entry reaches a row
+        others = {r["doc_id"] for r in rows}
+
+    def why(r: sqlite3.Row) -> tuple[list[str], dict | None]:
+        if r["value_num"] is None:
+            return [WORDS], None
+        out, offer = [], None
+        if r["loinc"] is None:
+            about = {"blank_ok": lab_names.blank_ok(r["analyte_raw"], r["specimen"], r["unit_raw"], r["doc"], others)}
+            offer = offers.get(normalize.map_entry(offers, r["analyte_raw"], r["specimen"], **about))
+            saved = normalize.map_entry(confirmed, r["analyte_raw"], r["specimen"], **about)
+            out.append(SAVED if saved else CONFIRM if offer else NO_CODE)
+        elif r["value_std"] is None:
+            out.append(NO_CONVERSION if r["loinc"] in normalize.UNITS else NO_TEST_UNIT)
+        if not r["day"]:
+            out.append(NO_DATE)
+        return out, offer if CONFIRM in out else None
+
+    found: dict[tuple, dict] = {}
+    for r in rows:
+        reasons, offer = why(r)
+        key = (normalize.map_key(r["analyte_raw"], r["specimen"]), *reasons)
+        count = found.pop(key, {"count": 0})["count"] + 1
+        found[key] = {
+            "name": r["analyte_raw"], "specimen": r["specimen"], "count": count, "day": r["day"] or None, "result": _as_printed(r), "unit": r["unit_raw"], "flag": r["flag"],
+            "mark": trust.mark(r["trust"]), "why": reasons, "suggestion": offer, "doc_id": r["doc"], "doc_type": r["doc_type"], "doc_date": r["doc_date"],
+        }
+    return sorted(found.values(), key=lambda e: ((e["name"] or "").casefold(), e["why"]))
+
+
+def _as_printed(r: sqlite3.Row) -> str:
+    """A result as its paper prints it, with a sign such as "<" kept in front once."""
+    from diagnoser import normalize
+
+    said = str(r["value_raw"] or r["value_text"] or ("" if r["value_num"] is None else normalize.number_words(r["value_num"]))).strip()
+    sign = r["comparator"] or ""
+    return said if not sign or said.startswith(sign) else f"{sign}{said}"
 
 
 def _name(rows) -> str:
     return Counter(r["analyte_raw"] for r in rows).most_common(1)[0][0]
 
 
-def _shown(comparator: str | None, value: float) -> str:
-    return f"{comparator or ''}{value:g}"
+def _shown(r: sqlite3.Row) -> str:
+    """A point's value in the standard unit, with no more decimals than its paper's number supports, or than it takes to stand
+    on the right side of the lab's limits and of the set range that judged it."""
+    from diagnoser import normalize
+
+    limits = [r["ref_low_std"], r["ref_high_std"]]
+    if "set_status" in r.keys() and r["set_status"] in _JUDGED:
+        limits += [r["set_low"], r["set_high"]]
+    return f"{r['comparator'] or ''}{normalize.shown_value(r['loinc'], r['unit_raw'], r['value_raw'], r['value_num'], r['value_std'], limits)}"
+
+
+def _limit(value: float) -> str:
+    """A set range's bound, with every digit it has: the values beside it are rounded to suit it."""
+    from diagnoser import normalize
+
+    return normalize.number_words(value)
 
 
 def check_view(view: str | None) -> str:
@@ -291,9 +374,11 @@ def plain(text: str) -> str:
 def _add_strip(fig, loinc: str, periods: list[dict], first: str, last: str, row: int = 2) -> None:
     import plotly.graph_objects as go
 
+    from diagnoser import regimen
+
     signal = {signals.fold(i) for s in signals.TABLE if loinc in s.loincs for i in s.ingredients}
     for p in periods:
-        dose = plain(f" {p['dose_amount']:g} {p['dose_unit'] or ''}".rstrip()) if p["dose_amount"] is not None else ""
+        dose = plain(f" {regimen.number_text(p['dose_amount'])} {p['dose_unit'] or ''}".rstrip()) if p["dose_amount"] is not None else ""
         name = plain(p["name_entered"])
         hover = (f"{name}{dose}<br>from {_when(p['start_date'], p['start_precision'])} to "
                  f"{_when(p['stop_date'], p['stop_precision']) if p['stop_precision'] else 'now (still taken)'}"
@@ -364,7 +449,7 @@ def figure(loinc: str, rows: list, periods: list[dict] = (), view: str = "printe
                 tail += f" · {said}"
         except (KeyError, IndexError):
             pass
-        return f"{_shown(r['comparator'], r['value_std'])} {shown_unit} · {r['source_kind']} · {r['doc_id']}{tail}"
+        return f"{_shown(r)} {shown_unit} · {r['source_kind']} · {r['doc_id']}{tail}"
 
     marker = {"size": 9, "symbol": [_marker_symbol(r) for r in rows]}
     text = [_point_text(r) for r in rows]
@@ -406,7 +491,7 @@ def _add_set_bounds(fig, rows: list, days: list[str], on_chart: dict) -> None:
                                    ("My set range, high", "set_high", "set_high_inclusive", ("<", "≤"))):
         ys = [r[key] if j else None for r, j in zip(rows, judged)]
         if any(y is not None for y in ys):
-            text = [f"{label}: {sign[bool(r[rule])]} {y:g} · {_cite(r)}" if y is not None else "" for r, y in zip(rows, ys)]
+            text = [f"{label}: {sign[bool(r[rule])]} {_limit(y)} · {_cite(r)}" if y is not None else "" for r, y in zip(rows, ys)]
             fig.add_trace(go.Scatter(
                 x=days, y=ys, name=label, mode="lines+markers", connectgaps=False, text=text,
                 line={"width": 1.5, "shape": "hv", "color": _SET_LINE},
@@ -428,7 +513,7 @@ def _cite(r) -> str:
     """A set range's source and year, as every set figure carries them, and the day the owner changed its numbers."""
     text = f"{plain(str(r['set_body']))}, {plain(str(r['set_document']))}, {r['set_year']}"
     if r["set_changed"]:
-        text += f" · changed by you on {plain(str(r['set_accepted_at'] or '')[:10])}"
+        text += f" · changed by you on {plain(local_day(r['set_accepted_at']))}"
     return text
 
 
@@ -440,9 +525,9 @@ def _set_note(r) -> str:
     if status in _JUDGED:
         bounds = []
         if r["set_low"] is not None:
-            bounds.append(f"{'≥' if r['set_low_inclusive'] else '>'} {r['set_low']:g}")
+            bounds.append(f"{'≥' if r['set_low_inclusive'] else '>'} {_limit(r['set_low'])}")
         if r["set_high"] is not None:
-            bounds.append(f"{'≤' if r['set_high_inclusive'] else '<'} {r['set_high']:g}")
+            bounds.append(f"{'≤' if r['set_high_inclusive'] else '<'} {_limit(r['set_high'])}")
         return f"my set range: {' and '.join(bounds)} · {_cite(r)}"
     if status == "cant_judge":
         return f"can't judge (missing: {', '.join(plain(m) for m in _missing(r['set_missing'])) or 'not recorded'})"

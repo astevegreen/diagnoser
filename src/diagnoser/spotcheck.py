@@ -25,6 +25,7 @@ import re
 from pathlib import Path
 
 from diagnoser import events, rowdrop, rowkey
+from diagnoser.dates import local_day
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE
 
@@ -105,7 +106,7 @@ def page_model(root: Path) -> dict:
             if when is None:
                 waiting.append(_document(root, profile, doc_id, rec))
             else:
-                done.append({"profile": profile, "doc_id": doc_id, "doc_date": rec.get("doc_date"), "at": when[:10]})
+                done.append({"profile": profile, "doc_id": doc_id, "doc_date": rec.get("doc_date"), "at": local_day(when)})
         except UserError:
             unreadable += 1
     return {"waiting": waiting, "done": done, "unreadable": unreadable}

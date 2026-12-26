@@ -1,5 +1,6 @@
 """Whatever goes to Gemini goes the way the New papers page promised, or not at all (`sending.way`, `sending.recheck`), on synthetic data only."""
 
+import contextlib
 import json
 import re
 
@@ -66,7 +67,8 @@ def photo(home, monkeypatch):  # noqa: F811
 
 def _press(home):  # noqa: F811
     shown = pressed(home.client())
-    return _action(home, shown=setup_page.parse_shown(shown["shown_pages"], shown["shown_second_model"], shown["shown_files"]))
+    with contextlib.suppress(setup_page.NotAllRead):  # the page says that nothing was read, where a change stopped it
+        _action(home, shown=setup_page.parse_shown(shown["shown_pages"], shown["shown_second_model"], shown["shown_files"]))
 
 
 def _terminal(home):  # noqa: F811

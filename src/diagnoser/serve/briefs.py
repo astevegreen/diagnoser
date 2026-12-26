@@ -30,8 +30,9 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
 
-from diagnoser import allergy_log, brief, brief_agent, gates, older_imports
+from diagnoser import allergy_log, brief, brief_agent, gates, older_imports, papers_left
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DATE, PROFILE
 
@@ -97,6 +98,25 @@ def page_count(path: Path) -> int | None:
             return doc.page_count
     except Exception:  # a damaged PDF raises MuPDF errors that derive straight from Exception
         return None
+
+
+def holds(root: Path, profile: str, day: str, pages: int | None) -> str:
+    """What a saved brief's PDF holds, in words: the summary's pages, then the copied ones. A brief saved before `render`
+    kept how many are the summary's says so without the number."""
+    if not pages:
+        return ""
+    try:
+        own = brief_agent.saved(root, profile, day).get("brief_pages")
+    except UserError:
+        own = None
+    if pages == 1:
+        return "1 page: the summary"
+    if type(own) is not int or not 1 <= own <= pages:
+        return f"{pages} pages: the summary first, then copies of any pages it cites from your papers"
+    copies, summary = pages - own, f"{own} page{'' if own == 1 else 's'} of summary"
+    if not copies:
+        return summary
+    return f"{pages} pages: {summary}, then {copies} page{'' if copies == 1 else 's'} copied from your papers"
 
 
 def page_png(path: Path, n: int) -> bytes | None:
@@ -206,6 +226,7 @@ def router(state) -> APIRouter:
             sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
             offer_set=brief.set_view_ready(),
             may_be_one=brief.MAY_BE_ONE,
+            papers_said=papers_left.lines(papers_left.waiting(cfg, profile)) if base and profile else [],
             brief_confirm_rows=_brief_confirm_rows(base, profile, now["allergy"]),
             **{"allergy_typed": {}} | now | _questions(base, profile) | typed,
             message=message,
@@ -222,7 +243,7 @@ def router(state) -> APIRouter:
         return RedirectResponse(f"/briefs?profile={profile}&msg={msg}#{at}", status_code=303)
 
     @r.get("/briefs")
-    async def briefs_page(request: Request, profile: str = "", msg: str = ""):
+    def briefs_page(request: Request, profile: str = "", msg: str = ""):
         cfg = _load(state)
         tokens = tokens_of(cfg)
         resp = _page(request, cfg, _resolve_profile(request, tokens, profile), message=MESSAGES.get(msg))
@@ -242,7 +263,7 @@ def router(state) -> APIRouter:
             msg = allergy_log.act(cfg.data_root, profile, typed, cfg.machine_id)
         except (UserError, OSError) as exc:
             why = f"{exc}." if isinstance(exc, UserError) else "the event file couldn't be written. Try again."
-            return _page(request, cfg, profile, 422, error=f"Allergies couldn't be saved: {why}",
+            return await run_in_threadpool(_page, request, cfg, profile, 422, error=f"Allergies couldn't be saved: {why}",
                          allergy_typed=typed if typed.get("action") == "add" else {})
         _auto_rebuild(state, cfg)
         return _back(profile, form, msg, "allergies")
@@ -268,7 +289,7 @@ def router(state) -> APIRouter:
                 msg = "brief_questions_saved"
         except (UserError, OSError) as exc:
             why = f"{exc}." if isinstance(exc, UserError) else "the file couldn't be written. Try again."
-            return _page(request, cfg, profile, 422, error=f"Questions couldn't be saved: {why}",
+            return await run_in_threadpool(_page, request, cfg, profile, 422, error=f"Questions couldn't be saved: {why}",
                          **{} if action in ("set_aside", "earlier") else {"questions_text": raw_str})
         return _back(profile, form, msg, "questions")
 
@@ -286,7 +307,7 @@ def router(state) -> APIRouter:
         # view the cache is behind on shows a banner here, where the PDF is refused.
         now = _allergies(cfg.data_root, profile)
         made = brief.current(cfg.data_root, state.ctx.cache_db, profile, hidden=hidden, view=brief.check_view(q.get("view")),
-                             stale_ok=True, said=now["allergy"])
+                             stale_ok=True, said=now["allergy"], papers=papers_left.waiting(cfg, profile))
         html = brief.render_html(made, brief.identity(cfg.data_root, profile), preview={
             "script_sri": preview_js()[1],
             "earlier": brief_agent.for_page(cfg.data_root, profile, date.today().isoformat())["waiting"],
@@ -295,8 +316,6 @@ def router(state) -> APIRouter:
 
     @r.post("/briefs/{profile}/render")
     async def brief_render(request: Request, profile: str):
-        from starlette.concurrency import run_in_threadpool
-
         cfg = _load(state)
         if cfg is None or not cfg.data_root or profile not in tokens_of(cfg):
             return missing()
@@ -305,30 +324,30 @@ def router(state) -> APIRouter:
         asked = form.get("view")
         today = date.today().isoformat()  # one day for the folder and the redirect, even across midnight
 
-        def failed(why: str):
-            return _page(request, cfg, profile, 422, error=f"The brief couldn't be saved: {why}")
+        async def failed(why: str):
+            return await run_in_threadpool(_page, request, cfg, profile, 422, error=f"The brief couldn't be saved: {why}")
 
         if "questions" not in hidden and brief_agent.for_page(cfg.data_root, profile, today)["waiting"]:
-            return failed("you wrote or got some of its questions on an earlier day. Under Still want to ask these? below, "
+            return await failed("you wrote or got some of its questions on an earlier day. Under Still want to ask these? below, "
                           "keep or remove each one, then save the brief again.")
         try:
             view = brief.check_view(asked if isinstance(asked, str) else None)
         except UserError as exc:
-            return failed(f"{exc}.")
+            return await failed(f"{exc}.")
         try:
             # The brief carries the name and date of birth, so the encryption check runs as for `brief render`.
             gates.check_encryption(state.ctx, cfg, what="Save the brief")
         except GateRefused as exc:
-            return failed(f"{exc}.")
+            return await failed(f"{exc}.")
         if not state.run_lock.acquire(blocking=False):  # not while Update database or a setup task writes
-            return failed("another task is running. Wait a moment and try again.")
+            return await failed("another task is running. Wait a moment and try again.")
         try:
             await run_in_threadpool(brief.render, cfg, state.ctx.cache_db, profile, today, None, hidden, view)
         except UserError as exc:
-            return failed(f"{exc}.")
+            return await failed(f"{exc}.")
         except OSError as exc:
             state.log(exc)
-            return failed("a file couldn't be written. Try again.")
+            return await failed("a file couldn't be written. Try again.")
         finally:
             state.run_lock.release()
         return RedirectResponse(f"/briefs/{profile}/{today}?saved=1", status_code=303)
@@ -340,12 +359,14 @@ def router(state) -> APIRouter:
         path = pdf_path(base, profile, day) if base else None
         if path is None:
             return missing()
+        pages = page_count(path)
         return _render(
             "brief_view.html",
             mode=state.mode,
             profile=profile,
             day=day,
-            pages=page_count(path),
+            pages=pages,
+            holds=holds(base, profile, day, pages),
             file_name=file_name(profile, day),
             saved=saved == "1",
             allergies_unchecked=_allergies_unchecked(base, profile, day),

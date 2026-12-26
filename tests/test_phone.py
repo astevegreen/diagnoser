@@ -11,6 +11,7 @@ from diagnoser import cli, events, phone, regimen
 from diagnoser.errors import UserError
 from diagnoser.fixtures import EMAIL, MRN, OWNER, SPOUSE_EMAIL
 from diagnoser.layout import check_layout
+from diagnoser.rebuild import run_rebuild
 
 TS = "2026-11-20T14:30:00Z"
 
@@ -84,8 +85,6 @@ def test_checkin_becomes_an_event_and_is_archived(fx):
 
 @pytest.mark.parametrize("mark", ["\u2028", "\u2029", "\x85", "\r\n", "\x0b", "\x1c"], ids=ascii)
 def test_a_unicode_line_separator_in_a_note_survives_rebuild(fx, mark):
-    from diagnoser.rebuild import run_rebuild
-
     note = f"line one{mark}line two"
     _drop(fx, "r-001", answers={"issue": "left knee", "severity": "4", "notes": note})
     phone.run_import(fx.data_root, "desktop")
@@ -249,8 +248,9 @@ def test_confirm_list_confirms_only_what_was_ticked(fx):
 
 
 def test_confirm_list_with_nothing_on_it(fx):
+    run_rebuild(fx.ctx, fx.cfg)  # the database can say that no paper names a medicine
     _drop(fx, "r-018", section="confirm_list", answers={"confirmed_items": ["(nothing on the list)"]})
-    phone.run_import(fx.data_root, "desktop")
+    phone.run_import(fx.data_root, "desktop", fx.ctx.cache_db)
     [(_, ev)] = _phone_events(fx)
     assert ev["kind"] == "regimen_list_confirmed" and ev["items"] == []
 

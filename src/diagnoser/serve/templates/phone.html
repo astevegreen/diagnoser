@@ -19,6 +19,8 @@
   <h2>Quick notes{% if notes %}: {{ notes | length }} waiting{% endif %}</h2>
   {% if notes %}
   <p class="muted">Each note was read by plain rules on this PC, and a field the rules weren't sure of is left empty. Check it, change anything, then log it as a check-in. Until then a note isn't on any issue and no red-flag rule has seen it. The rules read the boxes you tick here, never the note's words. A medicine named here never changes the medication list.</p>
+  {% if note_issues %}{% include "_emergency.html" %}{% endif %}
+
   {% for n in notes %}
   {% set t = typed if typed is defined and typed and typed.action == "note_confirm" and typed.note == n.id else none %}
   {% set issue = t.issue_id if t else n.draft.issue_id %}
@@ -72,17 +74,30 @@
 {% if answers %}
 <section id="answers">
   <h2>Answers to settle yourself: {{ answers | length }}</h2>
+  {% if answers | selectattr("names") | list %}
   <p class="muted">These fit more than one medicine on your list, so none of them was changed. Make each change on the <a href="/medications?profile={{ profile }}">Medications page</a>, then remove it here. Removing an answer doesn't change your medicines. Medications can't take every change to an earlier date: if it refuses one, write it down for your doctor. If two medicines have the same name, correct one of the names there, so the next answer finds the right one.</p>
+  {% endif %}
   {% for a in answers %}
   <div class="maprow">
     <p><strong>{{ a.said }}</strong></p>
+    {% if not a.names %}
+    <p>Sent: nothing on the list.</p>
+    {% if a.since %}
+    <p>You have confirmed your list since, so there is nothing left to do here.</p>
+    {% else %}
+    <p>Not saved: {% if a.why %}{{ a.why | linked }}.{% else %}when it came in, the app couldn't be sure that your papers name no other medicine. Nothing stands in the way now, so confirm the list on Medications.{% endif %}</p>
+    {% endif %}
+    {% else %}
     <p>{{ "Ticked" if a.list else "Name sent" }}: {{ a.names | join(", ") }}{% for m in a.more %}<br>{{ m }}{% endfor %}</p>
     <p class="muted">{{ "Unclear on this list" if a.list else "It could be" }}:</p>
     <ul>{% for e in a.entries %}<li>{{ e }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if not a.since %}
     <p><a href="/medications?profile={{ profile }}">{{ "Confirm your list on Medications" if a.list else "Make this change on Medications" }}</a></p>
+    {% endif %}
     <form method="post" action="/phone/{{ profile }}">
       <input type="hidden" name="action" value="done"><input type="hidden" name="entry" value="{{ a.id }}">
-      <button type="submit" class="secondary" aria-label="Done, remove this: {{ a.said }}, {{ a.names | join(', ') }}">Done, remove this</button>
+      <button type="submit" class="secondary" aria-label="Done, remove this: {{ a.said }}, {{ a.names | join(', ') or 'nothing on the list' }}">Done, remove this</button>
     </form>
   </div>
   {% endfor %}

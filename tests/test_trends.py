@@ -184,7 +184,7 @@ HOSTILE = "</script><script>alert(1)</script>"
 def _hostile_rows():
     """One synthetic point whose printed name tries to close Plotly's script and open its own."""
     return [{"day": "2024-01-01", "value_std": 5.1, "comparator": None, "ref_low_std": 4.0, "ref_high_std": 5.6,
-             "analyte_raw": HOSTILE, "unit_std": "%", "doc_id": "d000000000000001", "source_kind": "digital", "doc_type": "lab"}]
+             "analyte_raw": HOSTILE, "unit_std": "%", "loinc": "4548-4", "unit_raw": "%", "value_raw": "5.1", "value_num": 5.1, "doc_id": "d000000000000001", "source_kind": "digital", "doc_type": "lab"}]
 
 
 def test_a_hostile_printed_name_stays_inert(conn):
@@ -240,7 +240,7 @@ def test_the_trends_page_lists_tests_timeline_and_follow_ups(tfx):
 
 def test_the_page_switches_profile(tfx):
     r = _client(tfx).get("/trends?profile=pb")
-    assert r.status_code == 200 and "No results with a standard test code (LOINC)" in r.text and "No dated documents yet." in r.text
+    assert r.status_code == 200 and "No lab result with a number has been checked in yet" in r.text and "No dated documents yet." in r.text
 
 
 def test_an_unknown_profile_falls_back_to_the_first(tfx):
@@ -293,9 +293,9 @@ def test_the_home_page_links_the_trends(tfx):
     assert 'href="/trends"' in home or 'href="/trends?' in home
 
 
-def test_empty_trends_explains_auto_matching_and_unclear_tests(fx):
+def test_empty_trends_says_why_in_plain_words(fx):
     run_rebuild(fx.ctx, fx.cfg)
     html = _client(fx).get("/trends?profile=pb").text
-    assert "matched automatically" in html
-    assert "without a clear match" in html
-    assert 'href="/mappings"' in html
+    empty = html[html.index("No lab result with a number has been checked in yet"):].split("</p>")[0]
+    assert "goes on a chart by itself after a save" in empty and "waits for your word" in empty and 'href="/review"' in empty
+    assert "LOINC" not in empty and "Update database" not in empty

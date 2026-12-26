@@ -433,7 +433,9 @@ def test_the_extract_page_and_its_run_use_the_second_model(lab, monkeypatch, fak
     assert f"Up to {preview.second_pages} of those pages may go to your second model" in page and preview.estimate in page
     second = _model(lab, model=SECOND)
     monkeypatch.setattr(cli, "make_second_transcriber", lambda cfg: second)
-    said = setup_page.run_extract_action(state, lab.cfg, _model(lab), file_type="pdf")
+    with pytest.raises(setup_page.NotAllRead, match="1 of 8 papers was read, and 7 were not") as stop:  # the fake has a reply for one PDF
+        setup_page.run_extract_action(state, lab.cfg, _model(lab), file_type="pdf")
+    said = str(stop.value)
     assert "also read by the second model" in said and len(second.calls) == 1 and _loaded(lab) == [FERRITIN, GLUCOSE]
 
 
@@ -453,7 +455,8 @@ def test_demo_mode_never_makes_the_second_model(lab, monkeypatch):
     state.mode = "fixtures"
     with pytest.raises(UserError, match="Demo mode"):
         setup_page.run_extract_action(state, lab.cfg, file_type="pdf")
-    setup_page.run_extract_action(state, lab.cfg, _model(lab), file_type="pdf")
+    with pytest.raises(setup_page.NotAllRead, match="1 of 8 papers was read"):  # it ran: the fake has a reply for one PDF
+        setup_page.run_extract_action(state, lab.cfg, _model(lab), file_type="pdf")
 
 
 # ---- the pair's reading test --------------------------------------------------------------
@@ -664,7 +667,8 @@ def test_a_page_that_still_holds_starts_any_batch_it_covers(opened):
     files = setup_page.preview_extract(opened.cfg).shown_files
     assert shown == {"shown_pages": str(extract.dry_run(opened.cfg, FIRST).pages), "shown_files": files, "shown_second_model": SECOND}
     r = opened.client.post("/setup/run/extract", data={"file_type": "pdf"} | shown, headers=POST)
-    assert r.status_code < 400 and opened.first.calls and len(opened.second.calls) == 1
+    assert "1 of 8 papers was read" in r.text and "Nothing was sent" not in r.text  # it started: the fake has a reply for one PDF
+    assert opened.first.calls and len(opened.second.calls) == 1
 
 
 def test_a_garbled_count_counts_as_none_shown():
@@ -800,7 +804,11 @@ def test_what_the_second_model_read_is_masked_like_the_row(lab):
     listed = "Quillon Testperson"
     assert scrub.survivors(listed)
     _read(lab, _model(lab, _changed(row=(0, {"ref_range": f"70-99 {listed}", "value": "19"}), extra={"analyte": listed}, facility="SynthLab"), SECOND))
-    for text in (json.dumps(_staging(lab)["checks"]), json.dumps(_verified(lab)), _page(lab).split("<main", 1)[-1]):
+    page = _page(lab).split("<main", 1)[-1]
+    for own in (f'<p class="muted">{listed} ·', f"Add it to {listed}'s privacy list"):  # whose paper it is, in the page's own words
+        assert page.count(own) == 1
+        page = page.replace(own, "")
+    for text in (json.dumps(_staging(lab)["checks"]), json.dumps(_verified(lab)), page):
         assert listed not in text
     assert "19 mg/dL" in _screen(lab)["labs"][0]["checks"][0]
     checks = [{"kind": trust.SECOND_DIFFERS, "table": "lab_results", "index": 0, "page": 1, "second": {"lab_results": [

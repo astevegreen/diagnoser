@@ -150,6 +150,7 @@ def clinic_authors(request, monkeypatch):
 def pressed(client, **choices) -> dict[str, str]:
     """What the New papers page's form sends when its button is pressed: its hidden fields, and the owner's `choices`."""
     page = client.get("/setup/run/extract", params={k: v for k, v in choices.items() if k in ("file_type", "batch_limit", "text_as_note")}).text
+    page = re.sub(r'<section id="send-again".*?</section>', "", page, flags=re.DOTALL)  # its button is another form
     return {n: html.unescape(v) for n, v in re.findall(r'name="(shown_\w+)" value="([^"]*)"', page)} | choices
 
 

@@ -228,7 +228,8 @@ target = "med-current"
 title = "What's being taken"
 text = """
 The list shows what is taken now, with the dose and since when. Further down, past medicines keep their
-dates, so the log shows what was taken when the problem started.
+dates, so the log shows what was taken when the problem started. When a paper you checked names a medicine,
+**Medicines your papers name** lets you compare it with this list.
 """
 
 [[chapter.step]]
@@ -261,8 +262,9 @@ page = "/trends"
 target = "trend-tests"
 title = "Test results over time"
 text = """
-Each test that appears in the records has a row: how many results there are, from when to when, and the
-latest. A test's name opens its chart, with the range the lab printed beside each result.
+Each test with a chart has a row: how many results there are, from when to when, and the latest. A test's
+name opens its chart, with the range the lab printed beside each result. A result that isn't on a chart yet
+is named above the table, with the reason below it.
 """
 do = "Open any test's chart by clicking its name. It opens in a window of its own; come back to this one."
 wait = { method = "GET", path = "/trends/{profile}/*.html" }

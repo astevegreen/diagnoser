@@ -117,6 +117,7 @@ v1 goals follow Decision 1's order, with Decision 2 placed before the brief (own
   - The page has:
     - check-ins;
     - the medication log, with "confirm current list" and the reconciliation queue, including agents' proposals;
+    - a paper's medicine lines beside the current list, after it is verified: the owner says what each line is for them, and the app works out no answer (owner, 26 Dec 2026);
     - the "ruled out, because…" buttons, red-flag acknowledgements, and the differential runs;
     - trend and timeline charts with a medication strip;
     - verification screens, with the page image beside the extracted fields;
@@ -447,7 +448,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - dates conflict;
   - an agent's proposed entry, from `regimen propose`. It changes nothing until the owner confirms it.
 
-  Answers are events.
+  Answers are events. The kinds about a paper's line (no log entry, doses, dates) are asked on that paper's medicines page, one question per line, not in the queue on Medications.
 - **Medication entries and "confirm current list"** are made on the page or through the Form only (§4.5).
 - **Python query helpers,** because SQLite views can't take parameters:
   - `regimen_on(profile, date)`;

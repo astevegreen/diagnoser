@@ -51,7 +51,7 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
-from diagnoser import brief, ideas, older_imports
+from diagnoser import brief, ideas, older_imports, papers_left
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import UserError
 from diagnoser.layout import DATE
@@ -106,9 +106,10 @@ def saved(root: Path, profile: str, day: str) -> dict:
 
 
 def show(root: Path, cache_db: Path, profile: str, day: str | None = None, today: str | None = None,
-         view: str | None = None) -> str:
+         view: str | None = None, cfg=None) -> str:
     """The brief as pseudonymized JSON: as it stands now, before it is fitted to one page, or the one saved on `day`.
 
+    With `cfg` it counts the papers whose results aren't in it yet (`papers_left.waiting`): counts alone, no file's name.
     In the set view the verdicts are `set_ranges.for_agents`', never the stored ones: on a test with a pregnancy or
     menopause range those would tell an agent the period's dates. A saved set-view brief holds the owner's verdicts, so
     only the agents' version `render` saved beside them (`brief.FOR_AGENTS`) is printed; without one it is refused."""
@@ -117,7 +118,7 @@ def show(root: Path, cache_db: Path, profile: str, day: str | None = None, today
     if day is not None and view is not None:
         raise UserError("a saved brief keeps the range view it was rendered in (its `range_view`); leave out --view")
     if day is None:
-        data = brief.current(root, cache_db, profile, today, view=brief.check_view(view), agents=True)
+        data = brief.current(root, cache_db, profile, today, view=brief.check_view(view), agents=True, papers=papers_left.waiting(cfg, profile))
     else:
         data = saved(root, profile, day)
         if brief.FOR_AGENTS in data or data.get("range_view", "printed") != "printed":

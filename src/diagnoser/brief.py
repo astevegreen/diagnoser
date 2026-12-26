@@ -49,9 +49,7 @@ Three steps, each its own function so tests can run them apart:
    the brief cites from it.
 2. **`render_html`** fills the Jinja template (autoescape on). The page has a
    CSP allowing no requests, and print CSS for one Letter page whose content
-   also fits A4. A medication's name and dose, a lab's flag, everything of an allergy
-   and an issue's history line wrap and are never cut off; the other cells are
-   one line, cut with an ellipsis.
+   also fits A4. Every cell wraps, so nothing on the page is cut off.
 3. **`html_to_pdf`** prints it with headless Microsoft Edge, in a throwaway
    browser profile, and **`append_pages`** appends the cited original pages
    with PyMuPDF, found the way the review screen finds them (the inventory,
@@ -60,7 +58,7 @@ Three steps, each its own function so tests can run them apart:
    wait for its mapped columns (M1.4 S4), since the raw cells are never shown:
    until then they count as not found.
 
-**One page:** wrapped doses and flags make the page's height depend on the text, so
+**One page:** wrapped cells make the page's height depend on the text, so
 `render` prints it, counts the pages, and while there are two or more prints
 again at the next step of `FITS`: smaller type first, then fewer rows of the
 other sections. No step takes away a current or planned medicine or an allergy. When they
@@ -113,18 +111,17 @@ import time
 import tomllib
 from collections.abc import Callable, Iterable
 from datetime import date
-from decimal import Decimal
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from diagnoser import allergy_log, allergy_words, history_form, ideas, issues, lab_partners, older_imports
+from diagnoser import allergy_log, allergy_words, history_form, ideas, issues, lab_partners, older_imports, papers_left, regimen
 from diagnoser.agent_scrub import birth_date
 from diagnoser.checks import outside
-from diagnoser.dates import local_day
+from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, iter_files
-from diagnoser.normalize import analyte_key, specimen_key
+from diagnoser.normalize import analyte_key, number_words, specimen_key
 from diagnoser.paths import atomic_write_bytes, atomic_write_text, tmp_name
 from diagnoser.place import place
 from diagnoser.trends import SET_COLUMNS
@@ -140,7 +137,7 @@ TITLES = {
     "allergies": "Allergies and test-confirmed negatives",
     "possibilities": "Open possibilities",
     "questions": "Questions",
-    "open_loops": "Open loops",
+    "open_loops": "Still to be done",
 }
 # In the Flag column when the lab printed no abnormal flag (owner's wording, 2 Dec 2026), so it never reads as the lab's own.
 COMPUTED_FLAG = "computed: outside printed range"
@@ -170,6 +167,7 @@ LABEL_MAX = 120
 # What follows "Allergies:" on a brief that lists none and has no answer of the person's to print. The second is for when a paper, or a sentence
 # of the person's, may name an allergy that isn't confirmed (`Standing.maybe`): the owner's words (25 Dec 2026).
 NOT_RECORDED, MAY_BE_ONE = "not recorded", "not confirmed. Please ask the patient."
+CHANGED_MONTHS = 6  # how far back a change of dose also prints the dose before it
 STOPPED_MONTHS = 6  # how far back a stopped medicine is listed (owner, 25 Dec 2026)
 CHECKINS_SHOWN = 5  # the latest severities shown as an issue's trajectory
 PRIOR_SHOWN = 2  # earlier values shown beside a lab result
@@ -368,13 +366,27 @@ def _lab_flag(r: dict, added: bool) -> str:
 def _outside(r: dict) -> str | None:
     """"H" or "L" for a result outside the range printed with it (standard units where both are known). A `<` or `>` value counts only
     when every value it allows is outside, the rule the review screen uses (`checks.outside`)."""
+    v, lo, hi = _bounds(r)
+    return None if v is None else outside(v, r["comparator"], lo, hi)
+
+
+def _bounds(r: dict) -> tuple[float | None, float | None, float | None]:
+    """A result's value and the low and high of its printed range, in standard units where both are known."""
     if r["value_std"] is not None and (r["ref_low_std"] is not None or r["ref_high_std"] is not None):
-        v, lo, hi = r["value_std"], r["ref_low_std"], r["ref_high_std"]
-    elif r["value_num"] is not None:
-        v, lo, hi = r["value_num"], r["ref_low"], r["ref_high"]
-    else:
-        return None
-    return outside(v, r["comparator"], lo, hi)
+        return r["value_std"], r["ref_low_std"], r["ref_high_std"]
+    return r["value_num"], r["ref_low"], r["ref_high"]
+
+
+def _inside(r: dict) -> bool:
+    """Whether every value the result allows is inside its printed range: "<10" is inside 0-20, but not surely inside "<5"."""
+    v, lo, hi = _bounds(r)
+    if v is None or (lo is None and hi is None):
+        return False
+    if r["comparator"] in ("<", "<="):
+        return hi is not None and v <= hi and (lo is None or lo <= 0)
+    if r["comparator"] in (">", ">="):
+        return hi is None and v >= lo
+    return not r["comparator"] and outside(v, None, lo, hi) is None
 
 
 def _way(r: dict) -> str | None:
@@ -387,7 +399,7 @@ def _value(r: dict) -> str:
     if r["value_raw"]:
         return f"{r['comparator'] or ''}{r['value_raw']}" if r["comparator"] and not r["value_raw"].startswith(r["comparator"]) else r["value_raw"]
     if r["value_num"] is not None:
-        return f"{r['comparator'] or ''}{r['value_num']:g}"
+        return f"{r['comparator'] or ''}{number_words(r['value_num'])}"
     return r["value_text"] or ""
 
 
@@ -396,11 +408,11 @@ def _range(r: dict) -> str:
         return r["ref_text"]
     lo, hi = r["ref_low"], r["ref_high"]
     if lo is not None and hi is not None:
-        return f"{lo:g}-{hi:g}"
+        return f"{number_words(lo)}-{number_words(hi)}"
     if hi is not None:
-        return f"<{hi:g}"
+        return f"<{number_words(hi)}"
     if lo is not None:
-        return f">{lo:g}"
+        return f">{number_words(lo)}"
     return ""
 
 
@@ -535,9 +547,59 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
             row["range"] = " ".join(x for x in (row["range"], row["range_source"]) if x)
     out["baseline_band"] = BASELINE_BAND
     out["needs_confirmation"] = needs_confirmation
+    latest = [mine[-1] for rs in series.values() if (mine := [r for r in rs if not mark(r.get("trust"))])]
+    out["nothing"] = None if listed else _no_abnormal(latest)
     out["range_sources"] = [{"key": f"S{i}", "body": b, "document": d, "year": y, "changed": c}
                             for i, (b, d, y, c) in enumerate(sources, 1)]
     return out
+
+
+def _no_abnormal(latest: list[dict]) -> str:
+    """What an empty "Abnormal labs" says, given each test's latest checked result: never a bare dash, which reads as "all normal".
+
+    Both views list a result by what the lab printed (`SET_VIEW_LISTS`), so both speak of the lab's range, never of a set one."""
+    if not latest:
+        return "No blood test results have been checked in yet."
+    held: dict[str, list[dict]] = {"inside": [], "unsure": [], "bare": []}
+    for r in latest:
+        held[_judged(r)].append(r)
+    inside, unsure, bare = len(held["inside"]), held["unsure"], len(held["bare"])
+    out = []
+    if inside == len(latest):
+        out.append("No test's latest checked result is marked outside the lab's range.")
+    elif inside:
+        out.append(f"Of {len(latest)} tests' latest checked results, {inside} {'is' if inside == 1 else 'are'} inside the lab's range or marked normal by the lab.")
+    if unsure:
+        names = f": {'; '.join(_as_printed(r) for r in unsure)}" if len(unsure) <= UNSURE_NAMED else ""
+        out.append(f"{len(unsure)} result{' has' if len(unsure) == 1 else 's have'} a mark or value that the app can't judge{names}.")
+    if bare:
+        out.append(f"{bare} test{'' if bare == 1 else 's'} came with no flag and no range to compare with, so this page can't say whether "
+                   f"{'its result is' if bare == 1 else 'their results are'} outside one.")
+    newest = max((r["day"] or "" for r in latest), default="")
+    out.append("This covers only the papers checked so far" + (f"; the newest result in them is from {newest}." if newest else "; their results carry no date."))
+    return " ".join(out)
+
+
+UNSURE_NAMED = 5  # up to this many results that the app can't judge are named, with what the lab printed; past it they are counted
+
+
+def _judged(r: dict) -> str:
+    """What can be said of a result that isn't listed as abnormal: "inside" its range (its lab's normal flag, or a value surely
+    within the bounds), "unsure" (a flag in words this app doesn't know, or a value it can't place), or "bare" (nothing to go by)."""
+    if (r["flag"] or "").strip():
+        return "unsure" if _lab_flag(r, True) else "inside"
+    if _inside(r):
+        return "inside"
+    ranged = (r["ref_text"] or "").strip() or any(r[k] is not None for k in ("ref_low", "ref_high", "ref_low_std", "ref_high_std"))
+    return "unsure" if ranged or r["comparator"] or (r["value_num"] is None and r["value_std"] is None) else "bare"
+
+
+def _as_printed(r: dict) -> str:
+    """A result as its lab printed it: the test, its value, and its flag or range."""
+    value = " ".join(x for x in (_value(r), r["unit_raw"]) if x) or "no value"
+    flag = (r["flag"] or "").strip()
+    beside = f', marked "{flag}"' if flag else f", range {_range(r)}" if _range(r) else ""
+    return f"{r['analyte_raw']} {value}{beside}"
 
 
 def _set_listed(printed: bool, status: str | None) -> bool:
@@ -560,7 +622,7 @@ def _set_cells(r: dict, row: dict) -> dict:
         unit, bounds = r["unit_std"] or "", _set_bounds(r)
         if bounds and (r["unit_raw"] or "").strip().casefold() != unit.strip().casefold():
             bounds = f"{bounds} {unit}".strip()
-        changed = (str(r["set_accepted_at"] or "")[:10] or True) if r["set_changed"] else None  # True: for agents, without the day
+        changed = (local_day(r["set_accepted_at"]) or True) if r["set_changed"] else None  # True: for agents, without the day
         return {"range": bounds, "flag": SET_FLAG_WORDS[status] + beside,
                 "range_kind": r["set_kind"], "verdict": status,
                 "_source": (r["set_body"], r["set_document"], r["set_year"], changed)}
@@ -577,9 +639,9 @@ def _set_bounds(r: dict) -> str:
     low, high = r["set_low"], r["set_high"]
     low_in, high_in = bool(r["set_low_inclusive"]), bool(r["set_high_inclusive"])
     if low is not None and high is not None and low_in and high_in:
-        return f"{low:g}-{high:g}"
-    parts = ([f"{'≥' if low_in else '>'}{low:g}"] if low is not None else []) + (
-        [f"{'≤' if high_in else '<'}{high:g}"] if high is not None else [])
+        return f"{number_words(low)}-{number_words(high)}"
+    parts = ([f"{'≥' if low_in else '>'}{number_words(low)}"] if low is not None else []) + (
+        [f"{'≤' if high_in else '<'}{number_words(high)}"] if high is not None else [])
     return ", ".join(parts)
 
 
@@ -612,21 +674,17 @@ def ranges_line(brief: dict) -> str:
 
 
 def _dose(p: dict) -> str:
-    """A period's dose and how often, whole. The Medications page's own text shortens an amount past six digits ("1e+06")
-    and has words only for the forms' choices, while the log takes any number of times a day or of days between."""
-    from diagnoser.regimen import FREQUENCIES
+    """A period's dose and how often, whole: the log takes any number of times a day or of days between."""
+    from diagnoser import regimen
 
-    def number(n: float) -> str:
-        said = f"{Decimal(str(n)):f}"
-        return said.rstrip("0").rstrip(".") if "." in said else said
-
+    number = regimen.number_text
     freq = json.loads(p["frequency"] or "{}")
     text = freq.pop("text", None)
-    often = next((label for label, choice in FREQUENCIES.items() if choice == freq), None)
+    often = next((label for label, choice in regimen.FREQUENCIES.items() if choice == freq), None)
     if not often and freq:
         often = f"{number(freq['per_day'])} times a day" if "per_day" in freq else f"every {number(freq['every_days'])} days"
     amount = None if p["dose_amount"] is None else number(p["dose_amount"])
-    return " ".join(x for x in (amount, p["dose_unit"], ", ".join(x for x in (often, text) if x)) if x) or "dose not given"
+    return " ".join(x for x in (amount, p["dose_unit"], ", ".join(x for x in (often, text) if x)) if x) or NO_DOSE
 
 
 def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int], open_reconciliation: int | None = None,
@@ -634,16 +692,15 @@ def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int],
     """The current medications, and apart from them, as `planned`, those with planned dates to come and none today: each item
     once, with the dose the Medications page shows (`regimen.standings`). Every one is listed, whatever the `limits`, which
     cut only the stopped ones."""
-    from diagnoser import regimen
-
     if not _has_table(conn, "regimen_periods"):
-        return _section([], None, available=False) | {"open_reconciliation": 0}
+        return _section([], None, available=False) | {"open_reconciliation": 0, "nothing": NO_MEDICINES}
     today = today or date.today().isoformat()
     items = sorted(regimen.standings(conn, profile, today), key=lambda i: (i["name_entered"] or "").casefold())
     # `until`: a planned course's last day in the range it is in today; None without a plan, or when a logged stop ends it first.
-    rows = [{"name": i["name_entered"], "kind": i["kind"], "dose": _dose(p), "since": p["start_date"] or "date unknown",
+    rows = [{"name": i["name_entered"], "kind": i["kind"], "dose": _dose(p), **_since(p, i["earlier"], today),
              "until": regimen.planned_last_day(p)} for i in items if i["state"] == "current" for p in [i["piece"]]]
     out = _section(rows, None)
+    out["nothing"] = None if rows else _no_medicines(conn, profile)
     out["planned"] = _section([{"name": i["name_entered"], "kind": i["kind"], "dose": _dose(i["dose"]) if i["dose"] else "dose not given",
                                 "next": i["piece"]["start_date"] if i["piece"] else None} for i in items if i["state"] == "planned"], None)
     n = open_reconciliation or 0
@@ -655,6 +712,45 @@ def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int],
     out["open_reconciliation"] = n
     out["stopped"] = _section(_stopped(conn, profile, today), limits["stopped"])
     return out
+
+
+NO_START, NO_DOSE = "start date not given", "dose not given"
+NO_MEDICINES = "No medicine is on the patient's list as taken now, and the patient hasn't confirmed that none is."
+
+
+def _no_medicines(conn: sqlite3.Connection, profile: str) -> str:
+    """What an empty list says: that nothing is taken only when the person confirmed an empty list, with the day they did."""
+    found = conn.execute("SELECT profile_id FROM profiles WHERE token = ?", (profile,)).fetchone()
+    confirmed = regimen._cached_log(conn).confirmed.get(found[0]) if found else None
+    if confirmed and not confirmed["items"]:
+        return f"No medicine is on the patient's list as taken now. The patient confirmed on {confirmed['date']} that nothing was."
+    return NO_MEDICINES
+
+
+def _never_taken(p: dict) -> bool:
+    """Whether a period ends on the very day it starts: a stop is the first day not taken, so its dose was put right the same day."""
+    return p["stop_precision"] == "day" and regimen.said_start(p) == (p["stop_date"], "day")
+
+
+def _since(piece: dict, earlier: list[dict], today: str) -> dict:
+    """What the list says of when a dose began, and of the ones before it (`regimen.Log.unbroken`): `since`, when this dose began,
+    also when a wrong one was typed and put right the same day; `taking_since`, when the first of an unbroken run of doses began,
+    where that says more; `dose_before`, the last other dose, when the change from it was in the last `CHANGED_MONTHS` months and
+    both doses, and the date, are known. A dose that began and ended within one month or year known no closer may be a typing
+    mistake too, so nothing is said of the dose before then."""
+    run, now = [p for p in earlier if not _never_taken(p)] + [piece], _dose(piece)
+    at = len(run) - 1
+    while at and now != NO_DOSE and _dose(run[at - 1]) == now:
+        at -= 1
+    (day, precision), (first, first_precision) = regimen.said_start(run[at]), regimen.said_start(run[0])
+    before = run[at - 1] if at else None
+    if before is not None:
+        maybe_wrong = before["stop_precision"] in ("month", "year") and regimen.said_start(before) == (before["stop_date"], before["stop_precision"])
+        if (precision == "unknown" or maybe_wrong or NO_DOSE in (now, _dose(before))
+                or regimen.bounds(day, precision)[1] < _months_before(today, CHANGED_MONTHS)):
+            before = None
+    return {"since": day or NO_START, "taking_since": (first or NO_START) if (first, first_precision) != (day, precision) else None,
+            "dose_before": _dose(before) if before else None}
 
 
 def _months_before(day: str, months: int) -> str:
@@ -671,8 +767,6 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
     RxNorm codes (or typed names) and the same known form: when that isn't sure, both are listed; none between two planned ranges, which
     isn't stopped; and none never taken, which has no period. A stop known to its month or year counts when it may fall in
     those months, and one with no date only when the medicine was started in them. The reason is the log's own."""
-    from diagnoser import regimen
-
     since = _months_before(today, STOPPED_MONTHS)
     items: dict[str, list[dict]] = {}
     for p in regimen._periods(conn, profile):
@@ -701,12 +795,15 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
         if not ended or again(ps[0]):
             continue
         last = ended[-1]
+        # A dose put right, or typed by mistake, on the day of the stop was never taken: the row gives the one before it.
+        run = [p for p in ended if (p["stop_date"], p["stop_precision"]) == (last["start_date"], "day") and not _never_taken(p)]
+        taken = run[-1] if run and _never_taken(last) else last
         dated = last["stop_precision"] != "unknown"
         if (last["stop_bounds"][1] if dated else last["start_bounds"][0]) < since:
             continue
         side = "side effect" if last["stopped_for_side_effect"] else ""
         reason = last["stop_reason"] or ""
-        row = {"name": last["name_entered"], "kind": last["kind"], "dose": _dose(last),
+        row = {"name": last["name_entered"], "kind": last["kind"], "dose": _dose(taken),
                "stopped": last["stop_date"], "precision": last["stop_precision"], "last_planned_day": regimen.planned_last_day(last),
                "reason": (f"{reason} (side effect)" if reason and side else reason or side) or None}
         at = min(last["stop_bounds"][1], today)
@@ -946,13 +1043,14 @@ def hidden_sections(values) -> tuple[str, ...]:
 def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
              closed: set[tuple[str, int]] = frozenset(), questions: dict | None = None, limits: dict[str, int] | None = None,
              open_reconciliation: int | None = None, hidden: tuple[str, ...] = (), view: str = "printed",
-             agents: bool = False, allergies: allergy_log.Standing | None = None) -> dict:
+             agents: bool = False, allergies: allergy_log.Standing | None = None, papers: dict | None = None) -> dict:
     """The brief's content for one profile, from the cache. `open_loops` is the hook for M5's scanner;
     `closed` names follow-ups closed in the event files since the last rebuild; `questions` is the latest draft;
     `limits` replaces some of `LIMITS`; `hidden` names sections the owner left out, which are neither printed nor cited;
     `view` is the range the labs are judged against (`check_view`), recorded as `range_view` with the set view's
     sources as `range_sources`; `agents` gives the set view the verdicts agents may see (`_labs`); `allergies`
-    is what the person says of theirs (`allergy_log.standing`), without which the brief never says there are none."""
+    is what the person says of theirs (`allergy_log.standing`), without which the brief never says there are none.
+    `papers` counts the papers whose results can't be here yet (`papers_left.waiting`)."""
     limits = LIMITS | (limits or {})
     view = check_view(view)
     require_profile(conn, profile)
@@ -996,6 +1094,7 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
         "range_view": view,
         "range_sources": [] if "labs" in hidden else sources,
         "held_rows": held_rows,
+        "papers": papers,
     }
 
 
@@ -1014,6 +1113,8 @@ def _emptied(section: dict) -> dict:
         out["none_known"], out["instead"], out["unchecked"] = None, NOT_RECORDED, False
     if "waiting" in out:
         out["waiting"] = 0
+    if "nothing" in out:
+        out["nothing"] = None
     return out
 
 
@@ -1041,6 +1142,7 @@ def counts(brief: dict) -> dict[str, int]:
 def _env() -> Environment:
     env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=True, trim_blocks=True, lstrip_blocks=True)
     env.filters["local_day"] = local_day  # a ruling's UTC stamp, printed as the day it was here
+    env.filters["day_words"] = day_words  # "6 Mar 2027": a date in figures is read as another day where the order differs
     return env
 
 
@@ -1080,7 +1182,7 @@ def render_html(brief: dict, who: dict[str, str] | None = None, size: float = FI
         raise ValueError(f"the brief was assembled in the {made} view, not the {view} view")
     return _env().get_template("brief.html").render(
         brief=brief, s=brief["sections"], who=who or {}, size=size, hidden=brief.get("hidden", []), preview=preview,
-        view=made, ranges=ranges_line(brief), dagger=DAGGER, offer_set=set_view_ready(), may_be_one=MAY_BE_ONE,
+        view=made, ranges=ranges_line(brief), dagger=DAGGER, offer_set=set_view_ready(), may_be_one=MAY_BE_ONE, papers_said=papers_left.lines(brief.get("papers")),
     )
 
 
@@ -1274,23 +1376,21 @@ def _tabular_rows(root: Path, doc_id: str) -> list[dict] | None:
 
 
 def tabular_pages(label: str, doc_id: str, rows: list[dict], runs: list[list[int]]) -> list[str]:
-    """The cited lines of a mapped lab table, rendered from its mapped columns only."""
+    """The cited lines of a mapped lab table, rendered from its mapped columns only. What is wider than its column goes on
+    below in it: a value or a range that is cut reads as another one."""
     import textwrap
+    from itertools import zip_longest
 
     cited_rows = [r for r in rows if any(a <= (r.get("line") or 0) <= b for a, b in runs)]
-    body: list[str] = ["Line  Test                 Value       Unit      Range          Flag  Collected"]
+    widths = (4, 20, 10, 8, 13, 4, 10)
+    heads = ("Line", "Test", "Value", "Unit", "Range", "Flag", "Collected")
+    body: list[str] = ["  ".join(h.ljust(w) for h, w in zip(heads, widths)).rstrip()]
     body.append("-" * len(body[0]))
     for r in cited_rows:
-        line_s = f"{r.get('line', ''):>4}"
-        test_s = str(r.get("analyte_raw") or "")[:20].ljust(20)
-        val_s = str(r.get("value_raw") or "")[:10].ljust(10)
-        unit_s = str(r.get("unit_raw") or "")[:8].ljust(8)
-        rng_s = str(r.get("ref_text") or "")[:13].ljust(13)
-        flg_s = str(r.get("flag") or "")[:4].ljust(4)
-        col_s = str(r.get("collected_at") or "")[:10]
-        row_txt = f"{line_s}  {test_s} {val_s}  {unit_s}  {rng_s}  {flg_s}  {col_s}".rstrip()
-        parts = textwrap.wrap(row_txt, _TEXT_WIDTH, drop_whitespace=False) or [""]
-        body.extend(parts)
+        cells = [str(r.get("line", "")).rjust(4), *(str(r.get(k) or "") for k in ("analyte_raw", "value_raw", "unit_raw", "ref_text", "flag")),
+                 str(r.get("collected_at") or "")[:10]]
+        for parts in zip_longest(*(textwrap.wrap(c, w, drop_whitespace=i > 0) or [""] for i, (c, w) in enumerate(zip(cells, widths))), fillvalue=""):
+            body.append("  ".join(p.ljust(w) for p, w in zip(parts, widths)).rstrip())
     stamp = f"{label}  {doc_id} lines {_runs_label(runs)}"
     per = _TEXT_LINES - 2
     return ["\n".join([stamp, "", *body[k:k + per]]) for k in range(0, max(len(body), 1), per)]
@@ -1383,7 +1483,8 @@ def allergies_now(root: Path, cache_db: Path, profile: str) -> tuple[allergy_log
 
 def current(root: Path, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
             limits: dict[str, int] | None = None, hidden: tuple[str, ...] = (), view: str = "printed",
-            stale_ok: bool = False, agents: bool = False, said: allergy_log.Standing | None = None) -> dict:
+            stale_ok: bool = False, agents: bool = False, said: allergy_log.Standing | None = None,
+            papers: dict | None = None) -> dict:
     """The brief assembled now: the cache, the closures in the event files and the newest drafted questions.
 
     Refuses while the cache lacks an entry `evidence.WATCHED` covers, so a medication changed a minute ago is never
@@ -1393,7 +1494,8 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
     Open reconciliation rows are counted from the cache plus answered events.
     In the set `view` it refuses first while the cache lacks a set-range decision (`set_ranges.stale`), unless
     `stale_ok` (the preview, which shows a banner instead and is told so by `range_stale`). `agents`: see `assemble`.
-    `said` is where the allergies stand (`allergies_now`), when the caller knows it: working it out reads every document."""
+    `said` is where the allergies stand (`allergies_now`), when the caller knows it: working it out reads every document.
+    `papers` is `papers_left.waiting`, which needs this computer's folders; without it the brief says it doesn't know."""
     from diagnoser import brief_agent, evidence, followups, home_readings, panels, reconcile, set_ranges
     from diagnoser.trends import open_cache
 
@@ -1415,14 +1517,21 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
         if panels.stale(conn, root):  # a panel is one decision for everyone, so it may be in another profile's log
             raise UserError(PANELS_STALE)
         closed = followups.closed_in_files(root, profile, conn)
-        open_rec = len(reconcile.open_rows_conn(conn, root, profile))
+        open_rec = reconcile.open_count(conn, root, profile)
         if said is None:
             older = older_imports.load(root, profile)
             said = allergy_log.standing(root, profile, bool(paper_allergies(conn, profile, older)), older)
-        made = assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits,
-                        open_rec, hidden, view, agents, said)
+        listed: list[dict] = []
+
+        def loops(*args) -> list[dict]:
+            listed.extend(got := open_loops(*args))
+            return got
+
+        made = assemble(conn, profile, today, loops, closed, brief_agent.latest(root, profile, today), limits,
+                        open_rec, hidden, view, agents, said, papers or dict(papers_left.UNKNOWN))
         if stale_ok:  # the preview's banner; never saved, as only `render` writes `brief.json` and it never passes this
             made["range_stale"] = stale
+            made["loops_at"] = [f"{r.get('doc_id')}-{r.get('row')}" for r in listed]  # each one's own form on Trends, in the section's order
             made["papers_behind"] = papers_behind(conn, root, cache_db, profile)
         return made
     finally:
@@ -1446,7 +1555,7 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
            hidden: tuple[str, ...] = (), view: str = "printed") -> tuple[Path, dict[str, int]]:
     """Assemble, render and save the brief with its appendix, less the `hidden` sections, its labs in the range `view`.
     Returns the PDF's path and counts. A second brief on the same day replaces the first, and its `brief.json` records
-    the view it was made in (`range_view`). In the set view it also holds the brief as agents may see it (`FOR_AGENTS`),
+    the view it was made in (`range_view`) and how many pages come before the appendix (`brief_pages`). In the set view it also holds the brief as agents may see it (`FOR_AGENTS`),
     the only part of it `brief show` prints. Refuses, with nothing written, while papers changed since the cache was made
     (`papers_behind`), as `current` does for a late log entry."""
     from diagnoser.pdflib import pymupdf
@@ -1463,12 +1572,13 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
                 raise UserError(PAPERS_STALE)
         finally:
             conn.close()
+    left = papers_left.waiting(cfg, profile)
     said, _papers = allergies_now(cfg.data_root, cache_db, profile)
     if view == "set":  # at the full caps: the step that fits the owner's page follows the owner's verdicts
-        extra = {FOR_AGENTS: current(cfg.data_root, cache_db, profile, today, open_loops, None, hidden, view, agents=True, said=said)}
+        extra = {FOR_AGENTS: current(cfg.data_root, cache_db, profile, today, open_loops, None, hidden, view, agents=True, said=said, papers=left)}
     html = None
     for size, limits in FITS:
-        brief = current(cfg.data_root, cache_db, profile, today, open_loops, limits, hidden, view, said=said)
+        brief = current(cfg.data_root, cache_db, profile, today, open_loops, limits, hidden, view, said=said, papers=left)
         if (now := render_html(brief, who, size, view=view)) == html:
             continue  # the step had nothing to cut, so it would print the same pages
         html = now
@@ -1482,6 +1592,7 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
             break
     data, appended, missing = append_pages(cfg, data, brief["cited"])
     atomic_write_bytes(folder / PDF, data)
+    atomic_write_text(folder / INPUT, json.dumps(brief | extra | {"brief_pages": brief_pages}, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
     return folder / PDF, counts(brief) | {"brief_pages": brief_pages, "appended": appended, "not_found": missing}
 
 

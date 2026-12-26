@@ -31,7 +31,7 @@
   <p>{{ rep.files }} file(s) in the archive, {{ rep.commits }} commit(s) of history.</p>
   {% if rep.hard %}<p class="banner fail">{{ rep.hard | length }} hard fail(s): don't share this copy.</p>
   {% elif rep.ok %}<p class="banner ok">No hard fails.</p>{% endif %}
-  {% for what in rep.not_checked %}<p class="banner warn">Not checked: {{ what }}.</p>{% endfor %}
+  {% for what in rep.not_checked %}<p class="banner warn">Not checked: {{ what | linked }}.</p>{% endfor %}
   {% if rep.hard %}{{ hits(rep.hard) }}{% endif %}
 </section>
 <section id="for-review">

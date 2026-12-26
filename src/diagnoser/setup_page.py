@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import sqlite3
 import tomllib
 from dataclasses import dataclass, field, replace
@@ -53,9 +54,10 @@ from diagnoser import (
 from diagnoser.config import (
     EXTRACT_PAGE_CEILING, SECOND_MODEL_RE, ConfigError, Context, MachineConfig, same_model, validate_exclude_pattern,
 )
-from diagnoser.dates import normalize_compact_date, normalize_valid_compact_date
+from diagnoser.dates import is_ahead, local_day, normalize_compact_date, normalize_valid_compact_date, not_yet
 from diagnoser.errors import UserError, log_exception, redact
 from diagnoser.paths import _canon, atomic_write_text, is_exclude_pattern, is_within, nfc
+from diagnoser.serve.page_words import page_words
 from diagnoser.serve.tasks import TaskCancelled
 
 _PROFILE_RE = re.compile(layout.PROFILE)
@@ -200,6 +202,11 @@ class ExtractPreview:
         return " ".join(f"{f.doc_id}:{f.way}" for f in self.files)
 
     @property
+    def refused(self) -> int:
+        """The papers whose reply was paid for and couldn't be used: only the page's own button sends them again."""
+        return self.skipped.get(UNUSABLE, 0)
+
+    @property
     def total_skipped(self) -> int:
         return self.unmapped_csv + sum(self.skipped.values())
 
@@ -280,6 +287,10 @@ def _load_identities_raw(root: Path) -> tuple[dict[str, dict[str, list[str]]], s
     except UserError as exc:
         return {}, str(exc)
     return data.get("profiles", {}), None
+
+
+KEY_NEEDED = ("Needed to read PDFs and photos. Not needed for spreadsheets and notes: without it a note is kept on this computer, "
+              "and the results in it aren't picked out.")
 
 
 def _has_gemini_key(state: Any) -> tuple[bool, str | None]:
@@ -524,7 +535,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         key_done = False
         key_optional = False
         key_status = key_err or (
-            "Optional for spreadsheets and local scrubbed notes; add your Gemini API key if you want AI to read PDFs, scans, or structure text notes."
+            KEY_NEEDED
         )
     steps.append(SetupStep(
         id="gemini_key",
@@ -541,11 +552,11 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     agent_done = bool(cfg.agent_settings.settled)
     agent_optional = bool(cfg.agent_settings.not_used and not cfg.agent_settings.confirmed)
     if cfg.agent_settings.confirmed:
-        agent_status = f"Confirmed on {cfg.agent_settings.confirmed_at}."
+        agent_status = f"Confirmed on {local_day(cfg.agent_settings.confirmed_at)}."
     elif cfg.agent_settings.not_used:
-        agent_status = "Skipped — you marked that you don't use Claude or Antigravity on this computer. Agent read commands stay blocked."
+        agent_status = "Skipped — you marked that you don't use Claude or Antigravity on this computer. AI tools can't read your records through Diagnoser."
     else:
-        agent_status = "Confirm that AI training and telemetry are turned off before using AI read tools."
+        agent_status = "Confirm that AI training and telemetry are turned off before an AI tool reads your records."
     steps.append(SetupStep(
         id="agent_settings",
         number=4,
@@ -1048,7 +1059,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
             else _badge("warn", "Vault unavailable") if key_err
             else _badge("calm", "Optional — local mode ready") if gemini_step_optional
             else _badge("warn", "Next step") if next_id == "gemini_key"
-            else _badge("calm", "Optional for local CSVs/notes")
+            else _badge("calm", "Needed for PDFs and photos")
         ),
         "excludes": (
             _badge("ok", f"{excl_count} exclusion(s) active") if excl_count
@@ -1339,6 +1350,8 @@ def save_profile(root: Path, profile: str, form: dict[str, str], cfg: MachineCon
             date.fromisoformat(birth_raw)
         except ValueError:
             raise UserError("That birth date isn't a real calendar date.") from None
+        if is_ahead(birth_raw):
+            raise UserError(f"{not_yet(birth_raw)}. Check the birth date.")
 
     sex_given = "sex" in form
     sex = _sex_field(form.get("sex"))
@@ -1532,6 +1545,8 @@ def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
             date.fromisoformat(birth_raw)
         except ValueError:
             raise UserError("That birth date isn't a real calendar date.") from None
+        if is_ahead(birth_raw):
+            raise UserError(f"{not_yet(birth_raw)}. Check the birth date.")
 
     sex = _sex_field(one("sex"))
     order = _order_field(one("date_order"))
@@ -1643,7 +1658,11 @@ def redact_message(
     *,
     extra_labels: dict[str, str] | None = None,
 ) -> str:
-    """Redact file paths, API keys, and listed personal identifiers from any message shown in HTML."""
+    """Any message shown in HTML: file paths, API keys and listed personal identifiers redacted, and in the page's own words."""
+    return page_words(_redacted(ctx, cfg, text, extra_labels=extra_labels))
+
+
+def _redacted(ctx: Context, cfg: MachineConfig | None, text: str, *, extra_labels: dict[str, str] | None = None) -> str:
     labels = ctx.path_labels(cfg)
     if extra_labels:
         labels = {**labels, **extra_labels}
@@ -1780,7 +1799,7 @@ def explain_error(
     is_fixtures: bool = False,
 ) -> tuple[str, list[FixAction]]:
     """Redact an error and translate recoverable gate/setup errors into plain English + FixActions."""
-    redacted = redact_message(ctx, cfg, text, extra_labels=extra_labels)
+    redacted = _redacted(ctx, cfg, text, extra_labels=extra_labels)
     low = redacted.lower()
 
     plain = redacted
@@ -1800,8 +1819,8 @@ def explain_error(
         )
     elif "no record folders" in low or "no [raw_roots]" in low:
         plain = (
-            "No record folders are set up on this computer yet. Check machine status on the Home page "
-            "or run `uv run diagnoser doctor` in a terminal."
+            "No record folders are set up on this computer yet. Look under Data folder on the Home page, "
+            "or ask the person who set this up."
         )
     elif "no backup key" in low or "backup --new-key" in low:
         plain = (
@@ -1818,7 +1837,7 @@ def explain_error(
         plain = "Some files from a shared folder need a person assigned first. Open Inventory to assign each file."
 
     fixes = suggest_fixes(plain, action=action, status_code=status_code, is_fixtures=is_fixtures)
-    return plain, fixes
+    return page_words(plain), fixes
 
 
 def _write_action_log(logs_dir: Path, prefix: str, text: str) -> None:
@@ -1832,7 +1851,9 @@ def _write_action_log(logs_dir: Path, prefix: str, text: str) -> None:
         pass
 
 
-VALID_EXTRACT_TYPES = frozenset({"all", "pdf", "text", "csv"})
+SEND_AGAIN = "again"  # the batch of papers whose reply couldn't be used, sent only by its own button on New papers
+UNUSABLE = "the AI reader answered, but its answer couldn't be used"
+VALID_EXTRACT_TYPES = frozenset({"all", "pdf", "text", "csv", SEND_AGAIN})
 EXTRACT_BATCH_CHOICES = (3, 5, 10)  # the confirm screen's batch sizes (setup_extract.html)
 
 
@@ -1866,14 +1887,15 @@ def select_extract_candidates(
     """Select filtered/limited ready document IDs and compute the matching ExtractPreview.
 
     A document whose paid Gemini reply was refused (under the default model) is skipped while it would go to Gemini;
-    a text file staged as a local note never does. One without an author, or a personal one the owner hasn't cleared,
-    waits (sending.py)."""
+    a text file staged as a local note never does. `SEND_AGAIN` picks exactly those, under every other rule here. One without an
+    author, or a personal one the owner hasn't cleared, waits (sending.py)."""
     if file_type not in VALID_EXTRACT_TYPES:
         raise UserError("Unknown extract file type filter.")
     if batch_limit is not None and (isinstance(batch_limit, bool) or not isinstance(batch_limit, int) or batch_limit <= 0):
         raise UserError("Batch limit must be a positive whole number.")
 
-    root = cfg.data_root
+    root, again = cfg.data_root, file_type == SEND_AGAIN
+    text_as_note = text_as_note and not again
     ceiling = extract.page_ceiling(cfg)
     preview = ExtractPreview(ceiling=ceiling)
     if root is None:
@@ -1903,6 +1925,9 @@ def select_extract_candidates(
         if any((root / "verified").glob(f"*/{doc_id}.json")) or extract.is_staged(root, doc_id):
             preview.already_done += 1
             continue
+        uses_gemini = extract.uses_gemini(entry, text_as_note)
+        if again and not (uses_gemini and extract.is_rejected(root, doc_id, entry.sha256, model, entry.approved)):
+            continue
         if not entry.missing and not entry.problem and pages.is_web_asset(entry.kind, entry.format):
             preview.web_assets += 1
             continue
@@ -1919,9 +1944,8 @@ def select_extract_candidates(
         if entry.source_kind not in (*extract.EXTRACTABLE, pages.TEXT, pages.TABULAR):
             _skip("blank or unclassified")
             continue
-        uses_gemini = extract.uses_gemini(entry, text_as_note)
-        if uses_gemini and extract.is_rejected(root, doc_id, entry.sha256, model, entry.approved):
-            _skip("Gemini's reply didn't fit; run `extract <doc_id>` to send it again")
+        if uses_gemini and not again and extract.is_rejected(root, doc_id, entry.sha256, model, entry.approved):
+            _skip(UNUSABLE)
             continue
         if extract.too_long(entry, ceiling, text_as_note):
             _skip(extract.split_reason(ceiling))
@@ -1975,7 +1999,7 @@ def select_extract_candidates(
     if file_type == "all" and batch_limit is None:
         return None, preview
 
-    filtered = [item for item in ready_items if file_type == "all" or item[1] == file_type]
+    filtered = [item for item in ready_items if file_type in ("all", SEND_AGAIN) or item[1] == file_type]
     if batch_limit is not None:  # smallest first: a test batch of 3 files is never 3 long ones
         filtered = sorted(filtered, key=lambda item: item[2])[:batch_limit]
 
@@ -2030,7 +2054,8 @@ def unread_documents(root: Path, inv: inventory.Inventory, staged: bool = False)
 
 def unread_papers(cfg: MachineConfig, inv: inventory.Inventory, owners: dict[str, list[str]], *, tables: bool = True) -> int:
     """How many files of the last scan could be read now, or wait only for the owner to say who wrote them. Counted from
-    the inventory alone: Home shows it on every visit. `tables`: count spreadsheets too (not while one has no mapping)."""
+    the inventory alone: Home shows it on every visit. One whose reply couldn't be used is counted, since New papers offers to
+    send it again. `tables`: count spreadsheets too (not while one has no mapping)."""
     root = cfg.data_root
     assert root is not None
     verified = {p.stem for p in (root / "verified").glob("*/*.json")}
@@ -2044,8 +2069,7 @@ def unread_papers(cfg: MachineConfig, inv: inventory.Inventory, owners: dict[str
             continue
         if inventory.profile_of(e, owners) is None or extract.too_long(e, ceiling):
             continue
-        if doc_id in kept and (extract.is_staged(root, doc_id) or extract.is_rejected(
-                root, doc_id, e.sha256, transcribe.DEFAULT_MODEL, e.approved)):
+        if doc_id in kept and extract.is_staged(root, doc_id):
             continue
         found.add(e.file_sha256)
     return len(found)
@@ -2074,7 +2098,7 @@ def nothing_new(ctx: Context, cfg: MachineConfig, preview: ExtractPreview) -> tu
     out.append("Then press Add new papers again.")
     if waiting := len(review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))):
         out.append(f"{waiting} paper(s) read earlier {'is' if waiting == 1 else 'are'} ready for your review.")
-    if held := sum(n for why, n in preview.skipped.items() if why not in _SETTLED):
+    if held := sum(n for why, n in preview.skipped.items() if why not in _SETTLED and why != UNUSABLE):
         out.append(f"{held} other file(s) there can't be read as they are: see why they wait.")
     return "warn" if gone else "info", " ".join(out)
 
@@ -2269,7 +2293,7 @@ def run_import_action(state: Any, cfg: MachineConfig, *, on_progress=None, cance
         if cancel is not None and cancel.is_set():
             raise TaskCancelled(f"Import cancelled after {done_steps} of {len(cli.importers())} step(s).")
 
-    run = cli.run_all_imports(cfg, on_step=on_progress, check_cancel=_check_cancel)
+    run = cli.run_all_imports(cfg, on_step=on_progress, check_cancel=_check_cancel, cache_db=state.ctx.cache_db)
     notes = run.failure_notes()
     problems = run.problems() + notes
     if problems:
@@ -2383,13 +2407,15 @@ class ShownPages:
     second_model: str = ""
     files: dict[str, str] | None = None  # doc_id -> how it goes (sending.way), for each file it named; None for a form without them
     batch: bool = False  # it named one batch ("This batch: ..."), so any other file is outside it, one that stays here too
+    mark: str = ""  # the `again_mark` of a form that sends papers again
 
 
-def parse_shown(pages: str | None, second_model: str | None, files: str | None = None, batch: str | None = None) -> ShownPages:
+def parse_shown(pages: str | None, second_model: str | None, files: str | None = None, batch: str | None = None,
+                mark: str | None = None) -> ShownPages:
     """The page's own counts from its hidden fields. A missing or garbled count is none shown, and without its files the
     batch is refused (`check_extract_pages`)."""
     named = None if files is None else {doc_id: how for doc_id, _, how in (f.partition(":") for f in files.split())}
-    return ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""), named if pages is not None else None, bool(batch))
+    return ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""), named if pages is not None else None, bool(batch), str(mark or ""))
 
 
 def model_of(transcriber) -> str:
@@ -2401,6 +2427,8 @@ def extract_batch_href(file_type: str, batch_limit: int | None, text_as_note: bo
     """The confirm screen for one batch (the type and number are form choices, never a name)."""
     from urllib.parse import urlencode
 
+    if file_type == SEND_AGAIN:
+        return _SEND_AGAIN.href
     query = {"file_type": file_type, "batch_limit": batch_limit or "", "text_as_note": "1" if text_as_note else ""}
     return "/setup/run/extract?" + urlencode(query) + "#extract-confirm"
 
@@ -2479,6 +2507,129 @@ def check_extract_pages(
     )
 
 
+class NotAllRead(UserError):
+    """A run that stopped early or read nothing, in plain words. `read` of the `total` papers it set out to read were read, and
+    `fix` is the one place to go on from."""
+
+    def __init__(self, message: str, fix: FixAction, read: int = 0, total: int = 0):
+        super().__init__(message)
+        self.fix, self.read, self.total = fix, read, total
+
+
+_AGAIN = FixAction("Back to New papers", "/setup/run/extract")
+# Without a "#": from New papers itself, a link to a place on it would only scroll, and leave the old list and its old button standing.
+_SEND_AGAIN = FixAction("Go to New papers", "/setup/run/extract?look=again")
+_NEW_KEY = FixAction("Put in a new AI reader key", "/setup#gemini-key")
+_NO_ANSWER = ("The AI reader is too busy or isn't answering just now. Wait a while, then try again.", _AGAIN)
+# Why Gemini read nothing more, in ordinary words, and where to go. The first kind that a run met is said, in this order.
+_GEMINI_TROUBLE = {
+    transcribe.KEY_REJECTED: ("The AI reader key saved on this computer was refused, so no paper can be read with it. "
+                              "Put in a new key on Setup, then read the papers again.", _NEW_KEY),
+    transcribe.QUOTA_REACHED: ("The AI reader has reached its limit for now. Wait a few minutes, then try again. If it says the same, try again tomorrow. "
+                               "If it still says so then, ask the person who set this up to look at the limit.", _AGAIN),
+    "network": ("This computer couldn't reach the AI reader over the internet, or the connection broke off. Check that the internet works, then try again. "
+                "A paper that was being read may be charged again.", _AGAIN),
+    transcribe.UNAVAILABLE: _NO_ANSWER,
+    "timeout": _NO_ANSWER,
+    "request": ("The AI reader refused what was sent. Try again. If it says the same, ask the person who set this up.", _AGAIN),
+}
+
+
+def gemini_trouble(rep: extract.ExtractReport) -> list[tuple[str, FixAction]]:
+    """Why Gemini left papers unread, for the page, each reason once with the one thing that helps; none when it answered for each."""
+    return list(dict.fromkeys(said for kind, said in _GEMINI_TROUBLE.items() if kind in rep.unanswered))
+
+
+def again_mark(state: Any, cfg: MachineConfig, doc_ids: list[str]) -> str:
+    """What a "Send again" form was made for: the unusable answers kept for its papers, and that nothing was sent again since.
+    The second part changes with each such run (`run_extract_action`) and with each start of the page, as a connection that
+    broke off, or the same answer once more, leaves the kept answers as they were."""
+    kept = []
+    for doc_id in sorted(doc_ids):
+        for path in sorted((cfg.data_root / "staging").glob(f"*/{doc_id}.json")):
+            try:
+                transcripts = json.loads(path.read_text(encoding="utf-8"))["transcripts"]
+                kept.append([doc_id, {slot: entry for slot, entry in transcripts.items() if slot.startswith(transcribe.REJECTED)}])
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                kept.append([doc_id, None])
+    return hashlib.sha256(json.dumps([getattr(state, "again_round", ""), kept], sort_keys=True).encode()).hexdigest()
+
+
+def check_again(state: Any, cfg: MachineConfig, doc_ids: list[str] | None, shown: ShownPages | None) -> None:
+    """Refuse a "Send again" form that was used already, or whose papers or kept answers changed since: each sends at most once."""
+    if shown is not None and shown.mark != again_mark(state, cfg, doc_ids or []):
+        raise NotAllRead("This list has changed. Look at it again before sending.", replace(_SEND_AGAIN, label="Look at the list again"))
+
+
+def _skip_hints(skipped: dict[str, int]) -> list[tuple[str, FixAction]]:
+    """What the person can do about the files a run skipped, each with its page."""
+    reasons = " ".join(skipped).lower()
+    hints: list[tuple[str, FixAction]] = []
+    if "paid once" in reasons:  # transcribe_cached's words for a reply that was kept and can't be used
+        hints.append(("The AI reader answered, but its answer couldn't be used. New papers has a button to send such a paper again. "
+                      "Sending a paper again may cost money again", _SEND_AGAIN))
+    if "no profile" in reasons:
+        hints.append(("Some skipped files need a person assigned on Inventory", FixAction("Assign profiles on Inventory", "/inventory#assign")))
+    if any(why.lower() in reasons for why in (*sending.WAITING, sending.UNREADABLE, sending.LEFT_OUT)):
+        hints.append(("Some wait for you on Read new papers: say who wrote them, or check what would be sent", FixAction("Open New papers", "/setup/run/extract")))
+    if "it changed since" in reasons or "changed while this run" in reasons:
+        hints.append(("Some weren't on the page you started from, or changed since: press Add new papers to see them", FixAction("Back to Setup", "/setup#checklist")))
+    if "source mapping" in reasons:
+        hints.append(("Some spreadsheets need column mapping on Source map", FixAction("Open column mappings", "/sources")))
+    if "gemini api key" in reasons:
+        hints.append(("Add an AI reader key on Setup (or extract text files as local scrubbed notes)", FixAction("Add AI reader key", "/setup#gemini-key")))
+    if "file not found" in reasons or "file changed" in reasons or "not classified" in reasons:
+        hints.append(("Run Scan record folders again to refresh changed files", FixAction("Scan record folders", "/setup#checklist")))
+    return hints
+
+
+def _unexplained(rep: extract.ExtractReport, missed: int) -> int:
+    """How many of the `missed` papers none of the reasons said covers. A key or quota stop counts the paper it hit in `left`."""
+    known = rep.left + sum(n for kind, n in rep.unanswered.items() if kind not in (transcribe.KEY_REJECTED, transcribe.QUOTA_REACHED))
+    return max(0, missed - known - sum(n for why, n in rep.unread.items() if _skip_hints({why: n})))
+
+
+def _read_elsewhere(rep: extract.ExtractReport) -> str:
+    n = rep.elsewhere
+    return f" {n} {'was' if n == 1 else 'were'} already read on another computer." if n else ""
+
+
+def _not_all_read(rep: extract.ExtractReport, more: str) -> NotAllRead | None:
+    """What to say of a run that didn't read every paper it set out to, or None for one that did. `more` is said of the papers read.
+
+    The main reason and its page come first, then the other reasons, then how many papers none of them covers, then what to do
+    about files it never set out to read."""
+    total = rep.to_read - rep.elsewhere  # a paper that another computer read during the run is no failure of this one
+    read = min(rep.staged, total)
+    hints = _skip_hints(rep.skipped)
+    if read == total and (total or not hints):
+        return None
+    if not total:
+        first = "No papers were read."
+    elif read:
+        first = f"{read} of {total} papers {'was' if read == 1 else 'were'} read, and {total - read} {'was' if total - read == 1 else 'were'} not."
+    else:
+        first = "The paper wasn't read." if total == 1 else f"None of the {total} papers were read."
+    trouble, of_these = gemini_trouble(rep), _skip_hints(rep.unread) if total else hints
+    reasons = trouble + [(f"{h}.", fix) for h, fix in of_these]
+    unknown = ""
+    if (rest_of := _unexplained(rep, total - read)) or not reasons:
+        them = ("the other one" if rest_of == 1 else f"the other {rest_of}") if reasons else "it" if rest_of == 1 else "them"
+        unknown = f"Something went wrong while reading {them}. Try again. If it says the same, ask the person who set this up."
+        if not reasons:
+            reasons, unknown = [(unknown, _AGAIN)], ""
+    (why, fix), others = reasons[0], " ".join(said for said, _ in reasons[1:])
+    if others:
+        why += f" For some of them it was something else: {others}" if trouble else f" {others}"
+    if unknown:
+        why += f" {unknown}"
+    if left_out := [f"{h}." for h, fix_ in hints if (h, fix_) not in of_these]:
+        why += f" Other papers were left out from the start: {' '.join(left_out)}"
+    why += _read_elsewhere(rep)
+    rest = f"What was read is ready for your review.{more} The rest stay on the list, so nothing is lost." if read else "Nothing is lost: what wasn't read stays on the list."
+    return NotAllRead(f"{first} {why} {rest}", fix, read, total)
+
+
 def run_extract_action(
     state: Any,
     cfg: MachineConfig,
@@ -2491,12 +2642,16 @@ def run_extract_action(
     shown: ShownPages | None = None,
     on_progress=None,
     cancel=None,
+    counted=None,
 ) -> str:
-    """Extract pending documents (optionally filtered/limited) and return plain-English counts.
+    """Extract pending documents (optionally filtered/limited) and return plain-English counts. Raises `NotAllRead` for a run
+    that stopped early or read nothing. `counted(read, total)` is told how many papers were read of those it set out to read.
 
     A run over the page ceiling needs `confirm_pages`: the confirm screen's go-ahead, for this batch's page count.
     `shown` is what the page it was started from said it would send; a run never sends more."""
     gates.check_encryption(state.ctx, cfg, what="Read new papers")
+    again = file_type == SEND_AGAIN
+    text_as_note = text_as_note and not again
     model = model_of(transcriber)  # one model for the candidates and the page count, as the run uses
     doc_ids, preview = select_extract_candidates(
         cfg, file_type=file_type, batch_limit=batch_limit, text_as_note=text_as_note, model=model
@@ -2512,13 +2667,19 @@ def run_extract_action(
             )
         tr = cli.make_transcriber() if needs_gemini else None
         if isinstance(tr, transcribe.GeminiTranscriber) and tr._client is None and not keystore.has_gemini_key():
-            raise UserError("no Gemini API key is stored; the owner runs `uv run diagnoser set-gemini-key` in their own terminal")
+            raise UserError("no Gemini API key is stored; add one under AI reader key on Setup")
     else:
         tr = transcriber
+    if again:
+        check_again(state, cfg, doc_ids, shown)
     check_extract_pages(cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages, model=model,
                         file_type=file_type, batch_limit=batch_limit, shown=shown, files=preview.files)
+    if again and not doc_ids:
+        raise NotAllRead("Nothing was sent: none of these papers can be sent again as things are now. New papers shows how each one stands.", _AGAIN)
     # Held to what was checked just now, whatever the pages change while the run goes on.
     extra: dict[str, Any] = {"promised": preview.ways}
+    if again:
+        extra["again"] = True
     if text_as_note:
         extra["text_as_note"] = True
     if on_progress is not None:
@@ -2528,6 +2689,8 @@ def run_extract_action(
     if preview.second_pages and getattr(state, "mode", "real") != "fixtures":
         extra["second_transcriber"] = cli.make_second_transcriber(cfg)
     doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
+    if again:
+        state.again_round = secrets.token_hex(8)  # from here on papers may go out, so no form made before now is good again
     rep = extract.run_extract(
         cfg,
         tr,
@@ -2544,32 +2707,22 @@ def run_extract_action(
             f"Extract cancelled after staging {rep.staged} file(s) ({rep.rows_read()}).{dates_note}"
         )
 
-    skipped_count = sum(rep.skipped.values())
+    if preview.refused and extract.REJECTED_SKIP not in rep.skipped:  # a batch never held them, but no run says nothing of them
+        rep.skipped[extract.REJECTED_SKIP] = preview.refused
+    skipped_count = sum(rep.skipped.values()) - rep.elsewhere
+    said = f" {second}" if (second := extract.second_summary(rep)) else ""
+    if (unread := _not_all_read(rep, said + dates_note)) is not None:
+        raise unread
+    if counted is not None and (total := rep.to_read - rep.elsewhere):
+        counted(min(rep.staged, total), total)
     msg = (f"Extracted {rep.staged} file(s) ({rep.rows_read()}) ready for your review." if rep.staged
+           else "No papers were read here." if rep.elsewhere
            else "No new files were read, so there is nothing new to review.")
-    if said := extract.second_summary(rep):
-        msg += " " + said
-    msg += dates_note
+    msg += _read_elsewhere(rep) + said + dates_note
     if skipped_count:
         msg += f" {skipped_count} file(s) skipped."
-        hints: list[str] = []
-        reasons = " ".join(rep.skipped).lower()
-        if "no profile" in reasons:
-            hints.append("Some skipped files need a person assigned on Inventory")
-        if any(why.lower() in reasons for why in (*sending.WAITING, sending.UNREADABLE, sending.LEFT_OUT)):
-            hints.append("Some wait for you on Read new papers: say who wrote them, or check what would be sent")
-        if "it changed since" in reasons or "changed while this run" in reasons:
-            hints.append("Some weren't on the page you started from, or changed since: press Add new papers to see them")
-        if "source mapping" in reasons:
-            hints.append("Some spreadsheets need column mapping on Source map")
-        if "gemini api key" in reasons:
-            hints.append("Add an AI reader key on Setup (or extract text files as local scrubbed notes)")
-        if "file not found" in reasons or "file changed" in reasons or "not classified" in reasons:
-            hints.append("Run Scan record folders again to refresh changed files")
-        if hints:
-            msg += " " + "; ".join(hints) + "."
-    if rep.stopped:  # key rejected, quota reached, or Gemini unavailable: the rest wait for the next run
-        msg += f" {rep.stopped} {rep.left} file(s) left waiting for the next run."
+        if hints := _skip_hints(rep.skipped):
+            msg += " " + "; ".join(h for h, _ in hints) + "."
     return msg
 
 
