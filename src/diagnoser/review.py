@@ -82,7 +82,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, measured_fields, parse_range, signed_number, to_number
-from diagnoser import cultures, date_order, doclines, family, ideas, left_out, markdown_view, measurements, medicine_lines, pictures, questionnaires, rowkey
+from diagnoser import cultures, date_order, doclines, family, ideas, left_out, markdown_view, measurements, medicine_lines, pictures, questionnaires, rowkey, typed_over, whose_paper
 from diagnoser.dates import date_precision, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
@@ -493,7 +493,7 @@ def _waiting_items(root: Path, *, auto_read: bool = False) -> list[tuple[str, st
     Auto-read documents (empty ``verified_at`` with a ``reading`` block) stay in the waiting queue
     whenever any row derives to ``needs_review`` — including when ``auto_read=False`` or suspended.
     """
-    from diagnoser import trust
+    from diagnoser import not_mine, trust
 
     raw: list[tuple[str, str, str, dict]] = []
     trust_ctx = None
@@ -511,7 +511,7 @@ def _waiting_items(root: Path, *, auto_read: bool = False) -> list[tuple[str, st
         if not isinstance(data, dict) or "record" not in data:
             continue
         settled.add((profile, doc_id))
-        if data.get("status") not in ("verified", "skipped"):
+        if data.get("status") not in ("verified", "skipped") and not (data.get("moved_from") and not_mine.unfinished(root, profile, doc_id, data)):
             found.append((profile, doc_id, data))
     for path in sorted((root / "verified").glob("*/*.json")):
         profile, doc_id = path.parent.name, path.stem
@@ -1452,7 +1452,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "unread_rows": [u for u in staging.get("unread_rows") or [] if u.get("page") not in {x["page"] for x in unread_lines}],
         "doc_checks": ([here_waiting["_date_doubt_said"]] if doubt else [])
         + [DOC_CHECK_LABELS[k] for k in DOC_CHECK_LABELS if any(c.get("kind") == k for c in staging.get("checks") or [])],
-        "wrong_person": staging.get("wrong_person") or [],
+        "whose": _whose(root, profile, staging, draft),
+        "typed_over": typed_over.questions(staging, draft, cfg=cfg, doc_id=doc_id, reopened=reopened),
         "second_notes": second_notes,
         "candidate_dates": _shown_candidate_dates(staging, labs, others),
         "date_order": date_order.shown(staging, said_order),
@@ -1478,6 +1479,17 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "next": q[here + 1] if 0 <= here < len(q) - 1 else None,
         "progress": progress_counts(root, auto_read=auto_read),
     }
+
+
+def _whose(root: Path, profile: str, staging: dict, draft: dict) -> dict | None:
+    """The notice that a paper may be somebody else's, or None. `said`: "mine" when that was picked on a page that wasn't saved."""
+    from diagnoser import not_mine
+
+    if (found := whose_paper.asks(root, profile, staging)) is None:
+        return None
+    names = not_mine.household(root)
+    me = names.get(profile, profile)
+    return {"me": me, "several": len(names) > 1, "says": whose_paper.words(found, me, names), "said": draft.get("whose", "")}
 
 
 def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
@@ -1539,7 +1551,8 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "pages": 1, "lines": 0, "tabular_full": False, "mapping": None,
         "page_images": False, "text_lines": None, "rendered_markdown": None, "source_issue": None,
         "redacted_count": 0,
-        "uncited_lines": [], "unread_lines": [], "unread_medicines": [], "unchecked_medicine_pages": [], "unread_rows": [], "doc_checks": [], "wrong_person": [], "candidate_dates": [], "encoding": None,
+        "uncited_lines": [], "unread_lines": [], "unread_medicines": [], "unchecked_medicine_pages": [], "unread_rows": [], "doc_checks": [], "whose": None, "typed_over": [],
+        "candidate_dates": [], "encoding": None,
         "labs": labs, "first_check": None, "flagged": 0, "total_rows": len(labs) + sum(len(g["rows"]) for g in others),
         "folded": {}, "folded_total": 0, "focused_review": False, "focus": None,
         # Posted again as they came, so a row nobody checked doesn't become checked on the way through this page.
@@ -1816,6 +1829,9 @@ def _form_values(form: dict[str, str], record: dict) -> dict[str, str]:
                         keep[key] = resolve_date_form(form, key)
                 elif key in form:
                     keep[key] = form[key]
+    keep |= {k: v for k, v in form.items() if re.fullmatch(r"over-(?:lab|meas)-[0-9]{1,4}", k)}  # which value was meant (typed_over.py)
+    if form.get("whose") == whose_paper.MINE:
+        keep["whose"] = whose_paper.MINE
     keep |= {f"checked-{t}": "on" for t in FOLDED if form.get(f"checked-{t}") == "on"}
     return keep
 
@@ -2423,8 +2439,9 @@ def _check_pins(root: Path, profile: str, doc_id: str, record: dict, form: dict[
 def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine: str, now: str | None = None, *, cfg=None) -> dict:
     """Write the verified file and the event, then mark the staging file verified (it is kept). Returns the event.
 
-    With `cfg`, reports that waited only for the order this one teaches are read automatically where that is on."""
-    from diagnoser import trust
+    With `cfg`, as the page calls it, a value typed over one that stands on the paper is asked about first (typed_over.py), and
+    reports that waited only for the order this one teaches are read automatically where that is on."""
+    from diagnoser import not_mine, trust
 
     now = now or _now()
     staging = _load_for(root, profile, doc_id, form)
@@ -2440,6 +2457,11 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
             raise UserError("after this page was opened, it became unsure whether this document's dates are month first or day first, so nothing was "
                             "verified; what you typed is kept as a draft. The page below is up to date and shows every row: check each date, then "
                             "verify. If you can't see the rows, reload the page")
+    if who := not_mine.elsewhere(root, profile, doc_id, staging):  # checked for two people, it would stop every update of the database
+        raise UserError(not_mine.still_there(root, who))
+    asked = whose_paper.asks(root, profile, staging)
+    if asked and form.get("whose") != whose_paper.MINE:
+        raise UserError(whose_paper.SAY_FIRST)
     target = verified_path(root, profile, doc_id)
     reopened = staging.get("status") == REOPENED
     revising_auto = False
@@ -2466,6 +2488,10 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         revision, current = 1, None
     known = ({}, {}) if reopened else known_fact_decisions(root, profile, exclude_doc=doc_id)  # as `screen` shows them
     staged, staging = staging, date_order.reread(staging, form.get("date_order"))  # as the page gave its dates
+    over = typed_over.questions(staging, form, cfg=cfg, doc_id=doc_id, reopened=reopened) if cfg is not None else []
+    if any(not q["said"] for q in over):
+        raise UserError(typed_over.SAY_FIRST)
+    form = typed_over.settled(form, over)
     rec = verified_record(staging, form, machine, now, revision, _author(root, doc_id, staging), known=known, current=current if reopened else None)
     rec = {k: v for k, v in rec.items() if k not in ("reading", "date_order", "date_order_basis")}
     rec |= _order_fields(staged, form, checked=not rec.get(trust.NOT_CHECKED))
@@ -2492,7 +2518,7 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     is_rev = reopened or revising_auto
     event = {
         "id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_revised" if is_rev else "document_verified",
-        "doc_id": doc_id, "revision": revision, "edits": _edits(_prefilled(staged), rec),
+        "doc_id": doc_id, "revision": revision, "edits": _edits(_prefilled(staged), rec), **({"whose": whose_paper.MINE} if asked else {}),
     }
     if not reopened:
         # Dates in the wrong order are errors the checks missed, unless the document was held for its order.
@@ -2516,7 +2542,7 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
             atomic_write_text(target, before)
         raise
     left_out = {t: {i for i in range(len(staging["record"].get(t) or [])) if _leaves(form, _tables()[t][0], i)} for t in _DAY_FIELDS}
-    staging = staged | date_order.settled(staging, rec, left_out) | {"status": "verified", "verified_at": now}
+    staging = staged | date_order.settled(staging, rec, left_out) | {"status": "verified", "verified_at": now} | ({whose_paper.FIELD: whose_paper.answered(staged)} if asked else {})
     for k in ("review", "reopened", "reading", "unread_lines", "allergy_lines"):  # the lines aren't listed again, and no later masking reads this file
         staging.pop(k, None)
     if isinstance(staging.get("unread_medicines"), list):  # that one was missing can still be said, without its text
@@ -2550,16 +2576,24 @@ def _read_verified(path: Path, doc_id: str) -> dict:
     return rec
 
 
+def unseen_checks(rec: dict) -> list[dict]:
+    """The warnings on a verified file's rows that nobody has answered: a document read automatically has them."""
+    from diagnoser import trust
+
+    checks = rec["reading"].get("checks") or [] if trust.is_auto_read_doc(rec) else []
+    return [c for c in checks if isinstance(c, dict) and ("table" in c and "index" in c or c.get("kind") in trust.SECOND_NO_ROW)]
+
+
 def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None = None) -> dict:
     """Send a verified document back through the screen for a correction. Returns the event.
 
     One a person verified opens with no warnings: they were answered then. One read automatically keeps those of its rows,
     since nobody has seen them."""
-    from diagnoser import paper_medicines, trust
+    from diagnoser import paper_medicines
 
     now = now or _now()
     current = _read_verified(verified_path(root, profile, doc_id), doc_id)
-    unseen = current["reading"].get("checks") or [] if trust.is_auto_read_doc(current) else []
+    unseen = unseen_checks(current)
     path = staging_path(root, profile, doc_id)
     try:
         before = path.read_text(encoding="utf-8") if path.exists() else None
@@ -2580,11 +2614,12 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
         "record": {k: v for k, v in current.items() if k not in _META},
         "status": REOPENED, "reopened": {"from_revision": revision, "at": now, "machine": machine},
         "revisions": kept_revisions(staging, current),
-        "checks": [c for c in unseen if isinstance(c, dict) and ("table" in c and "index" in c or c.get("kind") in trust.SECOND_NO_ROW)],
+        "checks": unseen,
     }
     if not unseen:
         staging.pop("allergy_lines", None)
     staging.pop("review", None)
+    staging.pop("not_mine", None)  # of a paper that was being taken out when something went wrong: it is theirs still
     staging.pop("reading", None)  # one left by a correction made elsewhere since
     staging.pop("verified_at", None)
     event = {"id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_reopened", "doc_id": doc_id, "revision": revision}
@@ -2604,6 +2639,8 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
 
 def dismiss(root: Path, profile: str, doc_id: str, machine: str, reason: str = "", now: str | None = None) -> dict:
     """Mark a staged document skipped so it leaves the review queue without touching its raw file."""
+    from diagnoser import not_mine
+
     now = now or _now()
     staging = load(root, profile, doc_id)
     if open_reading(staging):
@@ -2643,20 +2680,23 @@ def dismiss(root: Path, profile: str, doc_id: str, machine: str, reason: str = "
     if "review" in staging:  # kept so Restore brings the draft back (`restore`)
         staging["dismissed_review"] = staging.pop("review")
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    not_mine.forget_unfinished(root, profile, doc_id)
+    # Before the files, so that no database made earlier passes for current when the computer goes off in between.
+    append_event(root, profile, machine, event)
     unlinked = False
     try:
+        atomic_write_text(path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
         if removed_auto_before is not None:
             vp.unlink()
             unlinked = True
-        append_event(root, profile, machine, event)
     except OSError:
         if before is None:
-            path.unlink()
+            path.unlink(missing_ok=True)
         else:
             atomic_write_text(path, before)
         if unlinked and removed_auto_before is not None:
             atomic_write_text(vp, removed_auto_before)
+        append_event(root, profile, machine, event | {"id": f"ev-{secrets.token_hex(8)}", "kind": "document_restored"})
         raise
     if date_order.proves(staging):  # it no longer doubts its lab's order; the others still wait for a person, for this can be undone
         _dates_again(root, profile, None)
@@ -2676,6 +2716,8 @@ def restore(root: Path, profile: str, doc_id: str, machine: str, now: str | None
         raise UserError(f"document {doc_id} isn't staged") from None
     if not isinstance(staging, dict) or "record" not in staging or staging.get("status") != "skipped":
         raise UserError("that document isn't dismissed; reload the page")
+    if staging.get("not_mine"):
+        raise UserError("that paper was taken out as somebody else's; use Put it back")
     if verified_path(root, profile, doc_id).exists():
         raise UserError("this document is already verified")
     before = path.read_text(encoding="utf-8")
@@ -2721,7 +2763,7 @@ def dismissed_items(root: Path, limit: int = DISMISSED_SHOWN) -> list[dict]:
             "doc_id": doc_id,
             "filename": e.name if (e := inv.entries.get(doc_id)) and e.path else doc_id,
             "doc_date": normalize_valid_compact_date(str(rec.get("doc_date") or "").strip()) or "",
-            "dismissed_at": str(data.get("dismissed_at") or ""),
+            "dismissed_at": str(data.get("dismissed_at") or ""), "not_mine": bool(data.get("not_mine")),
         })
     out.sort(key=lambda d: (d["dismissed_at"], d["profile"], d["doc_id"]), reverse=True)
     return out[:limit]
@@ -3171,6 +3213,15 @@ def _scrub_record_fields(record: dict, scrubber: Scrubber) -> dict:
     return out
 
 
+def _masked_whole(rec: dict, scrubber: Scrubber) -> dict:
+    """The same, the rows whose own fields hold a listed detail blanked too."""
+    from diagnoser import extract
+
+    out = _scrub_record_fields(rec, scrubber)
+    extract.blank_identity_rows(out, scrubber)
+    return out
+
+
 def _rescrub_before(staging: dict, scrubber: Scrubber) -> bool:
     """Mask the note kept under an open reading (note_reading.py) too, since setting the reading aside brings it back."""
     reading = open_reading(staging)
@@ -3188,6 +3239,34 @@ def _rescrub_before(staging: dict, scrubber: Scrubber) -> bool:
     return before != old
 
 
+def _mask_quoted(staging: dict, scrubber: Scrubber) -> tuple[bool, bool]:
+    """Mask what a staging file quotes from the page beside its record: the second reader's words, and the lines nobody read.
+    Returns (whether anything but the left-out results changed, whether one of those did)."""
+    changed, pieces_gone = _scrub_seconds(staging.get("checks"), scrubber), False
+    if isinstance(kept_lines := staging.get("unread_lines"), list):
+        kept_lines = [u for u in kept_lines if isinstance(u, dict) and "page" in u]
+        staging["unread_lines"] = left_out.masked_again(kept_lines, scrubber)
+        pieces_gone = staging["unread_lines"] != kept_lines
+    if isinstance(medicines := staging.get("unread_medicines"), list):
+        staging["unread_medicines"] = left_out.masked_again([u for u in medicines if isinstance(u, dict) and "page" in u], scrubber)
+        changed = staging["unread_medicines"] != medicines or changed
+    if isinstance(beside := staging.get("allergy_lines"), list):
+        staging["allergy_lines"] = medicine_lines.beside_again([b for b in beside if isinstance(b, dict)], scrubber)
+        changed = staging["allergy_lines"] != beside or changed
+    return bool(changed), pieces_gone
+
+
+def _mask_kept(kept: dict, scrubber: Scrubber, listed: Scrubber) -> None:
+    """The same for a file that is kept to be put back (not_mine.py), and the boxes of its draft that may hold a piece."""
+    changed = any(_mask_quoted(kept, scrubber))
+    draft = kept.get("review")
+    if isinstance(draft, dict) and isinstance(draft.get("draft"), dict):
+        draft["draft"], pages = _empty_pieces(draft["draft"], listed)
+        changed = changed or bool(pages)
+    if changed:  # a page opened before this still holds them: `_drawn_from` refuses it
+        kept["masked"] = (kept.get("masked") or 0) + 1
+
+
 def emptied_note(papers: list[str]) -> str:
     """What the page says after boxes were emptied (`_empty_pieces`); "" for none."""
     return f"Some boxes you had added were emptied, because they may have held part of that text. Fill them in again from the paper: {'; '.join(papers)}." if papers else ""
@@ -3197,7 +3276,7 @@ def mask_and_rescrub(
     root: Path, profile: str, term: str, field: str, machine: str, now: str | None = None
 ) -> dict[str, int]:
     """Add `term` under `profile`/`field` in `private/identities.json` and re-scrub staged and verified records."""
-    from diagnoser import extract, trust
+    from diagnoser import extract, not_mine, trust
 
     now = now or _now()
     if not re.fullmatch(PROFILE, profile or ""):
@@ -3261,7 +3340,7 @@ def mask_and_rescrub(
             new_rec = _scrub_record_fields(staging["record"], scrubber)
             blanked_checks = extract.blank_identity_rows(new_rec, scrubber)
             blanked_keys = {f"{_tables()[c.table][0]}-{c.index}-{f}" for c in blanked_checks for f in extract.UNSCRUBBED_FIELDS[c.table]}
-            changed = _scrub_seconds(staging.get("checks"), scrubber) or new_rec != staging["record"]
+            changed = new_rec != staging["record"]
             if blanked_checks:
                 existing_checks = list(staging.get("checks") or [])
                 existing_keys = {
@@ -3277,16 +3356,9 @@ def mask_and_rescrub(
                 staging["checks"] = existing_checks
             staging["record"] = new_rec
             changed = _rescrub_before(staging, scrubber) or changed
-            if isinstance(kept_lines := staging.get("unread_lines"), list):
-                kept_lines = [u for u in kept_lines if isinstance(u, dict) and "page" in u]
-                staging["unread_lines"] = left_out.masked_again(kept_lines, scrubber)
-                pieces_gone = staging["unread_lines"] != kept_lines
-            if isinstance(medicines := staging.get("unread_medicines"), list):
-                staging["unread_medicines"] = left_out.masked_again([u for u in medicines if isinstance(u, dict) and "page" in u], scrubber)
-                changed = staging["unread_medicines"] != medicines or changed
-            if isinstance(beside := staging.get("allergy_lines"), list):
-                staging["allergy_lines"] = medicine_lines.beside_again([b for b in beside if isinstance(b, dict)], scrubber)
-                changed = staging["allergy_lines"] != beside or changed
+            changed = not_mine.rescrub(staging, lambda rec: _masked_whole(rec, scrubber), scrubber, lambda kept: _mask_kept(kept, scrubber, listed_now)) or changed
+            quoted, pieces_gone = _mask_quoted(staging, scrubber)
+            changed = quoted or changed
             # A dismissed document keeps its draft under "dismissed_review" so
             # Restore can bring it back; it must be rescrubbed like a live one.
             for rev_key in ("review", "dismissed_review"):

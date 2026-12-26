@@ -34,6 +34,10 @@ The event kinds, each under `events/<profile>/`:
 - `regimen_stopped`: `item_id`, `date`, `precision`, `stop_reason`, `side_effect`;
 - `regimen_stop_undone`: `item_id`, `stop_id` (the id of the stop to take back). It only counts while that stop is the last
   thing that happened to the item's course; the course then runs on as if it had never been stopped;
+- `regimen_entry_undone`: `item_id`, `entry_id` (the id of the start or dose change to take back), on the same condition. A
+  dose change goes and the dose before it runs on; a start goes with its course and the planned dates on it. An item whose
+  every start was taken back stays on the log as one never taken (`withdrawn`). Nothing is removed from the events, and the
+  ids of the other periods stay as they were;
 - `regimen_list_confirmed`: `date`, `items` (the item ids on the list);
 - `regimen_planned`: `item_id`, `ranges` (`[{"from": day, "to": day}, ...]`);
 - `regimen_start_corrected`: `item_id`, `date`, `precision` (the open course's first start date; with
@@ -126,11 +130,12 @@ RECONCILE_KINDS = ("unlogged_mention", "rx_without_record", "dose_mismatch", "da
 # The kinds whose key carries a mention's position in its document: `<kind>:<doc_id>:<row>:<item_id>`.
 POSITIONAL_KEYS = ("dose_mismatch", "date_conflict")
 
-ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED, RENAMED, STOP_UNDONE = (
+ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED, RENAMED, STOP_UNDONE, ENTRY_UNDONE = (
     "regimen_item_added", "regimen_period_started", "regimen_dose_changed", "regimen_stopped", "regimen_list_confirmed",
     "regimen_planned", "regimen_start_corrected", "regimen_item_renamed", "regimen_stop_undone",
+    "regimen_entry_undone",
 )
-EVENT_KINDS = (ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED, RENAMED, STOP_UNDONE)
+EVENT_KINDS = (ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED, RENAMED, STOP_UNDONE, ENTRY_UNDONE)
 PIECE_STEP = 1_000_000  # `period_id` of a period's nth piece past its first: n steps after the period's own id
 MAX_RANGES = 50  # planned ranges per course
 COUNTS = ("regimen_items", "regimen_periods", "regimen_events_skipped")
@@ -359,12 +364,21 @@ class Log:
         self.items: dict[str, dict] = {}
         self.periods: list[dict] = []  # as logged; each names its `course`
         self.open: dict[str, dict] = {}  # item_id -> its open period
-        self.stops: dict[str, str] = {}  # item_id -> the id of the stop that ended its last course, which can be undone
+        # item_id -> its starts, dose changes and stops that stand, oldest first: the last one can be taken back
+        self.entries: dict[str, list[dict]] = {}
+        self.withdrawn: set[str] = set()  # the items whose every start was taken back
+        self.undone: set[str] = set()  # the ids of the starts, dose changes and stops that were taken back
         self.confirmed: dict[object, dict] = {}  # profile -> the last list-confirmed event
         self.plans: dict[int, tuple[tuple[str, str], ...]] = {}  # course -> its planned (first, last) days
         self.courses = 0
+        self.logged = 0  # the periods opened so far, those taken back too: each period keeps its number as its id
         self.skipped = 0
         self.files_skipped = 0  # event files that couldn't be opened, so the log may lack entries (`events.read_counted`)
+
+    @property
+    def stops(self) -> dict[str, str]:
+        """item_id -> the id of the stop that ended its last course, which can be undone."""
+        return {k: mine[-1]["id"] for k, mine in self.entries.items() if mine and mine[-1]["kind"] == STOPPED and mine[-1]["id"]}
 
     def apply(self, profile, ev: dict) -> None:
         """Apply one event, or count it skipped."""
@@ -380,7 +394,8 @@ class Log:
         trial.periods = [dict(p) for p in self.periods]
         same = {id(p): q for p, q in zip(self.periods, trial.periods)}
         trial.open = {k: same.get(id(v)) or dict(v) for k, v in self.open.items()}
-        trial.confirmed, trial.stops = dict(self.confirmed), dict(self.stops)
+        trial.confirmed, trial.entries = dict(self.confirmed), {k: list(v) for k, v in self.entries.items()}
+        trial.withdrawn, trial.undone, trial.logged = set(self.withdrawn), set(self.undone), self.logged
         trial.plans, trial.courses, trial.skipped = dict(self.plans), self.courses, self.skipped
         trial.files_skipped = self.files_skipped
         return trial
@@ -405,13 +420,13 @@ class Log:
         return [piece for _n, pieces in self.pieces(today) for piece in pieces]
 
     def pieces(self, today: str | None = None) -> list[tuple[int, list[dict]]]:
-        """Each logged period's place, from 1, and its pieces (`_cut`). With `today`, a stop or change that may be later is read
+        """Each logged period's place (`n`, kept when another is taken back) and its pieces (`_cut`). With `today`, a stop or change that may be later is read
         as no later, since the page takes none dated ahead; `rebuild` leaves it out, so that its rows don't change by the day."""
         courses: dict[object, list[dict]] = {}
         for p in self.periods:
             courses.setdefault(p.get("course"), []).append(p)
         spans = {id(p): span for mine in courses.values() for p, span in zip(mine, _spans(mine, today))}
-        return [(n, _cut(p, self.plans.get(p.get("course"), ()), spans[id(p)])) for n, p in enumerate(self.periods, 1)]
+        return [(p["n"], _cut(p, self.plans.get(p.get("course"), ()), spans[id(p)])) for p in self.periods]
 
     def last_taken(self, item_id: str, today: str, course: object) -> dict | None:
         """The period whose dose was the last of an item's that may have had a day: a dose put right, or typed by mistake, on the day
@@ -439,6 +454,10 @@ class Log:
         else:
             wanted = open_course
         return [p for p in self.periods if p["course"] == wanted] if wanted is not None else []
+
+    def stands(self, course: int) -> bool:
+        """Whether a course is still on the log: its start wasn't taken back."""
+        return any(p["course"] == course for p in self.periods)
 
     def surely_untaken(self, course: int) -> bool:
         """Whether a course surely had no day taken: every day its stop can mean is before its first planned day, and
@@ -566,6 +585,9 @@ class Log:
                 if end is None or bounds(start, ev["precision"])[1] < end:
                     raise Skip("the item already has an open period")
                 self._close(self.open[item["item_id"]], end, "day", None, False)  # its plan ended it
+                ended = True
+            else:
+                ended = False
             last = next((p for p in reversed(self.periods) if p["item_id"] == item["item_id"]), None)
             if last is not None and bounds(start, ev["precision"])[1] < bounds(last["stop_date"], last["stop_precision"])[0]:
                 raise Skip("the start is before the item's last stop")
@@ -582,6 +604,8 @@ class Log:
             }
             self.courses += 1
             self._open(period | {"course": self.courses})
+            self.withdrawn.discard(item["item_id"])
+            self._entered(item, ev, start, course=self.courses, ended=ended)
         elif kind == CHANGED:
             item = self._item(profile, ev)
             current = self.open.get(item["item_id"])
@@ -604,6 +628,7 @@ class Log:
                 nxt["source"] = ev["source"]
             self._close(current, day, ev["precision"], None, False)
             self._open(nxt)
+            self._entered(item, ev, day, course=current["course"])
         elif kind == STOPPED:
             item = self._item(profile, ev)
             current = self.open.get(item["item_id"])
@@ -614,16 +639,29 @@ class Log:
             if not isinstance(ev.get("side_effect", False), bool):
                 raise Skip("`side_effect` isn't true or false")
             self._close(current, day, ev["precision"], _text(ev, "stop_reason"), ev.get("side_effect", False))
-            if isinstance(ev.get("id"), str):
-                self.stops[item["item_id"]] = ev["id"]
+            self._entered(item, ev, day, course=current["course"])
         elif kind == STOP_UNDONE:
             item = self._item(profile, ev)
             if not isinstance(ev.get("stop_id"), str) or self.stops.get(item["item_id"]) != ev["stop_id"]:
                 raise Skip("that stop was undone already, or the item was started again since")
-            last = next(p for p in reversed(self.periods) if p["item_id"] == item["item_id"])
-            last.update(stop_date=None, stop_precision=None, stop_reason=None, stopped_for_side_effect=0)
-            self.open[item["item_id"]] = last
-            del self.stops[item["item_id"]]
+            self._reopen(item["item_id"])
+            self.entries[item["item_id"]].pop()
+            self.undone.add(ev["stop_id"])
+        elif kind == ENTRY_UNDONE:
+            item = self._item(profile, ev)
+            mine = self.entries.get(item["item_id"]) or [{"id": None}]
+            if not isinstance(ev.get("entry_id"), str) or mine[-1]["id"] != ev["entry_id"] or mine[-1]["kind"] == STOPPED:
+                raise Skip("that entry was taken back already, or something was entered for the item since")
+            entry = mine.pop()
+            self.undone.add(ev["entry_id"])
+            gone = self.open.pop(item["item_id"])
+            self.periods = [p for p in self.periods if p is not gone]
+            if entry["kind"] == CHANGED or entry["ended"]:
+                self._reopen(item["item_id"])
+            if entry["kind"] == STARTED:
+                self.plans.pop(gone["course"], None)
+                if not mine:
+                    self.withdrawn.add(item["item_id"])
         elif kind == CONFIRMED:
             check_date(ev.get("date"), "day")
             items = ev.get("items") or []
@@ -665,6 +703,9 @@ class Log:
                 raise Skip("the start is after the item's planned dates end")
             first["start_date"] = day
             first["start_precision"] = ev["precision"]
+            mine = self.entries.get(item["item_id"], [])
+            self.entries[item["item_id"]] = [
+                e | {"date": day, "precision": ev["precision"]} if e["kind"] == STARTED and e["course"] == first["course"] else e for e in mine]
         elif kind == RENAMED:
             item = self._item(profile, ev)
             name = _text(ev, "name")
@@ -691,9 +732,22 @@ class Log:
             raise Skip("the date is before the period started")
 
     def _open(self, period: dict) -> None:
+        self.logged += 1
+        period["n"] = self.logged
         self.open[period["item_id"]] = period
-        self.stops.pop(period["item_id"], None)
         self.periods.append(period)
+
+    def _entered(self, item: dict, ev: dict, day: str | None, *, course: int, ended: bool = False) -> None:
+        """Remember an entry that can be taken back. `ended`: it closed the course before it, whose planned dates were over."""
+        eid = ev.get("id") if isinstance(ev.get("id"), str) else None
+        self.entries.setdefault(item["item_id"], []).append(
+            {"id": eid, "kind": ev["kind"], "date": day, "precision": ev["precision"], "course": course, "ended": ended})
+
+    def _reopen(self, item_id: str) -> None:
+        """The item's last period runs on, as if it had never been closed."""
+        last = next(p for p in reversed(self.periods) if p["item_id"] == item_id)
+        last.update(stop_date=None, stop_precision=None, stop_reason=None, stopped_for_side_effect=0)
+        self.open[item_id] = last
 
     def _close(self, period: dict, day: str | None, precision: str, reason: str | None, side_effect: bool) -> None:
         period.update(stop_date=day, stop_precision=precision, stop_reason=reason, stopped_for_side_effect=int(side_effect))
@@ -819,7 +873,7 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
             (item_id, it["profile"], it["name_entered"], it["kind"],
              json.dumps(it["rxcui_ingredients"], sort_keys=True, ensure_ascii=False, separators=(",", ":")), it["form_route"]),
         )
-    # Each logged period's place is its id, whether or not planned dates leave a piece of it (module docstring).
+    # Each logged period's place is its id, whether or not planned dates leave a piece of it, or it was taken back (module docstring).
     periods = [(n + k * PIECE_STEP, piece) for n, pieces in log.pieces() for k, piece in enumerate(pieces)]
     for n, p in periods:
         conn.execute(

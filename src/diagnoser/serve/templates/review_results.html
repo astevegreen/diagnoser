@@ -38,6 +38,7 @@
   {% if blocked %}
   <p class="banner warn">This can't be read for results: {{ blocked | linked }}.</p>
   {% if reading_open %}<p><a href="/review/{{ profile }}/{{ doc_id }}" class="btn-link">Open the results on Review</a></p>{% endif %}
+  {% if asks_whose %}<p><a href="/review/{{ profile }}/{{ doc_id }}#whose-paper" class="btn-link">Say whose paper it is</a></p>{% endif %}
   {% elif not author %}
   <p>Say who wrote this document first. For one that you or an AI chat wrote, more details are masked, and you see exactly what would be sent.</p>
   {{ author_form() }}

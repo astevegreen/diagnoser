@@ -233,7 +233,7 @@ def make_second_transcriber(cfg):
 
 
 def cmd_extract(ctx: Context, args, out: _Out) -> int:
-    from diagnoser import extract, review
+    from diagnoser import extract, review, setup_page
 
     if args.probe:  # one synthetic page: no data root, no documents
         if args.dry_run or args.all or args.doc_ids or args.text_as_note or args.yes:
@@ -249,13 +249,15 @@ def cmd_extract(ctx: Context, args, out: _Out) -> int:
     if args.dry_run:  # counts what a run would send, under the model a run uses, without a key
         from diagnoser.transcribe import DEFAULT_MODEL
 
-        for line in extract.dry_run_lines(extract.dry_run(cfg, DEFAULT_MODEL, named, text_as_note=as_note)):
+        plan = extract.dry_run(cfg, DEFAULT_MODEL, named, text_as_note=as_note)
+        for line in extract.dry_run_lines(plan) + extract.doubted_lines(setup_page.doubted_ids(cfg, plan.send_ids)):
             out(line)
         return EXIT_OK
     transcriber = make_transcriber()
     plan = extract.dry_run(cfg, getattr(transcriber, "model", None), named, text_as_note=as_note)
+    whose = setup_page.doubted_ids(cfg, plan.send_ids)
     if plan.over and not args.yes:
-        for line in extract.dry_run_lines(plan):
+        for line in extract.dry_run_lines(plan) + extract.doubted_lines(whose):
             out(line)
         raise UserError(f"this run would send {plan.pages} pages, over this machine's ceiling of {plan.ceiling}; "
                         "check the estimate above, then run it again with --yes, or name fewer documents")
@@ -263,7 +265,7 @@ def cmd_extract(ctx: Context, args, out: _Out) -> int:
         out(f"Sending {plan.pages} page(s) to Gemini: {extract.estimate(plan.pages)} (an estimate).")
         for line in extract.second_line(plan):
             out(line)
-    for line in extract.new_copy_lines(plan, dry=False):
+    for line in extract.doubted_lines(whose, dry=False) + extract.new_copy_lines(plan, dry=False):
         out(line)
     doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
     rep = extract.run_extract(

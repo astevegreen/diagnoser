@@ -155,10 +155,11 @@ def test_ordinary_use_is_never_refused(doc):
     failed = tab.press("verify", doc_date="soon")
     assert failed.status_code == 422
     tab.form = _fields(failed.text) | {"doc_date": "2025-03-14"}  # corrected on the page that said what was wrong
-    assert tab.press("verify").status_code == 303
+    assert tab.press("verify", **{"over-lab-1": "typed:92"}).status_code == 303
     review.reopen(doc.root, "pa", doc.doc, "desktop")
     tab.open()
-    assert tab.press("draft", **{"lab-2-value_raw": "141"}).status_code == 303 and tab.press("verify").status_code == 303
+    assert tab.press("draft", **{"lab-2-value_raw": "141"}).status_code == 303
+    assert tab.press("verify", **{"over-lab-2": "typed:141"}).status_code == 303
     assert [r["value_raw"] for r in doc.verified(doc.doc)["lab_results"]] == ["7", "92", "141"]
 
 
@@ -233,11 +234,12 @@ def test_a_save_that_failed_on_a_locked_file_works_when_tried_again(doc, monkeyp
         raise PermissionError(13, "locked")
 
     monkeypatch.setattr(review, "atomic_write_text", locked)
-    got = tab.press(action, **{"lab-1-value_raw": "92.5"})
+    keep = {"over-lab-1": "typed:92.5"}
+    got = tab.press(action, **{"lab-1-value_raw": "92.5"} | keep)
     assert got.status_code == 422 and 'value="92.5"' in got.text
     monkeypatch.setattr(review, "atomic_write_text", real)
     tab.form = _fields(got.text)
-    assert tab.press(action).status_code == 303
+    assert tab.press(action, **keep).status_code == 303
 
 
 def test_a_refused_page_says_what_its_fields_cant_hold(doc):

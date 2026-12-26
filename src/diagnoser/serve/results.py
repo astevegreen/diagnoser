@@ -83,7 +83,7 @@ def router(state) -> APIRouter:
     def page(request: Request, cfg, profile: str, doc_id: str, status: int = 200, error: str | None = None, fixes=(), author: str = ""):
         """The confirm screen; `blocked` says why there is nothing to confirm. `author` is the one just picked on it."""
         model = {"blocked": None, "filename": doc_id, "doc_type": None, "doc_date": None, "lines": 0, "pages": 0, "estimate": "",
-                 "kept": None, "verified": False, "reading_open": False, "author": None, "out": None, "paged": False, "scans": 0,
+                 "kept": None, "verified": False, "reading_open": False, "asks_whose": False, "author": None, "out": None, "paged": False, "scans": 0,
                  "place": None, "labels": setup_page.AUTHOR_LABELS}
         try:
             note = note_reading.require(cfg.data_root, profile, doc_id)
@@ -108,6 +108,8 @@ def router(state) -> APIRouter:
                 blocked = "the original file couldn't be read"
             model["blocked"] = setup_page.redact_message(state.ctx, cfg, blocked)
             model["reading_open"] = review.open_reading(note_reading._staging(cfg.data_root, profile, doc_id) or {}) is not None
+            note = note_reading.held(cfg.data_root, profile, doc_id)
+            model["asks_whose"] = note is not None and note_reading.asks_whose(cfg.data_root, note)
         low, high = extract.PAGE_COST_USD
         return _render(
             "review_results.html", status, mode=state.mode, profile=profile, doc_id=doc_id, error=error, error_fixes=list(fixes),

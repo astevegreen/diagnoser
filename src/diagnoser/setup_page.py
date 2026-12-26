@@ -35,9 +35,10 @@ from diagnoser import (
     inventory,
     issues,
     keystore,
-    normalize,
     layout,
     medications,
+    normalize,
+    not_mine,
     pages,
     phone,
     rebuild,
@@ -50,6 +51,8 @@ from diagnoser import (
     textdoc,
     transcribe,
     trends,
+    whose_paper,
+    whose_peek,
 )
 from diagnoser.config import (
     EXTRACT_PAGE_CEILING, SECOND_MODEL_RE, ConfigError, Context, MachineConfig, same_model, validate_exclude_pattern,
@@ -1507,14 +1510,49 @@ def give_folder(root: Path, cfg: MachineConfig, folder: str, people: list[str]) 
         now = profiles[p].get("raw_roots", [])
         want[p] = [*(r for r in (now if isinstance(now, list) else []) if isinstance(r, str)), folder]
         _set_list(lines, p, "raw_roots", want[p], "\n")
+    added = {p: {"raw_roots": want[p]} for p in people}
+    # One person was ticked and nobody else: that is the word that only their papers go in there. Somebody who is the only
+    # person here was never asked, so whoever is added later has the question put (`inventory.Owners.nobody_said`).
+    if len(people) == 1 and len(profiles) > 1:
+        now = profiles[people[0]].get(inventory.ONE_PERSONS, [])
+        own = [*(r for r in (now if isinstance(now, list) else []) if isinstance(r, str)), folder]
+        _set_list(lines, people[0], inventory.ONE_PERSONS, own, "\n")
+        added[people[0]][inventory.ONE_PERSONS] = own
     new_text = "".join(lines)
     try:
         after = tomllib.loads(new_text)["profiles"]
     except (tomllib.TOMLDecodeError, KeyError):
         after = None
-    if after != {p: (v | {"raw_roots": want[p]} if p in want else v) for p, v in profiles.items()}:
+    if after != {p: (v | added.get(p, {})) for p, v in profiles.items()}:
         raise UserError("The new profile settings were not valid; nothing was saved.")
     atomic_write_text(path, new_text)
+
+
+def one_persons_folder(root: Path, folder: str) -> str:
+    """Say that a papers folder holds nobody's papers but those of the one person who listed it, so that its papers aren't
+    asked about one by one (`inventory.Owners.nobody_said`). Returns whose it is."""
+    path = root / "private" / "profiles.toml"
+    owner = inventory.root_owners(root).nobody_said.get(folder)
+    if owner is None:
+        raise UserError("Whose papers are in that folder is already settled.")
+    try:
+        text = path.read_bytes().decode("utf-8")
+        profiles = tomllib.loads(text)["profiles"]
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, KeyError):
+        raise UserError("Your profile settings file couldn't be read.") from None
+    now = profiles[owner].get(inventory.ONE_PERSONS, [])
+    want = [*(r for r in (now if isinstance(now, list) else []) if isinstance(r, str)), folder]
+    lines = text.replace("\r\n", "\n").splitlines(keepends=True)
+    _set_list(lines, owner, inventory.ONE_PERSONS, want, "\n")
+    new_text = "".join(lines)
+    try:
+        after = tomllib.loads(new_text)["profiles"]
+    except (tomllib.TOMLDecodeError, KeyError):
+        after = None
+    if after != {p: (v | {inventory.ONE_PERSONS: want} if p == owner else v) for p, v in profiles.items()}:
+        raise UserError("The new profile settings were not valid; nothing was saved.")
+    atomic_write_text(path, new_text)
+    return owner
 
 
 def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
@@ -2024,6 +2062,44 @@ def select_extract_candidates(
     return [item[0] for item in filtered], batch_preview
 
 
+class Doubts(dict):
+    """doc_id -> why the paper may be somebody else's. `left`: the papers nobody had time to look at yet."""
+
+    left: tuple[str, ...] = ()
+
+
+def whose_doubts(cfg: MachineConfig, files: list[ReadyFile], *, seconds: float | None = whose_peek.SECONDS) -> Doubts:
+    """doc_id -> why a paper that is ready to read may not be the person's it is down as, in plain words. Looked up on this
+    computer, before anything is sent, for the papers with text of their own (whose_peek.py)."""
+    if cfg.data_root is None or not files:
+        return Doubts()
+    known = whose_paper.people(cfg.data_root)
+    inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
+    names = not_mine.household(cfg.data_root)
+    found = whose_peek.look(cfg, [inv.entries[f.doc_id] for f in files if f.doc_id in inv.entries], known, seconds=seconds)
+    out = Doubts()
+    out.left = found.left
+    for f in files:
+        peek = found.get(f.doc_id)
+        if peek is not None and (block := (peek.doubt or {}).get(f.profile)) is not None:
+            if not block["like"] and whose_paper.known(cfg.data_root, f.profile, block["key"]):
+                continue  # the same name was said to be theirs on an earlier paper
+            out[f.doc_id] = whose_paper.words(block, names.get(f.profile, f.profile), names)
+    return out
+
+
+def doubted_ids(cfg: MachineConfig, doc_ids: list[str]) -> list[str]:
+    """Those of `doc_ids` that may be somebody else's, for the command line: never a name."""
+    if cfg.data_root is None or not doc_ids:
+        return []
+    inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
+    owners = inventory.root_owners(cfg.data_root)
+    files = [ReadyFile(doc_id=d, name="", profile=inventory.profile_of(inv.entries[d], owners) or "", kind="", pages=0, file_sha256="")
+             for d in doc_ids if d in inv.entries]
+    found = whose_doubts(cfg, files, seconds=None)
+    return [d for d in doc_ids if d in found]
+
+
 NO_PERSON = "nobody has said whose they are"
 NOBODYS_FOLDER = "in a papers folder that is nobody's yet"
 NO_PICTURE_ANSWER = "pictures not decided yet: say on the Inventory page which are documents"
@@ -2406,16 +2482,18 @@ class ShownPages:
     pages: int
     second_model: str = ""
     files: dict[str, str] | None = None  # doc_id -> how it goes (sending.way), for each file it named; None for a form without them
+    doubts: frozenset[str] = frozenset()  # the papers it said may be somebody else's
     batch: bool = False  # it named one batch ("This batch: ..."), so any other file is outside it, one that stays here too
     mark: str = ""  # the `again_mark` of a form that sends papers again
 
 
 def parse_shown(pages: str | None, second_model: str | None, files: str | None = None, batch: str | None = None,
-                mark: str | None = None) -> ShownPages:
+                mark: str | None = None, doubts: str | None = None) -> ShownPages:
     """The page's own counts from its hidden fields. A missing or garbled count is none shown, and without its files the
     batch is refused (`check_extract_pages`)."""
     named = None if files is None else {doc_id: how for doc_id, _, how in (f.partition(":") for f in files.split())}
-    return ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""), named if pages is not None else None, bool(batch), str(mark or ""))
+    return ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""), named if pages is not None else None,
+                      frozenset((doubts or "").split()), bool(batch), str(mark or ""))
 
 
 def model_of(transcriber) -> str:
@@ -2505,6 +2583,16 @@ def check_extract_pages(
         f"of {plan.ceiling} pages. Check this batch's pages and tick its box to send them, or pick a smaller batch.",
         extract_batch_href(file_type, batch_limit, text_as_note),
     )
+
+
+def check_whose(cfg: MachineConfig, files: list[ReadyFile], shown: ShownPages, href: str) -> None:
+    """Finish the look at the names on the papers that are about to be sent, however long it takes, and refuse when one may
+    be somebody else's and the page didn't say so: it had no time to look at all of them, or something changed since."""
+    found = whose_doubts(cfg, [f for f in files if f.pages], seconds=None)
+    if new := len(found.keys() - shown.doubts):
+        raise PagesChanged(
+            f"Nothing was sent: {new} paper(s) may be somebody else's, and the page you started from didn't say so yet. "
+            "Look for the words Look first in the list here, then start it.", href)
 
 
 class NotAllRead(UserError):
@@ -2674,6 +2762,8 @@ def run_extract_action(
         check_again(state, cfg, doc_ids, shown)
     check_extract_pages(cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages, model=model,
                         file_type=file_type, batch_limit=batch_limit, shown=shown, files=preview.files)
+    if shown is not None:
+        check_whose(cfg, preview.files, shown, extract_batch_href(file_type, batch_limit, text_as_note))
     if again and not doc_ids:
         raise NotAllRead("Nothing was sent: none of these papers can be sent again as things are now. New papers shows how each one stands.", _AGAIN)
     # Held to what was checked just now, whatever the pages change while the run goes on.

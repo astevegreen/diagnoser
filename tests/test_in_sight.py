@@ -178,7 +178,7 @@ def test_undo_buttons_are_large_and_stand_apart_on_every_page(fx, c, tmp_path, w
     words = {name: [b[0] for b in buttons] for name, buttons in seen.items()}
     assert words["review"] == ["Undo", "Restore"] and words["home"] == ["Undo this check-in"] and words["briefs"] == ["Undo"], words
     assert words["trends"][0] == "Undo this reading" and words["issues"] == ["Undo this check-in", "Remove", "Remove"], words
-    assert words["medications"] == ["Undo the stop", "Undo", "Undo"], words
+    assert words["medications"] == ["Undo the stop", "Undo", "Undo", "That was a mistake", "That was a mistake"], words
     small = {name: [b for b in buttons if b[1] < 44 or b[2] < 8] for name, buttons in seen.items()}
     assert not any(small.values()), small
 

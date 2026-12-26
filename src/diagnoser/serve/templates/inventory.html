@@ -142,20 +142,32 @@
 {% if inv.mixed %}
 <section id="assign">
   <h2>Whose is each document?</h2>
-  <p>More than one person's papers go in this folder, so say whose each one is. {% set undecided = inv.pending - inv.unowned | sum(attribute="files") %}{% if undecided %}<strong>{{ undecided }} still undecided.</strong>{% endif %}</p>
-  <form method="post" action="/inventory/assign">
+  {% set waiting = inv.mixed | selectattr("profile", "none") | list %}
+  {% set decided = inv.mixed | rejectattr("profile", "none") | list %}
+  <p>More than one person's papers may be in this folder, so say whose each one is. {% if waiting %}<strong>{{ waiting | length }} still undecided.</strong> None of them is read or sent until you say.{% endif %}</p>
+  {% if printed and printed.left %}<p id="whose-left" class="muted">{{ printed.left | length }} paper(s) haven't been looked at yet for the name printed on them. Open this page again to go on.</p>{% endif %}
+  {% for f in inv.one_listed %}
+  <form method="post" action="/inventory/one-persons" class="banner calm">
+    <input type="hidden" name="root" value="{{ f.root }}">
+    <span class="path">{{ f.name }}</span> is down as {{ inv.names.get(f.person) or f.person }}'s folder, and no folder is down for {% for p in f.others %}{{ inv.names.get(p) or p }}{% if not loop.last %} or {% endif %}{% endfor %}. So their papers may be in it too.
+    <button type="submit" class="secondary">No, only {{ inv.names.get(f.person) or f.person }}'s papers go in there</button>
+  </form>
+  {% endfor %}
+  {% macro whose_table(rows) %}
     <div class="scroll">
     <table>
       <tr><th>File</th><th>Pages</th><th>Whose it is</th></tr>
-      {% for r in inv.mixed %}
+      {% for r in rows %}
+      {% set peek = (printed or {}).get(r.e.doc_id) %}
       <tr>
-        <td><code>{{ r.e.root }}</code> <span class="path">{{ r.e.path }}</span></td>
+        <td><code>{{ r.e.root }}</code> <span class="path">{{ r.e.path }}</span>
+          {%- if peek and peek.printed %}<br><span class="muted">Name printed on it: <strong>{{ peek.printed }}</strong>{% if peek.like | length == 1 %} (like {{ inv.names.get(peek.like[0]) or peek.like[0] }}){% endif %}</span>{% endif %}</td>
         <td>{{ r.kinds }}</td>
         <td>
           <select name="doc-{{ r.e.doc_id }}" aria-label="Profile for {{ r.e.path }}">
-            <option value="" {% if not r.e.profile %}selected{% endif %}>Not decided</option>
+            <option value="" {% if not r.profile %}selected{% endif %}>Not decided</option>
             {% for p in r.choices %}
-            <option value="{{ p }}" {% if r.e.profile == p %}selected{% endif %}>{{ p }} {{ inv.names.get(p, "") }}</option>
+            <option value="{{ p }}" {% if r.profile == p %}selected{% endif %}>{{ p }} {{ inv.names.get(p, "") }}</option>
             {% endfor %}
           </select>
         </td>
@@ -163,8 +175,28 @@
       {% endfor %}
     </table>
     </div>
+  {% endmacro %}
+  {% if waiting %}
+  <form method="post" action="/inventory/assign">
+    {{ whose_table(waiting) }}
+    {% if waiting | length > 1 %}
+    <p><label>The ones still "Not decided" are <select name="rest">
+      <option value="" selected>left for later</option>
+      {% for p in waiting | map(attribute="choices") | sum(start=[]) | unique | sort %}<option value="{{ p }}">all {{ inv.names.get(p) or p }}'s</option>{% endfor %}
+    </select></label></p>
+    {% endif %}
     <button type="submit">Save</button>
   </form>
+  {% endif %}
+  {% if decided %}
+  <details>
+    <summary>Already decided: {{ decided | length }} file(s)</summary>
+    <form method="post" action="/inventory/assign">
+      {{ whose_table(decided) }}
+      <button type="submit">Save</button>
+    </form>
+  </details>
+  {% endif %}
   <p class="muted">Only this page records whose a document is; there is no command for it.</p>
 </section>
 {% endif %}
@@ -172,15 +204,19 @@
 {% if inv.rows %}
 <section id="files">
   <h2>Every file</h2>
-  <details>
+  {% set movable = inv.names | length > 1 %}
+  {% if movable %}<p>Is a paper under the wrong person? Tick it here, or tick several, and say whose they are.</p>{% endif %}
+  <details{% if picked %} open{% endif %}>
     <summary>{{ inv.rows | length }} file(s)</summary>
+    {% if movable %}<form method="post" action="/inventory/move">{% endif %}
     <div class="scroll">
     <table>
-      <tr><th>doc_id</th><th>Profile</th><th>File</th><th>What it is</th></tr>
+      <tr>{% if movable %}<th>Move</th>{% endif %}<th>doc_id</th><th>Profile</th><th>File</th><th>What it is</th></tr>
       {% for r in inv.rows %}
-      <tr>
+      <tr{% if movable and picked == r.e.doc_id %} id="picked"{% endif %}>
+        {% if movable %}<td><input type="checkbox" name="pick" value="{{ r.e.doc_id }}" aria-label="Move {{ r.e.path }}"{% if picked == r.e.doc_id %} checked{% endif %}></td>{% endif %}
         <td><code>{{ r.e.doc_id }}</code></td>
-        <td>{% if r.profile %}<code>{{ r.profile }}</code>{% else %}—{% endif %}</td>
+        <td>{% if r.profile %}<code>{{ r.profile }}</code> {{ inv.names.get(r.profile, "") }}{% else %}—{% endif %}</td>
         <td><code>{{ r.e.root }}</code> <span class="path">{{ r.e.path }}</span>
           {% for root, path in r.e.copies %}<br><span class="muted">also at <code>{{ root }}</code> {{ path }}</span>{% endfor %}</td>
         <td>{{ r.kinds }}{% if r.e.problem %} <span class="banner fail tag">{{ r.e.problem }}</span>{% endif %}</td>
@@ -188,6 +224,15 @@
       {% endfor %}
     </table>
     </div>
+    {% if movable %}
+    <p class="muted">A paper that was read already leaves the lists, charts and briefs it was in, and waits on Review to be checked under the other person. A medicine or an issue that you entered from it stays on the first person's lists. The file itself stays where it is.</p>
+    <p><label>The ticked papers are <select name="to" required>
+      <option value="" selected>Pick a person</option>
+      {% for p, name in inv.names.items() %}<option value="{{ p }}">{{ name or p }}'s</option>{% endfor %}
+    </select></label></p>
+    <button type="submit">Move them</button>
+    </form>
+    {% endif %}
   </details>
 </section>
 {% endif %}
