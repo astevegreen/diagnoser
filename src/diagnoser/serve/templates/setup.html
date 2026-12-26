@@ -23,7 +23,7 @@
 {% endif %}
 {% endif %}
 {% if error %}
-<p class="banner fail" role="alert">{{ error | linked }}</p>
+<p class="banner fail" role="alert">{{ error | linked }}<!--typed-again--></p>
 {% if error_fixes %}
 <div class="error-fixes">
   {% for fix in error_fixes %}
@@ -42,7 +42,7 @@
 {% if cfg_error %}
 <section><h2>This computer's setup</h2><p class="banner fail">{{ cfg_error | linked }}</p></section>
 {% elif not cfg or not cfg.data_root %}
-<section><h2>This computer's setup</h2><p class="banner warn">This computer isn't connected to a data folder yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal first.</p></section>
+<section><h2>This computer's setup</h2><p class="banner warn">This computer isn't connected to a data folder yet. Ask the person who set this up to finish it.</p></section>
 {% else %}
 
 {% if checklist %}
@@ -454,7 +454,7 @@
     <p class="banner ok">Last backed up on <strong>{{ backup_status.last_backup_date }}</strong> ({{ backup_status.files }} file(s)).</p>
     {% endif %}
     {% if backup_keys %}
-    <p class="muted">Backup key(s) in use on this computer: {% for fp in backup_keys %}<code>{{ fp }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. A fingerprint names a key without giving it away; <code>uv run diagnoser backup --check</code> prints the one for the secret you paste. Lost it? <a href="/setup/backup/key">Add another key</a>.</p>
+    <p class="muted">Backup key(s) in use on this computer: {% for fp in backup_keys %}<code>{{ fp }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. A fingerprint names a key without giving it away. Lost the key? <a href="/setup/backup/key">Add another key</a>.</p>
     {% endif %}
     {% for fp in backup_unconfirmed %}
     <div class="banner warn" id="backup-confirm-{{ fp }}">

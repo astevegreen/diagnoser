@@ -45,7 +45,7 @@
         <input type="hidden" name="table" value="{{ t.table }}">
         <input type="hidden" name="row" value="{{ r.i }}">
         <input type="hidden" name="row_key" value="{{ r.key }}">
-        {% if r.dropped %}<button type="submit" name="action" value="restore" class="secondary">Restore</button>{% else %}<button type="submit" name="action" value="drop" class="secondary">Drop</button>{% endif %}
+        {% if r.dropped %}<button type="submit" name="action" value="restore" class="secondary undo">Restore</button>{% else %}<button type="submit" name="action" value="drop" class="secondary">Drop</button>{% endif %}
       </form>{% endif %}</td>
     </tr>
     {% if r.symptom %}<tr class="row-more"><td colspan="{{ t.labels | length + 2 }}">{{ symptom_issue(r, profile, issues, systems, "symptom-" ~ r.i) }}</td></tr>{% endif %}

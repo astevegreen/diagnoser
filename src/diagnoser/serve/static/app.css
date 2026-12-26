@@ -412,6 +412,8 @@ button, a.btn-link {
 }
 button[hidden] { display: none; }
 button.big, a.btn-link.big { min-block-size: 2.75rem; padding: var(--space-2) var(--space-5); font-size: var(--text-md); font-weight: 600; white-space: normal; }
+/* The button that ends a step, tall enough for an unsteady hand. */
+button.step { min-block-size: max(48px, 3rem); }
 button:hover:not(:disabled), a.btn-link:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
 button:active:not(:disabled), a.btn-link:active { translate: 0 1px; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -707,8 +709,10 @@ details.review-list > summary { font-weight: 600; }
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-1); font-size: var(--text-sm);
 }
-.undo-bar button { min-block-size: 28px; padding: 0 var(--space-3); }
-form.row-undo button { min-block-size: 24px; padding: 0 var(--space-2); font-size: var(--text-xs); margin-left: 6px; }
+/* A button that takes something back: large enough to hit for an unsteady hand, whatever smaller size its row gives buttons,
+   and apart from what stands beside, above and below it. */
+button.undo { min-block-size: max(44px, 2.75rem) !important; padding: 0 var(--space-4); margin: 4px 0 4px 8px; }
+.undo-bar button.undo { margin: 0; }
 
 /* ---- 13. Issues and medications: one row per item, details on demand ---------------------- */
 details.issue { border-top: 1px solid var(--line); padding: var(--space-3) 0; }

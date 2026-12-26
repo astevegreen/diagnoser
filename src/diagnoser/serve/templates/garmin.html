@@ -12,9 +12,9 @@
 </header>
 
 {% if not cache %}
-<section><p class="banner warn">There is no records database yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p></section>
+<section><p class="banner warn">There is no records database yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page.</p></section>
 {% elif not any %}
-<section><div class="empty-state"><p class="empty-state-title">No Garmin data for this profile yet.</p><p class="muted">Drop the "Export Your Data" zip in <code>inbox/</code>, then press <a href="/setup#step-import_rebuild">Import inbox &amp; Garmin</a> and then Update database on Setup. (Terminal: <code>uv run diagnoser import</code>, then <code>rebuild</code>.)</p></div></section>
+<section><div class="empty-state"><p class="empty-state-title">No Garmin data for this profile yet.</p><p class="muted">Drop the "Export Your Data" zip in <code>inbox/</code>, then press <a href="/setup#step-import_rebuild">Import inbox &amp; Garmin</a> and then Update database on Setup.</p></div></section>
 {% else %}
 <section id="chart">
   {% if chart %}<p><a href="/trends/{{ profile }}/garmin/weekly.html" target="_blank" rel="noopener">Open the chart</a> <span class="muted">every week: time, distance, pace, HRV and load</span></p>{% endif %}
@@ -84,7 +84,7 @@
   </table>
   </div>
   {% else %}
-  <p class="muted">None yet. Drop a wearable's CSV (Google Fit's daily summary, say) in <code>inbox/</code>; once its source mapping is confirmed on the <a href="/sources">Source map</a> page, press <a href="/setup#step-import_rebuild">Import inbox &amp; Garmin</a> and then Update database on Setup. (Terminal: <code>uv run diagnoser import</code>, then <code>rebuild</code>.)</p>
+  <p class="muted">None yet. Drop a wearable's CSV (Google Fit's daily summary, say) in <code>inbox/</code>; once its source mapping is confirmed on the <a href="/sources">Source map</a> page, press <a href="/setup#step-import_rebuild">Import inbox &amp; Garmin</a> and then Update database on Setup.</p>
   {% endif %}
 </section>
 {% endif %}

@@ -399,7 +399,7 @@ def test_a_paper_dated_after_today_isnt_offered_as_the_day(home):
     c = _client(home)
     assert "the date on the paper" not in c.get(f"{_url(line)}?do=change").text
     r = _post(c, _url(line), step="check", do="change", item_id=MET, dose_amount="1000", dose_unit="mg", frequency="once a day", date=ahead)
-    assert r.status_code == 422 and "after today" in r.text
+    assert r.status_code == 422 and "hasn't come yet" in html.unescape(r.text)
 
 
 def test_the_same_form_sent_twice_saves_once(home):

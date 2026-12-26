@@ -296,12 +296,17 @@
             var next = nextButton(st);
             if (next) {
               resultBox.appendChild(next);
-              form.parentNode.removeChild(form);  // it started what is now done: one button to go on with
+              form.parentNode.removeChild(form);  // it started what is now over: one button to go on with
             }
           } else if (st.status === "cancelled") {
             resultBox.replaceChildren(makeBanner("warn", st.message || "Cancelled.", st.links));
           } else {
             resultBox.replaceChildren(makeBanner("fail", st.error || "The task could not finish.", st.links));
+            var fix = nextButton(st);
+            if (fix) {
+              resultBox.appendChild(fix);
+              form.parentNode.removeChild(form);
+            }
           }
           return false;
         });
@@ -350,14 +355,14 @@
       if (resultBox) {
         if (st.status === "completed") {
           resultBox.replaceChildren(makeBanner("ok", st.message || "Done.", st.links));
-          var next = card.dataset.nextShown ? null : nextButton(st);
-          if (next) {
-            resultBox.appendChild(next);
-          }
         } else if (st.status === "cancelled") {
           resultBox.replaceChildren(makeBanner("warn", st.message || "Cancelled.", st.links));
         } else {
           resultBox.replaceChildren(makeBanner("fail", st.error || "The task could not finish.", st.links));
+        }
+        var next = st.status === "cancelled" || card.dataset.nextShown === st.next_href ? null : nextButton(st);
+        if (next) {
+          resultBox.appendChild(next);
         }
       }
       return false;

@@ -30,10 +30,10 @@ def test_a_dose_change_keeps_the_first_start_and_the_dose_before(afx, agents):  
     run_rebuild(afx.ctx, afx.cfg)
     (now, _planned), html = _lists(afx, agents=agents)
     assert [r[1:] for r in now] == [
-        ["1000mgonceaday(before:850mgonceaday)", "2026-11-28;takingitsince2024-04"],
-        ["10mgonceaday", "2026-02-28;takenbeforethentoo,startdatenotgiven"],  # changed more than six months ago
-        ["5mgonceaday", "2026-03-01"]]
-    assert "2026-11-28; taking it since 2024-04<" in html and "1000 mg once a day (before: 850 mg once a day)<" in html
+        ["1000mgonceaday(before:850mgonceaday)", "28nov2026;takingitsinceapr2024"],
+        ["10mgonceaday", "28feb2026;takenbeforethentoo,startdatenotgiven"],  # changed more than six months ago
+        ["5mgonceaday", "1mar2026"]]
+    assert "28 Nov 2026; taking it since Apr 2024<" in html and "1000 mg once a day (before: 850 mg once a day)<" in html
 
 
 def test_a_gap_or_a_possible_one_prints_the_later_start_alone(afx):  # noqa: F811

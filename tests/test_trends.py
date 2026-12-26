@@ -184,7 +184,7 @@ HOSTILE = "</script><script>alert(1)</script>"
 def _hostile_rows():
     """One synthetic point whose printed name tries to close Plotly's script and open its own."""
     return [{"day": "2024-01-01", "value_std": 5.1, "comparator": None, "ref_low_std": 4.0, "ref_high_std": 5.6,
-             "analyte_raw": HOSTILE, "unit_std": "%", "doc_id": "d000000000000001", "source_kind": "digital", "doc_type": "lab"}]
+             "analyte_raw": HOSTILE, "unit_std": "%", "loinc": "4548-4", "unit_raw": "%", "value_raw": "5.1", "value_num": 5.1, "doc_id": "d000000000000001", "source_kind": "digital", "doc_type": "lab"}]
 
 
 def test_a_hostile_printed_name_stays_inert(conn):

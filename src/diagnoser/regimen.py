@@ -113,6 +113,8 @@ from datetime import date as Date
 from datetime import timedelta
 from decimal import Decimal
 
+from diagnoser.dates import not_yet
+
 KINDS = ("rx", "otc", "vitamin", "supplement", "other")
 PRECISIONS = ("day", "month", "year", "unknown")
 SOURCES = ("self", "record", "reconciled")
@@ -137,6 +139,9 @@ FREQUENCIES = {
     "four times a day": {"per_day": 4},
     "every other day": {"every_days": 2},
     "once a week": {"every_days": 7},
+    "every two weeks": {"every_days": 14},
+    "every four weeks": {"every_days": 28},
+    "once a month": {"every_days": 30},  # a day count as the others are, so an older version replays it
     "as needed": {"prn": True},
     "once": {"once": True},
 }
@@ -244,7 +249,12 @@ def after_today(value: str | None, precision: str, today: str) -> bool:
     return bounds(value, precision)[0] > today
 
 
-AHEAD = "that date is after today; log it on the day, or use Planned dates for the days ahead"
+AHEAD = "Check the day and the month, or use Planned dates for the days ahead"
+
+
+def ahead(value: str, today: str) -> str:
+    """Why such a date is refused, with the date spelled out."""
+    return f"{not_yet(value, today)}. {AHEAD}"
 
 
 def next_day(day: str) -> str:

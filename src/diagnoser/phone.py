@@ -73,7 +73,8 @@ A medication change or list whose names all match is checked against the log
 first, the responses taken in the order they were sent: one the replay would
 skip (a stop of something never started, a start of something already taken),
 or a start, dose change or stop dated after today, is queued too, so the owner
-sees it. A change for an item that went on the log
+sees it. So is a list with nothing on it while the person's papers may name a
+medicine it lacks: the Medications page refuses that confirmation as well. A change for an item that went on the log
 after the phone sent it is timed just after the item, or the replay would never
 take it; its `date` still holds the real day.
 
@@ -449,8 +450,9 @@ def _scrubbed(answers: dict, scrub: Scrubber) -> dict:
     return out
 
 
-def to_events(resp: dict, items: _Items, scrub: Scrubber, hold: bool = False) -> list[dict]:
-    """The events one response becomes; raises _Bad. With `hold`, a medication change or list is queued whatever its names match."""
+def to_events(resp: dict, items: _Items, scrub: Scrubber, hold: bool = False, not_empty=lambda: "") -> list[dict]:
+    """The events one response becomes; raises _Bad. With `hold`, a medication change or list is queued whatever its names match.
+    `not_empty()` is why a list with nothing on it can't be confirmed, or "": such an answer is queued too."""
     a, ts, section = _scrubbed(resp.get("answers", {}), scrub), resp["submitted_at"], resp["section"]
     day = resp.get("local_date") or ts[:10]  # a response from before the script sent the local day has the UTC one
     base = {"via": "phone", "response_id": resp["response_id"]}
@@ -471,7 +473,8 @@ def to_events(resp: dict, items: _Items, scrub: Scrubber, hold: bool = False) ->
             raise _Bad("the Form showed no current list for this profile")
         ticked = [t.strip() for t in ticked if t.strip() and t.strip().casefold() != EMPTY_LIST]
         ids = [items.resolve(resp["profile"], t, "confirm_list", day, ts) for t in ticked]
-        if hold or None in ids or len(set(ids)) < len(ids):  # the list the responder saw no longer matches the log: the owner sorts it out
+        # The list the responder saw no longer matches the log, or their papers may name a medicine it lacks: the owner sorts it out.
+        if hold or None in ids or len(set(ids)) < len(ids) or (not ids and not_empty()):
             return [events.new("phone_unmatched", ts, **base, change="confirm_list", date=day, item_names=[scrub(t) for t in ticked])]
         return [events.new("regimen_list_confirmed", ts, **base, date=day, items=sorted(ids))]
     change = _text(a, "change", True)
@@ -574,7 +577,10 @@ def fold_archive(root: Path, rep: PhoneReport) -> None:
             pass  # the other machine's import removed it, or Drive holds it: the next run tries again
 
 
-def run_import(root: Path, machine: str) -> PhoneReport:
+def run_import(root: Path, machine: str, cache_db: Path | None = None) -> PhoneReport:
+    """`cache_db` is the records database: without it, no list with nothing on it is confirmed (`medications.nothing_taken_refused`)."""
+    from diagnoser import medications
+
     rep = PhoneReport()
     fold_archive(root, rep)
     inbox = root / "inbox" / "phone"
@@ -615,7 +621,7 @@ def run_import(root: Path, machine: str) -> PhoneReport:
             scrub = Scrubber.from_identities(root / "private" / "identities.json")
         try:
             with events.WRITE:  # the page may be saving a change to the same list
-                evs = to_events(resp, items, scrub)
+                evs = to_events(resp, items, scrub, not_empty=lambda: medications.nothing_taken_refused(root, resp["profile"], cache_db))
                 if evs[0]["kind"] in regimen.EVENT_KINDS and not _fits(root, resp["profile"], evs, machine):
                     evs = to_events(resp, items, scrub, hold=True)
                 for ev in evs:
@@ -628,7 +634,8 @@ def run_import(root: Path, machine: str) -> PhoneReport:
         rep.events += len(evs)
         if any(ev["kind"] == "phone_unmatched" for ev in evs):
             rep.queued += 1
-            rep.problems.append(f"{rid}: an item matched no log entry or alias, or the entry doesn't fit the log; queued")
+            rep.problems.append(f"{rid}: a list with nothing on it can't be confirmed yet; queued" if evs[0].get("item_names") == []
+                                else f"{rid}: an item matched no log entry or alias, or the entry doesn't fit the log; queued")
         if any(ev["kind"] == NOTE for ev in evs):
             rep.notes += 1
             rep.problems.append(f"{rid}: a quick note, waiting on the Phone queue page")

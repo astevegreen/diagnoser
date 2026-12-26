@@ -113,7 +113,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from diagnoser import checkin_form, events, flare, history_form, redflags, regimen, rowkey, safety_rules
-from diagnoser.dates import is_ahead, local_day, normalize_compact_date, resolve_date_form
+from diagnoser.dates import is_ahead, local_day, normalize_compact_date, not_yet, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.scrub import Scrubber
@@ -1032,14 +1032,19 @@ def _form_day(form: dict, key: str, label: str) -> str | None:
     return v
 
 
-def _form_onset(form: dict) -> str | None:
-    return _form_day(form, "onset", "onset")
+def _form_onset(form: dict, stored: str | None = None) -> str | None:
+    """The start date typed. A day ahead is refused, unless it is the one `stored` before such a day was refused: the rest of
+    that issue can still be corrected."""
+    v = _form_day(form, "onset", "start date")
+    if is_ahead(v) and v != stored:
+        raise UserError(f"{not_yet(v)}. Give the day the problem started, or leave the date empty if you don't know it")
+    return v
 
 
 def _form_ended(form: dict) -> str | None:
     v = _form_day(form, "ended", "end")
     if is_ahead(v):
-        raise UserError("the end is in the future; leave it empty until the problem is over")
+        raise UserError(f"{not_yet(v)}. Leave the end empty until the problem is over")
     return v
 
 
@@ -1145,7 +1150,7 @@ def _checkin_day(form: dict, today: date | None = None) -> str:
     except ValueError:
         raise UserError("the check-in date isn't a real date; pick one, or leave it for today") from None
     if day > today:
-        raise UserError("the check-in date is in the future")
+        raise UserError(f"{not_yet(day.isoformat(), today.isoformat())}. A check-in is about today or a day before it")
     if (today - day).days > BACKDATE_DAYS:
         raise UserError(f"a check-in can be dated at most {BACKDATE_DAYS} days back")
     return day.isoformat()
@@ -1167,17 +1172,26 @@ def checkin_event(root: Path, issue_id: str, form: dict, day: str | None = None,
                       signs=signs or None, **fields, **extra)
 
 
-def already_logged(root: Path, profile: str, book: Book, checkin: dict) -> str | None:
-    """The id of the check-in this same form already made (a second press of its button), still on the log; None
-    otherwise. A form sent again with something changed, or after an Undo, is a new check-in."""
-    if not checkin.get("form_id"):
-        return None
+PRESSED_TWICE = 30  # seconds within which the same check-in again is a second press: a press can wait for the first one's database update
 
+
+def already_logged(root: Path, profile: str, book: Book, checkin: dict) -> str | None:
+    """The id of the check-in this one repeats (a second press of the button), still on the log; None otherwise. It repeats
+    one with every answer the same that the same form made, whenever that was, or that was saved within `PRESSED_TWICE`
+    seconds. A form sent again with something changed, or after an Undo, is a new check-in."""
     def said(ev: dict) -> dict:
-        return {k: v for k, v in ev.items() if k not in ("id", "ts")}
+        return {k: v for k, v in ev.items() if k not in ("id", "ts", "form_id")}
+
+    def same_press(ev: dict) -> bool:
+        if checkin.get("form_id") and ev.get("form_id") == checkin["form_id"]:
+            return True
+        try:
+            return abs((datetime.fromisoformat(events.now()) - datetime.fromisoformat(ev["ts"])).total_seconds()) <= PRESSED_TWICE
+        except (KeyError, TypeError, ValueError):
+            return False
 
     return next((ev["id"] for _, ev in events.read(root, (CHECKIN,), profile)
-                 if said(ev) == said(checkin) and book.find_checkin(profile, ev.get("id"))), None)
+                 if said(ev) == said(checkin) and same_press(ev) and book.find_checkin(profile, ev.get("id"))), None)
 
 
 def _write(root: Path, book: Book, profile: str, machine: str, out: list[dict], *evs: dict) -> None:
@@ -1194,17 +1208,19 @@ def _write(root: Path, book: Book, profile: str, machine: str, out: list[dict], 
         out.append(ev)
 
 
-def note_on_a_new_issue(root: Path, profile: str, form: dict, machine: str, form_id: str) -> None:
+def note_on_a_new_issue(root: Path, profile: str, form: dict, machine: str, form_id: str) -> str:
     """Home's quick note when no issue fits it: a new issue under the name the form gives, and the note as its first
-    check-in, checked and written as one save. The issue's id comes from the form's, so a second press adds nothing."""
+    check-in, checked and written as one save. The issue's id comes from the form's, so a second press adds nothing.
+    Returns the check-in's id."""
     title = _form_text(form, "title", required="give the new issue a short name")
     _clean(root, {"title": title})
     book, issue_id = load(root, profile), f"is-{form_id}"
     checkin = checkin_event(root, issue_id, form, None, form_id=form_id)
-    if already_logged(root, profile, book, checkin) is not None:
-        return
+    if (had := already_logged(root, profile, book, checkin)) is not None:
+        return had
     new = [] if (profile, issue_id) in book.issues else [events.new(REPORTED, issue_id=issue_id, issue=title)]
     _write(root, book, profile, machine, [], *new, checkin)
+    return checkin["id"]
 
 
 def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] | None = None, cache_db: Path | None = None) -> str:
@@ -1299,7 +1315,7 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
     if action == "update":
         fields = {"title": _form_text(form, "title", required="an issue needs a title"), "body_site": _form_text(form, "body_site"),
                   "notes": _form_text(form, "notes", NOTE_MAX)}
-        onset = _form_onset(form)
+        onset = _form_onset(form, issue["onset"])
         _clean(root, fields)
         new = {"issue": fields["title"], "body_site": fields["body_site"], "onset": onset, "notes": fields["notes"]}
         old = {"issue": issue["title"], "body_site": issue["body_site"], "onset": issue["onset"], "notes": issue["notes"]}
@@ -1317,7 +1333,11 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
                events.new(CLOSED if action == "close" else REOPENED, issue_id=issue_id, reason=reason, ended=ended))
         return "issue_closed" if action == "close" else "issue_reopened"
     if action == "checkin":
-        _write(root, book, profile, machine, out, checkin_event(root, issue_id, form))
+        checkin = checkin_event(root, issue_id, form)
+        if (had := already_logged(root, profile, book, checkin)) is None:
+            _write(root, book, profile, machine, out, checkin)
+        else:
+            out.append({"id": had})  # the page's Undo is for the one that stands
         return "checkin_logged"
     if action == "attach_checkin":
         checkin_id = str(form.get("checkin_id") or "").strip()

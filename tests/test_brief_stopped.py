@@ -39,7 +39,7 @@ def test_the_last_six_months_stops_are_listed_apart_with_the_date_as_known(fx):
     html = brief.render_html(b)
     at = html.index("<h3>Stopped in the last 6 months, no longer taken</h3>")
     assert html.index("Aaa current") < at < html.index("Bbb to the day")
-    for said in ("2026-10-05</td>", "2026-05, day not known</td>", "2026, month not known</td>", "no longer needed</td>"):
+    for said in ("5 Oct 2026</td>", "May 2026, day not known</td>", "2026, month not known</td>", "no longer needed</td>"):
         assert said in html[at:]
     assert rows["Ccc to the month"]["reason"] is None  # none made up
 
@@ -97,7 +97,7 @@ def test_a_gap_between_planned_ranges_isnt_a_stop_and_the_last_ones_end_is(fx):
         _ev(fx, regimen.PLANNED, f"2026-01-01T{n:02}:30:00Z", item_id=item, ranges=[{"from": a, "to": b} for a, b in ranges])
     b, rows = _stopped(fx)
     assert list(rows) == ["Course 2"]
-    assert "after 2026-10-10, its last planned day" in brief.render_html(b)
+    assert "after 10 Oct 2026, its last planned day" in brief.render_html(b)
 
 
 def test_a_stop_with_no_date_counts_only_when_started_in_those_months(fx):

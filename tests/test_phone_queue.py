@@ -3,14 +3,16 @@
 import json
 import re
 import sqlite3
+from html import unescape
 
 import pytest
+from conftest import confirm_settings
 from fastapi.testclient import TestClient
 
-from diagnoser import cli, events, phone, phone_queue, regimen
+from diagnoser import cli, events, medications, phone, phone_queue, regimen
 from diagnoser.errors import UserError
 from diagnoser.fixtures import EMAIL, OWNER, PLANTED, SSN
-from diagnoser.rebuild import build
+from diagnoser.rebuild import build, run_rebuild
 from diagnoser.serve.app import ServeState, create_app
 
 PORT = 8776
@@ -55,6 +57,54 @@ def _aliases(fx):
 
 def _all_events(fx):
     return events.read(fx.data_root, (*phone.PHONE_KINDS, phone_queue.DISMISSED, *regimen.EVENT_KINDS))
+
+
+def _empty_list(fx, rid="r-301"):
+    """The Form's answer for a list with nothing on it, taken in as the page and the command take it."""
+    _drop(fx, rid, {"confirmed_items": ["(nothing on the list)"]}, section="confirm_list")
+    return cli.run_all_imports(fx.cfg, cache_db=fx.ctx.cache_db).reports["phone"]
+
+
+def _shown(c):
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", unescape(c.get("/phone?profile=pa").text)))
+
+
+def test_an_empty_list_from_the_phone_waits_while_the_database_cant_say(fx):
+    fx.ctx.cache_db.unlink(missing_ok=True)
+    rep = _empty_list(fx)
+    assert (rep.imported, rep.queued) == (1, 1) and "a list with nothing on it can't be confirmed yet" in rep.problems[0]
+    assert not medications.load(fx.data_root, "pa").confirmed
+    c = _client(fx)
+    page = _shown(c)
+    assert "Sent: nothing on the list." in page and f"Not saved: {medications.UNSURE}." in page
+    assert "fit more than one medicine" not in page and "No name from the phone is waiting" in page
+    run_rebuild(fx.ctx, fx.cfg)
+    assert "Nothing stands in the way now, so confirm the list on Medications." in _shown(c)
+    assert not medications.load(fx.data_root, "pa").confirmed  # a rebuild confirms nothing by itself
+    [waiting] = phone_queue.page_model(fx.data_root, "pa", fx.ctx.cache_db)["answers"]
+    assert _post(c, {"action": "done", "entry": waiting["id"]}).status_code == 303
+    assert "Sent: nothing on the list." not in _shown(c) and not medications.load(fx.data_root, "pa").confirmed
+
+
+def test_an_empty_list_from_the_phone_waits_while_a_paper_names_a_medicine(fx, run):
+    doc = "e" * 16
+    (fx.data_root / "verified" / "pa" / f"{doc}.json").write_text(json.dumps(
+        {"doc_id": doc, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-05-01", "pages": 1, "lab_results": []}), encoding="utf-8")
+    confirm_settings(fx)
+    run_rebuild(fx.ctx, fx.cfg)
+    code, _, err = run(fx.ctx, "regimen", "propose", "pa", "Examplezole", "--kind", "otc", "--start", "2025", "--doc", doc)
+    assert code == 0, err
+    run_rebuild(fx.ctx, fx.cfg)
+    assert _empty_list(fx).queued == 1 and not medications.load(fx.data_root, "pa").confirmed
+    with pytest.raises(UserError) as page_says:  # the same words as the page that refuses it
+        medications.act(fx.data_root, "pa", {"action": "confirm"}, "desktop", fx.ctx.cache_db)
+    assert "your papers name 1 medicine that is not on this list yet" in str(page_says.value)
+    assert f"Not saved: {page_says.value}." in _shown(_client(fx))
+
+
+def test_an_empty_list_from_the_phone_is_confirmed_when_no_paper_names_a_medicine(fx):
+    run_rebuild(fx.ctx, fx.cfg)
+    assert _empty_list(fx).queued == 0 and medications.load(fx.data_root, "pa").confirmed["pa"]["items"] == []
 
 
 def test_an_unmatched_entry_shows_with_its_name_and_count(fx):

@@ -40,8 +40,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sqlite3
+from collections.abc import Iterable
+from decimal import Decimal
 from pathlib import Path
 
 from diagnoser import rowkey
@@ -521,12 +524,57 @@ def factor(loinc: str | None, unit: str | None) -> tuple[str, float] | None:
     return (std, f) if f is not None else None
 
 
+def _in_full(said: str) -> str:
+    """A number's text with its digits written out: "1e-05" is 0.00001."""
+    return f"{Decimal(said):f}" if "e" in said else said
+
+
+def number_words(value: float) -> str:
+    """A number as a person reads it: every digit it has, never as a power, without the dust of a conversion
+    (0.30000000000000004 is 0.3)."""
+    return _in_full(f"{value:.15g}")
+
+
+def _same_side(shown: float, std: float, limits: Iterable[float | None]) -> bool:
+    """Whether the shown number stands to each limit, as that is shown, the way the stored one stands to the stored limit."""
+    def side(a: float, b: float) -> int:
+        return (a > b) - (a < b)
+
+    return all(side(shown, float(number_words(at))) == side(std, at) for at in limits if at is not None)
+
+
+def as_exact_as_printed(loinc: str | None, unit: str | None, raw: str | None, num: float | None, std: float,
+                        limits: Iterable[float | None] = ()) -> float:
+    """A converted value for a person to read, with no more decimals than the printed number supports: 76 umol/L is
+    0.86 mg/dL, not 0.859712. A value that wasn't converted is returned as it is. Only for showing: `value_std` stays.
+
+    `limits` are the bounds shown with the value. Rounding never carries it onto or over one: 1.30088 beside a limit of 1.3
+    keeps the decimals that show it above (1.301), and all of them where nothing shorter does."""
+    got = factor(loinc, unit)
+    if not got or got[1] in (0, 1) or (num is None and not raw):
+        return std
+    limits = tuple(limits)
+    step = got[1] * 10 ** -_decimals(raw, std if num is None else num)  # the printed number's last digit, in the standard unit
+    for places in range(max(0, math.ceil(-math.log10(step) - 1e-9)), 16):
+        if _same_side(shown := round(std, places), std, limits):
+            return shown
+    return std
+
+
+def shown_value(loinc: str | None, unit: str | None, raw: str | None, num: float | None, std: float,
+                limits: Iterable[float | None] = ()) -> str:
+    """`as_exact_as_printed` in digits, which stand to each of the `limits` as the stored value does."""
+    limits = tuple(limits)
+    said = number_words(as_exact_as_printed(loinc, unit, raw, num, std, limits))
+    return said if _same_side(float(said), std, limits) else _in_full(repr(std))
+
+
 # ---- the passes -------------------------------------------------------------------
 
 
 def _decimals(raw: str | None, value: float) -> int:
     m = re.search(r"[.,](\d+)", raw or "")
-    return len(m.group(1)) if m else (0 if float(value).is_integer() else len(repr(value).split(".")[1]))
+    return len(m.group(1)) if m else (0 if float(value).is_integer() else len(_in_full(repr(value)).partition(".")[2]))
 
 
 def _same_value(a: sqlite3.Row, b: sqlite3.Row) -> bool:

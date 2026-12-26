@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import re
 import secrets
+import sqlite3
 from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -153,8 +154,9 @@ def _date(form: dict, key: str, empty: str, ahead: str | None = None) -> tuple[s
             except regimen.Skip:
                 raise UserError("the date isn't a real date") from None
             later_ok = ahead is not None and regimen.bounds(v, precision)[1] <= ahead
-            if not later_ok and regimen.after_today(v, precision, date.today().isoformat()):
-                raise UserError(regimen.AHEAD)
+            today = date.today().isoformat()
+            if not later_ok and regimen.after_today(v, precision, today):
+                raise UserError(regimen.ahead(v, today))
             return v, precision
     raise UserError("type the date as YYYY-MM-DD, YYYY-MM or YYYY")
 
@@ -487,13 +489,18 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         return "med_stop_undone"
     if action == "confirm":
         today = date.today().isoformat()
-        seen = page_model(root, profile, today)
+        try:
+            seen = page_model(root, profile, today, cache_db)
+        except sqlite3.DatabaseError:  # damaged: the list itself is in the saved entries
+            seen = page_model(root, profile, today)
         if seen["files_skipped"]:
             raise UserError(f"{seen['files_said']} just now, so the list may lack something and can't be confirmed; "
                             "reload the page in a moment, then confirm it")
         now = seen["current"]  # a confirmation is saved only about the list the owner saw
         if set(form.get("shown", [])) != {c["shown"] for c in now}:
             raise UserError("the list isn't the one the page you confirmed from showed; check the list, then confirm it again")
+        if not now and (why := _not_empty_yet(seen["from_papers"], seen["unsure"])):
+            raise UserError(why)
         ticked = sorted({c["item"]["item_id"] for c in now} & set(form.get("items", [])))
         ev = events.new(regimen.CONFIRMED, date=today, items=ticked)
         _write(root, log, profile, machine, [ev])
@@ -672,6 +679,51 @@ def _shown(item_id: str, dose: str, since: str) -> str:
     return f"{item_id} {dose}, since {since}"
 
 
+UNLISTED = ("unlogged_mention", "proposed")  # the open differences that name a medicine the list lacks
+
+
+def unlisted_said(n: int) -> str:
+    """Why an empty list isn't offered as "nothing is being taken": the person's papers name medicines it lacks."""
+    return f"your papers name {n} medicine{'' if n == 1 else 's'} that {'is' if n == 1 else 'are'} not on this list yet"
+
+
+def _not_empty_yet(from_papers: int, unsure: str) -> str:
+    return (f"{unlisted_said(from_papers)}. Answer each one on Medications, under Medicines your papers name or Differences to sort out, then confirm the list" if from_papers else unsure)
+
+
+def nothing_taken_refused(root: Path, profile: str, cache_db: Path | None) -> str:
+    """Why "nothing is being taken" can't be saved for this person now, in the page's words, or "": for what the phone sent."""
+    try:
+        from_papers = page_model(root, profile, cache_db=cache_db)["from_papers"]
+    except sqlite3.DatabaseError:  # damaged, so `papers_unsure` says it
+        from_papers = 0
+    return _not_empty_yet(from_papers, papers_unsure(root, profile, cache_db))
+
+
+UNSURE = ("the app can't tell yet whether your papers name a medicine that isn't on this list. Press Update database on Setup, "
+          "then confirm the list")
+
+
+def papers_unsure(root: Path, profile: str, cache_db: Path | None) -> str:
+    """Why an empty list can't be called empty yet, or "": the papers are known from the database alone, so with none, a damaged
+    one, one of another version, or papers checked since it was made, a medicine they name would go unsaid."""
+    from diagnoser import brief, evidence, versioning
+    from diagnoser.trends import open_cache
+
+    try:
+        conn = open_cache(cache_db) if cache_db else None
+        if conn is None:
+            return UNSURE
+        try:
+            if skew := versioning.cache_skew(cache_db, evidence.SCHEMA_VERSION):
+                return versioning.cache_refusal(skew) if skew == "newer" else UNSURE
+            return UNSURE if brief.papers_behind(conn, root, cache_db, profile) else ""
+        finally:
+            conn.close()
+    except (sqlite3.DatabaseError, OSError):
+        return UNSURE
+
+
 def page_model(root: Path, profile: str, today: str | None = None, cache_db: Path | None = None) -> dict:
     from diagnoser import paper_medicines, reconcile
 
@@ -723,7 +775,11 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
     named = paper_medicines.papers(cache_db, root, profile, log, today)
     confirmed = log.confirmed.get(profile)
     age = (date.fromisoformat(today) - date.fromisoformat(confirmed["date"])).days if confirmed else None
+    open_rows = reconcile.open_rows(cache_db, root, profile)
+    from_papers = sum(r["kind"] in UNLISTED for r in open_rows)
     return {
+        "from_papers": from_papers, "unlisted": unlisted_said(from_papers),
+        "unsure": "" if current else papers_unsure(root, profile, cache_db),
         "current": current, "planned": planned, "ended": ended, "history": history, "not_started": not_started, "stopped": stopped,
         "past_starts": past_starts, "never_taken": {p["item_id"] for p in never} - taken,
         "confirmed": confirmed, "confirmed_age": age, "stale": age is None or age > STALE_DAYS,
@@ -731,7 +787,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         "files_skipped": log.files_skipped, "files_said": events.files_said(log.files_skipped),
         "skipped": log.skipped, "kinds": KIND_LABELS, "frequencies": [k for k in FREQUENCIES if k], "today": today,
         # a question about a paper's medicine line is asked on that paper's page, but for the naming of units that only this page has
-        "reconcile": [_row(r, items, log, today) for r in reconcile.open_rows(cache_db, root, profile)
+        "reconcile": [_row(r, items, log, today) for r in open_rows
                       if r["kind"] not in reconcile.MENTION_KINDS or r.get("units_iu")],
         "papers": [p for p in named if p.waiting], "papers_settled": [p for p in named if not p.waiting],
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),
