@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_lab_marks.html" import marked_paper %}
+{% block title %}Results your lab marked · Diagnoser{% endblock %}
+{% block body %}
+<header class="page-head">
+  <h1>Results your lab marked</h1>
+  <p class="page-lede">The papers of {{ profile | person(nav) }} with a result the lab itself marked high or low. Diagnoser only repeats the lab's mark, and says nothing about what it means.</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}" role="status">{{ message[1] | linked }}</p>{% endif %}
+{% if undo %}
+<form method="post" action="/lab-marks/{{ profile }}" class="undo-bar" aria-label="Undo">
+  <input type="hidden" name="action" value="undo"><input type="hidden" name="press" value="{{ undo }}">
+  <span>Pressed by mistake?</span>
+  <button type="submit" class="secondary undo">Undo</button>
+</form>
+{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
+{% if marks.unread %}<p class="banner warn">Some papers or saved entries couldn't be read just now, so a paper may be missing here. Reload this page in a moment. If this stays, check that Google Drive has finished syncing.</p>{% endif %}
+
+<section id="lab-marks">
+  <h2>On Home now</h2>
+  {% for p in marks.waiting %}{{ marked_paper(p, profile) }}
+  {% else %}<p class="muted">None.</p>{% endfor %}
+  {% if marks.waiting | length > 1 %}
+  <form method="post" action="/lab-marks/{{ profile }}">
+    <input type="hidden" name="action" value="seen">
+    {% for p in marks.waiting %}<input type="hidden" name="paper" value="{{ p.shown }}">{% endfor %}
+    <button type="submit" class="secondary big">I've seen all {{ marks.waiting | length }}, take them off Home</button>
+  </form>
+  {% endif %}
+</section>
+
+{% if marks.settled %}
+<details>
+  <summary>Papers you have seen ({{ marks.settled | length }})</summary>
+  {% for p in marks.settled %}{{ marked_paper(p, profile) }}{% endfor %}
+</details>
+{% endif %}
+<p class="muted">Only marks that say high or low are counted. Look at the paper for any other mark, such as "A" or "abnormal". Marks on gut bacteria, breath, lung and bone density tests aren't counted, nor are those in a health-record download or a spreadsheet.</p>
+{% endblock %}

@@ -922,14 +922,14 @@ Invented people of many kinds, each asked what someone like them would need. Wha
 
 Safety, for the owner:
 
-- [ ] **The lab's own high and low marks are not repeated after a paper is checked** (owner, medical). A potassium of 6.9 with the lab's "H" got only "Verified and saved", and nothing on Home. Options: 1. after Verify and on Home, a line that repeats the lab's marks and judges nothing, such as "The lab marked 3 results on this paper as high or low. Ask your doctor's office about them."; 2. only after Verify; 3. leave it. The same question holds for a high blood pressure typed in pregnancy. Decided 26 Dec 2026, the owner (option 1), with that sentence; not built yet. The blood pressure is still open.
+- [x] **The lab's own high and low marks are not repeated after a paper is checked** (owner, medical). A potassium of 6.9 with the lab's "H" got only "Verified and saved", and nothing on Home. Options: 1. after Verify and on Home, a line that repeats the lab's marks and judges nothing, such as "The lab marked 3 results on this paper as high or low. Ask your doctor's office about them."; 2. only after Verify; 3. leave it. The same question holds for a high blood pressure typed in pregnancy. Decided 26 Dec 2026, the owner (option 1), with that sentence. Built in `feat/after-verify`. The blood pressure is still open, under "From what comes after Verify" below.
 - [ ] **The emergency words are easy to miss** (owner, medical wording). They work: two testers rang at once after reading them. They asked for them at the top of the first page, in big letters, with the country's number. "No red-flag rules are in force" beside them worried or confused five testers and says nothing to do.
 - [ ] **The app doesn't check whether medicines go together, and doesn't say so** (owner, medical, scope). Four testers expected it. Options: 1. a plain sentence on Medications that the app doesn't check this, and to ask a pharmacist; 2. build such a check, which needs a source and a review; 3. leave it.
 
 The brief, for the owner:
 
 - [ ] **What stands first** (owner, wording and layout a doctor reads). Known illnesses are nowhere unless the person typed them, the person's own words stand near the bottom, and empty headings take up space. Options: 1. the person's own words first, known illnesses next, and empty headings hidden except where allergies or labs are missing (recommended); 2. leave it. More than five questions is part of the same choice.
-- [ ] **A diagnosis in a checked letter never reaches Issues or the brief** (owner). Every tester in every round met this. Options: 1. offer it after Verify, one by one, as the medicines are offered now (recommended); 2. leave it to be typed. Decided 26 Dec 2026, the owner (option 1); not built yet.
+- [x] **A diagnosis in a checked letter never reaches Issues or the brief** (owner). Every tester in every round met this. Options: 1. offer it after Verify, one by one, as the medicines are offered now (recommended); 2. leave it to be typed. Decided 26 Dec 2026, the owner (option 1). Built in `feat/after-verify`.
 - [ ] **No doctor has read a brief from these rounds.** The AI sessions meant to play the doctor were refused. Recommend that a real doctor looks at an invented person's brief for two minutes.
 
 Wanted by several testers, for the owner to pick from (scope):
@@ -972,3 +972,22 @@ Technical, no owner decision needed:
 - [ ] **A typed value isn't questioned on a scan whose reading was in doubt, or in a correction of one** (technical, known limit). There is no text to hold it against.
 - [ ] **One damaged file blocks "Put it back" for a whole text** (technical, small). The page says to let Google Drive finish; if waiting doesn't help, it could name which file and what to do (`not_mine.put_back`).
 - [ ] **A paid AI reply can be lost when a move is undone** (technical, rare). When the other person's file held only a kept reply, putting the paper back deletes it with that copy, so a new reading would be paid for again. No record is lost (`not_mine.take_out`).
+
+## From what comes after Verify (`feat/after-verify`, 26 Dec 2026)
+
+For the owner. A medical question carries no recommendation.
+
+- [ ] **A lab's mark that says neither high nor low** (owner, medical wording). "A", "AA", "abnormal", "critical", "*" and "positive" standing alone aren't counted, because the approved sentence says "high or low". Today a paper with only such marks gets no sentence after Verify or on Home. The page of marked results says to look at the paper for any other mark. Options: 1. a second sentence for them, in your words; 2. one sentence for all marks, in your words; 3. leave it.
+- [ ] **Marked results in a health-record download or a spreadsheet** (owner, medical). Today they aren't repeated: the sentence says "on this paper", and a download can hold years of results. The page of marked results says so. Options: 1. repeat them too, with a sentence of its own in your words; 2. only those of the last few months; 3. leave it.
+- [ ] **A high blood pressure typed in pregnancy** (owner, medical), left from the lab marks question. No lab marked it, so the approved sentence doesn't cover it. Today it is saved and charted, and no sentence comes with it. Options: 1. a sentence that judges nothing, in your words; 2. a red-flag rule, which needs a source; 3. leave it.
+- [ ] **Diagnoses in a health-record download aren't offered** (owner). Today they are in the records, and only typing one adds it to Issues. Options: 1. leave it, as a download can hold a long list with no printed line to compare (recommended); 2. offer them too, one by one, without a picture.
+
+Technical, no owner decision needed:
+
+- [ ] **Rarer marks that do say a direction aren't counted** (small): `HHH`, `LLL`, "Out of range high", "Below reference", "Elevated" and full-width letters. The number in the sentence is then too low, and the page of marked results doesn't list the paper if it has no other mark (`lab_marks.way`).
+- [ ] **Marks in `measurements` rows aren't repeated**: gut bacteria, breath tests, lung function and bone density. The page of marked results says so.
+- [ ] **One report filed twice, or a long text in parts, gives one line on Home per file**, each with its own count.
+- [ ] **The brief and `lab_marks.py` each keep their own list of mark words** (`brief._WAYS`, `lab_marks._WAYS`). One list would keep them the same.
+- [ ] **An answer on another letter also ends the reminder that a paper was corrected** (small). When an issue was added from words that were corrected since, the page asks to check it until the person says which line it is. The same new words, answered with that issue on another letter, end it too, though the note at the top of `paper_diagnoses.py` says that the person must say so on this paper. Change one of the two.
+- [ ] **The picture beside a medicine or a diagnosis is hard to read in a narrow window** (small). It is as wide as the paper, so its print gets very small. "See the whole page" is beside it; the picture itself can't be opened larger.
+- [ ] **"Tick Drop" on a page that has no Drop** (wording, small). The mark for a relative's illness is written for Review, and the diagnoses page repeats it. "Correct it on Review" on that page leads there.

@@ -8,7 +8,8 @@
 {% set later = waiting or step.behind %}
 {% set to_look_at = paper.gone | selectattr("stands") | list %}
 {% macro onward() -%}
-{% if queue %}<a class="btn-link{{ ' secondary' if later }} big" href="/review/next">{{ "Do this later" if later else "Check the next paper" }}</a>
+{% if diagnoses %}<a class="btn-link{{ ' secondary' if later }} big" href="{{ diagnoses }}">{{ "Do this later" if later else "Next: the diagnoses on this paper" }}</a>
+{%- elif queue %}<a class="btn-link{{ ' secondary' if later }} big" href="/review/next">{{ "Do this later" if later else "Check the next paper" }}</a>
 {%- else %}<a class="btn-link{{ ' secondary' if later }} big" href="/medications?profile={{ profile }}">{{ "Do this later" if later else "See my medicine list" }}</a>{% endif %}
 {%- endmacro %}
 <header class="page-head">

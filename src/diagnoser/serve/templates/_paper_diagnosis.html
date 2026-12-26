@@ -1,0 +1,22 @@
+{# A diagnosis a checked letter names (paper_diagnoses.py), in the letter's words, with the printed line beside it. #}
+{% from "_paper_line.html" import compare %}
+{% macro dx_words(x) -%}
+<q class="paper-words">{{ x.label }}</q>{% if x.more %} <span class="muted">Beside it: {% for k, v in x.more %}{{ k }} “{{ v }}”{% if not loop.last %}, {% endif %}{% endfor %}.</span>{% endif %}
+{%- endmacro %}
+{% macro dx_compare(x, it, kind, profile) -%}
+{{ compare(x, it, kind, profile, thing="line", wrong="Look for words before it, after it or in a heading above it that change what it says, such as “no”, “family history of”, “rule out”, “suspected” or “resolved”. The reading can miss them.") }}
+{%- endmacro %}
+{% macro dx_answers(x, it, step, home) -%}
+{% if x.same and x.waiting %}<p>Your issues have this name already{% if x.same.status == "closed" %} (closed){% endif %}.</p>{% endif %}
+<ul class="answer-list">
+  {% if not x.same %}
+  {% if it.pictures or it.text %}<li><a class="btn-link secondary big" href="{{ home }}/{{ x.id }}?do=add">Add it to my issues</a></li>
+  {% else %}<li class="muted">It can’t be added here while the paper can’t be shown.</li>{% endif %}
+  {% endif %}
+  {% if step.issues %}<li><a class="btn-link secondary big" href="{{ home }}/{{ x.id }}?do=listed">It’s already on my list</a></li>{% endif %}
+  <li><form method="post" action="{{ home }}/{{ x.id }}"><input type="hidden" name="do" value="leave"><button type="submit" class="secondary big">Not now, or not mine</button></form></li>
+</ul>
+{%- endmacro %}
+{% macro take_back(x, home) -%}
+<form method="post" action="{{ home }}/{{ x.id }}" class="inline"><input type="hidden" name="do" value="open"><button type="submit" class="secondary undo" aria-label="Undo: {{ x.label }}">Undo</button></form>
+{%- endmacro %}

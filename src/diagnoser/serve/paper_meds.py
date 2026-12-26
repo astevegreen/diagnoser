@@ -15,6 +15,7 @@ from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from diagnoser import events, medications, paper_medicines
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE
+from diagnoser.serve import lab_marks
 
 _DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
 _WRITE_FAILED = "the computer couldn't save this just now; try again"
@@ -43,9 +44,11 @@ def _row(line, page: int) -> tuple:
     return "med_mentions", 0, page, {"name_raw": line.name, "dose_raw": line.dose}
 
 
-def beside(cfg, profile: str, paper, lines) -> dict[str, dict]:
+def beside(cfg, profile: str, paper, lines, *, row=_row, base=path, around: int = 1, strict: bool = False) -> dict[str, dict]:
     """line id -> what stands beside it to compare with: `pictures` ({"src", "page"}, the crop where the row is found on
-    its page, else the page), or `text` (a note's own numbered lines, with one more each side), or neither."""
+    its page, else the page), or `text` (a note's own numbered lines, with `around` more each side), or neither. `row` gives what to look for on the page
+    and `base` the step's address, for the diagnoses (paper_diagnoses.py). `strict`: only pages that are sure to be shown
+    (`review.pages_shown`), and a crop only where it can't be of another line (`alone` in `review.found_crop_png`)."""
     from diagnoser import review
     from diagnoser.extract import locate
     from diagnoser.inventory import Inventory
@@ -54,26 +57,31 @@ def beside(cfg, profile: str, paper, lines) -> dict[str, dict]:
     if paper.images:
         try:
             entry = Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json").entries.get(paper.doc_id)
-            base = cfg.raw_roots.get(entry.root) if entry else None
-            if base is None or locate(base, entry.path) is None:
+            folder = cfg.raw_roots.get(entry.root) if entry else None
+            if folder is None or locate(folder, entry.path) is None:
                 return out
         except (UserError, OSError):  # the page then says that no picture can be shown
             return out
         spots = [(x, n) for x in lines for n in x.pages]
-        found = review.row_crop_boxes(cfg, paper.doc_id, [("med_mentions", i, n, _row(x, n)[3]) for i, (x, n) in enumerate(spots)])
+        if strict:
+            shown = review.pages_shown(cfg, paper.doc_id, {n for _x, n in spots})
+            spots = [(x, n) for x, n in spots if n in shown]
+        table = row(lines[0], 1)[0] if lines else ""
+        found = review.row_crop_boxes(cfg, paper.doc_id, [(table, i, n, row(x, n)[3]) for i, (x, n) in enumerate(spots)], strict)
         for i, (x, n) in enumerate(spots):
-            src = f"{path(profile, x.doc_id)}/{x.id}/page/{n}.png" if ("med_mentions", i) in found else f"/review/{profile}/{x.doc_id}/page/{n}.png"
-            out[x.id]["pictures"].append({"src": src, "page": n, "crop": ("med_mentions", i) in found})
+            src = f"{base(profile, x.doc_id)}/{x.id}/page/{n}.png" if (table, i) in found else f"/review/{profile}/{x.doc_id}/page/{n}.png"
+            out[x.id]["pictures"].append({"src": src, "page": n, "crop": (table, i) in found})
     elif any(x.places for x in lines):
         text, _why = review.source_lines(cfg, paper.doc_id)
         for x in lines if text else ():
-            shown = sorted({n for a, b in x.places for n in range(max(a - 1, 1), min(b + 1, len(text)) + 1)})
+            shown = sorted({n for a, b in x.places for n in range(max(a - around, 1), min(b + around, len(text)) + 1)})
             out[x.id]["text"] = [(n, text[n - 1]) for n in shown]
     return out
 
 
 def router(state, look_up_names) -> APIRouter:
     """`look_up_names(state, cfg)` starts the look-up of new medicine names, as Medications does after an add."""
+    from diagnoser.serve import paper_diagnoses
     from diagnoser.serve.app import (MESSAGES, _auto_rebuild, _load, _refresh_form, _render, _undo_doc,
                                      build_nav_context)
 
@@ -95,10 +103,11 @@ def router(state, look_up_names) -> APIRouter:
         shown = [ctx["line"]] if "line" in ctx else step.paper.lines
         others = [p for p in step.papers if p.waiting and p.doc_id != step.paper.doc_id]
         skipped = step.log.files_skipped
+        diagnoses = paper_diagnoses.path(profile, step.paper.doc_id) if paper_diagnoses.waits(state, cfg, profile, step.paper.doc_id) else ""
         return _render(
             name, status, mode=state.mode, profile=profile, step=step, paper=step.paper, home=path(profile, step.paper.doc_id),
             queue=len(review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))),
-            others=others, others_href=path(profile, others[0].doc_id) if others else "",
+            diagnoses=diagnoses, others=others, others_href=path(profile, others[0].doc_id) if others else "",
             files_said=events.files_said(skipped) if skipped else "", nav=build_nav_context(state, request, cfg, profile),
             beside=beside(cfg, profile, step.paper, shown), where=paper_medicines.where, day=paper_medicines.plain_day, entry_text=paper_medicines.entry_text, **ctx)
 
@@ -106,8 +115,8 @@ def router(state, look_up_names) -> APIRouter:
         # An OSError's text can hold a path, so it gets a fixed message.
         return {"error": exc and (str(exc) if isinstance(exc, UserError) else _WRITE_FAILED), "error_prefix": exc and error_prefix(exc)}
 
-    def lines(request: Request, cfg, profile: str, step, status: int = 200, message=None, exc: Exception | None = None, ruled: str = ""):
-        return page(request, cfg, profile, step, "paper_medicines.html", status, message=message, undo="", ruled=ruled, **refusal(exc),
+    def lines(request: Request, cfg, profile: str, step, status: int = 200, message=None, exc: Exception | None = None, ruled: str = "", marked=None):
+        return page(request, cfg, profile, step, "paper_medicines.html", status, message=message, undo="", ruled=ruled, marked=marked, **refusal(exc),
                     rebuild_notice=state.pop_rebuild_notice())
 
     def form_page(request: Request, cfg, profile: str, step, line, do: str, typed: dict, status: int = 200, exc: Exception | None = None, made=None):
@@ -116,11 +125,11 @@ def router(state, look_up_names) -> APIRouter:
                     not_sure=paper_medicines.NOT_SURE, paper_day=paper_medicines.paper_day(line, step.today))
 
     @r.get("/review/{profile}/{doc_id}/medicines")
-    async def medicines_page(request: Request, profile: str, doc_id: str, msg: str = "", ruled: str = ""):
+    async def medicines_page(request: Request, profile: str, doc_id: str, msg: str = "", ruled: str = "", marks: str = ""):
         cfg, step = opened(profile, doc_id, msg)  # what a press saved is said wherever it lands
         if cfg is None:
             return step
-        return lines(request, cfg, profile, step, message=MESSAGES.get(msg), ruled=_undo_doc(ruled))
+        return lines(request, cfg, profile, step, message=MESSAGES.get(msg), ruled=_undo_doc(ruled), marked=lab_marks.after_verify(state, cfg, marks))
 
     @r.post("/review/{profile}/{doc_id}/medicines")
     async def medicines_leave(request: Request, profile: str, doc_id: str):

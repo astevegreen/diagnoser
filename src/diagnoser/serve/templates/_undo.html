@@ -5,4 +5,10 @@
   <button type="submit" class="secondary undo">Undo</button>
 </form>
 {% endif %}
+{% if marked %}
+<div class="banner info lab-marked">
+  <p>The paper you just checked: {{ marked.paper.name }}, for {{ marked.profile | person(nav) }}.</p>
+  <p><strong>{{ marked.paper.text }}</strong> <a href="{{ marked.href }}">See the results</a></p>
+</div>
+{% endif %}
 {% if ruled %}<p class="banner ok">The document you just verified says something was ruled out. <a href="/review/{{ ruled }}/rows">Add it to your Ruled out list</a> if you agree.</p>{% endif %}

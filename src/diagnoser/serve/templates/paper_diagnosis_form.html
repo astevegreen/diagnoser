@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "_paper_diagnosis.html" import dx_words, dx_compare %}
+{% from "_issue_fields.html" import day_field, ended_field %}
+{% block title %}Diagnoses on this paper · Diagnoser{% endblock %}
+{# One answer to a diagnosis a letter names (paper_diagnoses.py): add it to the issues, or pick the issue it is. #}
+{% block body %}
+<header class="page-head">
+  <p><a href="{{ home }}">← Diagnoses on this paper</a></p>
+  <h1>{{ "Add it to my issues" if do == "add" else "It’s already on my list" }}</h1>
+  <p class="page-lede">{% if do == "add" %}Nothing is saved until you press the button at the end.{% else %}Pick which one it is. Your issues stay as they are.{% endif %}</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
+<section id="paper-line">
+  <h2>As read from the paper</h2>
+  <p>{{ dx_words(line) }}</p>
+  {% if paper.day %}<p class="muted">The paper is of {{ day(paper.day) }}.</p>{% endif %}
+  {{ dx_compare(line, beside[line.id], paper.kind, profile) }}
+</section>
+{% if do == "add" %}
+<section id="answer">
+  <h2>For your issues</h2>
+  <form method="post" action="{{ home }}/{{ line.id }}">
+    <input type="hidden" name="do" value="add">
+    <div class="form-group"><label for="title">Name for your list</label><input id="title" name="title" size="40" maxlength="{{ text_max }}" required value="{{ typed.title }}" aria-describedby="title-hint">
+      <span class="muted hint" id="title-hint">As read from the paper.</span></div>
+    <fieldset class="pick"><legend>Do you still have it?</legend>
+      <label class="checkbox-row"><input type="radio" name="over" value="0" required{% if typed.over == "0" %} checked{% endif %}> <span>Yes, or I’m not sure</span></label>
+      <label class="checkbox-row"><input type="radio" name="over" value="1"{% if typed.over == "1" %} checked{% endif %}> <span>No, it’s over</span></label>
+    </fieldset>
+    {{ day_field("onset", "dx", typed.onset, "When did it start? (optional)", "Approximate start month or year", "Pick a date, or type YYYY-MM or YYYY if you only know the month or year.") }}
+    {{ ended_field("dx", typed.ended, "Only if it’s over. Leave it empty if you don’t know when.") }}
+    <p>It becomes one of your issues, like one you type on the Issues page. A summary for a doctor can show it.</p>
+    <div class="form-actions">
+      <button type="submit" class="big">Add it to my issues</button>
+      <a href="{{ home }}">Go back without saving</a>
+    </div>
+  </form>
+</section>
+{% else %}
+<section id="answer">
+  <h2>Which one is it?</h2>
+  {% for heading, some in groups %}
+  {% if groups | length > 1 %}<h3>{{ heading }}</h3>{% endif %}
+  <ul class="answer-list">{% for i in some %}
+    <li><form method="post" action="{{ home }}/{{ line.id }}"><input type="hidden" name="do" value="listed"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
+      <button type="submit" class="secondary big">It is {{ i.title }}{% if i.status == "closed" %} (closed){% endif %}</button></form></li>
+  {% endfor %}</ul>
+  {% endfor %}
+  <p><a href="{{ home }}">Go back</a></p>
+</section>
+{% endif %}
+{% endblock %}

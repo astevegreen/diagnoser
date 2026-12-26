@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from diagnoser import events, followups, inventory, issues, medications, setup_page, trends
+from diagnoser import events, followups, inventory, issues, medications, paper_diagnoses, setup_page, trends
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE, iter_files
 from diagnoser.serve import dashboard, upkeep
@@ -219,3 +219,6 @@ def _health(state, block: Block, root: Path, profile: str, events_ok: bool) -> N
         if n := len(med["reconcile"]):
             block.health.append({"text": f"{n} medication difference{'' if n == 1 else 's'} to sort out",
                                  "href": f"/medications?profile={profile}#reconcile"})
+    if n := len(_attempt(state, block, "Diagnoses your papers name", lambda: paper_diagnoses.papers(root, profile)) or ()):
+        block.later.append({"text": f"{'A paper names' if n == 1 else f'{n} papers name'} diagnoses you can compare with your issues, when you like.",
+                            "href": f"/issues?profile={profile}#paper-diagnoses"})

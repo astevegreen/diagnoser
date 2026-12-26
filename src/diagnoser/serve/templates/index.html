@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_signs.html" import sign_boxes %}
 {% from "_add_papers.html" import add_papers %}
+{% from "_lab_marks.html" import marked_paper %}
 {% block main_attrs %} class="dashboard-main"{% endblock %}
 {% block body %}
 <header class="page-head">
@@ -18,6 +19,7 @@
 {% if active_profile %}
 {% if message and msg_key in ("checkin_logged", "note_issue_started") %}{% set said_at = "home-quick-note" %}
 {% elif message and msg_key == "med_confirmed" %}{% set said_at = "dash-medications" %}
+{% elif message and marks and msg_key in ("marks_seen", "marks_back") %}{% set said_at = "lab-marks" %}
 {% elif home_notice and home_notice[2] %}{% set said_at = home_notice[2] %}{% endif %}
 {% endif %}
 {% macro said_here(place) %}
@@ -103,6 +105,23 @@
   <p><a href="/setup#add-person" class="btn-link">Add the first person</a></p>
 </section>
 {% else %}
+{% if marks %}
+<section class="lab-marks" id="lab-marks" aria-labelledby="lab-marks-title">
+  <h2 id="lab-marks-title">Results your lab marked</h2>
+  {{ said_here("lab-marks") }}
+  {% if marks.undo %}
+  <form method="post" action="/lab-marks/{{ active_profile }}" class="undo-bar" aria-label="Undo">
+    <input type="hidden" name="action" value="undo"><input type="hidden" name="press" value="{{ marks.undo }}"><input type="hidden" name="from" value="home">
+    <span>Pressed by mistake?</span>
+    <button type="submit" class="secondary undo">Undo</button>
+  </form>
+  {% endif %}
+  {% if marks.unread %}<p class="dash-note warn">Some papers or saved entries couldn't be read just now, so a paper may be missing here.</p>{% endif %}
+  {% for p in marks.papers %}{{ marked_paper(p, active_profile, "home") }}{% endfor %}
+  <p><a href="/lab-marks?profile={{ active_profile }}">{% if marks.more %}{{ marks.more }} more paper{{ '' if marks.more == 1 else 's' }} with marked results{% else %}All papers with marked results{% endif %}</a></p>
+</section>
+{% endif %}
+
 {% if loose %}
 {% set who = nav.active_profile.display_name if nav and nav.active_profile else "" %}
 <section class="loose-ends" id="loose-ends" aria-labelledby="loose-ends-title">

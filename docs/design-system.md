@@ -155,6 +155,11 @@ One style each, by class, so templates only choose:
   `dl.change` shows Now and After above the one primary button, which says the change in full; the paper's line and picture
   come below it there, so the button is in sight at a large zoom. A save that is refused because
   something changed since shows this page again, as it stands now, under the reason. On Home it is a calm `info` line, never a To do row.
+- **A paper's diagnoses** (`paper_diagnoses.html`, `paper_diagnosis_form.html`): the step after its medicines, in the same layout and
+  with the same rules. The picture reaches some lines above the diagnosis, for a heading such as "Family history", and is the whole
+  page where the words stand more than once. "Add it to my issues" is there only while the picture or the note can be shown.
+- **The lab's own marks** (`section.lab-marks` on Home, `.lab-marked` after Verify, `serve/lab_marks.py`): the owner's sentence, word
+  for word, in the plain `info` tone or none. It has no `warn` or `fail` colour and no value, since the app judges nothing.
 - **Optional setup steps** are `calm` ("Optional, can wait"), never `warn` or "Next step", and come after new papers and Review.
 - **Loose ends**: `section.loose-ends` on Home, above the cards, for the active person (`serve/loose_ends.py`). It
   speaks about tasks, never about health: one row per health task first (`warn` dot), then a single

@@ -8,6 +8,9 @@
 {% macro told_symptoms(symptoms, profile) -%}
 {% if symptoms %}<p class="muted">From your documents: {% for s in symptoms %}{% if not loop.first %}; {% endif %}<a href="{{ s.href }}">{{ s.told }}</a>{% endfor %}.</p>{% endif %}
 {%- endmacro %}
+{% macro from_letters(papers, profile) -%}
+{% if papers %}<p class="muted">Named on your paper{{ '' if papers | length == 1 else 's' }}: {% for p in papers %}{% if not loop.first %}; {% endif %}<a href="/review/{{ profile }}/{{ p.doc_id }}/diagnoses">{{ p.doc_type | doc_label(p.day) }}</a>{% endfor %}.</p>{% endif %}
+{%- endmacro %}
 {% macro unread_signs(texts) -%}ticked, but not one of the warning-sign boxes, so no rule read it: {{ texts | join(", ") }}{%- endmacro %}
 {% macro checkin_text(t) -%}
 {% set parts = [] %}
@@ -113,6 +116,7 @@
       <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.last %}, last {{ a.last_day }}{% if a.last.severity_0_10 is not none %} (severity {{ a.last.severity_0_10 }}){% endif %}{% endif %}{% for k in a.asks if k.open %}{% if loop.first %}; <strong>questions waiting</strong>{% endif %}{% endfor %}</span>{% if a.flare and a.flare.met %} <span class="badge warn">flare check met</span>{% endif %}</summary>
     <p class="issue-chart" id="issue-{{ i.issue_id }}"><a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener"{% if loop.first %} {{ tour("issue-chart") }}{% endif %}>Timeline chart</a> <span class="muted">severity, training load, medications, and markers for labs, imaging and the labs you chose</span></p>
     {{ told_symptoms(a.symptoms, profile) }}
+    {{ from_letters(a.letters, profile) }}
     {% if a.crisis %}<p class="banner warn">{{ a.crisis }}</p>{% endif %}
     {% if not a.system %}<p class="banner warn">Pick what this is about, under <em>Edit or close</em>, to get history questions and check-in suggestions that fit it.</p>{% endif %}
     {% include "_emergency.html" %}
@@ -358,6 +362,29 @@
 </section>
 {% endif %}
 
+{% if diagnosis_papers and not files_skipped %}
+{% set to_answer = diagnosis_papers | selectattr("waiting") | list %}
+{% set answered = diagnosis_papers | rejectattr("waiting") | list %}
+<section id="paper-diagnoses">
+  <h2>Diagnoses your papers name</h2>
+  <p>{% if to_answer %}Say what each one is for you when you like. Nothing is added to your issues until you say so.{% else %}Nothing is waiting for an answer.{% endif %}</p>
+  {% macro dx_row(p) -%}
+  <li><a href="/review/{{ profile }}/{{ p.doc_id }}/diagnoses">{{ p.doc_type | doc_label(p.day) }}</a> <span class="muted">{{ p.waiting | length }} to answer</span></li>
+  {%- endmacro %}
+  <ul class="med-list">{% for p in to_answer[:5] %}{{ dx_row(p) }}{% endfor %}</ul>
+  {% if to_answer | length > 5 %}
+  <details class="more-fields"><summary>{{ to_answer | length - 5 }} older paper{{ "" if to_answer | length == 6 else "s" }}</summary>
+    <ul class="med-list">{% for p in to_answer[5:] %}{{ dx_row(p) }}{% endfor %}</ul>
+  </details>
+  {% endif %}
+  {% if answered %}
+  <details class="more-fields"><summary>Papers already settled ({{ answered | length }})</summary>
+    <ul class="med-list">{% for p in answered %}<li><a href="/review/{{ profile }}/{{ p.doc_id }}/diagnoses">{{ p.doc_type | doc_label(p.day) }}</a></li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+
 {% if loose_symptoms %}
 <section id="symptoms" {{ tour("told-symptoms") }}>
   <h2>Symptoms your documents tell of</h2>
@@ -400,6 +427,7 @@
       <span class="muted">since {{ i.onset or "onset unknown" }}{% if i.ended %}, ended {{ i.ended }}{% endif %}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.signs_unread %}; {{ unread_signs(a.signs_unread) }}{% endif %}</span>
       <a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener">Timeline chart</a></p>
     {{ told_symptoms(a.symptoms, profile) }}
+    {{ from_letters(a.letters, profile) }}
     <div class="form-group">
       <label for="reopen-{{ i.issue_id }}-reason">Why are you reopening it? (optional)</label>
       <input id="reopen-{{ i.issue_id }}-reason" name="reason" size="24" placeholder="e.g., returned after a long run">

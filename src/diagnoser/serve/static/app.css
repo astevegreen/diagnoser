@@ -893,6 +893,16 @@ details:not([open]):has([data-tour-active]) > summary { outline: 2px solid var(-
 .add-papers h2 { margin: 0 0 var(--space-1); }
 .add-papers p { margin: 0; max-inline-size: 64ch; }
 .add-papers-form { margin: 0; }
+/* A paper with results the lab marked: what it is on the left, the two buttons on the right, one under the other on a phone. */
+.lab-marks { margin: 0 0 var(--space-5); }
+.lab-mark { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); padding: var(--space-3) 0; border-block-end: 1px solid var(--line); }
+.lab-mark > div:first-child { flex: 1 1 20rem; min-inline-size: 0; }
+.lab-mark h3 { margin: 0 0 var(--space-1); }
+.lab-mark p { margin: 0; max-inline-size: 64ch; }
+.lab-mark-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.lab-mark-actions form { margin: 0; }
+.lab-marked p { margin: 0; }
+.lab-marked p + p { margin-block-start: var(--space-2); }
 .tour-chapters { margin: 0; padding-inline-start: 1.4em; }
 .tour-chapters li { margin: var(--space-2) 0; }
 .tour-chapters form { margin-inline-start: var(--space-2); }
