@@ -14,7 +14,8 @@ Each answer is an event, written by the page and never by the CLI. The brief and
   all ("It names no allergy of mine") is a hash of the paper and why it can't.
 
 **Nothing prints NKA now** (`NKA_PRINTS`): the owner is deciding how it is worded (docs/follow-ups.md). While it is off no
-brief prints NKA, the page asks nothing, and nothing is searched. Answers given before stay in the files, unused; adding an
+brief prints NKA and the page asks nothing. The search below is still made, but only for one word of it: whether anything
+may name an allergy (`Standing.maybe`), which the brief then says isn't confirmed (owner, 25 Dec 2026). Answers given before stay in the files, unused; adding an
 allergy and taking one off work as ever.
 
 **When the brief prints NKA**, once it is on: the person's answer stands, everything that could name an allergy
@@ -96,6 +97,12 @@ class Standing:
     papers: list[dict] = field(default_factory=list)  # the documents behind `recorded` and `waiting`: {"doc_id", "label", "waiting"}
     mentions: list[dict] = field(default_factory=list)  # each free text that may name one (`_mention`)
     not_mine: list[dict] = field(default_factory=list)  # those the person said aren't an allergy of theirs
+    found: bool = False  # while NKA is off, all that is kept of the search: whether `recorded`, `waiting` or `mentions` would hold any
+
+    @property
+    def maybe(self) -> bool:
+        """Whether a paper or the person's own words may name an allergy."""
+        return self.found or self.recorded or self.waiting or bool(self.mentions)
 
     @property
     def on(self) -> bool:
@@ -448,8 +455,16 @@ def standing(root: Path, profile: str, recorded: bool = False) -> Standing:
     evs = [ev for _who, ev in events.read(root, None, profile)]
     log = replay(evs)
     out = Standing(list(log.added.values()), list(log.removed.values()), log.none if NKA_PRINTS and not recorded else None, recorded)
-    if recorded or log.added or not NKA_PRINTS:
+    if recorded or log.added:
         return out
+    if NKA_PRINTS:
+        return _searched(root, profile, evs, log, out)
+    out.found = _searched(root, profile, evs, log, Standing([], [], None)).maybe
+    return out
+
+
+def _searched(root: Path, profile: str, evs: list[dict], log: Log, out: Standing) -> Standing:
+    """`out` with all that could name an allergy, and without the answer that it ends."""
     papers = _Papers(root, profile, evs, log.not_mine)
     found: dict[str, dict] = {}
     for doc_id, rec, waiting, f in papers.named:

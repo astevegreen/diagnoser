@@ -65,6 +65,10 @@ other sections. No step takes away a current medicine or an allergy. When they
 need a second page anyway, the last step gives the other sections their normal
 rows and type back, and the count in the summary says how many pages it is.
 
+**Normal results that print too** (owner, 25 Dec 2026): the partners of an abnormal result, each after it, and a B12 or an A1c
+near a limit (`lab_partners.py`, which holds the owner's list). Only those the abnormal list doesn't have already, and, like
+it, none that nobody has checked. They have a cap of their own (`lab_extras`) and are the first rows a full page loses.
+
 **Two range views** (`trends.VIEWS`, PLAN §6.5 M6). `printed`, the default, lists each lab result against the range
 printed with it, as the brief always has. `set` shows the owner's set range instead, from the verdicts `rebuild`
 stored (`set_ranges.apply`): the Range cell holds the set bounds and the key of their source (S1, S2, ...), the Flag
@@ -112,7 +116,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from diagnoser import allergy_log, allergy_words, history_form, ideas, issues
+from diagnoser import allergy_log, allergy_words, history_form, ideas, issues, lab_partners
 from diagnoser.agent_scrub import birth_date
 from diagnoser.checks import outside
 from diagnoser.dates import local_day
@@ -143,25 +147,27 @@ HISTORY_ALL = max(len(history_form.questions_for(k)) for k in (None, *history_fo
 # Rows shown per section, so the brief stays one page where it can. Current medicines and allergies have no cap, here or
 # in `FITS`: a doctor who sees some of them can prescribe what clashes with the rest. `history` is the
 # answers shown under each issue, the first ones in the Issues page's order.
+# `lab_extras` is the normal results printed beside the `labs` (`lab_partners`).
 # `possibility_refs` is the refs shown on each side (for, against) of one open possibility.
-LIMITS = {"issues": 4, "history": HISTORY_ALL, "labs": 8, "stopped": 5, "negatives": 5, "possibilities": 4,
+LIMITS = {"issues": 4, "history": HISTORY_ALL, "labs": 8, "lab_extras": 10, "stopped": 5, "negatives": 5, "possibilities": 4,
           "possibility_refs": 4, "open_loops": 5}
 # What `render` tries in turn until the brief prints on one page: (type size in points, caps that replace `LIMITS`'). The
 # last one is for a brief that needs more pages anyway: nothing is gained by cutting it, so it is the normal one again.
-_FEWER = {"issues": 3, "history": 12, "labs": 6, "stopped": 3, "negatives": 4, "possibilities": 3, "possibility_refs": 3,
+_FEWER = {"issues": 3, "history": 12, "labs": 6, "lab_extras": 0, "stopped": 3, "negatives": 4, "possibilities": 3, "possibility_refs": 3,
           "open_loops": 3}
-_FEWEST = {"issues": 2, "history": 6, "labs": 4, "stopped": 0, "negatives": 3, "possibilities": 2, "possibility_refs": 2,
+_FEWEST = {"issues": 2, "history": 6, "labs": 4, "lab_extras": 0, "stopped": 0, "negatives": 3, "possibilities": 2, "possibility_refs": 2,
            "open_loops": 2}
 FITS: tuple[tuple[float, dict[str, int]], ...] = (
-    (8, {}), (7.5, {}), (7, {}), (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST | {"stopped": 2}), (6.5, _FEWEST),
+    (8, {}), (7.5, {}), (7, {}), (7, {"lab_extras": 4}), (7, {"lab_extras": 0}),
+    (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST | {"stopped": 2}), (6.5, _FEWEST),
     (8, {}),
 )
 # The longest possibility label the brief prints: a model-written label has no length limit (`differential_record`),
 # and the cell wraps, so a longer one is cut, ending in "…", to keep the page to one sheet.
 LABEL_MAX = 120
 # What follows "Allergies:" on a brief that lists none and can't print NKA. The second is for when a paper, or a sentence
-# of the person's, may name an allergy that isn't confirmed: the owner is choosing its words (asked 25 Dec 2026).
-NOT_RECORDED, MAY_BE_ONE = "not recorded", "not recorded"
+# of the person's, may name an allergy that isn't confirmed (`Standing.maybe`): the owner's words (25 Dec 2026).
+NOT_RECORDED, MAY_BE_ONE = "not recorded", "not confirmed. Please ask the patient."
 STOPPED_MONTHS = 6  # how far back a stopped medicine is listed (owner, 25 Dec 2026)
 CHECKINS_SHOWN = 5  # the latest severities shown as an issue's trajectory
 PRIOR_SHOWN = 2  # earlier values shown beside a lab result
@@ -179,6 +185,7 @@ ABNORMAL_FLAGS = frozenset({
     "h", "l", "hh", "ll", "hu", "lu", "a", "aa", "pos",
     "high", "low", "abnormal", "critical", "critical high", "critical low", "positive",
 })
+_WAYS = {**dict.fromkeys(("h", "hh", "hu", "high", "critical high"), "high"), **dict.fromkeys(("l", "ll", "lu", "low", "critical low"), "low")}
 KIND = "brief"
 PDF, HTML, INPUT = "brief.pdf", "brief.html", "brief.json"
 
@@ -336,20 +343,30 @@ def _issues(conn: sqlite3.Connection, profile: str, limits: dict[str, int]) -> d
     return _section(rows, limits["issues"])
 
 
+def _flag_words(flag: str | None) -> str:
+    return " ".join(re.sub(r"[^\w]+", " ", (flag or "").casefold()).split())
+
+
 def _flagged(flag: str | None) -> bool:
-    return " ".join(re.sub(r"[^\w]+", " ", (flag or "").casefold()).split()) in ABNORMAL_FLAGS
+    return _flag_words(flag) in ABNORMAL_FLAGS
 
 
-def _outside(r: dict) -> bool:
-    """Outside the range printed with the result (standard units where both are known). A `<` or `>` value counts only
+def _outside(r: dict) -> str | None:
+    """"H" or "L" for a result outside the range printed with it (standard units where both are known). A `<` or `>` value counts only
     when every value it allows is outside, the rule the review screen uses (`checks.outside`)."""
     if r["value_std"] is not None and (r["ref_low_std"] is not None or r["ref_high_std"] is not None):
         v, lo, hi = r["value_std"], r["ref_low_std"], r["ref_high_std"]
     elif r["value_num"] is not None:
         v, lo, hi = r["value_num"], r["ref_low"], r["ref_high"]
     else:
-        return False
-    return outside(v, r["comparator"], lo, hi) is not None
+        return None
+    return outside(v, r["comparator"], lo, hi)
+
+
+def _way(r: dict) -> str | None:
+    """"high" or "low", as the lab's flag says it, else its printed range; None when neither tells ("Abnormal")."""
+    said = _flag_words(r["flag"])
+    return _WAYS.get(said) or {"H": "high", "L": "low"}.get(_outside(r) or "")
 
 
 def _value(r: dict) -> str:
@@ -377,7 +394,7 @@ def _range(r: dict) -> str:
 # result's verdict and the set range it names (`trends.SET_COLUMNS`); the printed view never reads those tables.
 _LABS_SQL = """SELECT r.id, r.loinc, r.analyte_raw, substr(COALESCE(NULLIF(r.collected_at, ''), d.doc_date), 1, 10) AS day,
                   r.specimen, r.comparator, r.value_raw, r.value_num, r.value_text, r.unit_raw, r.value_std, r.unit_std,
-                  r.ref_low, r.ref_high, r.ref_low_std, r.ref_high_std, r.ref_text, r.flag, r.trust, r.doc_id, r.page, r.line, r.line_end,
+                  r.ref_low, r.ref_high, r.ref_low_std, r.ref_high_std, r.ref_text, r.flag, r.trust, r.fasting, r.doc_id, r.page, r.line, r.line_end,
                   d.authored_by{columns}
            FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id){joins}
            WHERE p.token = ? AND r.duplicate_of IS NULL
@@ -404,7 +421,8 @@ def _agents_columns(v: dict) -> dict:
 
 def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int], view: str = "printed",
           agents: bool = False) -> dict:
-    """The latest result of each test that the view lists, with the set view's sources as `range_sources` (S1, S2, ...
+    """The latest result of each test that the view lists, and after them, as `extras_more` counts, the normal ones the
+    owner wants beside them (`lab_partners.extras`), with the set view's sources as `range_sources` (S1, S2, ...
     in the order the shown rows first cite them, so a shorter list cites fewer). For `agents` the set view's verdicts
     come from `set_ranges.for_agents`, before the rows are picked, and the stored ones are never read here."""
     set_view = view == "set"
@@ -440,29 +458,34 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
             if len(uncoded[name]) > 1 and uncoded[name] - {""} not in ({"blood"}, {"serum or plasma"}):
                 key += f"|{specimen_key(r['specimen'])}"
         series.setdefault(key, []).append(r)
-    listed = []
+
+    def made(r: dict, prior: list[str], shown: str | None = None) -> dict:
+        flagged = _flagged(r["flag"])
+        differs = len(specimens[analyte_key(r["analyte_raw"])]) > 1 and specimen_key(r["specimen"])
+        row = {
+            "specimen": " ".join(r["specimen"].split()) if differs else None,
+            "name": r["analyte_raw"], "day": r["day"], "value": _value(r), "unit": r["unit_raw"] or "",
+            "range": _range(r), "flag": (r["flag"] or "").strip() if flagged else COMPUTED_FLAG if _outside(r) or not shown else "",
+            "prior": prior, "doc_id": r["doc_id"], "page": r["page"], "line": r["line"], "line_end": r["line_end"],
+            "authored_by": r["authored_by"], "range_kind": "printed", "verdict": None, "missing": [], "range_source": None,
+            "shown": shown,
+        }
+        return (row | _set_cells(r, row)) if set_view else row
+
+    listed = []  # (the result, its row, whether the printed view lists it)
     needs_confirmation = []
     for rs in series.values():
         trusted_rs = [r for r in rs if not mark(r.get("trust"))]
         if trusted_rs:
             last = trusted_rs[-1]
-            flagged = _flagged(last["flag"])
-            printed = flagged or _outside(last)
+            printed = _flagged(last["flag"]) or bool(_outside(last))
             if _set_listed(printed, last["set_status"]) if set_view else printed:
                 prior = [" ".join(x for x in (_value(p), p["unit_raw"], f"({p['day']})" if p["day"] else "") if x) for p in trusted_rs[-1 - PRIOR_SHOWN:-1]]
-                differs = len(specimens[analyte_key(last["analyte_raw"])]) > 1 and specimen_key(last["specimen"])
-                row = {
-                    "specimen": " ".join(last["specimen"].split()) if differs else None,
-                    "name": last["analyte_raw"], "day": last["day"], "value": _value(last), "unit": last["unit_raw"] or "",
-                    "range": _range(last), "flag": (last["flag"] or "").strip() if flagged else COMPUTED_FLAG,
-                    "prior": prior, "doc_id": last["doc_id"], "page": last["page"], "line": last["line"], "line_end": last["line_end"],
-                    "authored_by": last["authored_by"], "range_kind": "printed", "verdict": None, "missing": [], "range_source": None,
-                }
-                listed.append((row | _set_cells(last, row)) if set_view else row)
+                listed.append((last, made(last, prior), printed))
         if mark(rs[-1].get("trust")):
             last_auto = rs[-1]
             a_flagged = _flagged(last_auto["flag"])
-            a_printed = a_flagged or _outside(last_auto)
+            a_printed = a_flagged or bool(_outside(last_auto))
             if _set_listed(a_printed, last_auto["set_status"]) if set_view else a_printed:
                 needs_confirmation.append({
                     "doc_id": last_auto["doc_id"],
@@ -477,9 +500,17 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
                     "page": last_auto["page"],
                     "mark": mark(last_auto["trust"]),
                 })
-    listed.sort(key=lambda x: (x["name"] or "").casefold())
+    listed.sort(key=lambda x: (x[1]["name"] or "").casefold())
     needs_confirmation.sort(key=lambda x: (x["name"] or "").casefold())
     out = _section(listed, limits["labs"])
+    # Beside a result that prints: the partners of one the list left out are only counted. Never by a verdict of the set view.
+    trusted, ids = [r for r in rows if not mark(r.get("trust"))], {r["id"] for r, _row, _printed in listed}
+    every, extra = (lab_partners.extras(trusted, [(r, _way(r)) for r, _row, printed in some if printed], ids) for some in (listed, out["rows"]))
+    extra, together = extra[:limits["lab_extras"]], []
+    for r, row, _printed in out["rows"]:
+        together += [row, *(made(e.row, [], e.reason) for e in extra if e.after == r["id"])]
+    out["rows"] = together + [made(e.row, [], e.reason) for e in extra if e.after is None]
+    out["extras_more"] = len(every) - len(extra)
     sources: list[tuple] = []
     for row in out["rows"]:  # the rows left out are dropped whole, `_source` with them
         row["cite"] = cites.label(row)
@@ -678,7 +709,7 @@ def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: di
         rows += _listed([{"substance": a["substance"], "reaction": a["reaction"], "basis": "self"} for a in said.added])
     out = _section(_merged(rows, cites), None)
     out["none_known"] = said.none["date"] if said is not None and said.nka and not rows else None
-    out["instead"] = MAY_BE_ONE if said is not None and (said.recorded or said.waiting or said.mentions) else NOT_RECORDED
+    out["instead"] = MAY_BE_ONE if said is not None and said.maybe else NOT_RECORDED
     negatives = []
     if _has_table(conn, "exclusions"):
         negatives = _rows(
@@ -952,6 +983,8 @@ def _emptied(section: dict) -> dict:
         out["rows"] = []
     if "more" in out:
         out["more"] = 0
+    if "extras_more" in out:
+        out["extras_more"] = 0
     if "needs_confirmation" in out:
         out["needs_confirmation"] = []
     if "none_known" in out:  # leaving the allergies out never says there are none
@@ -965,7 +998,7 @@ def counts(brief: dict) -> dict[str, int]:
     s = brief["sections"]
     return {
         "issues": len(s["issues"]["rows"]) + s["issues"]["more"],
-        "labs": len(s["labs"]["rows"]) + s["labs"]["more"],
+        "labs": len(s["labs"]["rows"]) + s["labs"]["more"] + s["labs"]["extras_more"],
         "medications": len(s["medications"]["rows"]) + s["medications"]["more"],
         "stopped": len(s["medications"].get("stopped", {}).get("rows", [])) + s["medications"].get("stopped", {}).get("more", 0),
         "allergies": len(s["allergies"]["rows"]) + s["allergies"]["more"],

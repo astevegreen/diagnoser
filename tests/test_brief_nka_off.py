@@ -11,6 +11,7 @@ from diagnoser import allergy_log, brief, brief_agent, events
 from diagnoser.errors import UserError
 from diagnoser.rebuild import run_rebuild
 
+MAY_BE = "<h3>Allergies: not confirmed. Please ask the patient.</h3>"  # the owner's words, 25 Dec 2026
 GONE = ("NKA", "Any allergies?", "No known allergies", "You said on", "This isn't an allergy of mine", "Not an allergy of yours", "Couldn't be read", "been read yet", "names an allergy")
 
 
@@ -23,7 +24,6 @@ def answered(page, monkeypatch):  # noqa: F811
         _act(fx, "none")
         assert allergy_log.standing(fx.data_root, "pa").nka
     monkeypatch.setattr(allergy_log, "not_read", lambda *_: pytest.fail("counted"))
-    monkeypatch.setattr(allergy_log, "_Papers", lambda *_: pytest.fail("searched"))
     return fx, client
 
 
@@ -34,6 +34,7 @@ def test_it_is_off():
 @pytest.mark.parametrize("mention", [False, True])
 def test_no_route_prints_nka_or_asks_for_it(answered, monkeypatch, mention):
     fx, client = answered
+    said, agents_said = (MAY_BE if mention else NOT_RECORDED), "not recorded"
     if mention:
         _verified(fx, DOC, notes=[{"page": 1, "text": "Rash with sulfa."}])
         _event(fx, "checkin_logged", issue_id="is-1", severity=3, note="Hives")
@@ -41,9 +42,9 @@ def test_no_route_prints_nka_or_asks_for_it(answered, monkeypatch, mention):
     for agents in (False, True):
         for view in ("printed", "set"):
             html = brief.render_html(brief.current(fx.data_root, fx.ctx.cache_db, "pa", DAY, agents=agents, view=view))
-            assert NOT_RECORDED in html and "NKA" not in html
+            assert said in html and "NKA" not in html and "sulfa" not in html
     preview, briefs = client.get("/briefs/pa/preview"), client.get("/briefs?profile=pa")
-    assert preview.status_code == briefs.status_code == 200 and NOT_RECORDED in preview.text
+    assert preview.status_code == briefs.status_code == 200 and said in preview.text
     for html in (preview.text, briefs.text):
         box = html[html.index('<section id="allergies">'):].split("</section>")[0]
         assert not [w for w in GONE if w in box] and "Add an allergy" in box
@@ -52,10 +53,10 @@ def test_no_route_prints_nka_or_asks_for_it(answered, monkeypatch, mention):
         brief.render(fx.cfg, fx.ctx.cache_db, "pa", DAY, view=view)  # as Save as PDF and `brief render` do
         folder = brief.export_dir(fx.data_root, "pa", DAY)
         html = (folder / brief.HTML).read_text(encoding="utf-8")
-        assert NOT_RECORDED in html and "NKA" not in html
+        assert said in html and "NKA" not in html
         for day in (DAY, None):
             shown = json.loads(brief_agent.show(fx.data_root, fx.ctx.cache_db, "pa", day=day, today=None if day else DAY))["sections"]["allergies"]
-            assert shown["none_known"] is None and shown["instead"] == "not recorded"
+            assert shown["none_known"] is None and shown["instead"] == agents_said
 
 
 def test_a_brief_saved_while_it_was_on_reaches_agents_without_it(answered, monkeypatch):
