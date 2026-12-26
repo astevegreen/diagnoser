@@ -477,10 +477,14 @@ LEFTOVER_AGE = 60  # seconds without a write
 def clear_leftovers(dest: Path, machine_id: str) -> int:
     """Remove what a backup of this computer left in the backup folder when it was killed midway; returns how many files.
 
-    Only a file named exactly as `encrypt_stream` names its unfinished one, for this computer. One that another running backup
+    Only a file named exactly as `run_backup` names its unfinished one, for this computer: with its id between dots, which no
+    id holds. Before that name, "pc"'s second backup of a day and "pc-2"'s first were named the same, so such a file is
+    removed only when it can't be another computer's. One that another running backup
     writes stays: Windows refuses to delete a file that is held open, and one written to within the last minute isn't tried
     (it is closed for a moment before it gets its real name)."""
-    ours = re.compile(rf"diagnoser-backup-\d{{4}}-\d{{2}}-\d{{2}}-{re.escape(machine_id)}(-\d+)?\.tar\.age\.[0-9a-f]{{8}}\.tmp")
+    me = re.escape(machine_id)
+    before = "" if re.search(r"-\d+$", machine_id) else rf"|{me}\.tar\.age"
+    ours = re.compile(rf"diagnoser-backup-\d{{4}}-\d{{2}}-\d{{2}}-({me}(-\d+)?\.tar\.age\.{me}{before})\.[0-9a-f]{{8}}\.tmp")
     gone = 0
     try:
         found = [p for p in dest.iterdir() if ours.fullmatch(p.name)]
@@ -556,6 +560,7 @@ def run_backup(
         lambda out: manifest_hash.append(write_tar(out, members, cfg.machine_id, on_progress=on_progress, cancel=cancel)),
         target,
         recipients,
+        cfg.machine_id,
     )
     status = record_backup_status(ctx, cfg, len(members), size, (manifest_hash or [""])[0] or "")
     shared_ok = publish_shared(cfg, status)
@@ -623,12 +628,13 @@ def write_tar(
     return hashlib.sha256(mbytes).hexdigest()
 
 
-def encrypt_stream(produce, target: Path, recipients) -> int:
+def encrypt_stream(produce, target: Path, recipients, owner: str = "") -> int:
     """Encrypt what `produce(out)` writes into `target`, with no plaintext on any disk.
 
     `produce` runs in a thread and writes into an OS pipe (kernel memory); age
     reads the other end in chunks and writes ciphertext to a temporary file
-    beside `target`, which is renamed into place only when both sides finish.
+    beside `target` (its name holds `owner`, the computer writing it), which is
+    renamed into place only when both sides finish.
     Memory stays at a few chunks whatever the archive's size. Returns the size.
     """
     import pyrage
@@ -642,7 +648,7 @@ def encrypt_stream(produce, target: Path, recipients) -> int:
         except BaseException as exc:  # handed to the main thread, which then keeps no file
             failure.append(exc)
 
-    tmp = tmp_name(target)
+    tmp = tmp_name(target.with_name(f"{target.name}.{owner}") if owner else target)
     try:
         with open(tmp, "wb") as fh:
             rfd, wfd = os.pipe()

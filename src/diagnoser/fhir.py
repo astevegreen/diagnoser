@@ -1003,7 +1003,7 @@ def _nameless(resources: Iterable[dict]) -> Iterator[str]:
             yield ": ".join(beside)
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=4096)  # as many as `older_imports` keeps documents: every page that lists allergies asks for them all
 def _may_be_allergies(path: Path, _changed: int, sha_start: str) -> tuple[tuple[int, dict], ...] | None:
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest()[:len(sha_start)] != sha_start:
@@ -1037,23 +1037,27 @@ def label_as_given(concept: dict | None) -> str | None:
     return concept.get("text") or next((c["display"] for c in concept.get("coding", []) if c.get("display")), None)
 
 
-def read_again(res: dict, scrub: Scrubber) -> tuple[dict, list[dict]] | None:
-    """(an allergy as this version reads it, the rows an older version may have made of it); None for a resource that names
-    none. A condition with no words is one when its code is an allergy's; no older version kept it as an allergy."""
+def read_again(res: dict, scrub: Scrubber, version: int = 0) -> tuple[dict, list[dict]] | None:
+    """(an allergy as this version reads it, the rows an older version may have made of it, most likely first); None for a
+    resource that names none. A condition with no words is one when its code is an allergy's; no older version kept it as an
+    allergy, nor, before 7, an allergy with no name."""
     if res.get("resourceType") == "Condition":
         name = None if _not_held(res) or _label(res.get("code")) else _unnamed_condition(res)
         return ({"substance": name, "basis": "clinician", "certainty": ideas.SUSPECTED}, []) if name else None
     if (now := allergy(res, scrub)) is None:
         return None
+    if 0 < version < 7 and not label_as_given(res.get("code")):
+        return now, []
     reactions = res.get("reaction") or []
-    was = [now]
-    for label in (_label, label_as_given):
+    sure = now.get("certainty") if version >= 6 else None
+    was = []
+    for label in (label_as_given, _label):
         row = {"reaction": "; ".join(t for r in reactions for m in r.get("manifestation", []) if (t := scrub(label(m)))) or None,
                "severity": next((r.get("severity") for r in reactions if r.get("severity")), None) or res.get("criticality"), "basis": "clinician"}
         names = dict.fromkeys(n for n in (scrub(label(res.get("code"))), now["substance"]) if n)
-        was += [{"substance": n, "rxcui": code, "certainty": sure} | row for n in names for code in dict.fromkeys((_coding(res.get("code"), RXNORM), now.get("rxcui")))
-                for sure in dict.fromkeys((None, now.get("certainty")))]
-    return now, was
+        was += [{"substance": n, "rxcui": code, "certainty": c} | row for n in names for code in dict.fromkeys((_coding(res.get("code"), RXNORM), now.get("rxcui")))
+                for c in dict.fromkeys((sure, None, now.get("certainty")))]
+    return now, [*was, now]
 
 
 def told_once(res: dict) -> str | None:

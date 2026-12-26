@@ -5,7 +5,7 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import inventory, setup_page
+from diagnoser import inventory, setup_page, sources
 from diagnoser.serve.app import ServeState, create_app
 
 PORT = 8802
@@ -43,6 +43,24 @@ def test_what_needs_no_key_can_still_be_read(state):
     assert READ in notes and SAID in notes and '<option value="pdf"' not in notes and '<option value="all"' not in notes
     assert READ not in _page(state, "/setup/run/extract?file_type=text&text_as_note=0")  # sent to the reader, so it needs the key
     assert READ not in _page(state, "/setup/run/extract?file_type=pdf")
+
+
+def test_a_batch_that_needs_no_key_names_its_kind(state):
+    """The shortest files first: a batch of all kinds may hold only spreadsheets, and "All" isn't offered while a PDF waits."""
+    folder = state.ctx.load().raw_roots["pa1"]
+    for p in folder.glob("*.md"):
+        p.unlink()
+    for n in range(3):
+        (folder / f"panel{n}.csv").write_text(f"Test,Value,Unit,Date\nTSH,2.{n},mIU/L,2026-01-10\n", encoding="utf-8")
+    mapping = sources.mapping_path(state.ctx.load().data_root, "pa", "synth-labs")
+    mapping.parent.mkdir(parents=True, exist_ok=True)
+    mapping.write_text('source = "synth-labs"\n\n[tables.main]\nlayout = "labs"\ntest = "Test"\nvalue = "Value"\nunit = "Unit"\n'
+                       'collected_at = "Date"\ndate_format = "%Y-%m-%d"\n', encoding="utf-8")
+    inventory.write(state.ctx.load(), inventory.scan(state.ctx.load()).inventory)
+    page = _page(state, "/setup/run/extract?batch_limit=3")
+    assert READ in page and SAID in page and page.count("panel") >= 3
+    assert '<option value="csv" selected>' in page and '<option value="text" selected>' not in page
+    assert 'name="shown_batch" value="csv:3"' in page and "Files in this batch:" in page
 
 
 def test_with_a_key_the_page_is_as_it_was(state):
