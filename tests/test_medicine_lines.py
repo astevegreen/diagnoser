@@ -12,7 +12,7 @@ from starlette.testclient import TestClient
 
 from diagnoser import extract, inventory, medicine_lines, review
 from diagnoser.inventory import sha256_file
-from diagnoser.medicine_lines import ALLERGY, MEDICINE, NAME, NUMBER, STATUS
+from diagnoser.medicine_lines import ALLERGY, DENIED, MEDICINE, NAME, NUMBER, STATUS
 from diagnoser.ocr import Word
 from diagnoser.pdflib import pymupdf
 from diagnoser.scrub import Scrubber
@@ -323,6 +323,175 @@ def test_the_heading_over_a_medicine_says_its_status():
     assert _found(lines, [_med("Apixaban 5 mg", "twice a day", "stopped"), _med("Warfarin")]) == ([(0, STATUS), (1, STATUS)], [])
 
 
+def test_a_medicine_changed_for_another_is_stopped_and_the_other_started():
+    line = "Change omeprazole 20 mg to pantoprazole 40 mg once daily."
+    stopped, started = _med("omeprazole 20 mg", None, "stopped"), _med("pantoprazole 40 mg", "once daily", "started")
+    assert _found([line], [stopped, started]) == ([], [])
+    assert _found([line], [stopped | {"context": "started"}, started | {"context": "stopped"}]) == ([(0, STATUS), (1, STATUS)], [])
+
+
+# ---- columns of times ----------------------------------------------------------------------------
+
+TIMES = [("Medication", "Morning", "Noon", "Evening"), ("Metformin 500 mg", "1", "", "1"), ("Atorvastatin 20 mg", "", "", "1")]
+AT_NIGHT = _med("Atorvastatin 20 mg", "1 in the evening")
+
+
+@pytest.mark.parametrize(("lines", "meds"), [
+    (TIMES, [_med("Metformin 500 mg", "1 in the morning, 1 in the evening"), AT_NIGHT]),
+    (TIMES, [_med("Metformin 500 mg", "1-0-1"), AT_NIGHT]),
+    ([("Medikament", "Morgens", "Mittags", "Abends"), ("Metformin 500 mg", "1", "0", "1")], [_med("Metformin 500 mg", "morgens 1, abends 1")]),
+    ([("Medicine", "8:00", "12:00", "6:00 PM"), ("Levodopa 100 mg", "1", "1", "2")], [_med("Levodopa 100 mg", "1 at 8 am, 1 at 12:00, 2 at 6 pm")]),
+    ([("Medicine", "AM", "PM"), ("Metformin 500 mg", "x", "x")], [_med("Metformin 500 mg", "morning and evening")]),
+    ([("Medicine", "Morning", "Evening"), ("Metformin 500 mg", "1 tab", "1 tab")], [_med("Metformin 500 mg", "1 tab twice daily")]),
+    ([("Insulin", "Breakfast", "Lunch", "Dinner"), ("Humalog", "4 units", "6 units", "8 units")], [_med("Humalog", "4 units before breakfast, 6 units before lunch, 8 units before dinner")]),
+    (["Levodopa 25/100 mg", "7:00 11:00 15:00", "Ramipril 5 mg daily"], [_med("Levodopa 25/100 mg", "7:00, 11:00, 15:00"), _med("Ramipril 5 mg", "daily")]),  # no table
+])
+def test_the_headings_of_columns_of_times_count_as_printed_beside_each_row(lines, meds):
+    assert _found(lines, meds) == ([], [])
+
+
+def test_a_time_alone_on_a_line_goes_with_the_medicines_under_it():
+    lines = ["Morning", ("Ramipril 5 mg", "1 tablet"), ("Aspirin 81 mg", "1 tablet"), "Evening", ("Simvastatin 20 mg", "1 tablet")]
+    meds = [_med("Ramipril 5 mg", "1 tablet in the morning"), _med("Aspirin 81 mg", "1 tablet, morning"), _med("Simvastatin 20 mg", "1 tablet in the evening")]
+    assert _found(lines, meds) == ([], [])
+    assert _found(lines, [meds[0], _med("Aspirin 81 mg", "1 tablet, evening"), meds[2]])[0] == [(1, NUMBER)]
+    assert _found([*lines, "", "Metformin 500 mg twice daily"], [*meds, _med("Metformin 500 mg", "twice daily")]) == ([], [])
+    assert _found(["Ramipril 5 mg", "Evening", "Aspirin 81 mg"], [_med("Ramipril 5 mg", "in the evening"), _med("Aspirin 81 mg")]) == ([], [])
+
+
+def test_a_wrong_or_missing_time_in_a_column_is_said():
+    assert _found(TIMES, [_med("Metformin 500 mg", "1 in the morning, 1 at noon"), AT_NIGHT])[0] == [(0, NUMBER)]
+    assert _found(TIMES, [_med("Metformin 500 mg", "1 in the morning"), AT_NIGHT]) == ([], [("Metformin 500 mg 1 1", "Evening")])
+    text = ["| Medication | Morning | Noon | Evening |", "|---|---|---|---|", "| Metformin 500 mg | 1 | 0 | 1 |"]
+    said = lambda sig: [c.kind for c in medicine_lines.check_text({"med_mentions": [_med("Metformin 500 mg", sig)]}, text).checks]  # noqa: E731
+    assert (said("morning and evening"), said("morning and noon")) == ([], [NUMBER])
+
+
+# ---- two medicines on a line ------------------------------------------------------------------------
+
+WEEKLY, DAILY = _med("Methotrexate 15 mg", "weekly"), _med("folic acid 5 mg", "daily")
+
+
+@pytest.mark.parametrize("lines", [
+    ["Methotrexate 15 mg weekly, folic acid 5 mg daily"], ["Methotrexate 15 mg weekly and folic acid 5 mg daily"], ["Methotrexate 15 mg weekly / folic acid 5 mg daily"],
+    ["He takes methotrexate 15 mg weekly and folic acid 5 mg daily."], ["He takes 15 mg of methotrexate weekly and 5 mg of folic acid daily."],
+    ["Weekly: methotrexate 15 mg. Daily: folic acid 5 mg."], [("Methotrexate 15 mg weekly", "", "Folic acid 5 mg daily")],
+    [("Methotrexate 15 mg", "", "Folic acid 5 mg"), ("take weekly", "", "take daily")],
+])
+def test_how_often_belongs_to_the_medicine_it_is_printed_with(lines):
+    assert _found(lines, [WEEKLY, DAILY]) == ([], [])
+    marked = _found(lines, [WEEKLY | {"sig_raw": "daily"}, DAILY | {"sig_raw": "weekly"}])[0]
+    assert marked == [(0, NUMBER), (1, NUMBER)]
+
+
+def test_a_count_and_a_time_belong_to_their_medicine_too():
+    line = "Methotrexate 2.5 mg 6 tablets weekly, folic acid 5 mg 1 tablet daily"
+    assert _found([line], [_med("Methotrexate 2.5 mg", "6 tablets weekly"), _med("folic acid 5 mg", "1 tablet daily")]) == ([], [])
+    assert (0, NUMBER) in _found([line], [_med("Methotrexate 2.5 mg", "1 tablet weekly"), _med("folic acid 5 mg", "6 tablets daily")])[0]
+    line = "Fentanyl patch 25 mcg every 3 days, ramipril 5 mg daily"
+    assert _found([line], [_med("Fentanyl patch 25 mcg", "every 3 days"), _med("ramipril 5 mg", "daily")]) == ([], [])
+    assert _found([line], [_med("Fentanyl patch 25 mcg", "daily"), _med("ramipril 5 mg", "every 3 days")])[0] == [(0, NUMBER), (1, NUMBER)]
+
+
+@pytest.mark.parametrize(("line", "meds"), [
+    ("Metformin 500 mg and gliclazide 80 mg, both twice daily.", [_med("Metformin 500 mg", "twice daily"), _med("gliclazide 80 mg", "twice daily")]),
+    ("Aspirin 81 mg, clopidogrel 75 mg and atorvastatin 40 mg once daily.", [_med("Aspirin 81 mg", "once daily"), _med("clopidogrel 75 mg", "once daily"), _med("atorvastatin 40 mg", "once daily")]),
+    ("In the morning: ramipril 5 mg, bisoprolol 2.5 mg.", [_med("ramipril 5 mg", "in the morning"), _med("bisoprolol 2.5 mg", "in the morning")]),
+])
+def test_what_is_said_of_all_the_medicines_on_a_line_goes_with_each(line, meds):
+    assert _found([line], meds) == ([], [])
+
+
+@pytest.mark.parametrize("line", ["Ramipril 5 mg and Norvasc 5 mg daily", "Ramipril 5 mg / Norvasc 5 mg daily", "Ramipril 5 mg + Norvasc 5 mg daily", "Norvasc 5 mg and Ramipril 5 mg daily"])
+def test_a_second_medicine_on_the_line_is_named_as_missing(line):
+    for lines in ([line], ["Medications", line]):
+        assert _found(lines, [_med("Ramipril 5 mg", "daily")]) == ([], [(line, "norvasc")])
+    assert _found([("Ramipril 5 mg", "", "Norvasc 5 mg")], [_med("Ramipril 5 mg")]) == ([], [("Norvasc 5 mg", "")])
+
+
+# ---- amounts, times and their short forms --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("printed", "read", "marked"), [
+    ("1½", "½", True), ("½", "1½", True), ("2 1/2", "1/2", True), ("1 1/2", "1/2", True), ("1½", "1.5", False), ("1.5", "1 1/2", False), ("1½", "one and a half", False), ("one and a half", "1.5", False),
+])
+def test_a_half_is_read_with_the_number_before_it(printed, read, marked):
+    assert _found([f"Metoprolol 50 mg {printed} tablets daily"], [_med("Metoprolol 50 mg", f"{read} tablets daily")])[0] == ([(0, NUMBER)] if marked else [])
+
+
+@pytest.mark.parametrize(("line", "med"), [
+    ("Metformin 500 mg 1 tab AM and 1 tab PM", _med("Metformin 500 mg", "1 tab in the morning and 1 tab in the evening")),
+    ("Metformin 500 mg OD", _med("Metformin 500 mg", "once daily")), ("Atorvastatin 40 mg ON", _med("Atorvastatin 40 mg", "at night")),
+    ("Atorvastatin 40 mg at night", _med("Atorvastatin 40 mg", "ON")), ("Latanoprost one drop OD at night", _med("Latanoprost", "one drop right eye at night")),
+    ("lisinopril (PRINIVIL,ZESTRIL) 10 MG tablet", _med("lisinopril 10 mg tablet")), ("Clonidine 0.1 mg daily if BP over 140/90", _med("Clonidine 0.1 mg", "daily")),
+    ("Metformin 500 mg 2 daily", _med("Metformin 500 mg", "two tablets daily")), ("Warfarin 5 mg every Monday", _med("Warfarin 5 mg", "on Mondays")),
+    ("Dulaglutide 0.75 mg weekly", _med("Dulaglutide 0.75 mg", "every 7 days")),
+])
+def test_short_forms_and_brands_in_brackets_are_no_mark(line, med):
+    assert _found(["Medications", line], [med]) == ([], [])
+
+
+@pytest.mark.parametrize(("line", "med"), [
+    ("Metformin 500 mg 2 daily", _med("Metformin 500 mg", "1 daily")), ("Metformin 500 mg 1 tab AM", _med("Metformin 500 mg", "1 tab in the evening")),
+    ("Methotrexate 15 mg on Mondays", _med("Methotrexate 15 mg", "on Fridays")),
+])
+def test_a_wrong_weekday_count_or_half_of_the_day_is_marked(line, med):
+    assert _found(["Medications", line], [med])[0] == [(0, NUMBER)]
+
+
+def test_lists_beside_problems_are_read_on_their_own():
+    lines = [("Medications", "", "", "Problems"), ("Lisinopril 10 mg daily", "", "", "Hypertension"), ("Aspirin 81 mg daily", "", "", "Gout")]
+    meds = [_med("Lisinopril 10 mg", "daily"), _med("Aspirin 81 mg", "daily")]
+    assert _found(lines, meds) == ([], [])
+    assert _found(lines, meds[:1]) == ([], [("Aspirin 81 mg daily", "")])
+
+
+# ---- allergies said in a sentence, and denied --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("substance", ["latex", "sulfa", "contrast dye", "peanut", "PCN"])
+def test_an_allergy_to_anything_is_seen_in_a_sentence(substance):
+    for line in (f"She has a {substance} allergy.", f"She had a bad reaction to {substance}.", f"History of {substance} allergy."):
+        assert _found([line]) == ([], [(line, substance.lower())])
+        assert _found([line], allergies=[_allergy(substance)]) == ([], [])
+    for line in (f"She has no {substance} allergy.", f"No reaction to {substance}.", f"Her mother has a {substance} allergy.", f"Do you have a {substance} allergy? No"):
+        assert _found([line]) == ([], [])
+
+
+@pytest.mark.parametrize("line", [
+    "Seen in the allergy clinic.", "He had a good reaction to physiotherapy.", "Pupils: normal reaction to light.", "Seasonal allergies.", "No known drug allergies.", "Allergies were reviewed.",
+    "He takes a tablet for his allergies.", "Mild reaction to the vaccine, sore arm for a day.", "Are you allergic to latex? No",
+])
+def test_a_sentence_that_names_no_allergy_is_not_quoted(line):
+    assert _found([line]) == ([], [])
+
+
+@pytest.mark.parametrize("line", [
+    "He is not allergic to penicillin.", "Patient denies allergy to penicillin.", "No allergy to penicillin.", "No known penicillin allergy.", "Penicillin allergy: no",
+    "Are you allergic to penicillin? No", "Not allergic to latex, penicillin or eggs.", "No reaction to penicillin.",
+])
+def test_an_allergy_the_paper_denies_is_marked(line):
+    assert _found([line], allergies=[_allergy("penicillin")]) == ([(0, DENIED)], [])
+    assert _found([line], [_med("penicillin", None, "allergy")])[0] == [(0, DENIED)]
+
+
+@pytest.mark.parametrize("line", [
+    "He is allergic to penicillin.", "No known allergies except penicillin.", "No known food allergies, penicillin allergy", "He is not allergic to latex but is allergic to penicillin.",
+    "He was not aware he was allergic to penicillin.", "There is no doubt that he is allergic to penicillin.", "He did not take amoxicillin as he is allergic to penicillin.",
+    "No NSAIDs, allergic to penicillin.", "Not allergic to latex, allergic to penicillin.",
+])
+def test_an_allergy_the_paper_states_is_not_said_to_be_denied(line):
+    assert _found([line], allergies=[_allergy("penicillin")])[0] == []
+
+
+def test_one_nut_and_nuts_are_one_allergy():
+    assert _found(["Nut allergy: carries an EpiPen."], allergies=[_allergy("Nuts")]) == ([], [])
+
+
+def test_an_allergy_denied_in_one_line_and_listed_in_another_is_not_marked():
+    assert _found(["No reaction to penicillin since 2010.", "Allergies: penicillin"], allergies=[_allergy("penicillin")]) == ([], [])
+
+
 # ---- pages with nothing to compare with, scans and what is masked ---------------------------------
 
 
@@ -462,7 +631,45 @@ def test_a_scan_with_no_words_says_once_that_nothing_could_be_compared(paper):
     assert not [c for c in staged["checks"] if c["kind"] in medicine_lines.KINDS]
     page = paper.shown()
     assert page.count("double-check") == 1
-    assert "The app couldn't read enough text on page 1 to double-check the medicines and allergies there. Check them against the paper." in page
+    assert "The app couldn't double-check the medicines and allergies on page 1. Check them against the paper." in page
+
+
+def test_a_picture_that_lists_no_medicines_isnt_said_to_be_unchecked(paper):
+    staged = paper.read(scan=True, meds=(), doc_type="imaging_report")
+    assert "unchecked_medicine_pages" not in staged and 'id="unchecked-medicines"' not in paper.shown()
+    ex = {"doc_type": "other", "med_mentions": [_med("Aspirin 81 mg")]}
+    assert medicine_lines.check_pages(ex, {1: [], 2: []}).unchecked == [1]  # one was read from page 1
+
+
+def test_a_fault_in_the_check_keeps_no_paper_from_review(paper, monkeypatch):
+    def fails(*_a, **_k):
+        raise IndexError("Aspirin 81 mg")
+
+    monkeypatch.setattr(medicine_lines, "check_rows", fails)
+    staged = paper.read()
+    assert staged["unchecked_medicine_pages"] == [1] and "unread_medicines" not in staged
+    assert "IndexError" in "\n".join(paper.rep.problems) and "Aspirin" not in "\n".join(paper.rep.problems)
+    assert "The app couldn't double-check the medicines and allergies on page 1." in paper.shown()
+    assert paper.verify().status_code == 303
+    text = extract._compare_medicines(medicine_lines.check_text, {"med_mentions": [_med("Aspirin")]}, ["Aspirin"], paper.rep, "0" * 16)
+    assert text.unchecked == [0]
+
+
+def test_the_tests_own_guards_still_stop_the_run(paper, monkeypatch):
+    def guard(*_a, **_k):
+        raise AssertionError("no network in tests")
+
+    with pytest.raises(AssertionError):
+        extract._compare_medicines(guard, {}, {}, extract.ExtractReport(), "0" * 16)
+
+
+def test_review_marks_an_allergy_the_paper_denies_and_says_a_stop_that_wasnt_read(paper):
+    staged = paper.read(["Visit note", "He is not allergic to penicillin.", "Warfarin 5 mg daily.", "Warfarin was stopped."], [_med("Warfarin 5 mg", "daily")], [_allergy("penicillin")])
+    assert [(c["table"], c["index"], c["kind"]) for c in staged["checks"] if c["kind"] == DENIED] == [("allergies", 0, DENIED)]
+    page = paper.shown()
+    assert "Check this against the paper: it seems to say that the person isn't allergic to this" in page
+    assert re.search(r'<img src="/review/pa/[0-9a-f]+/crop/allergies/0\.png"', page)
+    assert "Not read: that it was stopped" in page and "Not read: the whole line" not in page
 
 
 def test_a_text_listed_later_takes_the_line_off_the_page(paper):

@@ -39,14 +39,19 @@ from diagnoser.scrub import Scrubber
 NUMBER = "number_not_beside_medicine"
 NAME = "medicine_not_on_page"
 STATUS = "status_not_as_printed"
-KINDS = (NUMBER, NAME, STATUS)
+DENIED = "allergy_denied_on_page"
+KINDS = (NUMBER, NAME, STATUS, DENIED)
 MEDICINE, ALLERGY = "medicine", "allergy"  # what a line that wasn't read is about
+NOT_STOPPED = "that it was stopped"  # what of a line wasn't read, when only its stop wasn't
+
+
+_AT_NIGHT = re.compile(r"((?i:\d\s*(?:mg|mcg|g|units?|tab\w*|cap\w*|puffs?|drops?)?)\s+)ON\b(?=\s*(?:$|[,;.()]|(?i:prn)\b))")  # "40 mg ON", omni nocte
 
 
 @lru_cache(maxsize=4096)
 def _plain(text: str | None) -> str:
     """Small letters without accents, and one sign for each kind of dash, fraction and micro."""
-    text = unicodedata.normalize("NFC", text or "")
+    text = _AT_NIGHT.sub(r"\1at night", unicodedata.normalize("NFC", text or ""))
     for sign, words in (("½", " 1/2"), ("¼", " 1/4"), ("¾", " 3/4"), ("µ", "mc"), ("μ", "mc"), ("–", "-"), ("—", " - "), ("’", "'"), ("ß", "ss")):
         text = text.replace(sign, words)
     text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).casefold()
@@ -74,8 +79,15 @@ _WORD_NUMBERS = {
     "eine": 1, "zwei": 2, "drei": 3, "vier": 4}
 _IN_LETTERS = re.compile(
     rf"\b({'|'.join(_WORD_NUMBERS)})(?=(?: to \w+| or \w+)?\s+(?:{_FORM}|hours?|days?|weeks?|times|mg|mcg|units?|at|in the|and a half|more|with)\b)")
+_FORMS_NEXT = re.compile(rf"(?: (?:to|or) \w+)?\s+{_FORM}\b")
 _HALF = re.compile(rf"\b(?:half|halbe|halber)(?=(?:\s+(?:an?|of|the|one))*\s+{_FORM}\b)|\b(?:quarter|viertel)(?=(?:\s+(?:an?|of|the|one))*\s+{_FORM}\b)")
-_AND_A_HALF = re.compile(rf"\b({_NUM}|{'|'.join(_WORD_NUMBERS)})\s+and\s+a\s+half\b|\b(\d{1,3})\s+(1/2|1/4|3/4)(?![\d/])")
+_AND_A_HALF = re.compile(rf"(?:\b({_NUM}|{'|'.join(_WORD_NUMBERS)})\s+and\s+a\s+half\b|(?<![\d.,/-])(\d{{1,2}})\s+(1/2|1/4|3/4)(?![\d/]))"
+                         rf"(?:\s*-?\s*(?:{_UNIT})(?![^\W\d_]))?")
+_ONE_FORM = re.compile(rf"(?<!half )(?<!quarter )(?<!of )\ban?\s+{_FORM}\b")  # "a tablet"
+# "2 daily", "one at night": how many, with no word for what.
+_COUNTED = re.compile(
+    r"(?<![\d.,/-])(?<!\d )\b([1-9](?:[.,]5)?|one|two|three|four)\s+(?=(?:daily|nightly|weekly|(?:a|per|each|every) day|at (?:night|bedtime|noon)|in the (?:morning|evening|afternoon)|"
+    r"(?:every|each) (?:morning|evening|night)|before bed|b\.?i\.?d|t\.?i\.?d|q\.?i\.?d|t\.?d\.?s|q\.?d\.?s|bd|od|nocte|mane|taglich|morgens|mittags|abends)\b)")
 _DATE = re.compile(
     r"\b(?:19|20)\d\d-\d\d?-\d\d?\b|\b\d\d?([./-])\d\d?\1(?:\d{4}|\d\d)\b|\b\d\d?/(?:19|20)\d\d\b|\b(?:19|20)\d\d\b(?!\s*(?:mg|mcg|units?|iu))|"
     r"\b\d\d?\.?\s+(?:jan|feb|mar|apr|may|mai|jun|jul|aug|sep|oct|okt|nov|dec|dez)[a-z]*\.?(?:,?\s+\d{4})?\b|"
@@ -97,24 +109,39 @@ _OFTEN = (
     (re.compile(r"\bb\.?i\.?d\b\.?|\bbd\b"), (2, "day")), (re.compile(r"\bt\.?[id]\.?[ds]\b\.?"), (3, "day")), (re.compile(r"\bq\.?[id]\.?[ds]\b\.?"), (4, "day")),
     (re.compile(r"\bq\.?d\b\.?|\bnightly\b|\b(?:every|each) (?:morning|evening|night)\b"), (1, "day")),
 )
+_ONCE_A_DAY = re.compile(r"\bo\.?d\b\.?")
+_EYE = re.compile(r"\b(?:eyes?|drops?|gtts?|ophth\w*|ointment)\b")  # there OD is the right eye
+_WEEKDAYS = re.compile("|".join(rf"(?P<d{n}>\b(?:{p})\b)" for n, p in enumerate((
+    "mon(?:days?)?|montags?", "tues?(?:days?)?|dienstags?", "wed(?:nesdays?)?|mittwochs?", "thu(?:rs?(?:days?)?)?|donnerstags?", "fri(?:days?)?|freitags?",
+    "sat(?:urdays?)?|samstags?|sonnabends?", "sun(?:days?)?|sonntags?"))))
 _EVERY_HOURS = re.compile(r"\bq\.?\s?(\d+(?:\s*-\s*\d+)?)\s*h(?:rs?|ours?)?\b")  # q8h
+_EVERY_SPAN = re.compile(rf"\b(?:every|each|alle)\s+(\d\d?|{'|'.join(_WORD_NUMBERS)})\s+(?:(days|tage)|(weeks|wochen))\b")  # every 3 days
 _X_FIRST = re.compile(r"\bx\s?(\d)(?=\s*(?:(?:a|per|each|every|/)\s*(?:day|week)|daily|weekly)\b)")  # x2 daily
 _WHEN = (
-    ("morning", re.compile(r"\bmornings?\b|\bmorgens?\b|\bmane\b|\bq\.?a\.?m\b")), ("noon", re.compile(r"\bnoon\b|\bmidday\b|\bmittags?\b")),
+    ("morning", re.compile(r"\bmornings?\b|\bmorgens?\b|\bmane\b|\bom\b|\bq\.?a\.?m\b")), ("noon", re.compile(r"\bnoon\b|\bmidday\b|\bmittags?\b")),
     ("afternoon", re.compile(r"\bafternoons?\b|\bnachmittags?\b")), ("evening", re.compile(r"\bevenings?\b|\babends?\b")),
     ("night", re.compile(r"\bnight(?:s|ly|time)?\b|\bbed ?time\b|\b(?:before|to) (?:bed|sleep)\b|\bq?\.?h\.?s\b|\bnocte\b|\bnachts?\b")),
     ("if needed", re.compile(r"\b(?:as|when|if|where)\s+(?:needed|required|necessary)\b|\bp\.?r\.?n\b|\bbei bedarf\b|\bb\.? ?bed\b")),
     ("extra", re.compile(r"\bextra\b|\badditional\b|\bzusatzlich\w*")),
+    # "am" alone is also English "I am" and German "am Montag".
+    ("am", re.compile(r"(?<![\d:])(?<![\d:] )(?<!\bi )\ba\.?m\b\.?(?=\s*(?:$|[,;/&+()]|and\b|dose\b)|.*\bp\.?m\b)|\b(?:in the|every|each) a\.?m\b")),
+    ("pm", re.compile(r"(?<![\d:])(?<![\d:] )\bq?\.?p\.?m\b\.?")),
+    ("breakfast", re.compile(r"\bbreakfast\b|\bfruhstuck\b")), ("lunch", re.compile(r"\blunch(?:time)?\b|\bmittagessen\b")),
+    ("dinner", re.compile(r"\bdinner\b|\bsupper\b|\bevening meal\b|\babendessen\b")),
 )
+_MEALS = ("breakfast", "lunch", "dinner")
+# What one word for a time also stands for.
+_SAME_TIME = {"am": {"morning", "breakfast"}, "pm": {"afternoon", "evening", "night", "dinner"}, "breakfast": {"morning"}, "lunch": {"noon"}, "dinner": {"evening"}}
 _BEFORE_PAST = re.compile(r"\b(?:was|were|previous(?:ly)?|formerly|before|instead of|replaces|(?:down |up |changed )?from|old dose|vorher|bisher|statt|von)\s*:?\s*(?:about |at )?$")
 _BEFORE_SPAN = re.compile(r"\b(?:for|fur|x|every|each|alle|after|before|vor|nach)\s*(?:the (?:next|first) )?$")
 _NOT_A_DOSE = re.compile(r"\b(?:bp|pressure|inr|ratio|score|stage|grade|aged?|weight|of the)\s*(?:of |is |was |:)?\s*$")
+_A_LIMIT = re.compile(r"(?:\b(?:over|above|below|under|than|exceeds?|reading|target|least)|[<>\u2264\u2265])\s*$")  # "if over 140/90"
 _DOSE_UNITS = ("mg", "mcg", "g", "iu", "meq", "ml", "form")
 
 
 @dataclass(frozen=True)
 class Fact:
-    kind: str  # amount, pair, clock, often, when, schedule
+    kind: str  # amount, pair, clock, often, when, weekday, schedule
     value: object
     unit: str = ""
     text: str = ""  # as printed
@@ -179,7 +206,8 @@ def facts(text: str | None) -> list[Fact]:
         unit = unit_of(m)
         if parts in _FRACTIONS and unit in ("form", ""):
             return [Fact("amount", _FRACTIONS[parts], "form" if unit else "", needed=bool(unit))]
-        dose = _NOT_A_DOSE.search(t[: m.start()]) is None and not re.match(_LAB, t[m.end():]) and (bool(unit) or len(parts) == 2 and _number(parts[0]) >= 5)
+        limit = not unit and _A_LIMIT.search(t[: m.start()]) is not None
+        dose = not limit and _NOT_A_DOSE.search(t[: m.start()]) is None and not re.match(_LAB, t[m.end():]) and (bool(unit) or len(parts) == 2 and _number(parts[0]) >= 5)
         return [Fact("pair", tuple(map(_number, parts)), unit, needed=dose)]
 
     def amount(m: re.Match) -> list[Fact]:
@@ -191,24 +219,40 @@ def facts(text: str | None) -> list[Fact]:
             needed = unit == "hour" or (unit in ("day", "week") and _BEFORE_SPAN.search(before) is not None and not re.search(r"\b(?:after|before|vor|nach)\s*$", before))
         return [Fact("amount", value, unit, needed=needed)]
 
+    def and_a_half(m: re.Match) -> list[Fact] | None:
+        unit = unit_of(m) or "form"
+        whole = (_WORD_NUMBERS.get(m.group(1)) or _number(m.group(1))) if m.group(1) else int(m.group(2))
+        if m.group(2) and whole > 9 and unit == "form":  # "Metoprolol 25 1/2 tablet"
+            return None
+        return [Fact("amount", whole + (_FRACTIONS[tuple(m.group(3).split("/"))] if m.group(3) else 0.5), unit)]
+
+    def counted(m: re.Match) -> list[Fact]:
+        value = float(_WORD_NUMBERS.get(m.group(1)) or _number(m.group(1)))
+        return [Fact("amount", value, "count", needed=value != 1)]
+
     take(_DATE, lambda m: [])
     take(_PACK, lambda m: [Fact("amount", _number(n), needed=False) for n in re.findall(r"\d+", m.group(0))[:1]])
     take(_CLOCK_LIST, clocks)
     take(_CLOCK, one_clock)
     take(_SCHEDULE, lambda m: [Fact("schedule", re.sub(r"\s", "", m.group(0)).replace(",", "."))])
+    take(_COUNTED, counted)
+    if not _EYE.search(t):
+        take(_ONCE_A_DAY, lambda m: [Fact("often", (1, "day"), needed=False)])
+    take(_WEEKDAYS, lambda m: [Fact("weekday", m.lastgroup, needed=False)])
     for pattern, value in _OFTEN:
         take(pattern, lambda m, value=value: [Fact("often", value, needed=value != (1, "day")),
                                               *(Fact("when", name) for name, words in _WHEN if words.search(m.group(0)))])  # "nightly" says both
     take(_TIMES, often)
     take(_PERIOD, lambda m: [Fact("often", (1, m.lastgroup), needed=m.lastgroup != "day")])
-    take(_AND_A_HALF, lambda m: [Fact("amount", (_WORD_NUMBERS.get(m.group(1)) or _number(m.group(1))) + 0.5, "form")] if m.group(1)
-         else [Fact("amount", int(m.group(2)) + _FRACTIONS[tuple(m.group(3).split("/"))], "form")])
+    take(_EVERY_SPAN, lambda m: [Fact("often", (1 / ((_WORD_NUMBERS.get(m.group(1)) or int(m.group(1)) or 1) * (7 if m.group(3) else 1)), "day"))])
+    take(_AND_A_HALF, and_a_half)
+    take(_ONE_FORM, lambda m: [Fact("amount", 1.0, "form", needed=False)])
     take(_HALF, lambda m: [Fact("amount", 0.5 if m.group(0).startswith("hal") else 0.25, "form")])
     take(_PAIR, pair)
-    take(_IN_LETTERS, lambda m: [Fact("amount", float(_WORD_NUMBERS[m.group(1)]), "", needed=m.group(1) not in ("one", "eine") and _dosed(t[m.end():]))])
+    take(_IN_LETTERS, lambda m: [Fact("amount", float(_WORD_NUMBERS[m.group(1)]), "form" if _FORMS_NEXT.match(t[m.end():]) else "", needed=m.group(1) not in ("one", "eine") and _dosed(t[m.end():]))])
     take(_QUANTITY, amount)
     for name, pattern in _WHEN:
-        take(pattern, lambda m, name=name: [Fact("when", name)])
+        take(pattern, lambda m, name=name: [Fact("when", name, needed=name not in _MEALS)])
     return list({(f.kind, f.value, f.unit, f.needed): f for f in out}.values())
 
 
@@ -216,9 +260,17 @@ def _dosed(after: str) -> bool:
     return re.match(rf"\s*(?:{_FORM}|hours?|mg|mcg|units?)\b", after) is not None
 
 
+def _a_day(f: Fact) -> float:
+    return f.value[0] / {"day": 1, "week": 7, "month": 30.4}[f.value[1]]
+
+
 def _agrees(a: Fact, b: Fact) -> bool:
     if a.kind == b.kind == "amount":
-        return abs(a.value - b.value) < 0.002 and (a.unit == b.unit or not a.unit or not b.unit)
+        return abs(a.value - b.value) < 0.002 and (a.unit == b.unit or bool({a.unit, b.unit} & {"", "count"}))
+    if a.kind == b.kind == "when":
+        return a.value == b.value or b.value in _SAME_TIME.get(a.value, ()) or a.value in _SAME_TIME.get(b.value, ())
+    if a.kind == b.kind == "often":  # "weekly" and "every 7 days"
+        return a.value == b.value or abs(_a_day(a) - _a_day(b)) < 0.001
     if a.kind == b.kind == "clock":
         if a.value == b.value:
             return True
@@ -231,7 +283,7 @@ def _agrees(a: Fact, b: Fact) -> bool:
         return not n.unit and n.value * 60 == at.value
     if {a.kind, b.kind} == {"amount", "often"}:
         n, times = (a, b) if a.kind == "amount" else (b, a)
-        return not n.unit and n.value == times.value[0]
+        return n.unit in ("", "count") and n.value == times.value[0] and (n.unit, n.value) != ("count", 1)
     return False
 
 
@@ -244,7 +296,10 @@ def _holds(have: list[Fact], want: Fact) -> bool:
     if want.kind == "amount":
         if any(f.kind == "pair" and want.value in f.value and (not want.unit or not f.unit or want.unit == f.unit) for f in have):
             return True
-        return want.value == 1 and want.unit in ("form", "")  # "a tablet"
+        # "Take 1 tablet" where only the medicine is printed, but not where another count is.
+        return want.value == 1 and want.unit in ("form", "count", "") and not any(f.kind == "amount" and f.unit in ("form", "count") and f.value != 1 and f.needed for f in have)
+    if want.kind == "weekday":  # a paper may print "M/W/F"
+        return not any(f.kind == "weekday" for f in have)
     if want.kind == "often" and want.value == (1, "day"):  # said by "at bedtime", but not where another "how often" is printed
         return any(f.kind in ("when", "clock", "schedule") for f in have) and not any(f.kind == "often" for f in have)
     return False
@@ -254,7 +309,8 @@ def _holds(have: list[Fact], want: Fact) -> bool:
 
 # Words beside a medicine's name that don't name it.
 _BESIDE_NAME = frozenset(
-    "lozenge lozenges chew chews gummy gummies supplement supplements powder liquid sachet sachets lotion elixir pen pens human recombinant reducing increasing maximum total about then altogether mg mcg ug gm gram grams unit units ml meq tab tabs tablet tablets cap caps capsule capsules pill pills puff puffs spray sprays drop drops patch patches cream "
+    "monthly months fortnightly breakfast lunch dinner supper monday tuesday wednesday thursday friday saturday sunday mondays tuesdays wednesdays thursdays fridays saturdays sundays montag dienstag mittwoch "
+    "donnerstag freitag samstag sonntag lozenge lozenges chew chews gummy gummies supplement supplements powder liquid sachet sachets lotion elixir pen pens human recombinant reducing increasing maximum total about then altogether mg mcg ug gm gram grams unit units ml meq tab tabs tablet tablets cap caps capsule capsules pill pills puff puffs spray sprays drop drops patch patches cream "
     "ointment gel solution suspension syrup inhaler injection oral orally mouth nasal eye ear skin film coated release extended delayed immediate modified "
     "prolonged slow chewable dose doses strength one two three four half quarter extra additional once twice daily day days week weekly month hour hours every each "
     "morning evening night nightly bedtime noon needed necessary required when with without food meals water and the for from per not was until after before take taken takes "
@@ -364,7 +420,8 @@ _SAID = re.compile(
     r"(?P<keep>\b(?:do not|don't|never|must not|should not|nicht)\s+(?:suddenly |abruptly )?(?:stop|discontinue|absetzen)\w*|(?<!dis)\bcontinu(?:e|ed|es|ing)\b|\bunchanged\b|"
     r"\b(?:keep|stay|remain|carry)\w*\s+(?:on|taking)\b|\bweiter\w*|\bunverandert\b)"
     r"|(?P<none>\bnot (?:yet )?(?:been )?(?:start|begun|increas|reduc|chang)\w*|\bstop(?: taking)?(?: \w+)? if\b|\b(?:then|and) stop\b(?=[.,;)]|$)|\bstart(?:ing)? (?:date|dose)\b|\bstop date\b)"
-    r"|(?P<swap>\b(?:replac(?:e|ed|es|ing)|switch(?:ed)?|swap(?:ped)?|ersetzt)\b|\bchanged? from (?=[a-z]{5,})(?!daily|weekly|twice|three|morning|evening|night|tablet))"
+    r"|(?P<swap>\b(?:replac(?:e|ed|es|ing)|switch(?:ed)?|swap(?:ped)?|ersetzt)\b|\bchanged? from (?=[a-z]{5,})(?!daily|weekly|twice|three|morning|evening|night|tablet)|"
+    r"\bchang(?:e|ed|ing) (?!the |to )(?=[a-z]{5,}(?: \d[\d.,]* ?(?:mg|mcg))? to (?!daily|weekly|twice|three|morning|every|night|tablet)[a-z]{5,}))"
     r"|(?P<stop>\bstop(?:ped|s|ping)?\b|\bdiscontinu\w+|\bd/c\b|\bceas(?:e|ed)\b|\bwith(?:drawn|held)\b|\b(?:on )?hold\b|\bheld\b|\bpaused?\b|\bno longer\b|\b(?:not to be|do not|don't) take?n?\b|\bnot tak(?:ing|en)\b|"
     r"\babgesetzt\b|\babsetzen\b|\bpausier\w+|\bcome off\b|\bcame off\b)"
     r"|(?P<start>\b(?:re-?)?start(?:ed|s|ing)?\b|\bbeg[aiu]n(?:s|ning)?\b|\binitiat\w+|\bcommenc\w+|\badd(?:ed)?\b|\bnew(?:ly)?\b(?! bottle)|\bangesetzt\b|\bneu\b|\bbeginn\w*|\bbegonnen\b)"
@@ -398,6 +455,9 @@ class Line:
     text: str
     n: int
     step: float = 1.0  # how far under the one before it stands, in usual steps
+    times: tuple[tuple[str, tuple[Fact, ...]], ...] = ()  # the times of a table's columns that hold something on this row, each as printed
+    plan: str = ""  # what those columns hold, as "1-0-1", when each is a number
+    full: bool = False  # every column of times holds something
 
 
 @dataclass
@@ -408,6 +468,9 @@ class Segment:
     over: str = ""  # what that heading says of the medicines under it: STOP, START ...
     heading: str = ""
     shown: str = ""  # as it is quoted: with its heading, when that is on the same line
+    times: tuple[tuple[str, tuple[Fact, ...]], ...] = ()
+    plan: str = ""
+    full: bool = False
     plain: str = ""
     words: list[str] = field(default_factory=list)
     facts: list[Fact] = field(default_factory=list)
@@ -417,6 +480,20 @@ class Segment:
         self.words = _tokens(self.text)
         self.facts = facts(self.text)
 
+    def by_column(self) -> list[Fact]:
+        """What the columns of a table say of the times on this row."""
+        out = [f for _name, fs in self.times for f in fs]
+        out += [Fact("schedule", self.plan)] if self.plan else []
+        return out + ([Fact("often", (len(self.times), "day"))] if self.times else [])
+
+    def times_left(self, have: list[Fact], sig: str) -> list[str]:
+        """The headings of the columns whose time wasn't read."""
+        if self.plan and (any(f.kind == "schedule" and f.value == self.plan for f in have) or "-".join(re.findall(r"[\d.]+", sig.replace(",", "."))) == self.plan):
+            return []
+        if self.full and any(f.kind == "often" and f.value == (len(self.times), "day") for f in have):  # "twice daily", where morning and evening are all there is
+            return []
+        return [name for name, fs in self.times if not any(_holds(have, f) for f in fs)]
+
 
 _OF_MEDICINES = frozenset(
     "medication medications medicine medicines meds drugs drug prescriptions prescription regimen rx medikation medikamente medikament medikationsplan medicamentos "
@@ -424,7 +501,7 @@ _OF_MEDICINES = frozenset(
 _OF_ALLERGIES = frozenset(
     "allergy allergies allergen allergens allergien allergie unvertraglichkeiten alergias alergia intolerance intolerances intoleranzen sensitivities".split())
 _IN_HEADING = frozenset(
-    "current currently home discharge active new your regular outpatient inpatient list at on admission to of the and or known drug food environmental adverse reaction reactions "
+    "last given current currently home discharge active new your regular outpatient inpatient list at on admission to of the and or known drug food environmental adverse reaction reactions "
     "other latex patient reported history summary plan schedule taken taking take started start stopped stop changed change changes unchanged continue continued continuing discontinued "
     "increased reduced held paused long term short repeat acute as needed prn over counter supplements vitamins name dose doses strength route frequency how often when severity type status "
     "date noted onset comment comments instructions directions for reason indication last previous before after visit sig dispense dispensed refill refills quantity qty prescriber provider pharmacy filled ordered class form unit units time times aktuelle aktuell bekannte dosis einnahme these you should are".split())
@@ -451,7 +528,7 @@ _A_SENTENCE = frozenset("is are was were has have had should may can will would 
 _NO_NAME = frozenset(
     "none nil no known unknown see above below list attached reviewed updated verified file record records recorded reported noted new this that these visit admission since childhood child adult "
     "year years month months date onset onsets status active confirmed unconfirmed suspected possible likely type severity severe moderate mild reaction reactions allergy allergies allergic "
-    "adverse intolerance intolerances patient family mother father drug drugs medication medicine food foods environmental environment class category criticality high low when after with from "
+    "adverse intolerance intolerances patient family mother father drug drugs medication medicine food foods environmental environment class category criticality high medium low when after with from "
     "the and was were has had her his their for not are other others comment comments name substance allergen allergens description first last seen by day days hour hours causes caused gives gave "
     "developed got tablet tablets dose bekannt keine leicht schwer seit reaktion".split())
 _REACTIONS = re.compile(
@@ -463,7 +540,24 @@ _CLAUSE = re.compile(r"[.:(!?]|\b(?:which|that|who|because|but|so|since|causing|
 # What a letter goes on with after an allergy, "and lives alone": never an allergy's name.
 _NO_ALLERGY = frozenset("avoids avoid avoided confirmed reported reportedly otherwise well lives live alone uses use carries wears works known suspected documented tested testing childhood asthma eczema hay fever sees comes feels remains denies smokes".split())
 _ANYONE = re.compile(r"\b(?:patients|people|persons|anyone|those) (?:with|who)\b|\bif (?:you|the patient)\b")  # advice for all
-_NOT_ALLERGIC = re.compile(r"\b(?:no|not|non|denies|denied|without|never|nicht|keine)\b(?:(?!\b(?:but|and is|and has)\b)[^.;]){0,30}\b(?:allerg|anaphyla|hypersens)")
+_NEVER = r"\b(?:no|not(?! (?:only|aware|sure|know))|non|denies|denied|deny|without|never|nicht|keine?)\b"
+_NOT_ALLERGIC = re.compile(rf"{_NEVER}(?:(?!\b(?:but|and is|and has|because|due|since|given)\b)[^.;]){{0,30}}\b(?:allerg|anaphyla|hypersens|reactions? to)")
+# "latex allergy" and "a bad reaction to latex", in a sentence. Not a clinic or a test, nor "a good reaction to physiotherapy".
+_ALLERGY_OF = re.compile(r"\ballerg(?:y|ies)\b(?!\s*(?:to\b|clinic|test|skin|specialist|season|shot|nurse|service|team|list|status|history|information|relief|medic|tablet|department|unit|"
+                         r"doctor|consultant|cent(?:re|er)|(?:and|&) immunology))")
+_REACTED_TO = re.compile(
+    r"\b(?:(?:allergic|adverse|bad|severe|serious|anaphylactic|mild|skin|nasty|drug|hypersensitivity) reactions?|(?:had|has|have|having|with|of) (?:an? |previous |prior |past )*reactions?|"
+    r"reacted(?: badly| severely)?) to\s+(?:an? |the )?((?:[^\W\d][\w'-]*\s*){1,3})")
+_NO_SUBSTANCE = frozenset(
+    "vaccine vaccines vaccination vaccinations injection jab medicine medicines medication medications drug drugs food foods pain stress news heat cold exercise surgery "
+    "a an and or of in on due because about regarding any some many multiple several seasonal spring skin contact nasal documented listed discussed discuss reports report review checked check "
+    "asked updates update possible true immediate it them me being treatment therapy light so such which where also only still during through into over under".split())
+_ANSWERED_NO = re.compile(r"\?\s*(?:$|no\b|none\b|nein\b|yes\b.*\bno\b)|^[^:?]{2,60}(?::| -| {2,})\s*(?:no|none|denied|nein)\W*$")  # "Latex allergy? No"; "Yes No", both printed, says nothing
+_BEFORE_DENIED = (r"(?:\s+(?:known|longer|being|be|been|is|are|am|was|to|have|has|had|having|any|other|true|history|evidence|record|of|a|an|the|he|she|they|currently|previous|past|documented|"
+                  r"reported|recorded|found|thought|believed|drug|food|medication|medicine|severe|serious|real|allergic|adverse|bekannte?|eine?|allergy|or|and))*")
+_MAYBE = re.compile(r"\b(?:common|may|might|can|could|if|any|risk|signs?|watch)\b")  # a leaflet
+_PARTED = re.compile(r"[.;!](?:\s|$)|\b(?:but|however|although)\b|\band (?:is|has|had)\b")
+_BUT_FOR = re.compile(r"\b(?:except|other than|apart from|besides|only)\b")
 
 
 def _heading(text: str, kind: str) -> tuple[str, str, str] | None:
@@ -474,7 +568,7 @@ def _heading(text: str, kind: str) -> tuple[str, str, str] | None:
         if set(_tokens(rest)) <= _IN_HEADING | _OF_MEDICINES | _OF_ALLERGIES:  # the headings of a table
             title, rest = text, ""
     words = _tokens(title)
-    if not words or len(words) > 9 or re.search(r"\d", title) or title.rstrip().endswith("."):
+    if not words or len(words) > 9 or (rest.strip() and words[-1] in ("date", "number", "datum")) or re.search(r"\d", title) or title.rstrip().endswith("."):
         return None
     said = " ".join(words)
     alone = next((status for status, titles in _STATUS_ALONE.items() if said in titles), "")
@@ -510,6 +604,18 @@ def _strength(found: Iterable[Fact], in_list: bool) -> bool:
                for f in found)
 
 
+_BETWEEN = re.compile(r"[,;+&]|\s/\s|\.\s|\b(?:and|und|plus)\b| {2,}")  # two medicines on one line
+
+
+def _group(f: Fact) -> str:
+    """What a fact is compared as, where a line lists several medicines."""
+    if f.kind in ("often", "when", "clock", "schedule", "weekday") or (f.kind == "amount" and f.unit == "hour"):  # every 8 hours
+        return "often"
+    if f.kind == "pair" or (f.kind == "amount" and f.unit in ("mg", "mcg", "iu", "g", "meq")):
+        return "strength"
+    return "count" if f.kind == "amount" and f.unit in ("form", "count") else ""
+
+
 class Page:
     """The printed lines of one page, or of one text, as segments. `names` are the words of each medicine that was read."""
 
@@ -521,6 +627,7 @@ class Page:
         self.segments: list[Segment] = []
         self._build(lines)
         self.places = {id(s): n for n, s in enumerate(self.segments)}
+        self._own: dict[int, tuple[list[tuple[set[str], list[Fact]]], list[Fact]]] = {}
 
     def _named(self, text: str) -> bool:
         words = _tokens(text)
@@ -540,6 +647,8 @@ class Page:
         inline = False  # the heading has its first entry on its own line
         entry: list[Line] = []
         lead = ""  # the heading, when the first entry is on its line
+        under: tuple[str, tuple[Fact, ...]] | None = None  # "Morning" alone on a line, over the medicines of the morning
+        fresh = False  # it is the line just above
 
         def close() -> None:
             nonlocal entry, lead
@@ -553,6 +662,15 @@ class Page:
                 close()
                 continue
             found = _heading(text, kind)
+            if (time := () if found or re.search(r"\d", text) or not text[:1].isupper() else _time_in(text)) and (under or not entry or not self._names_one(entry[-1].text)):
+                close()
+                under, fresh = (text.rstrip(": "), time), True
+                continue
+            if found or _ends_section(text) or (line.step > 1.45 and not fresh):
+                under = None
+            elif under and not line.times:
+                line = Line(line.text, line.n, line.step, (under,))
+            fresh = False
             if found:
                 close()
                 kind, over, heading, steps, inline = found[0], found[1], text, [], bool(found[2].strip())
@@ -569,7 +687,7 @@ class Page:
                 close()
                 kind = over = heading = ""
             steps.append(line.step)
-            if entry and len(entry) < 12 and not (apart and len(steps) != 1) and self._goes_on(entry, text, kind):
+            if entry and len(entry) < 12 and not (apart and len(steps) != 1) and not (line.times and not under and any(x.times for x in entry)) and self._goes_on(entry, text, kind):
                 entry.append(line)
                 continue
             close()
@@ -610,14 +728,20 @@ class Page:
         pieces = [(a, b) for a, b in zip(cuts, cuts[1:]) if text[a:b].strip()]
         joined: list[tuple[int, int]] = []
         for a, b in pieces:
-            if joined and _ON_FROM.match(_plain(text[a:b])) and not self._named(text[a:b]) and self._names_one(text[joined[-1][0]:joined[-1][1]]):
+            asked = joined and text[joined[-1][0]:joined[-1][1]].rstrip().endswith("?") and re.match(r"(?:yes|no|none|not|ja|nein)\b", _plain(text[a:b]))
+            if asked:  # "Are you allergic to latex? No"
+                joined[-1] = (joined[-1][0], b)
+            elif joined and _ON_FROM.match(_plain(text[a:b])) and not self._named(text[a:b]) and self._names_one(text[joined[-1][0]:joined[-1][1]]):
                 joined[-1] = (joined[-1][0], b)
             else:
                 joined.append((a, b))
         for a, b in joined:
             piece = text[a:b].strip()
             quoted = f"{shown} {piece}" if shown and a == 0 else piece
-            self.segments.append(Segment(piece, [n for s, e, n in places if s < b and e > a], kind, over, heading, quoted))
+            here = [n for s, e, n in places if s < b and e > a]
+            table = [x for x in entry if x.n in here and x.times]
+            self.segments.append(Segment(piece, here, kind, over, heading, quoted, tuple(dict.fromkeys(t for x in table for t in x.times)),
+                                         *((table[0].plan, table[0].full) if len(table) == 1 else ())))
 
     def on(self, name: list[str]) -> list[Segment]:
         """The segments holding the most words of a name."""
@@ -633,7 +757,61 @@ class Page:
         at = self.places[id(s)]
         after = self.segments[at + 1] if at + 1 < len(self.segments) else None
         near = after.facts if after and after.kind == s.kind and after.heading == s.heading and after.lines[0] - s.lines[-1] <= 1 and not self._names_one(after.text) else []
-        return [*s.facts, *facts(s.heading), *near]
+        return [*s.facts, *facts(s.heading), *near, *s.by_column()]
+
+    def own(self, s: Segment) -> tuple[list[tuple[set[str], list[Fact]]], list[Fact]]:
+        """For a line that lists several medicines, the words of each with what stands in its own stretch, and what is said of
+        them all. Nothing for a line about one."""
+        if id(s) not in self._own:
+            self._own[id(s)] = self._stretches(s)
+        return self._own[id(s)]
+
+    def _stretches(self, s: Segment) -> tuple[list[tuple[set[str], list[Fact]]], list[Fact]]:
+        groups: list[set[str]] = []  # the words of each medicine; two readings of one share a word that only it has
+        for name in self.names:
+            words = {w for w in name if w not in _SHARED} or set(name)
+            same = [g for g in groups if g & words]
+            groups = [g for g in groups if g not in same] + [words.union(*same)]
+        spots: list[tuple[int, int, int]] = []
+        for m in re.finditer(r"[^\W_]+", s.plain):
+            w = m.group(0)
+            at = next((n for n, g in enumerate(groups) if any(_alike(w, x, self.loose) for x in g)), None)
+            if at is None and _usual([w]) and not any(_has(name, w, self.loose) for name in self.names):  # one nobody read, unless it is another name of one that was
+                at = next((n for n, g in enumerate(groups) if _same_one(s.plain, w, g)), len(groups))
+                if at == len(groups):
+                    groups.append({w})
+            if at is not None:
+                spots.append((m.start(), m.end(), at))
+        if len({at for _a, _b, at in spots}) < 2:
+            return [], []
+        kinds = lambda text: {_group(f) for f in facts(text)}  # noqa: E731
+        lead = s.plain[:spots[0][0]]
+        leads = kinds(lead)
+        starts, own_often = [spots[0][0]], False
+        for (_a, end, one), (start, _b, other) in zip(spots, spots[1:]):
+            if one == other:
+                starts.append(-1)
+                continue
+            gap = s.plain[end:start]
+            cut = max((m.end() for m in _BETWEEN.finditer(gap)), default=0)
+            before = kinds(gap[cut:])  # "5 mg of ramipril and 40 mg of atorvastatin"
+            often = "often" in before and "often" in leads
+            amount = before & {"strength", "count"} and (leads & {"strength", "count"} or gap.rstrip().endswith(" of") or "strength" in kinds(gap[:cut]))
+            own_often = own_often or often
+            starts.append(end + cut if often or amount else start)
+        texts: list[list[str]] = [[] for _g in groups]
+        at = 0
+        while at < len(spots):
+            after = next((n for n in range(at + 1, len(spots)) if starts[n] >= 0), len(spots))
+            texts[spots[at][2]].append(s.plain[starts[at]:starts[after] if after < len(spots) else len(s.plain)])
+            at = after
+        found = [[f for t in ts for f in facts(t)] for ts in texts]
+        said = facts(lead)
+        found[spots[0][2]] += [f for f in said if own_often or _group(f) != "often"]
+        shared = [*([] if own_often else said), *facts(s.heading), *s.by_column()]
+        if re.search(r"\bboth\b|\b(?:all|each) (?:at|in|of|with|taken|to be|once|twice|daily|three)\b|\b(?:beide|jeweils)\b", s.plain):
+            shared += [f for f in s.facts if _group(f) == "often"]
+        return [(g, fs) for g, fs, ts in zip(groups, found, texts) if ts], shared
 
     def said_of(self, s: Segment, name: list[str]) -> set[str]:
         """What a segment, or the heading over it, says happens with the medicine: the words that go with this one."""
@@ -675,7 +853,8 @@ class Found:
 
 
 def _row_facts(row: dict) -> list[Fact]:
-    return [f for k in ("name_raw", "dose_raw", "sig_raw") for f in facts(row.get(k))]
+    alone = [Fact("when", "night")] if str(row.get("sig_raw") or "").strip() == "ON" else []  # after a strength it is seen to (`_AT_NIGHT`)
+    return alone + [f for k in ("name_raw", "dose_raw", "sig_raw") for f in facts(row.get(k))]
 
 
 def check_rows(page: Page, meds: list[tuple[int, dict]]) -> list[tuple[int, str, list[Segment]]]:
@@ -692,7 +871,7 @@ def check_rows(page: Page, meds: list[tuple[int, dict]]) -> list[tuple[int, str,
         if not places:
             continue
         read = _row_facts(row)
-        missing = [(sum(not _holds(have, f) for f in read) + _strength_of_another(page, s, name, read), s) for s in places for have in (page.beside(s),)]
+        missing = [(sum(not _holds(have, f) for f in read) + _said_of_another(page, s, name, read), s) for s in places for have in (page.beside(s),)]
         least = min(n for n, _s in missing)
         nearest = [s for n, s in missing if n == least]
         if least:
@@ -705,23 +884,31 @@ def check_rows(page: Page, meds: list[tuple[int, dict]]) -> list[tuple[int, str,
     return out
 
 
-def _strength_of_another(page: Page, s: Segment, name: list[str], read: list[Fact]) -> int:
-    """1 when a line lists several medicines and the strength that was read for this one stands after another's name."""
-    doses = [f for f in read if f.kind == "amount" and f.unit in ("mg", "mcg", "iu", "g", "meq")]
-    spots = [(m.start(), m.end(), m.group(0)) for m in re.finditer(r"[^\W_]+", s.plain)]
-    mine = [(a, b) for a, b, w in spots if any(_alike(w, x, page.loose) for x in name)]
-    others = [a for a, _b, w in spots if not any(_alike(w, x, page.loose) for x in name) and (_usual([w]) or any(_alike(w, x, page.loose) for n in page.names if n != name for x in n if x not in _SHARED))]
-    if not doses or not others or not mine:
-        return 0
-    def strengths(text: str) -> list[Fact]:
-        return [f for f in facts(text) if f.kind in ("amount", "pair") and f.unit in ("mg", "mcg", "iu", "g", "meq")]
+def _said_of_another(page: Page, s: Segment, name: list[str], read: list[Fact]) -> int:
+    """1 when a line lists several medicines, and a strength, a count or a "how often" that was read for this one isn't in its
+    own stretch, where another of the kind is: "Methotrexate 15 mg weekly, folic acid 5 mg daily"."""
+    stretches, shared = page.own(s)
+    mine = next((own for words, own in stretches if words & set(name)), [])
+    kinds = {_group(f) for f in mine} - {""}
+    return int(any(_group(f) in kinds and not _holds([*mine, *shared], f) for f in read))
 
-    first = bool(strengths(s.plain[:min(mine[0][0], *others)]))  # "5 mg of ramipril and 40 mg of atorvastatin"
-    for a, b in mine:
-        own = strengths(s.plain[max((o for o in others if o < a), default=0):a] if first else s.plain[b:min((o for o in others if o > a), default=len(s.plain))])
-        if not own or all(_holds(own, f) for f in doses):
-            return 0
-    return 1
+
+def _left_of_each(page: Page, s: Segment, mine: list[tuple[int, dict, list[Fact]]]) -> list[str]:
+    """Where a line lists several medicines, what stands in the stretch of one that was read and was read only for another."""
+    stretches, _shared = page.own(s)
+    of = [(own, [f for _i, r, fs in mine if words & set(_name_words(r.get("name_raw"))) for f in fs], any(words & set(_name_words(r.get("name_raw"))) for _i, r, _f in mine))
+          for words, own in stretches]
+    out = []
+    for own, have, was_read in of:
+        often = any(_group(f) == "often" for f in have)
+        for f in own if was_read else ():
+            if f.kind == "often" and f.value == (1, "day") and not often:
+                out.append(f.text)
+            elif f.needed and _group(f) and not _holds(have, f):
+                others = [o for o, theirs, _r in of if o is not own and _holds(theirs, f)]
+                if others and all(_group(f) in map(_group, o) for o in others):
+                    out.append(f.text)
+    return out
 
 
 def _status_fits(row: dict, printed: set[str], s: Segment) -> bool:
@@ -752,23 +939,33 @@ def lines_not_read(page: Page, read: Read, marked: list[tuple[int, str, list[Seg
             if missing := _allergy_left(s, listed, loose):
                 out.append((s, ALLERGY, "" if missing is True else missing))
             continue
+        named = [] if headings_only and not s.kind or family.names_relative(s.text) or _ANYONE.search(s.plain) else [
+            n for n in _allergies_named(s.plain) if not any(_same_substance(_tokens(n), what, loose) for what, _rest in listed)]
+        if named and not _ALLERGIC_TO.search(s.plain):
+            out.append((s, ALLERGY, ", ".join(dict.fromkeys(named))))
+            if not _strength(s.facts, False):
+                continue
         if (at := _ALLERGIC_TO.search(s.plain)) and not family.names_relative(s.text) and (s.kind or not headings_only):
             ends = [at.end(), *(m.end() for m in _ALLERGIC_TO.finditer(s.plain, at.end()))]
-            each = [] if _NOT_ALLERGIC.search(s.plain) or _ANYONE.search(s.plain) else [
-                _allergic_to(s.plain[a:b], listed, read, loose) for a, b in zip(ends, [*(m.start() for m in _ALLERGIC_TO.finditer(s.plain, at.end())), None])]
+            # Each "allergic to" by the words before it: "Not allergic to penicillin, allergic to latex".
+            before = [re.split(r"\ballerg\w*[^,;]*[,;]", s.plain[a:b])[-1] for a, b in zip([0, *ends], ends)]
+            each = [] if _ANYONE.search(s.plain) or _ANSWERED_NO.search(s.plain) else [
+                not _NOT_ALLERGIC.search(said_before) and _allergic_to(s.plain[a:b], listed, read, loose) for said_before, a, b in zip(before, ends, [*(m.start() for m in _ALLERGIC_TO.finditer(s.plain, at.end())), None])]
             missing = True if each and all(m is True for m in each) else ", ".join(
-                _CLAUSE.split(s.plain[a:])[0].strip(" ,;") if m is True else m for a, m in zip(ends, each) if m)
+                [*(_CLAUSE.split(s.plain[a:])[0].strip(" ,;") if m is True else m for a, m in zip(ends, each) if m), *named])
             if missing:
                 out.append((s, ALLERGY, "" if missing is True else missing))
             if missing or not _strength(s.facts, False):  # "allergic to latex and takes ramipril 5 mg" is asked for both
                 continue
-        mine = [(i, r, have) for i, r, name, have in rows_ if _is_on(s.words, name, loose)]
+        each_on = [_tokens(p) for p in re.split(r"[,;+]|\s(?:and|und|/)\s", s.plain)]  # "aspirin, magnesium, zinc"
+        mine = [(i, r, have) for i, r, name, have in rows_ if _is_on(s.words, name, loose) or (len(name) == 1 and any(_is_on(p, name, loose) for p in each_on))]
         if mine:
             if headings_only and not s.kind:
                 continue
             have = [f for _i, _r, fs in mine for f in fs]
             wanted = [f for f in s.facts if f.needed or (f.kind == "often" and f.value == (1, "day") and not any(h.kind in ("often", "when", "clock", "schedule") for h in have))]
-            missing = sorted((f.text for f in wanted if not _holds(have, f)), key=s.plain.find)
+            missing = sorted({*(f.text for f in wanted if not _holds(have, f)), *_left_of_each(page, s, mine)}, key=lambda t: (s.plain.find(t), t))
+            missing += s.times_left(have, " ".join(str(r.get("sig_raw") or "") for _i, r, _f in mine))
             names = {w for _i, r, _f in mine for w in _name_words(r.get("name_raw"))}
             known = names.union(allergies, *([] if s.kind else said))
             how = known.union(*(_tokens(r.get("sig_raw") or "") for _i, r, _f in mine))
@@ -782,7 +979,7 @@ def lines_not_read(page: Page, read: Read, marked: list[tuple[int, str, list[Seg
             if id(s) not in {id(x) for _i, k, places in marked if k == NAME for x in places}:
                 others += dropped  # a salt or a kind of release: tartrate, XL
             if others or unsaid or (missing and id(s) not in shown[NUMBER]):
-                out.append((s, MEDICINE, ", ".join(dict.fromkeys([*others, *missing]))))
+                out.append((s, MEDICINE, ", ".join(dict.fromkeys([*others, *missing, *([NOT_STOPPED] if unsaid else [])]))))
             continue
         if _is_medicine(s, said, allergies, read, headings_only, loose):
             out.append((s, MEDICINE, ""))
@@ -797,14 +994,24 @@ def _same_one(text: str, word: str, names: set[str]) -> bool:
 def _unknown_in_list(s: Segment, known: set[str], loose: bool) -> list[str]:
     """The names in "Medications: aspirin, Eliquis 5 mg" that nobody read, whatever they are. Elsewhere under the heading only
     one with a strength: the rest may be how to take it."""
-    if s.kind != MEDICINE or s.text.rstrip().endswith("."):
-        return []
-    out, parts = [], re.split(r"[,;](?!\d)", s.text)
-    bare = s.shown != s.text or all(len(_tokens(p)) == 1 for p in parts)
-    for part in parts:
+    listed = s.kind == MEDICINE and not s.text.rstrip().endswith(".")
+    # Not within brackets: "lisinopril (PRINIVIL,ZESTRIL) 10 MG" is one medicine.
+    pieces = re.split(r"([,;](?!\d)(?![^()]*\))|\s(?:and|und|[/+&])\s| {2,})", s.text)
+    parts = list(zip(pieces[::2], ["", *(x.strip() or "gap" for x in pieces[1::2])]))
+    bare = s.shown != s.text or all(len(_tokens(p)) == 1 for p in re.split(r"[,;](?!\d)", s.text))
+    dosed = {n for n, (p, _sep) in enumerate(parts) if _strength(facts(p), True)}
+    beside = {n for n in dosed if any(_has(known, w, loose) for w in _tokens(parts[n][0]) if len(w) > 3)}  # with a medicine that was read
+    out = []
+    for n, (part, sep) in enumerate(parts):
         words = _tokens(part)
         rest = [w for w in words if re.fullmatch(r"[^\W\d_]{4,}", w) and w not in _BESIDE_NAME and w not in _NO_NAME and w not in _A_SENTENCE]
-        if rest and rest[0] == words[0] and not _ON_FROM.match(_plain(part.strip())) and not any(_has(known, w, loose) for w in rest) and (len(words) == 1 and bare or _strength(facts(part), True)):
+        if not rest or rest[0] != words[0] or _ON_FROM.match(_plain(part.strip())) or any(_has(known, w, loose) for w in rest):
+            continue
+        if not listed or sep in ("gap", "/", "+", "&"):  # "Lisinopril  Zestril 10 mg" is a name and its brand, and a sentence says more
+            named = n in dosed and beside and (listed or re.match(rf"\s*[A-Z][^\W\d_]{{4,}}(?:\s[^\W\d_]+)?\s+{_NUM}\s*(?:mg|mcg|µg|units|IU)\b", part))
+        else:
+            named = len(words) == 1 and bare or n in dosed
+        if named:
             out.append(rest[0])
     return out
 
@@ -813,7 +1020,67 @@ def _same_substance(printed: list[str], read: list[str], loose: bool) -> bool:
     """Whether the words printed name what was read: all the words of one are among the other's."""
     read = [w for w in read if len(w) > 2 and w not in _NO_NAME] or read
     names = [w for w in printed if not _REACTIONS.fullmatch(w)]
+    read, names = ([re.sub(r"(?<=[^\W\d_]{2}[^\Ws])s$", "", w) for w in said] for said in (read, names))  # "Nuts" and "nut allergy"
     return bool(read and names) and (all(_has(names, w, loose) for w in read) or all(_has(read, w, loose) for w in names))
+
+
+def _allergies_named(plain: str) -> list[str]:
+    """What a sentence calls an allergy, or a reaction to something, without "allergic to": "latex and peanut allergies"."""
+    out = []
+    for clause in _PARTED.split(plain):
+        if _NOT_ALLERGIC.search(clause) or _ANSWERED_NO.search(clause):
+            continue
+        for m in _ALLERGY_OF.finditer(clause):
+            names: list[list[str]] = [[]]
+            for w in reversed(re.findall(r"[^\W\d_][\w'-]*|\S", clause[: m.start()])):
+                if names[-1] and m.group(0) == "allergies" and w in ("and", "or", ",", "/"):
+                    names.append([])
+                elif not re.match(r"[^\W\d_]", w) or w in _NO_NAME or w in _A_SENTENCE or w in _NO_SUBSTANCE or _REACTIONS.fullmatch(w) or len(names[-1]) == 3:
+                    break
+                else:
+                    names[-1].insert(0, w)
+            out += [" ".join(n) for n in reversed(names) if any(len(w) > 2 for w in n)]
+        for m in _REACTED_TO.finditer(clause):
+            if _MAYBE.search(clause[: m.start()]):
+                continue
+            name = []
+            for w in m.group(1).split():
+                if w in _NO_NAME or w in _A_SENTENCE or w in _NO_SUBSTANCE:
+                    break
+                name.append(w)
+            if any(len(w) > 2 for w in name):
+                out.append(" ".join(name))
+    return out
+
+
+def _denied(clause: str, what: list[str], loose: bool) -> bool | None:
+    """Whether a clause that names a substance says the person isn't allergic to it. None when it doesn't name it."""
+    def names(text: str) -> bool:
+        return all(_has(_tokens(text), w, loose) for w in what)
+
+    if not names(clause):
+        return None
+    if _ANSWERED_NO.search(clause):
+        return True
+    # In German "nicht allergisch gegen", "keine Allergie gegen".
+    if m := re.search(rf"{_NEVER}{_BEFORE_DENIED}\s+(?:allerg(?:ic|y|ies|isch|ien?)|hypersensitiv\w+|reactions?) (?:to|gegen|auf)\b((?:(?!\ballerg).)*)", clause):
+        return names(m.group(1)) and not _BUT_FOR.search(m.group(1))
+    return any(names(m.group(1)) for m in re.finditer(
+        rf"{_NEVER}((?:\s+(?!(?:because|due|since|given|owing|as|with|for|of|on|after|to|from)\b)[\w'/-]+){{1,5}}?)\s+(?:allerg(?:y|ies)|hypersensitivity)\b", clause))
+
+
+def denied(page: Page, substance: str | None) -> bool:
+    """Whether every line that names an allergy that was read says there is none: "No allergy to penicillin"."""
+    what = [w for w in _tokens(substance or "") if len(w) > 2 and w not in _NO_NAME]
+    said = [d for s in page.segments for clause in _PARTED.split(s.plain) if clause and (d := _denied(clause, what, page.loose)) is not None] if what else []
+    return bool(said) and all(said)
+
+
+def _denied_rows(page: Page, ex: dict, at) -> list[tuple[str, int]]:
+    """(table, row) of each allergy that was read where the page denies it."""
+    held = [("allergies", i, r.get("substance")) for i, r in enumerate(ex.get("allergies") or []) if at(r)]
+    held += [("med_mentions", i, r.get("name_raw")) for i, r in enumerate(ex.get("med_mentions") or []) if at(r) and r.get("context") == "allergy"]
+    return [(table, i) for table, i, substance in held if denied(page, substance)]
 
 
 def _allergic_to(text: str, listed: list[tuple[list[str], list[str]]], read: Read, loose: bool) -> str | bool:
@@ -835,7 +1102,7 @@ def _allergic_to(text: str, listed: list[tuple[list[str], list[str]]], read: Rea
         every = _tokens(re.sub(r"^\s*(?:an?|the|also|possibly|probably)\b", "", part))
         words = [w for w in every if len(w) > 2 and w not in _NO_NAME and w not in _A_SENTENCE and not _REACTIONS.fullmatch(w)]
         aside = len(every) > 3 or set(every) & (_A_SENTENCE | _NO_ALLERGY | {"a", "an", "in"}) or any(_REACTIONS.fullmatch(w) or _has(known, w, loose) for w in every)
-        if words and not (named and aside):
+        if words and not (named and (aside or every[0] == "not")):
             named.append((part.strip(), words))
     left = [part for part, words in named if not any(_same_substance(words, what, loose) for what, _rest in listed)]
     if not named:
@@ -847,7 +1114,7 @@ def _allergy_left(s: Segment, listed: list[tuple[list[str], list[str]]], loose: 
     """What a line under an allergies heading names that wasn't read: True for all of it, "" for nothing. A reaction counts as
     read only with the allergy it is printed beside."""
     text = s.text.strip(" .")
-    if allergy_words.says_none(text) or _ABOUT_PAPER.match(s.plain) or _ANYONE.search(s.plain):
+    if allergy_words.says_none(text) or _ANSWERED_NO.search(s.plain) or _ABOUT_PAPER.match(s.plain) or _ANYONE.search(s.plain):
         return ""
     if len(set(s.words) & _A_SENTENCE) >= 1 and len(s.words) > 6 and not _REACTIONS.search(s.plain) and not _ALLERGIC_TO.search(s.plain)\
             and not _usual(s.words) and "reaction to" not in s.plain and "avoided" not in s.words:
@@ -879,7 +1146,9 @@ def _is_medicine(s: Segment, said: list[set[str]], allergies: set[str], read: Re
     """Whether a line that no medicine was read from may name one. `said` are the rows of other tables: one of them may be the
     line, but not under a heading of medicines, where a laboratory's "Potassium" is something else."""
     listed = s.kind == MEDICINE
-    if not listed and headings_only or _ABOUT_PAPER.match(s.plain) or allergy_words.says_none(s.text):
+    if not listed and headings_only or _ABOUT_PAPER.match(s.plain) or allergy_words.says_none(s.text) or re.search(r"\?\s*no\b", s.plain):
+        return False
+    if _ANSWERED_NO.search(s.plain) and not s.kind and not _strength(s.facts, False):  # "Penicillin: No", under a question
         return False
     names = [w for w in s.words if re.search(r"[a-z]{3}", w) and w not in _BESIDE_NAME and w not in _NO_NAME and w not in _A_SENTENCE]
     if not names or set(s.words) <= _IN_HEADING | _BESIDE_NAME | _OF_MEDICINES:
@@ -901,15 +1170,129 @@ def _is_medicine(s: Segment, said: list[set[str]], allergies: set[str], read: Re
 # ---- a document ------------------------------------------------------------------------------
 
 
+Cell = tuple[str, float, float]  # its text, and where it begins and ends across the page
+_ON_A_ROW = r"(?:(?:\d{1,2}\s+)?\d/\d|\d+(?:[.,]\d+)?|x+|yes|ja|one|two|three|half|[\u2713\u2714\u25cf\u2022*])"
+_HELD = re.compile(rf"\(?({_ON_A_ROW})\s*(?:mg|mcg|ug|ml|iu|ie|units?|einheiten|{_FORM})?\)?")  # what a column of times may hold
+_TIME_WORDS = frozenset("am pm a p m uhr afternoon afternoons nachmittag nachmittags abend morgen mittag nacht hs nocte mane midday time o clock evenings mornings nights lunchtime fruhstuck mittagessen abendessen meal".split())
+_NAMES_OF_MEDICINES = _OF_MEDICINES | {"insulin", "wirkstoff", "handelsname", "arzneimittel", "praparat"}
+
+
+def _time_in(text: str) -> tuple[Fact, ...]:
+    """The times a cell says, if it says nothing else: "Morning", "8:00", "Morning (8 am)"."""
+    found = facts(text)
+    if not found or any(f.kind not in ("when", "clock") or f.value in ("if needed", "extra") for f in found):
+        return ()
+    return () if [w for w in _tokens(text) if not w.isdigit() and w not in _BESIDE_NAME and w not in _TIME_WORDS] else tuple(found)
+
+
+def _cells(row: list[Word]) -> list[Cell]:
+    """The cells of a printed row, by the wide gaps between its words. Times or numbers alone stand each in its own."""
+    cells: list[list[Word]] = [[row[0]]]
+    for a, b in zip(row, row[1:]):
+        wide = b.box[0] - a.box[2] > 0.8 * (b.box[3] - b.box[1])
+        cells.append([b]) if wide else cells[-1].append(b)
+    out: list[Cell] = []
+    for cell in cells:
+        parts = [[w] for w in cell]
+        for n in range(len(parts) - 1, 0, -1):
+            if re.fullmatch(r"[ap]\.?m\.?", parts[n][0].text.casefold()) and re.fullmatch(r"\d\d?(?::\d\d)?", parts[n - 1][0].text):
+                parts[n - 1] += parts.pop(n)
+        texts = [" ".join(w.text for w in p) for p in parts]
+        if len(parts) < 2 or not (all(map(_time_in, texts)) or all(re.fullmatch(r"\d", t) for t in texts)):
+            parts, texts = [cell], [" ".join(w.text for w in cell)]
+        out += [(t, p[0].box[0], p[-1].box[2]) for t, p in zip(texts, parts)]
+    return out
+
+
+Head = tuple[str, float, float, tuple[Fact, ...]]
+
+
+def _time_heads(cells: list[Cell]) -> list[Head]:
+    """The headings of a table that has a column for each time of day, or nothing."""
+    heads = [(t, a, b, _time_in(t)) for t, a, b in cells]
+    others = [t for t, _a, _b, fs in heads if not fs]
+    if len(heads) - len(others) < 2 or any(re.search(r"\d", t) or set(_usual(_tokens(t))) - {"insulin"} or len(t.split()) > 5 or set(_tokens(t)) & _A_SENTENCE for t in others):
+        return []
+    return heads
+
+
+def _held(heads: list[Head], cells: list[Cell]) -> tuple[tuple[tuple[str, tuple[Fact, ...]], ...], str, bool] | None:
+    """The times whose columns hold something on a row, the numbers they hold ("1-0-1") and whether all do, or None where none does."""
+    first = min(a for _t, a, _b, fs in heads if fs)
+    found: dict[int, str] = {}
+    for text, a, b in cells:
+        said = _plain(text).strip()
+        held = _HELD.fullmatch(said)
+        if not held or b < first - 3:
+            continue
+        near = min(range(len(heads)), key=lambda n: (max(heads[n][1] - b, a - heads[n][2], 0), abs(a + b - heads[n][1] - heads[n][2])))
+        if heads[near][3]:
+            found[near] = held.group(1)
+    if not found:
+        return None
+    columns = [n for n, h in enumerate(heads) if h[3]]
+    amounts = {n: next((f.value for f in facts(t) if f.kind == "amount"), None) for n, t in found.items()}
+    plan = "" if any(v is None for v in amounts.values()) or len(columns) < 3 else "-".join(f"{amounts.get(n, 0):g}" for n in columns)
+    half = {"am": 0, "pm": 12 * 60}  # "1" under AM, read as "1 AM"
+    hours = {n: tuple(Fact("clock", int(amounts[n]) % 12 * 60 + half[f.value], "set") for f in heads[n][3] if f.kind == "when" and f.value in half and amounts[n]) for n in found}
+    times = tuple((heads[n][0], heads[n][3] + hours[n]) for n in columns if n in found and amounts[n] != 0)
+    return times, plan, len(times) == len(columns)
+
+
+def _time_tables(rows_: list[list[Cell]]) -> dict[int, tuple[str | None, tuple]]:
+    """For each row under columns of times, None and what `_held` says of it; for each row of such headings, the rest of it."""
+    out: dict[int, tuple[str | None, tuple]] = {}
+    heads: list[Head] = []
+    last = -2
+    for n, cells in enumerate(rows_):
+        new = _time_heads(cells)
+        if new and (last == n - 1 or any(_held(new, after) for after in rows_[n + 1:n + 9])):
+            if last == n - 1:  # "8:00" under "Morning"
+                heads = [(t, a, b, fs + tuple(f for _t, x, y, more in new if x < b and y > a for f in more)) if fs else (t, a, b, fs) for t, a, b, fs in heads]
+            else:
+                heads = new
+            last = n
+            others = [t for t, _a, _b, fs in new if not fs]
+            named = set(_tokens(" ".join(others))) & _NAMES_OF_MEDICINES
+            out[n] = ("Medication" if named else "", ())
+        elif heads and any(_heading(t, "") or _ends_section(t) for t, _a, _b in cells[:1]):
+            heads = []
+        elif heads and (held := _held(heads, cells)):
+            out[n] = (None, held)
+    return out
+
+
+_BESIDE_A_LIST = frozenset(("problems", "problem list", "active problems", "conditions", "medical history", "past medical history", "diagnoses", "vitals", "vital signs", "immunizations", "social history"))
+
+
+def _side_by_side(texts: list[str]) -> bool:
+    """Whether a row is the headings of lists that stand side by side: "Medications" and "Allergies", "Stopped" and "New"."""
+    heads = [_heading(t, "") for t in texts]
+    if len(texts) < 2 or not any(heads) or any(h[2].strip() for h in heads if h) or any(not h and " ".join(_tokens(t)) not in _BESIDE_A_LIST for h, t in zip(heads, texts)):
+        return False
+    return len({h and h[0] for h in heads}) > 1 or (all(h[1] for h in heads) and len({h[1] for h in heads}) > 1)
+
+
+def _own_line(text: str) -> str:
+    """The first word of a cell that holds a medicine with its strength, or ""."""
+    words = _tokens(text)
+    if not words or not re.fullmatch(r"[^\W\d_]{4,}", words[0]) or words[0] in _BESIDE_NAME or words[0] in _NO_NAME or words[0] in _A_SENTENCE or _ON_FROM.match(_plain(text)):
+        return ""
+    return words[0] if _strength(facts(text), True) else ""
+
+
 def _printed(words: list[Word]) -> list[Line]:
-    """The printed rows, a wide gap between two words kept as two spaces. Lists side by side under two headings are taken
-    one after the other."""
+    """The printed rows, a wide gap between two words kept as two spaces. Lists side by side, under two headings or each with a
+    medicine and its strength, are taken one after the other. A table's columns of times go with its rows."""
     found = rows(words)
     tops = [min(w.box[1] for w in r) for r in found]
     apart = [b - a for a, b in zip(tops, tops[1:]) if b > a]
     usual = statistics.median(apart) if apart else 1.0
+    all_cells = [_cells(row) for row in found]
+    tables = _time_tables(all_cells)
     out: list[Line] = []
     columns: list[float] = []
+    bare = False  # the lists have no headings of their own
     beside: list[list[Line]] = []
 
     def flush() -> None:
@@ -920,18 +1303,23 @@ def _printed(words: list[Word]) -> list[Line]:
 
     for n, row in enumerate(found):
         step = (tops[n] - tops[n - 1]) / usual if n else 1.0
-        cells: list[list[Word]] = [[row[0]]]
-        for a, b in zip(row, row[1:]):
-            wide = b.box[0] - a.box[2] > 0.8 * (b.box[3] - b.box[1])
-            cells.append([b]) if wide else cells[-1].append(b)
-        texts = [" ".join(w.text for w in c) for c in cells]
-        heads = [_heading(t, "") for t in texts]
-        if len(cells) > 1 and all(heads) and len({h[0] for h in heads}) > 1 and not any(h[2].strip() for h in heads):
+        cells = all_cells[n]
+        texts = [t for t, _a, _b in cells]
+        rest, held = tables.get(n, (None, ()))
+        if rest is not None:
             flush()
-            columns = [c[0].box[0] - 3 for c in cells]
+            out += [Line(rest, n, step)] if rest else []
+            continue
+        firsts = [_own_line(t) for t in texts]
+        listed = len(texts) > 1 and all(firsts) and len(set(firsts)) == len(firsts)
+        if _side_by_side(texts) or (listed and not columns):
+            flush()
+            bare = listed
+            columns = [a - 3 for _t, a, _b in cells]
             beside = [[Line(t, n, step)] for t in texts]
             continue
-        if columns and any(w.box[0] < x < w.box[2] - 3 for w in row for x in columns[1:]):
+        if columns and (any(a < x < b - 3 for a, b in ([c[1:] for c in cells] if bare else [(w.box[0], w.box[2]) for w in row]) for x in columns[1:])
+                        or (bare and (step > 1.45 or _heading(texts[0], "") or _ends_section(texts[0])))):
             flush()
         if columns:
             for k, x in enumerate(columns):
@@ -940,7 +1328,7 @@ def _printed(words: list[Word]) -> list[Line]:
                     last = beside[k][-1]
                     beside[k].append(Line(" ".join(part), n, (tops[n] - tops[last.n]) / usual))
             continue
-        out.append(Line("  ".join(texts), n, step))
+        out.append(Line("  ".join(texts), n, step, *held))
     flush()
     return out
 
@@ -963,6 +1351,7 @@ def check_pages(ex: dict, words_by_page: dict[int, list[Word]], *, scans: Iterab
     """The pages of a PDF or an image. `ex` is what was read, by table. `hardly_read` are scans the local engine made little of.
     A line is `{page, about, line, missing}`, or `{page, about}` alone when `scrub` masks anything on its rows."""
     out = Found()
+    to_say = _worth_saying(ex)
     scans, hardly_read = set(scans), set(hardly_read)
     lines: list[dict] = []
     for n in sorted(words_by_page):
@@ -970,7 +1359,7 @@ def check_pages(ex: dict, words_by_page: dict[int, list[Word]], *, scans: Iterab
         read = _read(ex, lambda r: r.get("page") == n)
         names = [_name_words(r.get("name_raw")) for _i, r in read.meds]
         if not words or n in hardly_read:
-            out.unchecked.append(n)
+            out.unchecked += [n] if to_say(n) else []
             continue
         page = Page(_printed(words), names, loose=n in scans)
         if n in scans and (unlike := sum(not all(page.prints(w) for w in name) for name in names)) >= 3 and 2 * unlike >= len(names):
@@ -978,6 +1367,7 @@ def check_pages(ex: dict, words_by_page: dict[int, list[Word]], *, scans: Iterab
             continue
         found = check_rows(page, read.meds)
         out.checks += [Check("med_mentions", i, n, kind) for i, kind, _places in found]
+        out.checks += [Check(table, i, n, DENIED) for table, i in _denied_rows(page, ex, lambda r: r.get("page") == n)]
         left = lines_not_read(page, read, found, headings_only=headings_only)
         hidden = left_out._masked_rows([left_out._Row(r) for r in rows(words)], scrub) if scrub is not None and left else set()
         for s, about, missing in left:
@@ -997,20 +1387,45 @@ def check_text(ex: dict, lines: list[str], *, headings_only: bool = False, scrub
     out = Found()
     read = _read(ex, lambda r: True)
     step, printed = 1.0, []
+    tables = _time_tables([[(c.strip(), k * 100.0, k * 100.0 + 60) for k, c in enumerate(t.strip().strip("|").split("|")) if c.strip()] if "|" in t and re.search(r"\w", t) else []
+                           for t in lines if not re.fullmatch(r"[\s|:-]*-[\s|:-]*", t)])
+    ruled = [n for n, t in enumerate(lines, 1) if not re.fullmatch(r"[\s|:-]*-[\s|:-]*", t)]  # without the line under a table's headings
+    tables = {ruled[n]: held for n, held in tables.items()}
     for n, text in enumerate(lines, 1):
         text = " ".join(_MARKS.sub("  ", text).split(" ")).strip()
         if not text:
             step += 1
             continue
-        printed.append(Line(text, n, step))
+        rest, held = tables.get(n, (None, ()))
+        if rest != "":
+            printed.append(Line(rest or text, n, step, *held))
         step = 1.0
     page = Page(printed, [_name_words(r.get("name_raw")) for _i, r in read.meds])
     found = check_rows(page, read.meds)
     out.checks = [Check("med_mentions", i, 0, kind, line=ex["med_mentions"][i].get("line")) for i, kind, _places in found]
+    out.checks += [Check(table, i, 0, DENIED, line=ex[table][i].get("line")) for table, i in _denied_rows(page, ex, lambda r: True)]
     for s, about, missing in lines_not_read(page, read, found, headings_only=headings_only):
         out.lines.append({"page": None, "at_line": s.lines[0], "about": about, "line": " ".join(s.shown.split()), "missing": missing})
     out.lines = left_out.masked_again(out.lines, scrub) if scrub is not None and out.lines else out.lines
     return out
+
+
+_LISTS_THEM = ("visit_note", "referral", "letter", "personal_note")  # the kinds of document that say what a person takes or can't take
+
+
+def _worth_saying(ex: dict):
+    """Whether a page that couldn't be compared is worth saying: a medicine or an allergy was read from it, or the document is of
+    a kind that lists them. A picture of anything else isn't."""
+    read = {r.get("page") for table in ("med_mentions", "allergies") for r in ex.get(table) or []}
+    return lambda page: page in read or ex.get("doc_type") in _LISTS_THEM
+
+
+def failed(ex: dict, pages: Iterable[int] | None) -> Found:
+    """What is said when the comparison itself went wrong: nothing was double-checked. `pages` is None for a text, whose one
+    entry is 0."""
+    if pages is None:
+        return Found(unchecked=[0] if ex.get("med_mentions") or ex.get("allergies") or ex.get("doc_type") in _LISTS_THEM else [])
+    return Found(unchecked=[n for n in sorted(pages) if _worth_saying(ex)(n)])
 
 
 def pages_only(lines: list[dict]) -> list[dict]:

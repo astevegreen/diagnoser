@@ -563,7 +563,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **M1.2 Digital PDFs:**
   - the text layer plus the page image go to Gemini;
   - each test name and its value must sit on the same row (word boxes);
-  - each number, strength, time and "how often" of a medicine must stand beside its name, and a word such as started or stopped must be the one printed there or in the heading over it. A printed line that names a medicine or an allergy, or stands under such a heading, and that no row covers in full, is quoted as not read. It goes by the page's words alone and changes nothing (`medicine_lines.py`, 26 Dec 2026; also on scans, by the local OCR's words, and on text documents);
+  - each number, strength, time and "how often" of a medicine must stand beside its name (in its own part of the line where that lists several, and with the headings of the columns of times it fills in a table), and a word such as started or stopped must be the one printed there or in the heading over it. A printed line that names a medicine or an allergy, or stands under such a heading, and that no row covers in full, is quoted as not read. An allergy that every line naming it denies is marked. It goes by the page's words alone and changes nothing (`medicine_lines.py`, 26 Dec 2026; also on scans, by the local OCR's words, and on text documents);
   - flags are checked against reference ranges, as a trigger for review;
   - the rest get spot checks (Decision 13).
 - **Month first or day first** (owner, 25 Dec 2026; replaces D-4, which read every printed date month first). The model copies a date as printed, and `date_order.py` picks one order for the whole document, on this computer. The strongest signal wins:

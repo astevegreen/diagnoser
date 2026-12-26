@@ -232,6 +232,7 @@ CHECK_LABELS = {
     medicine_lines.NUMBER: "Check this against the paper: a number, a strength or a time read here isn't printed beside this medicine",
     medicine_lines.NAME: "Check this against the paper: this medicine's name isn't printed there as it was read",
     medicine_lines.STATUS: "Check this against the paper: whether this was started, stopped, changed or continued isn't what is printed beside it",
+    medicine_lines.DENIED: "Check this against the paper: it seems to say that the person isn't allergic to this",
     "text_not_on_lines": "the text doesn't match those lines",
     "line_not_in_document": "the cited line isn't in the document",
     "value_from_other_column": "the value stands under another measure's heading",

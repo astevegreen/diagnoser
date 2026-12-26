@@ -593,8 +593,8 @@ def _maybe_auto_read(
     rec = dict(staging.get("record") or {})
     if rec.get("source_kind") != DIGITAL or rec.get("authored_by") != "provider" or rec.get("doc_type") not in trust.LAB_TYPES:
         return False
-    # A result, a medicine or an allergy may be missing: the whole report waits for a person to look (left_out.py, medicine_lines.py)
-    if staging.get("unread_lines") or staging.get("unread_medicines"):
+    # A result, a medicine or an allergy may be missing, or couldn't be double-checked: the whole report waits for a person to look (left_out.py, medicine_lines.py)
+    if staging.get("unread_lines") or staging.get("unread_medicines") or staging.get("unchecked_medicine_pages"):
         return False
     checks = list(staging.get("checks") or [])
     if wrong:
@@ -802,6 +802,18 @@ def _other_texts(ex: Extraction) -> list[tuple[int, str]]:
             for r in items if isinstance(r, dict) and isinstance(r.get("page"), int)]
 
 
+def _compare_medicines(check, ex: dict, printed, rep: ExtractReport, doc_id: str, **how) -> medicine_lines.Found:
+    """`medicine_lines.check_pages` or `check_text`. A fault in it never keeps a paper from Review: its pages then count as not
+    double-checked, and only the kind of the fault is told."""
+    try:
+        return check(ex, printed, **how)
+    except AssertionError:  # the tests' network and client guards must stop the run
+        raise
+    except Exception as exc:
+        rep.problems.append(f"{doc_id}: its medicines and allergies couldn't be double-checked ({type(exc).__name__}); Review says so")
+        return medicine_lines.failed(ex, printed if isinstance(printed, dict) else None)
+
+
 def _medicines_left(found: medicine_lines.Found, rep: ExtractReport) -> dict:
     """What staging keeps of the printed lines about medicines and allergies: quoted on the Review screen only."""
     if found.lines:
@@ -856,8 +868,8 @@ def extract_document(
     found += cultures.check(others["cultures"], others["susceptibilities"], read.words, rows)
     # Set beside the page like a lab row, a scan by the local engine's words. A laboratory's report, or a text the person or an AI
     # wrote, names medicines in passing: there only a printed heading makes a line one of theirs.
-    medicines = medicine_lines.check_pages(
-        ex.model_dump(), read.words, scans=read.scans, hardly_read=[p for p in read.scans if read.conf[p] < POOR_CONF], scrub=scrub,
+    medicines = _compare_medicines(
+        medicine_lines.check_pages, ex.model_dump(), read.words, rep, entry.doc_id, scans=read.scans, hardly_read=[p for p in read.scans if read.conf[p] < POOR_CONF], scrub=scrub,
         headings_only=ex.doc_type in trust.LAB_TYPES or cleared is not None)
     found += medicines.checks
     births = _birth_dates(root)
@@ -1161,7 +1173,7 @@ def extract_text_document(
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
     order = date_order.work_out(root, profile, entry.doc_id, lines, ex, scrub(ex.facility))
     found, uncited = textdoc.check_text(rows, masked, day_first=date_order.day_first(order))
-    medicines = medicine_lines.check_text(ex.model_dump(), masked, headings_only=ex.doc_type in trust.LAB_TYPES or cleared is not None, scrub=scrub)
+    medicines = _compare_medicines(medicine_lines.check_text, ex.model_dump(), masked, rep, entry.doc_id, headings_only=ex.doc_type in trust.LAB_TYPES or cleared is not None, scrub=scrub)
     found += medicines.checks
     extra = _medicines_left(medicines, rep) | {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited, "speaker_marks": ideas.shows_speakers(masked), "date_order": order}
     if wrong:
