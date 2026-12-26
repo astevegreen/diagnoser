@@ -158,7 +158,7 @@ _FEWEST = {"issues": 2, "history": 6, "labs": 4, "lab_extras": 0, "stopped": 0, 
            "open_loops": 2}
 FITS: tuple[tuple[float, dict[str, int]], ...] = (
     (8, {}), (7.5, {}), (7, {}), (7, {"lab_extras": 4}), (7, {"lab_extras": 0}),
-    (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST | {"stopped": 2}), (6.5, _FEWEST),
+    (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST | {"stopped": 2}), (6.5, _FEWEST), (6.5, _FEWEST | {"history": 4}),
     (8, {}),
 )
 # The longest possibility label the brief prints: a model-written label has no length limit (`differential_record`),
