@@ -800,7 +800,7 @@ def _other_texts(ex: Extraction) -> list[tuple[int, str]]:
 
 def extract_document(
     path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, engine, rep: ExtractReport,
-    personal: textdoc.Masker,
+    personal: textdoc.Masker, held: str,
     *,
     auto_read: bool = False,
     machine: str = "desktop",
@@ -808,7 +808,8 @@ def extract_document(
     reading=None,
 ) -> None:
     """A PDF or an image: its pages to the transcriber, its rows checked against them. `personal` masks one the owner or
-    an AI wrote, of which only what the owner approved is sent. `second` reads it again where auto-read needs that.
+    an AI wrote, of which only what the owner approved is sent. `held` is the way (`sending.way`) it goes: every request is
+    checked against it. `second` reads it again where auto-read needs that.
     `reading` (note_reading.Reading) puts the rows onto its local note, which the owner always checks: no auto-read."""
     from diagnoser import date_settle, trust
 
@@ -819,7 +820,7 @@ def extract_document(
         raise UserError("every page is blank")
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
     said = {"author": cleared.author, "approved": cleared.mark} if cleared else {}
-    still = partial(sending.recheck, root, entry, path)  # reading the pages takes a while
+    still = partial(sending.recheck, root, entry, path, held)  # reading the pages takes a while
     ex, cached = transcribe_cached(transcriber, TranscribeRequest(entry.sha256, tuple(read.inputs), before=still, **said), staging_path)
     all_lines = [" ".join(line) for line in printed_lines(read.words)]
     order = date_order.work_out(root, profile, entry.doc_id, all_lines, ex, scrub(ex.facility))
@@ -1121,17 +1122,17 @@ def kept_reply(root: Path, profile: str, entry, model: str, out: sending.Outgoin
 
 def extract_text_document(
     path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, masker: textdoc.Masker, rep: ExtractReport,
-    personal: textdoc.Masker, reading=None,
+    personal: textdoc.Masker, held: str, reading=None,
 ) -> None:
     """A route B document: its masked, numbered lines to the transcriber, its rows checked against them. `personal`
-    masks one the owner or an AI wrote, of which only what the owner approved is sent."""
+    masks one the owner or an AI wrote, of which only what the owner approved is sent. `held`: see `extract_document`."""
     cleared = sending.require(entry, path, personal)
     read = textdoc.read_entry(path, entry)
     lines, encoding = read.lines, read.encoding
     wrong = _wrong_person(root, profile, "\n".join(lines))
     masked = list(cleared.lines) if cleared else textdoc.masked_entry(path, entry, masker)
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
-    request = replace(_text_request(entry, masked, cleared), before=partial(sending.recheck, root, entry, path, masked))
+    request = replace(_text_request(entry, masked, cleared), before=partial(sending.recheck, root, entry, path, held))
     ex, cached = transcribe_cached(transcriber, request, staging_path)
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
     order = date_order.work_out(root, profile, entry.doc_id, lines, ex, scrub(ex.facility))
@@ -1304,7 +1305,8 @@ class Batch:
     `run_extract` and `dry_run` share it, so a dry run counts exactly the documents a real run would send.
     `model` is the transcriber's, or None when there is none.
     `promised` maps each document that may be read to how it goes (`sending.way`): the ones a page named and checked.
-    Any other, or one that would go another way by its turn, is skipped. Naming them so doesn't read any again."""
+    Any other, or one that would go another way by its turn, is skipped. Naming them so doesn't read any again.
+    A run without a page's promise holds what it sends to what held when it began (`hold`)."""
 
     def __init__(self, cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_types=None, limit=None, reading=None, promised=None):
         self.root = root = cfg.data_root
@@ -1313,6 +1315,7 @@ class Batch:
         self.inv = Inventory.load_or_empty(root / "private" / "inventory.json")
         self.owners = root_owners(root)
         self.promised = promised
+        self.on_page = promised is not None
         self.named = bool(doc_ids) and promised is None
         self.model = model
         self.text_as_note = text_as_note
@@ -1355,6 +1358,7 @@ class Batch:
         whether it may go, the privacy list. Why it is skipped now, or None."""
         try:
             now = Inventory.load_or_empty(self.root / "private" / "inventory.json").entries.get(doc_id)
+            self.owners = root_owners(self.root)
             self.read_lists()
         except (UserError, OSError):
             return "the inventory or your privacy list couldn't be read; run it again"
@@ -1365,6 +1369,26 @@ class Batch:
         if stayed and uses_gemini(now, self.text_as_note):  # its pages weren't in the count the owner confirmed
             return sending.CHANGED_MEANWHILE
         return self.skip_reason(doc_id)
+
+    def way(self, doc_id: str) -> str:
+        entry = self.inv.entries[doc_id]
+        return sending.way(entry, profile_of(entry, self.owners), self.masker.version)
+
+    def hold(self, doc_ids: list[str]) -> None:
+        """With no page's promise: whatever goes to Gemini goes as it would have when the run began, or not at all.
+        Two changes are taken in at a document's turn, since neither sends more: a longer privacy list, and the word that
+        it stays here. From its turn on, the privacy list is held too (`sending.recheck`)."""
+        if self.promised is None:
+            self.promised = {d: self.way(d) for d in doc_ids if uses_gemini(self.inv.entries[d], self.text_as_note)}
+
+    def _held(self, doc_id: str) -> bool:
+        """Whether the document still goes as it was held to."""
+        if self.promised is None:
+            return True
+        held, sent = self.promised.get(doc_id), uses_gemini(self.inv.entries[doc_id], self.text_as_note)
+        if self.on_page:
+            return held is not None and sending.same_way(held, self.way(doc_id), sent)
+        return held is None or not sent or sending.same_way(held, self.way(doc_id), sent=False)
 
     def _not_cleared(self, entry) -> str | None:
         """What the owner has yet to say, or said against, before this document is read (sending.py)."""
@@ -1423,13 +1447,14 @@ class Batch:
             return REJECTED_SKIP
         if too_long(entry, self.ceiling, self.text_as_note):
             return split_reason(self.ceiling)
+        if entry.left_out:  # nobody has to say whose it is
+            return sending.LEFT_OUT
         if profile_of(entry, self.owners) is None:
             return "no profile yet; assign it on the page"
         if (why := self._not_cleared(entry)) is not None:
             return why
-        if self.promised is not None and self.promised.get(doc_id) != sending.way(
-                entry, profile_of(entry, self.owners), self.masker.version):  # `read_lists` built it: only a run promises
-            return sending.NOT_AS_SHOWN
+        if not self._held(doc_id):
+            return sending.NOT_AS_SHOWN if self.on_page else sending.CHANGED_MEANWHILE
         return None
 
 
@@ -1615,7 +1640,7 @@ def run_extract(
     rep = ExtractReport()
     batch = Batch(cfg, transcriber.model if transcriber is not None else None, doc_ids,
                   text_as_note=text_as_note, file_types=file_types, limit=limit, reading=reading, promised=promised)
-    inv, owners, wanted, skip_reason = batch.inv, batch.owners, batch.wanted, batch.skip_reason
+    inv, wanted, skip_reason = batch.inv, batch.wanted, batch.skip_reason
     batch.read_lists()
     for doc_id in batch.waiting_pictures:
         rep.skip(doc_id, UNDECIDED_PICTURE)
@@ -1628,6 +1653,7 @@ def run_extract(
             rep.skip(doc_id, reason)
         else:
             to_read.append(doc_id)
+    batch.hold(to_read)
 
     total = len(to_read)
     if on_progress is not None:
@@ -1656,13 +1682,13 @@ def run_extract(
             rep.skip(doc_id, reason)
         else:
             entry, scrub = inv.entries[doc_id], batch.scrub
-            profile = profile_of(entry, owners)
+            profile = profile_of(entry, batch.owners)
             base = cfg.raw_roots.get(entry.root)
             path = locate(base, entry.path) if base else None
             if path is None:
                 rep.skip(doc_id, "file not found; run the inventory again")
             elif sha256_file(path) != entry.file_sha256:
-                rep.skip(doc_id, "file changed since the inventory; run the inventory again")
+                rep.skip(doc_id, sending.FILE_CHANGED)
             else:
                 readers = [transcriber, *([second.transcriber] if second else [])]
                 paid = [len(getattr(r, "usage", None) or []) for r in readers]
@@ -1674,7 +1700,7 @@ def run_extract(
                         else:
                             if transcriber is None:
                                 raise UserError("a Gemini API key is needed to structure text, Word and web-page files (or use --text-as-note)")
-                            extract_text_document(path, entry, profile, root, transcriber, scrub, batch.masker, rep, batch.personal, reading)
+                            extract_text_document(path, entry, profile, root, transcriber, scrub, batch.masker, rep, batch.personal, batch.way(doc_id), reading)
                     elif entry.source_kind == TABULAR:
                         extract_tabular_document(path, entry, profile, root, scrub, rep)
                     elif entry.kept_as_note:
@@ -1683,7 +1709,7 @@ def run_extract(
                         if transcriber is None:
                             raise UserError("a Gemini API key is needed for PDFs and scanned images")
                         extract_document(
-                            path, entry, profile, root, transcriber, scrub, engine, rep, batch.personal,
+                            path, entry, profile, root, transcriber, scrub, engine, rep, batch.personal, batch.way(doc_id),
                             auto_read=bool(getattr(cfg, "auto_read_digital_labs", False)),
                             machine=str(getattr(cfg, "machine_id", "desktop")),
                             second=second if doc_id in counted_twice else None,

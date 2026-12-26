@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import html
 import io
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -143,6 +145,12 @@ def clinic_authors(request, monkeypatch):
         return entry
 
     monkeypatch.setattr(inventory.Entry, "from_json", classmethod(from_json))
+
+
+def pressed(client, **choices) -> dict[str, str]:
+    """What the New papers page's form sends when its button is pressed: its hidden fields, and the owner's `choices`."""
+    page = client.get("/setup/run/extract", params={k: v for k, v in choices.items() if k in ("file_type", "batch_limit", "text_as_note")}).text
+    return {n: html.unescape(v) for n, v in re.findall(r'name="(shown_\w+)" value="([^"]*)"', page)} | choices
 
 
 @pytest.fixture

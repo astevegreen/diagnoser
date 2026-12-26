@@ -114,10 +114,35 @@
 </section>
 {% endif %}
 
+{% if inv.unowned %}
+<section id="whose-folder" aria-labelledby="whose-folder-heading">
+  <h2 id="whose-folder-heading">Whose papers are in this folder?</h2>
+  {% if not inv.mixed %}<span id="assign"></span>{% endif %}
+  {% if inv.names %}
+  <p>Nothing in a papers folder is read until you say whose it is. Tick more than one person if they share it: you then say whose each paper is.</p>
+  {% for f in inv.unowned %}
+  <form method="post" action="/inventory/whose-folder">
+    <input type="hidden" name="root" value="{{ f.root }}">
+    <fieldset>
+      <legend><span class="path">{{ f.name }}</span>: {{ f.files }} file(s) waiting</legend>
+      {% for p, name in inv.names.items() %}
+      <label class="checkbox-row" for="folder-{{ f.root }}-{{ p }}"><input type="checkbox" id="folder-{{ f.root }}-{{ p }}" name="person" value="{{ p }}"> {{ name or p }}</label>
+      {% endfor %}
+    </fieldset>
+    <button type="submit">Save</button>
+  </form>
+  {% endfor %}
+  <p class="muted">Only this page and Add a person on Setup record whose a folder is; there is no command for it.</p>
+  {% else %}
+  <p>First <a href="/setup#add-person">add a person on Setup</a>, and tick this folder there.</p>
+  {% endif %}
+</section>
+{% endif %}
+
 {% if inv.mixed %}
 <section id="assign">
   <h2>Whose is each document?</h2>
-  <p>More than one person's papers go in this folder, so say whose each one is. {% if inv.pending %}<strong>{{ inv.pending }} still undecided.</strong>{% endif %}</p>
+  <p>More than one person's papers go in this folder, so say whose each one is. {% set undecided = inv.pending - inv.unowned | sum(attribute="files") %}{% if undecided %}<strong>{{ undecided }} still undecided.</strong>{% endif %}</p>
   <form method="post" action="/inventory/assign">
     <div class="scroll">
     <table>

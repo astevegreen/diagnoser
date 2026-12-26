@@ -844,6 +844,16 @@ def assign_profiles(data_root: Path, choices: dict[str, str | None]) -> int:
     return changed
 
 
+def unowned_folders(inv: Inventory, owners: dict[str, list[str]]) -> dict[str, int]:
+    """Papers folder token -> how many files wait there, for the folders that are nobody's: there the owner says whose
+    the folder is, and no file of it can be given to anyone before that."""
+    out: dict[str, int] = {}
+    for e in needs_profile(inv, owners):
+        if not owners.get(e.root):
+            out[e.root] = out.get(e.root, 0) + 1
+    return dict(sorted(out.items()))
+
+
 def undecided_pictures(inv: Inventory) -> int:
     """Image files here whose owner hasn't said yet whether they are documents."""
     return sum(1 for e in inv.entries.values() if e.undecided_picture and not e.missing)
@@ -924,10 +934,11 @@ def totals(inv: Inventory, owners: dict[str, list[str]]) -> dict[str, Totals]:
 
 
 def needs_profile(inv: Inventory, owners: dict[str, list[str]]) -> list[Entry]:
-    """The documents that nobody was picked for: a long text's parts count as one, since the page asks once."""
+    """The documents that nobody was picked for: a long text's parts count as one, so the page asks once.
+    One the owner left out isn't asked about."""
     waiting = [
         e for e in inv.entries.values()
-        if not e.missing and not is_web_asset(e.kind, e.format) and (e.kind != IMAGE or e.is_document)
+        if not e.missing and not e.left_out and not is_web_asset(e.kind, e.format) and (e.kind != IMAGE or e.is_document)
         and profile_of(e, owners) is None
     ]
     return list({e.file_sha256: e for e in reversed(waiting)}.values())[::-1]

@@ -546,7 +546,7 @@ def test_what_is_sent_never_goes_by_a_kept_mark(home, masked):
     data["documents"][ids[0]]["approved"] = "f" * 64
     stored.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(sending.UserError, match="changed since you approved it"):
-        sending.recheck(home.root, entry, file)
+        sending.recheck(home.root, entry, file, sending.way(entry, "pa", masker.version))
     assert home.run(ids[0]).staged == 0 and home.fake.calls == []
 
 

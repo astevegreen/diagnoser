@@ -569,6 +569,8 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     elif pending_profiles > 0:
         inv_done = False
         inv_status = f"Found {active_count} file(s), and {pending_profiles} file(s) from a shared folder need a person assigned."
+        if inventory.unowned_folders(inv, owners):
+            inv_status = f"Found {active_count} file(s), and {pending_profiles} of them need a person: say whose they are, or whose folder it is."
         inv_label = "Assign profiles"
     else:
         inv_done = True
@@ -1421,7 +1423,6 @@ def save_profile(root: Path, profile: str, form: dict[str, str], cfg: MachineCon
 
 
 _EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
-_CAN_LOG_RE = re.compile(r"^\s*can_log_for\s*=")
 
 
 class ProfileAddedError(UserError):
@@ -1444,6 +1445,63 @@ def next_profile_token(existing: set[str]) -> str:
     while f"p{n}" in existing:
         n += 1
     return f"p{n}"
+
+
+def _set_list(lines: list[str], owner: str, key: str, values: list[str], eol: str) -> None:
+    """Write `key = [...]` into one person's section of profiles.toml, over the line or lines that hold it now."""
+    header = f"[profiles.{owner}]"
+    start = next((i for i, ln in enumerate(lines) if ln.strip() == header), None)
+    if start is None:
+        raise UserError(f"Section {header} isn't in your profile settings file.")
+    is_key = re.compile(rf"^\s*{re.escape(key)}\s*=")
+    at = next((i for i in range(start + 1, len(lines)) if is_key.match(lines[i]) or lines[i].lstrip().startswith("[")), None)
+    new_line = f"{key} = {json.dumps(values)}{eol}"
+    if at is None or not is_key.match(lines[at]):
+        if not lines[start].endswith(("\n", "\r")):
+            lines[start] += eol
+        lines.insert(start + 1, new_line)
+        return
+    for end in range(at + 1, len(lines) + 1):  # a list written over several lines is replaced whole
+        try:
+            tomllib.loads("".join(lines[at:end]))
+        except tomllib.TOMLDecodeError:
+            continue
+        lines[at:end] = [new_line]
+        return
+    raise UserError("Your profile settings file couldn't be read.")
+
+
+def give_folder(root: Path, cfg: MachineConfig, folder: str, people: list[str]) -> None:
+    """Say whose papers are in a papers folder that is nobody's yet: the same `raw_roots` list "Add person" writes.
+    With more than one person it is a shared folder, and each file is asked about on Inventory."""
+    path = root / "private" / "profiles.toml"
+    inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
+    if folder not in cfg.raw_roots and folder not in {e.root for e in inv.entries.values()}:
+        raise UserError("Pick a papers folder from the list.")
+    if inventory.root_owners(root).get(folder):
+        raise UserError("Somebody already said whose papers are in that folder.")
+    try:
+        text = path.read_bytes().decode("utf-8") if path.exists() else ""
+        profiles = tomllib.loads(text).get("profiles") or {}
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        raise UserError("Your profile settings file couldn't be read.") from None
+    people = sorted(set(people))
+    if not people or any(p not in profiles for p in people):
+        raise UserError("Tick whose papers are in that folder.")
+    lines = text.replace("\r\n", "\n").splitlines(keepends=True)
+    want = {}
+    for p in people:
+        now = profiles[p].get("raw_roots", [])
+        want[p] = [*(r for r in (now if isinstance(now, list) else []) if isinstance(r, str)), folder]
+        _set_list(lines, p, "raw_roots", want[p], "\n")
+    new_text = "".join(lines)
+    try:
+        after = tomllib.loads(new_text)["profiles"]
+    except (tomllib.TOMLDecodeError, KeyError):
+        after = None
+    if after != {p: (v | {"raw_roots": want[p]} if p in want else v) for p, v in profiles.items()}:
+        raise UserError("The new profile settings were not valid; nothing was saved.")
+    atomic_write_text(path, new_text)
 
 
 def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
@@ -1519,21 +1577,11 @@ def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
 
     # Let each ticked profile log for the new one: rewrite its can_log_for line.
     for owner in logged_by:
-        header = f"[profiles.{owner}]"
-        start = next((i for i, ln in enumerate(lines) if ln.strip() == header), None)
-        if start is None:
-            raise UserError(f"Section {header} isn't in your profile settings file.")
-        end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
         current = all_profiles[owner].get("can_log_for", [owner]) if isinstance(all_profiles[owner], dict) else [owner]
         allowed = [t for t in current if isinstance(t, str)] if isinstance(current, list) else [owner]
         if token not in allowed:
             allowed.append(token)
-        new_line = f"can_log_for = {json.dumps(allowed)}{eol}"
-        at = next((i for i in range(start + 1, end) if _CAN_LOG_RE.match(lines[i])), None)
-        if at is not None:
-            lines[at] = new_line
-        else:
-            lines.insert(start + 1, new_line)
+        _set_list(lines, owner, "can_log_for", allowed, eol)
 
     section = [
         f"[profiles.{token}]",
@@ -1878,16 +1926,19 @@ def select_extract_candidates(
         if extract.too_long(entry, ceiling, text_as_note):
             _skip(extract.split_reason(ceiling))
             continue
+        if entry.left_out:  # nobody has to say whose it is
+            _skip(SENDING_SKIPS[sending.LEFT_OUT])
+            continue
         prof = inventory.profile_of(entry, owners)
         if prof is None:
-            _skip(NO_PERSON)
+            _skip(NO_PERSON if owners.get(entry.root) else NOBODYS_FOLDER)
             continue
         base = cfg.raw_roots.get(entry.root)
         path = extract.locate(base, entry.path) if base else None
         if path is None:
             _skip("file not found on this machine")
             continue
-        why = sending.LEFT_OUT if entry.left_out else sending.blocked(entry, path, personal) if uses_gemini else None
+        why = sending.blocked(entry, path, personal) if uses_gemini else None
         if why is not None:
             _skip(SENDING_SKIPS.get(why, why))
             continue
@@ -1950,6 +2001,7 @@ def select_extract_candidates(
 
 
 NO_PERSON = "nobody has said whose they are"
+NOBODYS_FOLDER = "in a papers folder that is nobody's yet"
 NO_PICTURE_ANSWER = "pictures not decided yet: say on the Inventory page which are documents"
 NO_LONGER_THERE = "no longer in the folder"
 # Why a file waits, as the New papers page says it (sending.py gives the reasons an `extract` run prints).
@@ -2029,6 +2081,9 @@ def nothing_new(ctx: Context, cfg: MachineConfig, preview: ExtractPreview) -> tu
 
 def waits_on_inventory(preview: ExtractPreview) -> tuple[str, str, str] | None:
     """(text, address, button) when nothing is ready but files wait for an answer that is given on Inventory."""
+    if n := preview.skipped.get(NOBODYS_FOLDER, 0):
+        return (f"{n} new paper(s) can't be read yet: nobody has said whose papers are in {'its' if n == 1 else 'their'} folder.",
+                "/inventory#whose-folder", "Next: say whose folder it is")
     if n := preview.skipped.get(NO_PERSON, 0):
         return (f"{n} new paper(s) can't be read yet: nobody has said whose {'it is' if n == 1 else 'they are'}.",
                 "/inventory#assign", "Next: say whose " + ("it is" if n == 1 else "they are"))
@@ -2325,14 +2380,14 @@ class ShownPages:
     pages: int
     second_model: str = ""
     files: dict[str, str] | None = None  # doc_id -> how it goes (sending.way), for each file it named; None for a form without them
+    batch: bool = False  # it named one batch ("This batch: ..."), so any other file is outside it, one that stays here too
 
 
-def parse_shown(pages: str | None, second_model: str | None, files: str | None = None) -> ShownPages | None:
-    """The page's own counts from its hidden fields, or None for a form without them. A garbled count is none shown."""
-    if pages is None:
-        return None
+def parse_shown(pages: str | None, second_model: str | None, files: str | None = None, batch: str | None = None) -> ShownPages:
+    """The page's own counts from its hidden fields. A missing or garbled count is none shown, and without its files the
+    batch is refused (`check_extract_pages`)."""
     named = None if files is None else {doc_id: how for doc_id, _, how in (f.partition(":") for f in files.split())}
-    return ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""), named)
+    return ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""), named if pages is not None else None, bool(batch))
 
 
 def model_of(transcriber) -> str:
@@ -2375,7 +2430,8 @@ def check_extract_pages(
 ) -> None:
     """Refuse a batch over the machine's page ceiling unless the owner's go-ahead was given for its own page count, and
     any batch that would send more than the page it was started from had `shown`, or one of the batch's
-    `files` that it hadn't named or that would go another way than it said. A file it hadn't named that stays here is fine.
+    `files` that it hadn't named or that would go another way than it said. A file it hadn't named that stays here is fine,
+    unless the page named one batch.
 
     The confirm screen sends the count it showed; a different batch, or one that changed since, asks again."""
     plan = extract_plan(cfg, doc_ids, text_as_note=text_as_note, model=model)
@@ -2385,11 +2441,18 @@ def check_extract_pages(
         new_second = bool(plan.second_pages) and plan.second_model != shown.second_model
         if plan.pages <= shown.pages and not new_second:
             named, batch = shown.files, files or []
-            unnamed = 0 if named is None else sum(1 for f in batch if f.pages and f.doc_id not in named)
-            other = 0 if named is None else sum(1 for f in batch if f.doc_id in named and named[f.doc_id] != f.way)
+            if named is None:
+                raise PagesChanged(
+                    "Nothing was sent: the page you pressed the button on didn't say which files it would send. "
+                    "Look at the list here, then start it.",
+                    extract_batch_href(file_type, batch_limit, text_as_note),
+                )
+            unnamed = sum(1 for f in batch if (f.pages or shown.batch) and f.doc_id not in named)
+            other = sum(1 for f in batch if f.doc_id in named and not sending.same_way(named[f.doc_id], f.way, sent=f.pages > 0))
             if not unnamed and not other:
                 return
-            why = [f"{unnamed} file(s) that this page didn't name would go to Gemini now"] if unnamed else []
+            which = "the batch on this page didn't name" if shown.batch else "this page didn't name"
+            why = [f"{unnamed} file(s) that {which} would {'be read' if shown.batch else 'go to Gemini'} now"] if unnamed else []
             why += [f"{other} file(s) would now go another way than this page said, because the file, whose it is, who wrote it, "
                     "what you allowed or your privacy list changed"] if other else []
             raise PagesChanged(
@@ -2493,7 +2556,7 @@ def run_extract_action(
             hints.append("Some skipped files need a person assigned on Inventory")
         if any(why.lower() in reasons for why in (*sending.WAITING, sending.UNREADABLE, sending.LEFT_OUT)):
             hints.append("Some wait for you on Read new papers: say who wrote them, or check what would be sent")
-        if "it changed since" in reasons:
+        if "it changed since" in reasons or "changed while this run" in reasons:
             hints.append("Some weren't on the page you started from, or changed since: press Add new papers to see them")
         if "source mapping" in reasons:
             hints.append("Some spreadsheets need column mapping on Source map")
