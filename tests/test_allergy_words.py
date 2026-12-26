@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from diagnoser.allergy_words import Found, key, named_in, names, only_none, parts, says_none
+from diagnoser.allergy_words import Found, key, named_in, names, only_denials, parts, says_none
 
 WORDS = ["Allergies", "allergic", "Alergies", "Allegies", "Alérgico", "NKDA", "nka", "Anaphylaxis", "Hypersensitivity", "sensitive to sulfa", "Sulfa sensitivity",
          "Penicillin intolerance", "adverse reactions", "Reaction to penicillin", "reacted badly", "hives", "Rash with amoxicillin", "itching", "urticaria",
@@ -47,8 +47,8 @@ def test_every_word_in_every_place_is_found_whatever_is_said_of_it(table):
     for word, around, place, title in itertools.product(WORDS, AROUND, PLACES, titles):
         text = place.format(around.format(word))
         found = named_in({table: [ROWS[table](text, title)]})
-        if only_none(text, title or ""):
-            assert table != "notes" or not found  # only a note of its own is let through
+        if only_denials(text, title or ""):
+            assert table != "notes" or not found  # only a denial in a note of its own is let through
             continue
         (f,) = found
         assert text.strip() in f.text and not f.hard, (table, text[:80], title)  # whole, never cut
@@ -56,7 +56,7 @@ def test_every_word_in_every_place_is_found_whatever_is_said_of_it(table):
         assert any(hit for _p, hit in parts(f.text)[0])
         assert all(piece in [p for p, _h in parts(f.text)[0]] for piece, hit in _whole(f.text) if hit)  # no word is hidden
         n += 1
-    assert n >= len(WORDS) * len(AROUND) * len(PLACES) * len(titles) - 20 * len(titles)  # hardly any is let through
+    assert n >= len(WORDS) * len(AROUND) * len(PLACES) * len(titles) - 30 * len(titles)  # hardly any is let through
 
 
 @pytest.mark.parametrize("title", [t for t in TITLES if t and t != "Plan"] + ["Allergies & Intolerances", "Medication allergies and reactions"])
@@ -76,8 +76,13 @@ def test_anything_under_a_title_with_an_allergy_word_is_found(title, text):
     "Allergies: not recorded, patient reports penicillin", "Allergies - no: penicillin, sulfa", "Alergies: penicilin", "Allegies: penicillin", "Allergies: N/A penicillin",
     "Denies allergy, penicillin", "Denies any allergies to food, latex positive",
     # Denials that were read as such before.
-    "Patient denies any food or drug allergies.", "No history of allergies", "She isn\u2019t allergic to latex", "Non-allergic rhinitis", "Any allergies? No.", "NKDA. No known drug allergies.",
-    "NKDA?", "Allergies: ?", "Allergies:",
+    "No history of allergies", "She isn\u2019t allergic to latex", "Non-allergic rhinitis", "Any allergies? No.",
+    "NKDA?", "Allergies: ?", "Allergies:", "Allergies: -", "Allergies: N/A", "Allergies: not recorded",
+    # More in the same sentence, or one next to it that may go on from it.
+    "NKDA except penicillin", "No known allergies per patient, hives with amoxicillin", "No rash or lesions", "NKDA. Penicillin", "Penicillin. NKDA.",
+    "Seen today and feels well. Allergies: none\nPenicillin", "Allergies: none. None. Penicillin", "Allergies: NKDA. It was penicillin that made her collapse.",
+    "NKDA. Seen today and feels well. Foods: peanuts", "Allergies: NKDA. No rash or lesions.", "NKDA. Seen today with a rash.", "Allergies:\nPlan: rest at home.",
+    "NKDA\nPenicillin made her collapse once", "Allergies: NKDA. Penicillin, sulfa and two others",
 ])
 def test_a_denial_is_never_interpreted(text):
     (f,) = named_in({"notes": [{"page": 1, "text": text}]})
@@ -87,6 +92,13 @@ def test_a_denial_is_never_interpreted(text):
 @pytest.mark.parametrize(("text", "title"), [
     ("NKA", None), ("NKA.", None), ("  nka ", None), ("No known allergies", None), ("Allergies: none", None), ("Allergies: NKA", None),
     ("ALLERGIES:\nNKA", None), ("Allergies: none known.", None), ("NKA", "Allergies"), ("None", "Known Allergies:"), ("Allergies: none", "Allergies"), ("NKA", "Plan"),
+    # A denial of any kind names nothing.
+    ("NKDA", None), ("Allergies: NKDA.", None), ("Allergies: No known drug allergies", None), ("ALLERGIES:\nNKDA", None), ("NKDA", "Allergies"),
+    ("No known food allergies", None), ("No known drug or food allergies", None), ("No known environmental allergies", "Allergies"),
+    ("Patient denies any food or drug allergies.", None), ("NKDA. No known drug allergies.", "Allergies"),
+    # A sentence of its own in a longer note.
+    ("Seen today and feels well. Allergies: NKDA. Assessment: stable.", None), ("Allergies: NKDA. Seen today and feels well after the visit.", "Plan"),
+    ("Current medications: examplecillin 5 mg\nAllergies: No known drug allergies\nVitals: normal", None),
 ])
 def test_a_whole_field_from_the_closed_list_isnt_a_mention(text, title):
     row = {"text": text} | ({"section": title} if title else {})
@@ -94,13 +106,16 @@ def test_a_whole_field_from_the_closed_list_isnt_a_mention(text, title):
 
 
 @pytest.mark.parametrize(("text", "title"), [
-    ("NKDA", None), ("NKDA", "Allergies"), ("No known drug allergies", None), ("Allergies: NKDA", None), ("Drug allergies: none", None), ("None", "Drug allergies"),
-    ("None", "Food allergies"), ("No known food allergies", None), ("No known environmental allergies", "Allergies"), ("No known drug or food allergies", None)])
-@pytest.mark.parametrize("table", ["notes", "allergies", "med_mentions"])
-def test_a_denial_of_drugs_food_or_surroundings_alone_is_asked_about(text, title, table):
-    row = {"notes": {"text": text, "section": title}, "allergies": {"substance": text}, "med_mentions": {"name_raw": text, "context": "allergy"}}[table]
-    if title is None or table == "notes":
-        assert named_in({table: [row]})
+    ("Drug allergies: none", None), ("None", "Drug allergies"), ("None", "Food allergies"), ("NKDA", "Allergies and reactions"), ("NKDA. Feels well today, thanks.", "Allergies")])
+def test_a_title_or_label_that_isnt_plain_allergies_is_asked_about(text, title):
+    assert named_in({"notes": [{"text": text, "section": title}]})
+
+
+@pytest.mark.parametrize("text", ["NKDA", "No known drug allergies", "Allergies: NKDA"])
+def test_a_denial_where_an_allergys_name_goes_isnt_a_mention(text):
+    for table, row in (("allergies", {"substance": text}), ("med_mentions", {"name_raw": text, "context": "allergy"}), ("conditions", {"label": text})):
+        assert not named_in({table: [row]})
+        assert named_in({table: [row | {"reaction": "hives"}]})
 
 
 OTHER = {"section": "Assessment", "text": "Feels well."}
@@ -220,10 +235,10 @@ def test_what_is_typed_as_an_allergys_name():
     assert says_none("None.") and says_none("N/A") and not says_none("Nonesuch pollen") and names("no allergy")
 
 
-@pytest.mark.parametrize("text", ["allergy, " * 20000, "no known drug food and " * 9000, "face " * 40000, "swelling of the " * 12000, "allergies" + " " * 200000 + "x", FILL * 200])
+@pytest.mark.parametrize("text", ["allergy, " * 20000, "no known drug food and " * 9000, "face " * 40000, "swelling of the " * 12000, "allergies" + " " * 200000 + "x", "NKDA. " * 30000, "Allergies:" + "\n" * 90000, FILL * 200])
 def test_a_long_text_is_read_in_a_moment(text):
     start = time.perf_counter()
     named_in({"notes": [{"text": text}]})
-    only_none(text)
+    only_denials(text)
     parts(text)
     assert time.perf_counter() - start < 3

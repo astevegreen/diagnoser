@@ -24,6 +24,8 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
   - **No allergies?** Say so under Allergies on **Briefs**, and the brief prints "NKA (patient's own answer, 25 Dec 2026)", with the day you answered. NKA is short for "no known allergies".
     - The page first shows every text in your records that may name an allergy, as a reminder. The search can miss some, so go by what you know.
     - If something new turns up that may name one, or a paper isn't in the database yet, the brief says "Allergies: not confirmed. Please ask the patient." until you answer again. The page marks what is new.
+      - A new paper that mentions no allergy only holds the answer until it is read, checked and in the database. Then "NKA" prints again by itself.
+      - The usual reason to be asked again is a routine clinic note that mentions a rash, even "no rash". A line that only says "Allergies: NKDA" isn't one.
     - You can take the answer back, and adding an allergy ends it. A recorded allergy is always listed.
   - After an import, the preview says it is out of date and Save as PDF is refused, until you run Update database.
   - **Medicines you stopped in the last 6 months** are listed with the day you stopped.

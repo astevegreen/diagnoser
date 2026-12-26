@@ -187,6 +187,9 @@ ABNORMAL_FLAGS = frozenset({
     "h", "l", "hh", "ll", "hu", "lu", "a", "aa", "pos",
     "high", "low", "abnormal", "critical", "critical high", "critical low", "positive",
 })
+# The flags that plainly mean a normal result. Any other is printed as recorded on a result that isn't here for its flag.
+NORMAL_FLAGS = frozenset({"", "n", "neg", "nl", "wnl", "nr", "normal", "negative", "in range", "within range", "in normal range", "within normal range",
+                          "within normal limits", "within reference range", "non-reactive", "non reactive", "nonreactive", "not detected"})
 _WAYS = {**dict.fromkeys(("h", "hh", "hu", "high", "critical high"), "high"), **dict.fromkeys(("l", "ll", "lu", "low", "critical low"), "low")}
 KIND = "brief"
 PDF, HTML, INPUT = "brief.pdf", "brief.html", "brief.json"
@@ -354,6 +357,14 @@ def _flagged(flag: str | None) -> bool:
     return _flag_words(flag) in ABNORMAL_FLAGS
 
 
+def _lab_flag(r: dict, added: bool) -> str:
+    """The lab's flag as recorded, or "" for one that says nothing abnormal. A result that prints beside the abnormal ones (`added`)
+    keeps any flag but a plainly normal one, in words this app doesn't know or a bare sign ("High Risk", "*") too."""
+    flag = (r["flag"] or "").strip()
+    normal = " ".join(flag.casefold().split()).strip(" .()[]") in NORMAL_FLAGS if added else not _flagged(flag)
+    return "" if normal else flag
+
+
 def _outside(r: dict) -> str | None:
     """"H" or "L" for a result outside the range printed with it (standard units where both are known). A `<` or `>` value counts only
     when every value it allows is outside, the rule the review screen uses (`checks.outside`)."""
@@ -463,12 +474,11 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
         series.setdefault(key, []).append(r)
 
     def made(r: dict, prior: list[str], shown: str | None = None) -> dict:
-        flagged = _flagged(r["flag"])
         differs = len(specimens[analyte_key(r["analyte_raw"])]) > 1 and specimen_key(r["specimen"])
         row = {
             "specimen": " ".join(r["specimen"].split()) if differs else None,
             "name": r["analyte_raw"], "day": r["day"], "value": _value(r), "unit": r["unit_raw"] or "",
-            "range": _range(r), "flag": (r["flag"] or "").strip() if flagged else COMPUTED_FLAG if _outside(r) or not shown else "",
+            "range": _range(r), "flag": _lab_flag(r, bool(shown)) or (COMPUTED_FLAG if _outside(r) or not shown else ""),
             "prior": prior, "doc_id": r["doc_id"], "page": r["page"], "line": r["line"], "line_end": r["line_end"],
             "authored_by": r["authored_by"], "range_kind": "printed", "verdict": None, "missing": [], "range_source": None,
             "shown": shown,
@@ -544,7 +554,7 @@ def _set_cells(r: dict, row: dict) -> dict:
     Can't judge: no range, and what is missing. Otherwise the lab's printed range stands, marked †, and the Flag is the
     printed view's."""
     status = r["set_status"]
-    lab = (r["flag"] or "").strip() if _flagged(r["flag"]) else ""
+    lab = _lab_flag(r, bool(row["shown"]))
     beside = f" (lab: {lab})" if SET_VIEW_LAB_FLAG and lab else ""
     if status in JUDGED:
         unit, bounds = r["unit_std"] or "", _set_bounds(r)

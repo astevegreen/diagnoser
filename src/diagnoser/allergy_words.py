@@ -10,8 +10,9 @@ allergy counts all the same, because all it does is show the person the text bef
 - a free text, a test result that wasn't negative, or an idea of an allergy that only an AI raised or that was ruled
   out. It is a mention to show them.
 
-The one text that doesn't count is a whole field that is exactly one entry of a short closed list (`only_none`: "NKA",
-"Allergies: none"), with nothing beside it (`_on_its_own`). "NKDA" speaks of drugs alone, so it isn't on that list.
+The one thing that doesn't count is a whole sentence or field that is nothing but a denial (`only_denials`: "NKA", "Allergies:
+NKDA."), because it names no allergy. Each is compared whole with closed patterns, so anything more in it counts ("NKDA except
+penicillin"), and so does one that something may go on from ("Allergies: none. Penicillin", or the note beside it: `_on_its_own`).
 
 Left out: a relative's illnesses and which medicines a germ is sensitive to, unless their free text speaks of an allergy,
 and a test that was negative. It goes by words, so an allergy told without any of them ("penicillin made me collapse") is
@@ -69,6 +70,8 @@ _DENIAL = re.compile("|".join((
     r"nk[dfme]?a|n/?a|-+|sin alergias(?: conocidas)?|ninguna",
 )))
 _KIND_OF_CODE = re.compile(r"\s*\((?:situation|finding|disorder)\)$")  # SNOMED CT's, after a name
+_UNSAID = re.compile(r"\bn[/.]?a\b|\bnot (?:on file|recorded|documented|listed|reported|applicable)\b|\bno information\b|(?:^|[\s:])-+$")  # says nothing, so denies nothing
+_LISTED = re.compile(r"[,;:/()\[\]\u2013\u2014\u2022]|\s-|^\W*(?:it|its|this|that|these|those|they|one|but|except|though|although|however|only|also|and|or|other|once|then)\b", re.IGNORECASE)
 _DENIAL_MAX = 200  # a denial is short; anything longer is read by the person
 _NO_REACTION = frozenset({"no reaction", "no reactions", "no known reaction", "no known reactions", "unknown"})
 UNNAMED = "unnamed allergy"
@@ -173,6 +176,40 @@ def only_none(text: str, title: str = "") -> bool:
     if not title or not names(title):
         return said in _NONE
     return _plain(title) in _TITLES and (said in _NONE_UNDER or (":" in said and only_none(said)))
+
+
+def only_denials(text: str, title: str = "") -> bool:
+    """Whether a text that uses such a word does so only in sentences that are nothing but a denial. Under a title that asks for
+    allergies every sentence must be one; elsewhere the rest may not go on from a denial, as "Penicillin" does from "NKDA."."""
+    if only_none(text, title):
+        return True
+    asked = bool(title) and names(title)
+    if asked and _plain(title) not in _TITLES:
+        return False
+    said = [(s, line > 0 and n == 0) for line, whole in enumerate(re.sub(r":[^\S\n]*\n", ": ", text).splitlines())
+            for n, s in enumerate(filter(str.strip, re.split(r"(?<=[.!])\s", whole)))]  # (a sentence, whether it opens a new line)
+    denied = [_denies(s) for s, _new in said]
+    if not any(denied) or asked:
+        return bool(denied) and all(denied)
+    for i, (s, new) in enumerate(said):
+        if denied[i]:
+            continue
+        label = _plain(s.partition(":")[0]) if ":" in s else ""
+        if names(s) or _SIBLING.search(label):
+            return False
+        if label not in _ORDINARY and (i and denied[i - 1] and (new or _goes_on(s))
+                                       or i + 1 < len(said) and denied[i + 1] and ":" not in said[i + 1][0] and _goes_on(s)):
+            return False
+    return True
+
+
+def _denies(sentence: str) -> bool:
+    return says_none(sentence) and not _UNSAID.search(_plain(sentence))
+
+
+def _goes_on(sentence: str) -> bool:
+    """Whether a sentence next to a denial may belong to it: a few words, a list, or one that points back."""
+    return len(sentence.split()) < 4 or _LISTED.search(sentence) is not None
 
 
 def parts(text: str) -> tuple[list[tuple[str, bool]], list[tuple[str, bool]] | None]:
@@ -305,7 +342,7 @@ def _in_list(table: str, rows: list[dict], notes: list[dict]) -> Iterator[Found]
             if not placed and not hard and not any(map(names, (section, *said))):
                 continue
             if not hard and len(said) == 1 and table in ("notes", "conditions", "allergies", "med_mentions"):
-                if (_plain(said[0]) in _NONE_UNDER if placed else only_none(said[0], section)) and _on_its_own(notes, *((n,) if table == "notes" else (None, row.get("page")))):
+                if only_denials(said[0], "Allergies" if placed else section) and _on_its_own(notes, *((n,) if table == "notes" else (None, row.get("page")))):
                     continue
         text = " \u00b7 ".join(said) or section
         at = (row.get("page"), row.get("line"))

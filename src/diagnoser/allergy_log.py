@@ -14,7 +14,9 @@ Each answer is an event, written by the page and never by the CLI. The brief and
 **"NKA (patient's own answer, 25 Dec 2026)"** (`nka_words`; owner, 25 Dec 2026) is the person's statement, never the app's
 finding, so nothing here proves that no paper mentions an allergy. It prints only while (`Standing.nka`):
 
-- the person's answer stands. An allergy added since, or one taken out of a paper since, ends it;
+- the person's answer stands. An allergy added since, or one taken out of a checked paper since, ends it. Not every
+  allergy that is taken away does: the answer comes back when a paper that waited in Review and named one is dismissed,
+  when its row is left out at the first check, or when it was dropped on a computer whose clock runs behind;
 - no allergy is recorded: on their own list, in a paper, or in one that waits in Review (`Standing.held`);
 - they were shown everything there is to show (`Standing.new`). The page lists it above the button: each text that uses
   a word of an allergy or a reaction, whatever it says of it (`allergy_words.named_in`), in the papers, in what they
@@ -400,7 +402,7 @@ def _logged(evs: list[dict]) -> Iterator[dict]:
         for at, text in said:
             if not allergy_words.names(text) and not _rules_out_allergen(ev):
                 continue
-            if allergy_words.only_none(text) and not any(a != at and a.rsplit(".", 1)[-1] not in _NO_TEXT for a, _t in said):
+            if allergy_words.only_denials(text) and not any(a != at and a.rsplit(".", 1)[-1] not in _NO_TEXT for a, _t in said):
                 continue
             medicine = medicines.get(str(ev.get("item_id")), "")
             where = next((w for start, w in _WHERE if str(ev.get("kind")).startswith(start)), "your entries")

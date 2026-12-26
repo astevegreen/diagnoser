@@ -129,7 +129,7 @@
   <h2>Allergies</h2>
   {% if allergy.none %}{{ undo_none(allergy) }}{% endif %}
   {% if allergy.nka %}
-  <p>The brief prints "Allergies: {{ allergy.words }}". Adding an allergy ends this answer. If something new turns up that may name one, the brief stops printing it and you are asked again.</p>
+  <p>The brief prints "Allergies: {{ allergy.words }}". NKA is short for "no known allergies". Adding an allergy ends this answer. If something new turns up that may name one, the brief stops printing it and you are asked again.</p>
   {% if allergy.shown %}
   <details>
     <summary>What you were shown ({{ allergy.shown | length }})</summary>
@@ -149,7 +149,7 @@
   <form method="post" action="/briefs/{{ profile }}/allergies">
     <input type="hidden" name="action" value="none">
     <input type="hidden" name="seen" value="{{ allergy.seen }}">
-    <p class="muted">If you have none, say so. The brief then prints it as your own answer, with today's date.</p>
+    <p class="muted">If you have none, say so. The brief then prints it as your own answer, with today's date: "NKA", short for "no known allergies".</p>
     <div class="setup-btn-row"><button type="submit" class="secondary">No known allergies</button></div>
   </form>
   {% endif %}

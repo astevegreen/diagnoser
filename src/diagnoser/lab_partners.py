@@ -122,7 +122,8 @@ class Extra:
 def extras(rows: Sequence[dict], abnormal: Sequence[tuple[dict, str | None]], listed: Collection[int]) -> list[Extra]:
     """The results to print beside the `abnormal` ones, each given with the way it is ("low", "high", or None when the lab
     doesn't say). `rows` are the results that may print, oldest first; `listed` holds the ids of those that print anyway.
-    The ones near a limit come first: when only some fit, those stay."""
+    The ones near a limit come first: when only some fit, those stay. No older result of a test prints beside a newer one: the
+    partner is then the newer one, once."""
     found: dict[str, list[dict]] = {}
     for r in rows:
         if key := test_of(r):
@@ -133,7 +134,7 @@ def extras(rows: Sequence[dict], abnormal: Sequence[tuple[dict, str | None]], li
         if (r is not None and r["id"] not in listed and r["loinc"] != _IFCC and not r["comparator"] and r["value_num"] is not None
                 and low <= r["value_num"] <= high and unit_key(r["unit_raw"]) in units):
             near.append(r)
-    picked: dict[int, tuple[dict, int, list[str]]] = {}
+    chosen: list[tuple[dict, dict, str, str]] = []  # (the abnormal result, its partner, their tests)
     for a, way in abnormal:
         own = test_of(a)
         for test, needed, partners in RULES:
@@ -144,11 +145,16 @@ def extras(rows: Sequence[dict], abnormal: Sequence[tuple[dict, str | None]], li
                 if not rs:
                     continue
                 r = next((r for r in reversed(rs) if a["day"] and r["day"] == a["day"]), rs[-1])
-                if r["id"] in listed:
-                    continue
-                labels = picked.setdefault(r["id"], (r, a["id"], []))[2]
-                if TESTS[own].label not in labels:
-                    labels.append(TESTS[own].label)
+                chosen.append((a, r, own, partner))
+    printed = {*listed, *(r["id"] for r in near), *(r["id"] for _a, r, _own, _partner in chosen)}
+    picked: dict[int, tuple[dict, int, list[str]]] = {}
+    for a, _r, own, partner in chosen:
+        r = next(r for r in reversed(found[partner]) if r["id"] in printed)  # the newest one on the brief
+        if r["id"] in listed:
+            continue
+        labels = picked.setdefault(r["id"], (r, a["id"], []))[2]
+        if TESTS[own].label not in labels:
+            labels.append(TESTS[own].label)
     beside = {i: f"shown with {', '.join(labels)}" for i, (_r, _after, labels) in picked.items()}
     out = [Extra(r, picked[r["id"]][1] if r["id"] in picked else None, "; ".join(x for x in (beside.get(r["id"]), NEAR_SAID) if x)) for r in near]
     taken = {e.row["id"] for e in out}

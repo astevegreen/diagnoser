@@ -207,6 +207,41 @@ def test_partners_stand_after_their_result_and_the_abnormal_ones_keep_their_orde
     assert "shown with ALT" in text and "+1 related or near-limit result(s) not shown" in text
 
 
+FLAGS = ["Above range", "H (critical)", "High Risk", "*", "\u2191", "Out of Range", "Borderline", "H"]
+
+
+@pytest.mark.parametrize("view", ["printed", "set"])
+def test_an_added_result_keeps_any_flag_that_isnt_plainly_normal(afx, view):  # noqa: F811
+    def flag(said):
+        t4 = {k: v for k, v in _r("free_t4", 50, said, day="2026-04-01").items() if k not in ("ref_low", "ref_high")}
+        (r,) = [r for r in _brief(afx, _r("tsh", 90, day="2026-04-01"), t4, view=view)["sections"]["labs"]["rows"] if r["name"] == "T free_t4"]
+        return r["flag"]
+
+    assert [flag(f) for f in FLAGS] == FLAGS
+    assert {flag(f) for f in (None, "N", "Normal", "NEGATIVE", "Within range", "(N)", "within  normal limits.")} == {""}
+
+
+def test_an_added_results_flag_stands_beside_the_verdict_of_a_set_range(monkeypatch):
+    monkeypatch.setattr(brief, "SET_VIEW_LAB_FLAG", True)
+    row = {"set_status": "cant_judge", "set_missing": None, "flag": "High Risk"}
+    assert brief._set_cells(row, {"shown": "shown with TSH"})["flag"].endswith("(lab: High Risk)")
+    assert "(lab:" not in brief._set_cells(row | {"flag": "Normal"}, {"shown": "shown with TSH"})["flag"]
+    assert brief._set_cells(row | {"flag": "H"}, {"shown": None})["flag"].endswith("(lab: H)")
+
+
+def test_no_older_result_prints_beside_a_newer_one_of_its_test(afx):  # noqa: F811
+    may, june = "2026-05-01", "2026-06-01"
+    # The newer free T4 is abnormal, so it is on the brief already.
+    rows = _brief(afx, _r("tsh", 90, day=may), _r("free_t4", 50, day=may), _r("free_t4", 95, day=june))["sections"]["labs"]["rows"]
+    assert [(r["value"], r["shown"]) for r in rows if r["name"] == "T free_t4"] == [("95", None)]
+    # The newer one comes with another result, or because it is near a limit.
+    rows = _brief(afx, _r("alt", 90, day=may), _r("ast", 90, day=june), _r("albumin", 50, day=may), _r("albumin", 51, day=june))["sections"]["labs"]["rows"]
+    assert [(r["value"], r["shown"]) for r in rows if r["name"] == "T albumin"] == [("51", "shown with ALT, AST")]
+    wide = {"unit_raw": "%", "ref_low": 1, "ref_high": 99}
+    rows = _brief(afx, _r("fasting_glucose", 90, day=may), _r("a1c", 5.0, day=may, **wide), _r("a1c", 5.9, day=june, **wide))["sections"]["labs"]["rows"]
+    assert [(r["value"], r["shown"]) for r in rows if r["name"] == "T a1c"] == [("5.9", "shown with fasting glucose; near a limit")]
+
+
 # ---- the set-range view and the agents' ------------------------------------------------------------------------------
 
 
