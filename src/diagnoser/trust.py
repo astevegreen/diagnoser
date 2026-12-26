@@ -173,7 +173,7 @@ def without_rows(said: dict, drops: dict[str, set[int]]) -> dict:
         return None if not _nonneg_int(i) or i in gone else i - sum(1 for g in gone if g < i)
 
     out = dict(said)
-    for key, place in (("checks", "index"), ("date_reads", "i")):
+    for key, place in (("checks", "index"), ("allergy_lines", "index"), ("date_reads", "i")):
         if isinstance(out.get(key), list):
             out[key] = [
                 c if c.get(place) is None else c | {place: at}

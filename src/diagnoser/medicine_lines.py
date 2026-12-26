@@ -15,6 +15,9 @@ letter. A segment knows the heading it stands under (medicines, allergies, or a 
   was stopped if it prints that. One that names none that was read is quoted when it stands under such a heading, prints a
   strength, or holds a usual medicine's name. An allergy counts as read only when it is among the allergies: a note that
   repeats the line doesn't count.
+- What a paper denies isn't worked out. An allergy that was read, where every item that names it holds a word such as "no", gets
+  a mark that shows the line and claims nothing (`no_word_near_allergy`). One that wasn't read is quoted, unless the whole item
+  is a plain denial of one thing ("Penicillin allergy: No").
 
 What a paper prints of the past ("was 40 mg"), a date, a pack size or a laboratory's number isn't asked for. The same amount
 written another way (1/2 or half, 0,5 or 0.5, 7 pm or 19:00, BID or twice daily) is the same.
@@ -44,8 +47,8 @@ from diagnoser.scrub import Scrubber
 NUMBER = "number_not_beside_medicine"
 NAME = "medicine_not_on_page"
 STATUS = "status_not_as_printed"
-DENIED = "allergy_denied_on_page"
-KINDS = (NUMBER, NAME, STATUS, DENIED)
+NO_NEAR = "no_word_near_allergy"
+KINDS = (NUMBER, NAME, STATUS, NO_NEAR)
 MEDICINE, ALLERGY = "medicine", "allergy"  # what a line that wasn't read is about
 NOT_STOPPED = "the word that it was stopped"  # what of a line has no match, when only its stop has none
 
@@ -562,19 +565,7 @@ _CLAUSE = re.compile(r"[.:(!?]|\b(?:which|that|who|because|but|so|since|causing|
 # What a letter goes on with after an allergy, "and lives alone": never an allergy's name.
 _NO_ALLERGY = frozenset("avoids avoid avoided confirmed reported reportedly otherwise well lives live alone uses use carries wears works known suspected documented tested testing childhood asthma eczema hay fever sees comes feels remains denies smokes".split())
 _ANYONE = re.compile(r"\b(?:patients|people|persons|anyone|those) (?:with|who)\b|\bif (?:you|the patient)\b")  # advice for all
-_NEVER = (r"(?:\b(?:no|non|denies|denied|deny|denying|without|never|nicht|keine?|unlikely|negative(?: \w+)? for|(?:not|cannot)(?! (?:only|aware|sure|know)\b))|"
-          r"\b\w+n't(?! (?:only|aware|sure|know)\b))\b")
-# Words that may stand between it and what is denied. Any other word ("do not forget the penicillin allergy") makes it no denial.
-_FILLS = frozenset(
-    "known longer being be been is are am was to have has had having any other true history evidence record of a an the he she they you we i it that currently current previous prior past ever "
-    "personal documented reported recorded confirmed proven found thought think believed suspected drug food medication medicine severe serious real new allergic adverse bekannte bekannt eine ein "
-    "allergy sign signs or and".split())
-_NO_BEFORE = re.compile(rf"{_NEVER}(?:[\s/-]+(?:{'|'.join(sorted(_FILLS))})\b)*[\s-]*$")
-_NO_LIST = frozenset("because due since given owing as with for on after from than except only forget overlook ignore taking allergy allergies".split())
 _ALLERGY_TO = re.compile(r"\b(?:allerg(?:ic|y|ies|isch|ien?)|hypersensitiv\w+|anaphyla\w+|reactions?|reacted) (?:to|gegen|auf)\b")
-_ALLERGY_NAMED = re.compile(r"\b(?:allerg(?:y|ies|ic)|hypersensitivity|reactions?)\b(?! (?:to|reactions?)\b)")
-_RULED_OUT = re.compile(
-    r"\ballerg(?:y|ies)\b(?: to(?: (?!no\b|not\b)[\w'-]+){1,4}?)?(?: (?:label|test|testing|status|has|have|had|was|were|is|been|be|now|since|formally))* (?:ruled out|excluded|disprove[dn]|removed|negative)\b")
 # "latex allergy" and "a bad reaction to latex", in a sentence. Not a clinic or a test, nor "a good reaction to physiotherapy".
 _ALLERGY_OF = re.compile(r"\ballerg(?:y|ies)\b(?!\s*(?:to\b|clinic|test|skin|specialist|season|shot|nurse|service|team|list|status|history|information|relief|medic|tablet|department|unit|"
                          r"doctor|consultant|cent(?:re|er)|(?:and|&) immunology))")
@@ -593,6 +584,13 @@ _YES = re.compile(r"\b(?:yes|ja)\b")
 _ONLY_AN_ANSWER = re.compile(r"\W*(?:yes|no|none|ja|nein)\W*")
 # An answer on a line: after a question mark, or after a colon, a dash or a gap where the next thing follows or the line ends.
 _ANSWER = re.compile(r"(?:(?<=\?)\W*|(?:(?<=:)|(?<= -)|(?<=  )|(?<=\]))\s*(?=\w+\s*(?:$|[,;.:(\[]| - |  |\s[^:?]{2,40}[:?]\s*(?:yes|no|ja|nein)\b)))(yes|no|none|ja|nein|y|n)\b", re.I)
+
+
+_HEADS_ALLERGIES = re.compile(r"(?:\W*|.*\s(?=(?-i:[A-Z])))(?:(?:any|known|drug|food|medication|medicine|other|do you have|current) )*allerg(?:y|ies)\s*(?:\([^()]*\))?\s*[:?]\W*(?:(?:yes|ja)\W+)?(?=\w)(.+)", re.I | re.S)
+
+
+_ASKS_FOR_THEM = re.compile(r"\W*(?:(?:any|known|drug|food|medication|medicine|other|do you have|current) )*allerg(?:y|ies)\s*\?\W*(?:(?:yes|ja)\W*)?", re.I)
+_ASKING = re.compile(r"\W*(?:are|is|do|does|did|have|has|any|what|which|who|when|where|how|if|allerg\w*)\b", re.I)
 
 
 def _says_no(plain: str) -> bool:
@@ -622,7 +620,98 @@ def _after_answers(text: str) -> tuple[list[int], bool]:
     return cuts, len(found) > 1
 _MAYBE = re.compile(r"\b(?:common|may|might|can|could|if|any|risk|signs?|watch)\b")  # a leaflet
 _PARTED = re.compile(r"[.;!](?:\s|$)|\b(?:but|however|although)\b|\band (?:is|has|had)\b")
-_BUT_FOR = re.compile(r"\b(?:except|other than|apart from|besides|only)\b")
+_SPEAKS_OF_ONE = re.compile(r"allerg|intoleran|hypersens|anaphyl|\breact")
+
+
+# A word that may say there is none. What it is about is never worked out: Review shows the line (`_no_near`).
+_NO_WORD = re.compile(
+    r"\b(?:no(?!\.? ?\d)|not|none|nil|never|without|negative|den(?:y|ies|ied|ying)|unlikely|excluded|disprove[dn]|removed|ruled out|nein|nicht|keine?)\b|"
+    r"\b(?:is|are|was|were|has|have|had|does|do|did)n't\b|(?<=[:?] )n\b")
+_AN_ANSWER = r"(?:yes|no|none|ja|nein|y|n)\b"
+_A_LABEL = r"[^\W\d_][^:?.,;|]{0,40}"
+# Where one thing on a line ends and the next begins: a wide gap, a bar, a semicolon, the end of a sentence; after the answer to a
+# question, where the next one follows; and before a label that follows a comma, a bracket or a dash ("Penicillin, Smoker: No").
+_ITEM_ENDS = re.compile(
+    rf" {{2,}}|\s*[\t|;]\s*|(?!(?<=\b[Nn]o)\.\s*\d)[.!](?=\s|$)\s*|(?<=\?)\W*(?i:{_AN_ANSWER})[\s,/]+(?={_A_LABEL}[:?])|(?<=:)\s*(?i:{_AN_ANSWER})[\s,/]+(?={_A_LABEL}[:?]\s*(?i:{_AN_ANSWER}))|"
+    rf"(?<=:)\s*(?i:{_AN_ANSWER})\s+(?=[A-Z][a-z]{_A_LABEL}:)")
+_NEXT_LABEL = re.compile(rf"(?:,|\)|\s[-\u2013/])\s*(?!(?i:allerg(?:y|ic|ies)|reactions?|type|severity|status)\s*[:?])(?={_A_LABEL}:)")
+_ONLY_NO_OR_YES = re.compile(r"(?:\W*\b(?:yes|no|none(?: known)?|ja|nein|y|n|denied|negative|not allergic)\b)+\W*")
+_BOX = re.compile(r"\[\s*[x\u2713\u2714]?\s*\]|\(\s*[x\u2713\u2714]?\s*\)|[\u2610\u2611\u2612]", re.I)
+
+
+def _ticked(plain: str) -> str:
+    """A question's answer without the box that isn't ticked: "[x] No [ ] Yes" is "No". Only where each box stands before its word."""
+    boxes = list(_BOX.finditer(plain))
+    if not any(re.search(r"[x\u2713\u2714\u2611\u2612]", b[0], re.I) for b in boxes) or re.search(rf"\b{_AN_ANSWER}", plain[: boxes[0].start()]):
+        return plain
+    return " ".join(_BOX.sub(" ", re.sub(rf"(?:\[\s*\]|\(\s*\)|\u2610)\s*{_AN_ANSWER}", " ", plain)).split())
+
+
+def _items(text: str) -> list[str]:
+    """The things a printed line says one after the other, where it can be cut for sure (`_ITEM_ENDS`). With single spaces alone,
+    "Penicillin Smoker: No", it can't. An answer in the next cell goes with its question."""
+    out: list[str] = []
+    at, gap = 0, False
+    cuts = [(m.start() if not re.match(r"\W*\w", m[0]) else m.end(), m.end(), re.match(r" {2,}|\s*[\t|]", m[0]) is not None) for m in _ITEM_ENDS.finditer(text)]
+    for m in _NEXT_LABEL.finditer(text):
+        before = _plain(text[max((e for _s, e, _g in cuts if e <= m.start()), default=0):m.start()])
+        if not re.search(rf"{_ALLERGY_TO.pattern}(?!\s*:)|\?", before):  # not in "Any allergies to penicillin, latex: no"
+            cuts.append((m.end(), m.end(), False))
+    for a, b, wide in [*sorted(cuts), (len(text), len(text), False)]:
+        piece, said = text[at:a].strip(" ,"), _plain(text[at:a]).strip()
+        if gap and out and said and (_ONLY_NO_OR_YES.fullmatch(_BOX.sub(" ", said)) or re.fullmatch(rf"allerg(?:y|ic)\s*[:?]\W*{_AN_ANSWER}\W*", said)) and (
+                re.search(r"[?:]$|\ballerg\w*$|\breactions?$", _plain(out[-1])) or said.startswith("allerg") or (_BOX.search(said) and _ONLY_NO_OR_YES.search(_plain(out[-1])))):
+            out[-1] = f"{out[-1]} {piece}"
+        elif re.search(r"\w", piece):
+            out.append(piece)
+        at, gap = b, wide
+    return out
+
+
+# A plain denial of one thing: "Penicillin allergy: No", "Allergic to latex? No", "No known penicillin allergy".
+_ONE = r"([^\W\d_][\w'-]*(?: [^\W\d_][\w'-]*){0,2}?)"
+_ANY = (r"(?:(?:known|any|an?|the|have|had|has|been|be|being|is|to be|to have|true|documented|reported|recorded|previous|prior|past|personal|history of|evidence of|record of|signs? of|currently?|"
+        r"found|thought|drug|food) )*")
+_NOBODY = (r"(?:(?:there (?:is|are|was)|(?:the )?(?:patient|pt|client)|he|she|i|they|you) )?(?:(?:is|are|am|was|has|have|had|does|do|did) )?"
+           r"(?:no|not|never|den(?:y|ies|ied|ying)|without|(?:is|are|was|has|have|had|does|do|did)n't|(?:tested )?negative for|nicht|keine?) ")
+_ASKS = rf"(?:(?:are|is|do|does|did|have|has) (?:you|he|she|they|(?:the )?patient|your child) )?{_ANY}"
+_AN_ALLERGY = r"(?:allerg(?:y|ies|ic)(?: reactions?)?|(?:bad |adverse )?reactions?|intoleran(?:ce|t)|(?:hyper)?sensitiv(?:e|ity))"
+_IS_NO = r"(?:none(?: known)?|no(?: known)?(?: (?:allerg(?:y|ies)|reactions?))?|n|nein|never|denie[sd]|negative|not allergic)"
+_THEN = r"(?:\s*[?:]\s*|\s+(?:- )?)"
+_AT_THE_END = r"(?: (?:known|reported|documented|recorded|noted|on file|at this time))?"
+_PLAIN_NO = [re.compile(p) for p in (
+    rf"{_NOBODY}{_ANY}{_ONE} {_AN_ALLERGY}{_AT_THE_END}",
+    rf"{_NOBODY}{_ANY}{_AN_ALLERGY} (?:to|of|gegen|auf) {_ANY}{_ONE}{_AT_THE_END}",
+    rf"{_ASKS}{_AN_ALLERGY} (?:to|of|gegen|auf):? {_ANY}{_ONE}{_THEN}{_IS_NO}",
+    rf"{_ASKS}{_ONE}(?: {_AN_ALLERGY})?{_THEN}{_IS_NO}",
+    rf"(?:{_ONE} allerg(?:y|ies)|allerg(?:y|ies) to {_ONE})(?: (?:label|status|has|have|had|was|is|been|now|formally))* (?:ruled out|excluded|disprove[dn]|removed)",
+)]
+_ASKED_OF_ALL = re.compile(rf"{_ASKS}{_AN_ALLERGY}{_THEN}{_IS_NO}")
+_ALLERGIES_LABEL = re.compile(r"^(?:(?:known|drug|food|medication) )*allergies\s*:\s*(?=\w)")
+_ONE_LABEL = re.compile(r"\W*[A-Z][a-z]+(?: [a-z][\w'-]*)+\s*[?:]")  # "Fall risk: No"
+_TESTED_NEGATIVE = re.compile(r"[^:?]{2,60}(?::| -| {2,}| )\s*negative")
+# Names of one thing in more than one word. Any others are quoted: "Penicillin Smoker: No" holds two.
+_ONE_IN_WORDS = re.compile(
+    r"(?:tree|ground|brazil) nuts?|(?:bee|wasp|insect|hornet) (?:stings?|venom|bites?)|(?:contrast|x-?ray|iv|iodine|iodinated) (?:dye|contrast|media|medium|agents?)|"
+    r"(?:adhesive|surgical|medical) (?:tape|plasters?|adhesives?)|(?:house )?dust mites?|(?:cat|dog|pet|animal|horse) (?:hair|dander|fur)|cow'?s milk|egg whites?|(?:grass|tree|weed) pollen|"
+    r"[^\W\d_]{3,}(?: [a-z])?(?: (?:antibiotics?|drugs?|medicines?|medications?|products?|based))?")
+
+
+def _plain_no(item: str, tested: bool = False, cut: bool = False) -> bool:
+    """Whether the whole of an item says that there is no allergy, or none to the one thing it names. `tested`: it stands in a
+    laboratory's report, whose "negative" is a result. `cut`: it was cut off what stands before it, so its label is all its own."""
+    said = re.sub(r"^\W*(?:\d+[.)]\s*)?|[\s.,;:!-]+$", "", " ".join(_ticked(_plain(item)).split()))
+    said = _ALLERGIES_LABEL.sub("", said)
+    if allergy_words.says_none(said) or _ASKED_OF_ALL.fullmatch(said) or (tested and _TESTED_NEGATIVE.fullmatch(said)):
+        return True
+    for pattern in _PLAIN_NO:
+        if m := pattern.fullmatch(said):
+            one = next(filter(None, m.groups()))
+            whole = _ONE_IN_WORDS.fullmatch(one) or ((cut or _ONE_LABEL.match(item)) and not _usual(one.split()) and not _SPEAKS_OF_ONE.search(said))
+            if whole and not _NO_WORD.search(one) and not re.search(r"\ballerg", one) and not set(one.split()) & (_A_SENTENCE | {"and", "or"}):
+                return True
+    parts = [p for p in re.split(r",\s", said) if p]
+    return len(parts) > 1 and all(_plain_no(p, tested) for p in parts)  # "No latex allergy, no egg allergy"
 
 
 # The headings of a table of results, "Allergen  Result  Class", and that no medicine is given, "Medications: none given".
@@ -1133,8 +1222,15 @@ class Page:
                 joined[-1] = (joined[-1][0], b)
             else:
                 joined.append((a, b))
+        asked_before = False  # "Allergies? Yes", and what they are after it
         for a, b in joined:
             piece = text[a:b].strip(" ,;" if after else None)
+            if asked_before and kind != ALLERGY and not _ASKING.match(piece):
+                here = [n for s, e, n in places if s < b and e > a]
+                self.segments.append(Segment(piece, here, ALLERGY, "", heading, piece, answers))
+                asked_before = False
+                continue
+            asked_before = _ASKS_FOR_THEM.fullmatch(piece) is not None
             quoted = f"{shown} {piece}" if shown and a == 0 else piece
             here = [n for s, e, n in places if s < b and e > a]
             table = [x for x in entry if x.n in here and x.times]
@@ -1255,6 +1351,7 @@ class Found:
     checks: list[Check] = field(default_factory=list)
     lines: list[dict] = field(default_factory=list)
     unchecked: list[int] = field(default_factory=list)  # pages with no text to compare with
+    beside: list[dict] = field(default_factory=list)  # for each NO_NEAR check its word and its line: {table, index, word, line}
 
 
 def _row_facts(row: dict) -> list[Fact]:
@@ -1343,26 +1440,35 @@ def lines_not_read(page: Page, read: Read, marked: list[tuple[int, str, list[Seg
     for s in page.segments:
         if id(s) in of_results or _is_result(s, read.results, loose):
             continue
+        # A plain denial of one thing names no allergy. Whatever else holds a "no" is quoted like any other line.
+        items = _items(s.text)
+        kept = [i for n, i in enumerate(items) if not _plain_no(i, headings_only, n > 0)] if s.kind != MEDICINE or _SPEAKS_OF_ONE.search(s.plain) else items
+        if items and not kept:
+            continue
+        rest = s if len(kept) == len(items) else Segment("; ".join(kept), s.lines, s.kind, s.over, s.heading, s.shown, s.answers)
         if s.kind == ALLERGY:
-            if missing := "" if _asks_only(s.plain) and not page.some_yes else _allergy_left(s, listed, loose):
+            if missing := "" if _asks_only(rest.plain) and not page.some_yes else _allergy_left(rest, listed, loose):
                 out.append((s, ALLERGY, "" if missing is True else missing))
             continue
+        # "Sex: F   Allergies: Penicillin   Smoker: No"
+        heads = [] if headings_only else [Segment(m[1], s.lines, ALLERGY, "", s.heading, i) for i in kept if (m := _HEADS_ALLERGIES.match(i))]
+        under = [missing for h in heads if (missing := _allergy_left(h, listed, loose))]
+        if under:
+            out.append((s, ALLERGY, "" if under == [True] else ", ".join(u for u in under if u is not True)))
+            continue
         named = [] if headings_only and not s.kind or family.names_relative(s.text) or _ANYONE.search(s.plain) else [
-            n for n in (_allergies_named(s.plain) if page.some_yes or not _asks_only(s.plain) else []) if not any(_same_substance(_tokens(n), what, loose) for what, _rest in listed)]
-        if named and not _ALLERGIC_TO.search(s.plain):
+            n for n in (_allergies_named(rest.plain) if page.some_yes or not _asks_only(rest.plain) else []) if not any(_same_substance(_tokens(n), what, loose) for what, _rest in listed)]
+        if named and not _ALLERGIC_TO.search(rest.plain):
             out.append((s, ALLERGY, ", ".join(dict.fromkeys(named))))
             if not _strength(s.facts, False):
                 continue
-        if (at := _ALLERGIC_TO.search(s.plain)) and not family.names_relative(s.text) and (s.kind or not headings_only):
-            ends = [at.end(), *(m.end() for m in _ALLERGIC_TO.finditer(s.plain, at.end()))]
-            # Each "allergic to" by the words before it: "Not allergic to penicillin, allergic to latex".
-            before = [re.split(r"\ballerg\w*[^,;]*[,;]", s.plain[a:b])[-1] for a, b in zip([0, *ends], ends)]
-            starts = [m.start() for m in _ALLERGIC_TO.finditer(s.plain)]
-            each = [] if _ANYONE.search(s.plain) or _says_no(s.plain) or _asks_only(s.plain) and not page.some_yes else [
-                not _NO_BEFORE.search(_ALLERGIC_TO.split(said_before)[-2]) and not _RULED_OUT.match(s.plain, start) and _allergic_to(s.plain[a:b], listed, read, loose)
-                for said_before, start, a, b in zip(before, starts, ends, [*starts[1:], None])]
+        if (at := _ALLERGIC_TO.search(rest.plain)) and not family.names_relative(s.text) and (s.kind or not headings_only):
+            ends = [at.end(), *(m.end() for m in _ALLERGIC_TO.finditer(rest.plain, at.end()))]
+            starts = [m.start() for m in _ALLERGIC_TO.finditer(rest.plain)]
+            each = [] if _ANYONE.search(s.plain) or _asks_only(rest.plain) and not page.some_yes else [
+                _allergic_to(rest.plain[a:b], listed, read, loose, _NO_WORD.search(rest.plain[:start]) is not None) for start, a, b in zip(starts, ends, [*starts[1:], None])]
             missing = True if each and all(m is True for m in each) else ", ".join(
-                [*(_CLAUSE.split(s.plain[a:])[0].strip(" ,;") if m is True else m for a, m in zip(ends, each) if m), *named])
+                [*(_CLAUSE.split(rest.plain[a:])[0].strip(" ,;") if m is True else m for a, m in zip(ends, each) if m), *named])
             if missing:
                 out.append((s, ALLERGY, "" if missing is True else missing))
             if missing or not _strength(s.facts, False):  # "allergic to latex and takes ramipril 5 mg" is asked for both
@@ -1467,23 +1573,18 @@ def _allergies_named(plain: str) -> list[str]:
     """What a sentence calls an allergy, or a reaction to something, without "allergic to": "latex and peanut allergies"."""
     out = []
     for clause in _PARTED.split(plain):
-        if _says_no(clause):
-            continue
-        none = _denials(clause)
         for m in _ALLERGY_OF.finditer(clause):
-            if any(a <= m.start() < b for a, b, _those in none):
-                continue
             names: list[list[str]] = [[]]
             for w in reversed(re.findall(r"[^\W\d_][\w'-]*|\S", clause[: m.start()])):
                 if names[-1] and m.group(0) == "allergies" and w in ("and", "or", ",", "/"):
                     names.append([])
-                elif not re.match(r"[^\W\d_]", w) or w in _NO_NAME or w in _A_SENTENCE or w in _NO_SUBSTANCE or _REACTIONS.fullmatch(w) or len(names[-1]) == 3:
+                elif not re.match(r"[^\W\d_]", w) or w in _NO_NAME or w in _A_SENTENCE or w in _NO_SUBSTANCE or _REACTIONS.fullmatch(w) or _NO_WORD.fullmatch(w) or len(names[-1]) == 3:
                     break
                 else:
                     names[-1].insert(0, w)
             out += [" ".join(n) for n in reversed(names) if any(len(w) > 2 for w in n)]
         for m in _REACTED_TO.finditer(clause):
-            if _MAYBE.search(clause[: m.start()]) or any(a <= m.end(1) - 1 and m.start() < b for a, b, _those in none):
+            if _MAYBE.search(clause[: m.start()]):
                 continue
             name = []
             for w in m.group(1).split():
@@ -1495,83 +1596,31 @@ def _allergies_named(plain: str) -> list[str]:
     return out
 
 
-def _denials(clause: str) -> list[tuple[int, int, list[str]]]:
-    """Where a clause says that the person isn't allergic to something, and what each such place names: "no known allergy to
-    latex", "no latex or peanut allergy", "penicillin allergy ruled out"."""
+def _no_near(page: Page, ex: dict, at) -> list[tuple[str, int, str, Segment]]:
+    """(table, row, the word, the line) of each allergy that was read where every item that names it holds a word such as "no".
+    Whether the word is about the allergy isn't said."""
+    held = [("allergies", i, r.get("substance")) for i, r in enumerate(ex.get("allergies") or []) if at(r)]
+    held += [("med_mentions", i, r.get("name_raw")) for i, r in enumerate(ex.get("med_mentions") or []) if at(r) and r.get("context") == "allergy"]
+    items = [(s, _tokens(item), _ticked(_plain(item))) for s in page.segments for item in _items(s.text)] if held else []
+    whole = [(s, s.words, s.plain) for s in page.segments]
     out = []
-    for m in _ALLERGY_TO.finditer(clause):
-        if no := _NO_BEFORE.search(clause[: m.start()]):
-            tail = clause[m.end():]
-            if more := re.search(r"\ballerg", tail):  # "not allergic to latex, penicillin allergy": after the comma it is another's
-                tail = re.match(r"(?:.*[,;])?", tail[: more.start()])[0]
-            out.append((no.start(), m.end() + len(tail), [tail]))
-    for m in _ALLERGY_NAMED.finditer(clause):
-        before = clause[: m.start()]
-        no = max(re.finditer(_NEVER, before), key=lambda n: n.start(), default=None)
-        if no is None or re.search(r"[:;()]|\s-\s", between := before[no.end():]):
-            continue
-        parts = re.split(r"(,|/|\b(?:and|or|nor)\b)", between)
-        named = [part.split() for part in parts[::2]]
-        for words in named:
-            while words and words[0] in _FILLS:
-                del words[0]
-            while words and words[-1] in _FILLS:
-                del words[-1]
-        if any(len(words) > 3 or set(words) & (_FILLS | _NO_LIST) for words in named):
-            continue
-        if m.group(0) != "allergies" and parts[-2:-1] in ([","], ["and"]):  # "not on amoxicillin, penicillin allergy", "no fever and latex allergy"
-            continue
-        out.append((no.start(), m.end(), [" ".join(words) for words in named if words]))
-    for m in _RULED_OUT.finditer(clause):
-        start = max(clause.rfind(sign, 0, m.start()) for sign in ",;:") + 1
-        if not re.search(_NEVER, clause[start: m.end()]):
-            out.append((start, m.end(), [clause[start: m.end()]]))
+    for table, i, substance in held:
+        what = [w for w in _tokens(substance or "") if len(w) > 2 and w not in _NO_NAME and not w.startswith("allerg")]
+        for those in (items, whole):  # its words may stand in two cells
+            named = [(s, plain) for s, words, plain in those if what and all(_has(words, w, page.loose) for w in what)]
+            if named:
+                break
+        named = [(s, plain) for s, plain in named if s.kind == ALLERGY or _SPEAKS_OF_ONE.search(plain)] or named
+        words = [_NO_WORD.search(plain) for _s, plain in named]
+        if named and all(words):
+            out.append((table, i, words[0][0], named[0][0]))
     return out
 
 
-def _without_denials(plain: str) -> str | None:
-    """A text that says somewhere that the person isn't allergic to something, with NULs for what says so, or None for any other."""
-    clauses = [(clause, _denials(clause)) for clause in _PARTED.split(plain) if clause]
-    if not any(none for _clause, none in clauses):
-        return None
-    return "; ".join("".join("\0" if any(a <= n < b for a, b, _those in none) else c for n, c in enumerate(clause)) for clause, none in clauses)
-
-
-def _denied(clause: str, what: list[str], loose: bool) -> bool | None:
-    """Whether a clause that names a substance says the person isn't allergic to it. None when it doesn't name it."""
-    def names(text: str) -> bool:
-        return all(_has(_tokens(text), w, loose) for w in what)
-
-    if not names(clause):
-        return None
-    if _says_no(clause):
-        return True
-    for _a, _b, those in _denials(clause):
-        for said in those:
-            if names(said) and not _BUT_FOR.search(said):
-                return True
-    return False
-
-
-def denied(page: Page, substance: str | None) -> bool:
-    """Whether every line that names an allergy that was read says there is none: "No allergy to penicillin"."""
-    what = [w for w in _tokens(substance or "") if len(w) > 2 and w not in _NO_NAME and not w.startswith("allerg")]
-    # Beside a "yes", or another question with its answer, a "no" may be about something else.
-    said = [d and not s.answers and not _YES.search(s.plain) for s in page.segments for clause in _PARTED.split(s.plain)
-            if clause and (d := _denied(clause, what, page.loose)) is not None] if what else []
-    return bool(said) and all(said)
-
-
-def _denied_rows(page: Page, ex: dict, at) -> list[tuple[str, int]]:
-    """(table, row) of each allergy that was read where the page denies it."""
-    held = [("allergies", i, r.get("substance")) for i, r in enumerate(ex.get("allergies") or []) if at(r)]
-    held += [("med_mentions", i, r.get("name_raw")) for i, r in enumerate(ex.get("med_mentions") or []) if at(r) and r.get("context") == "allergy"]
-    return [(table, i) for table, i, substance in held if denied(page, substance)]
-
-
-def _allergic_to(text: str, listed: list[tuple[list[str], list[str]]], read: Read, loose: bool) -> str | bool:
+def _allergic_to(text: str, listed: list[tuple[list[str], list[str]]], read: Read, loose: bool, must_name: bool = False) -> str | bool:
     """What a sentence says after "allergic to" that wasn't read: True for all of it, "" for nothing. The first thing named
-    counts whatever it is; after a comma or an "and", only a few words that say nothing else."""
+    counts whatever it is; after a comma or an "and", only a few words that say nothing else. `must_name`: a line that names
+    nothing isn't one, "no allergies to any medicines and feels well"."""
     text = re.sub(r"\bas well as\b|[&+]|\(\d\)", " and ", text)
     text = re.sub(r"\b(?:and|but) (?:also )?to\b", "and to", text)
     # The reaction to the first is no end to the list: "penicillin (hives) and latex", "with hives and to latex".
@@ -1587,12 +1636,14 @@ def _allergic_to(text: str, listed: list[tuple[list[str], list[str]]], read: Rea
     for part in re.split(r"[,;/]|\b(?:and|or|und|oder)\b", clause):
         every = _tokens(re.sub(r"^\s*(?:an?|the|also|possibly|probably)\b", "", part))
         words = [w for w in every if len(w) > 2 and w not in _NO_NAME and w not in _A_SENTENCE and not _REACTIONS.fullmatch(w)]
+        if must_name and set(words) <= _NO_SUBSTANCE | {"any", "anything", "medicines", "medications"}:
+            continue
         aside = len(every) > 3 or set(every) & (_A_SENTENCE | _NO_ALLERGY | {"a", "an", "in"}) or any(_REACTIONS.fullmatch(w) or _has(known, w, loose) for w in every)
         if words and not (named and (aside or every[0] == "not")):
             named.append((part.strip(), words))
     left = [part for part, words in named if not any(_same_substance(words, what, loose) for what, _rest in listed)]
     if not named:
-        return not any(_same_substance(_tokens(text), what, loose) for what, _rest in listed)
+        return not must_name and not any(_same_substance(_tokens(text), what, loose) for what, _rest in listed)
     return True if left and len(left) == len(named) else ", ".join(left)
 
 
@@ -1600,20 +1651,18 @@ def _allergy_left(s: Segment, listed: list[tuple[list[str], list[str]]], loose: 
     """What a line under an allergies heading names that wasn't read: True for all of it, "" for nothing. A reaction counts as
     read only with the allergy it is printed beside."""
     text = s.text.strip(" .")
-    if allergy_words.says_none(text) or (_says_no(s.plain) and not _YES.search(_plain(s.shown))) or _ABOUT_PAPER.match(s.plain) or _ANYONE.search(s.plain):
+    if _ABOUT_PAPER.match(s.plain) or _ANYONE.search(s.plain):
         return ""
     if len(set(s.words) & _A_SENTENCE) >= 1 and len(s.words) > 6 and not _REACTIONS.search(s.plain) and not _ALLERGIC_TO.search(s.plain)\
             and not _usual(s.words) and "reaction to" not in s.plain and "avoided" not in s.words:
         return ""
-    if (rest := _without_denials(_plain(text))) is not None:  # "No known allergies to latex, penicillin"
-        text = rest
     text = re.sub(r"(?i)(?:^|(?<=[\s:?\-]))(?:yes|ja)\b", ",", text)  # "Latex - yes"
     parts = []
     # What stands in brackets explains the name, "Latex (gloves)", unless it is a reaction or a medicine.
     text = re.sub(r"\(([^()]*)\)", lambda m: f",{m[1]}," if _REACTIONS.search(_plain(m[1])) or _usual(_tokens(m[1])) else ",", text)
     for part in re.split(r"[,;•|:()]| {2,}| - |\band\b|\bund\b", text):
         words = [w for w in _tokens(part) if len(w) > 2 and w not in _NO_NAME and not w.isdigit()]
-        if words and "\0" not in part and not allergy_words.says_none(part.strip()):
+        if words and not allergy_words.says_none(part.strip()):
             parts.append((part.strip(" -."), words))
     here = [(what, rest) for what, rest in listed if any(_same_substance(words, what, loose) for _part, words in parts)]
     beside = [w for what, rest in here for w in (*what, *rest)]
@@ -1633,16 +1682,16 @@ def _is_medicine(s: Segment, said: list[set[str]], allergies: set[str], read: Re
     """Whether a line that no medicine was read from may name one. `said` are the rows of other tables: one of them may be the
     line, but not under a heading of medicines, where a laboratory's "Potassium" is something else."""
     listed = s.kind == MEDICINE
-    if not listed and headings_only or (_ABOUT_PAPER.match(s.plain) and not (s.plain.startswith("name") and _strength(s.facts, False))) or not re.search(r"[^\W\d_]{3}", _PACK.sub(" ", s.plain)) or allergy_words.says_none(s.text) or re.search(r"\?\s*no\b", s.plain):
+    if not listed and headings_only or (_ABOUT_PAPER.match(s.plain) and not (s.plain.startswith("name") and _strength(s.facts, False))) or not re.search(r"[^\W\d_]{3}", _PACK.sub(" ", s.plain)) or allergy_words.says_none(s.text):
         return False
-    if _says_no(s.plain) and not s.kind and not _strength(s.facts, False):  # "Penicillin: No", under a question
+    # "Do you take warfarin? No" isn't one that is taken, nor "Penicillin: No" under a question.
+    asked = [i for i in _items(s.text) if not _SPEAKS_OF_ONE.search(_plain(i)) and (re.search(r"\?\s*no\b", _plain(i)) or (_says_no(_plain(i)) and not s.kind and not _strength(facts(i), False)))]
+    if asked and not (set(_usual(s.words)) - {w for i in asked for w in _tokens(i)}):
         return False
     names = [w for w in s.words if re.search(r"[a-z]{3}", w) and w not in _BESIDE_NAME and w not in _NO_NAME and w not in _A_SENTENCE]
     if not names or set(s.words) <= _IN_HEADING | _BESIDE_NAME | _OF_MEDICINES:
         return False
     strength, usual = _strength(s.facts, listed), _usual(s.words)
-    if not strength and (rest := _without_denials(s.plain)) is not None and not _usual(_tokens(rest)):  # "Denies penicillin allergy"
-        return False
     if not listed and not usual and _NOT_TAKEN.search(s.plain):
         return False
     if not listed and any(all(_has(row, w, loose) or _has(row, w.removesuffix("s"), loose) for w in (usual or names[:2])) for row in (*said, allergies)):
@@ -1872,15 +1921,18 @@ def check_pages(ex: dict, words_by_page: dict[int, list[Word]], *, scans: Iterab
             continue
         found = check_rows(page, read.meds)
         out.checks += [Check("med_mentions", i, n, kind) for i, kind, _places in found]
-        out.checks += [Check(table, i, n, DENIED) for table, i in _denied_rows(page, ex, lambda r: r.get("page") == n)]
+        near = _no_near(page, ex, lambda r: r.get("page") == n)
+        out.checks += [Check(table, i, n, NO_NEAR) for table, i, _word, _s in near]
         left = lines_not_read(page, read, found, headings_only=headings_only)
-        hidden = left_out._masked_rows([left_out._Row(r) for r in rows(words)], scrub) if scrub is not None and left else set()
+        hidden = left_out._masked_rows([left_out._Row(r) for r in rows(words)], scrub) if scrub is not None and (left or near) else set()
+        out.beside += [{"table": table, "index": i} | ({} if hidden & set(s.lines) else {"word": word, "line": " ".join(s.shown.split())}) for table, i, word, s in near]
         for s, about, missing in left:
             if hidden & set(s.lines):
                 lines.append({"page": n, "about": about})
             else:
                 lines.append({"page": n, "about": about, "line": " ".join(s.shown.split()), "missing": missing})
     out.lines = left_out.masked_again(lines, scrub) if scrub is not None and lines else lines
+    out.beside = beside_again(out.beside, scrub) if scrub is not None else out.beside
     return out
 
 
@@ -1897,7 +1949,7 @@ def check_text(ex: dict, lines: list[str], *, headings_only: bool = False, scrub
     ruled = [n for n, t in enumerate(lines, 1) if not re.fullmatch(r"[\s|:-]*-[\s|:-]*", t)]  # without the line under a table's headings
     tables = {ruled[n]: held for n, held in tables.items()}
     for n, text in enumerate(lines, 1):
-        text = " ".join(_MARKS.sub("  ", text).split(" ")).strip()
+        text = " ".join(_MARKS.sub("  ", text.replace("\t", "  ")).split(" ")).strip()
         if not text:
             step += 1
             continue
@@ -1910,11 +1962,27 @@ def check_text(ex: dict, lines: list[str], *, headings_only: bool = False, scrub
         return Found(unchecked=[0])
     found = check_rows(page, read.meds)
     out.checks = [Check("med_mentions", i, 0, kind, line=ex["med_mentions"][i].get("line")) for i, kind, _places in found]
-    out.checks += [Check(table, i, 0, DENIED, line=ex[table][i].get("line")) for table, i in _denied_rows(page, ex, lambda r: True)]
+    for table, i, word, s in _no_near(page, ex, lambda r: True):
+        out.checks.append(Check(table, i, 0, NO_NEAR, line=ex[table][i].get("line")))
+        out.beside.append({"table": table, "index": i, "word": word, "line": " ".join(s.shown.split())})
     for s, about, missing in lines_not_read(page, read, found, headings_only=headings_only):
         out.lines.append({"page": None, "at_line": s.lines[0], "about": about, "line": " ".join(s.shown.split()), "missing": missing})
     out.lines = left_out.masked_again(out.lines, scrub) if scrub is not None and out.lines else out.lines
+    out.beside = beside_again(out.beside, scrub) if scrub is not None else out.beside
     return out
+
+
+def beside_again(beside: list[dict], scrub: Scrubber) -> list[dict]:
+    """`Found.beside` masked, as `left_out.masked_again` does it: a line the mask changes goes, and its row stays."""
+    return [b if left_out.masked_again([b], scrub) == [b] else {k: b[k] for k in ("table", "index") if k in b} for b in beside]
+
+
+def says_no_near(found: dict) -> str:
+    """The sentence of a NO_NEAR check, with its word and its line. It doesn't say what the line means."""
+    if not found.get("word") or not found.get("line"):
+        return "The paper's line has a word such as \"no\" near this. Compare it with the paper"
+    words = "words" if " " in found["word"] else "word"
+    return f"The paper's line has the {words} \"{found['word']}\" near this. Compare it with the paper: \"{found['line']}\""
 
 
 _LISTS_THEM = ("visit_note", "referral", "letter", "personal_note")  # the kinds of document that say what a person takes or can't take

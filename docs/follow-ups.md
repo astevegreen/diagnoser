@@ -811,7 +811,7 @@ Still to check:
 
 ## From checking medicines and allergies against the paper (`fix/mark-medicine-misreads`, 26 Dec 2026)
 
-Measured on invented papers read right: 3 marks on the 71 playtest papers (61 medicine lines), all on lines with no full match: "Avoid aspirin and ibuprofen", "Amoxicillin not given because of the penicillin allergy", and "first tablet 36 hours after the last ramipril". Such advice, naming a medicine the person doesn't take, is the usual extra mark. The same papers and the 26 scans among them that have medicines or allergies, all read right: 0 pages counted as not double-checked.
+Measured on invented papers read right: 3 marks on the 71 playtest papers (61 medicine lines), all on lines with no full match: "Avoid aspirin and ibuprofen", "Amoxicillin not given because of the penicillin allergy", and "first tablet 36 hours after the last ramipril". Such advice, naming a medicine the person doesn't take, is the usual extra mark. The same papers and the 26 scans among them that have medicines or allergies, all read right: 0 pages counted as not double-checked, and no allergy marked for a "no" on its line.
 
 - [ ] **What the checks on medicines still miss** (technical), all in `medicine_lines.py`:
   - a page that prints two amounts, two times or both "started" and "stopped" beside one medicine: any of them passes ("2 capsules in the morning and 1 in the evening" read the other way round);
@@ -823,15 +823,18 @@ Measured on invented papers read right: 3 marks on the 71 playtest papers (61 me
   - extra marks: a table with a column for each weekday (a warfarin plan), a "Last given" column, whose time is quoted, "1 AM, 1 PM" in a sentence (taken for the hours), and "Night" as a shift's heading over what was given;
   - "we chose doxycycline" where it was read as started, as "chose" isn't one of the words for it;
   - "how to take it" that is neither a number, a time nor "how often": by mouth, with food, before meals, a reason, a side of the body;
-  - a misread allergy marks a row only when the page denies it ("not allergic to penicillin"): otherwise the printed line is quoted when its name or its reaction wasn't read. A misread severity shows nowhere, nor does an allergy denied in other words ("penicillin is fine now", "tolerated penicillin", a form's ticked box beside "Yes" and "No", or German "keine Penicillinallergie" in one word). "No beta-lactams penicillin allergy", without a comma, is taken for a denial;
+  - a misread allergy marks a row only when the line has a word such as "no" near it: otherwise the printed line is quoted when its name or its reaction wasn't read. A misread severity shows nowhere, nor does an allergy taken back without such a word ("penicillin is fine now", "tolerated penicillin", "de-labelled", or German "keine Penicillinallergie" in one word);
+  - extra neutral marks on an allergy read right, as what the line means isn't worked out: "allergic to penicillin, which gave him a rash, and takes no antibiotics", "Penicillin - reaction not known", "do not give penicillin (allergic)", and single spaces between two things ("Allergies: Penicillin Smoker: No");
+  - extra quotes for an allergy the paper denies in a sentence that says more or names two things: "has no allergy to penicillin and lives alone", "Not allergic to latex, penicillin or eggs", and "Latex", "No" in two cells of a table;
+  - an allergy and its "no" in two cells ("Penicillin", "No") get no mark, as the second cell may be about something else;
   - a direction or a time on another line than its medicine is compared only in the layouts that `Page._layout` lists. Elsewhere the whole page counts as not double-checked, name and strength included, even when it was read right:
     - directions and medicines by turns that begin and end with a medicine, or with a direction, when the gaps between the lines don't tell which go together;
     - a pair split over two pages (both of them), and directions side by side with their medicines side by side below;
     - a direction for everything ("Take twice daily") over a list that has its own directions, or a sentence with a time right above such a list ("Two daily walks advised");
     - one direction for two medicines above it ("Take both once daily"), and "twice daily and once daily respectively";
+    - a general line ("Take as directed") over a list with directions below whose last medicine has none: read one line off, nothing is marked and the page isn't counted as unchecked (read right, it is);
     - a list where every direction was read one line off, as it fits a list in the other order just as well, and now and then one where two directions were read the wrong way round;
-  - in a form, a line with two questions and their answers never says that an allergy is denied, even when both answers are "No", nor do ticked boxes beside "Yes" and "No";
-  - an allergy taken back in rarer words: "Penicillin allergy de-labelled", "No allergies, including penicillin" and "previously thought to be allergic to penicillin, now excluded" are quoted as allergies when they weren't read, and aren't marked as denied when they were;
+  - "As needed:" over a line that has its own "how often" ("every 6 hours") gives an extra mark when the two are read together;
   - on a laboratory's report, under a heading such as "Allergens" or "Drugs" where one result was read, another line is quoted only when it holds a dose, so a result missed there shows only among the lines that may have been left out. Where no result was read, the lines are quoted and hold the report;
   - outside a list of medicines, a second medicine after a comma that isn't a usual one ("Lisinopril 10 mg, folic acid 10 mg");
   - "sensitive to latex", "latex: avoid" and other ways to say an allergy without that word or "reaction to", and a name of four words or more before "allergy";

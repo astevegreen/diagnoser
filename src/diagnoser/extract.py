@@ -523,7 +523,7 @@ def stage(
     } | ({"quality": quality} if quality else {})
     blanked = blank_identity_rows(full_record, scrub)
     checks = [*checks, *blanked]
-    for k in ("date_reads", "date_order", "unread_rows", "unread_lines", "unread_medicines", "unchecked_medicine_pages"):  # of the reading before this one
+    for k in ("date_reads", "date_order", "unread_rows", "unread_lines", "unread_medicines", "allergy_lines", "unchecked_medicine_pages"):  # of the reading before this one
         staging.pop(k, None)
     if extra.get("date_order") is None:
         extra.pop("date_order", None)
@@ -819,7 +819,7 @@ def _medicines_left(found: medicine_lines.Found, rep: ExtractReport) -> dict:
     if found.lines:
         rep.unread_medicines += len(found.lines)
         rep.checks["medicine_line_to_compare"] = rep.checks.get("medicine_line_to_compare", 0) + len(found.lines)
-    return ({"unread_medicines": found.lines} if found.lines else {}) | ({"unchecked_medicine_pages": found.unchecked} if found.unchecked else {})
+    return ({"unread_medicines": found.lines} if found.lines else {}) | ({"allergy_lines": found.beside} if found.beside else {}) | ({"unchecked_medicine_pages": found.unchecked} if found.unchecked else {})
 
 
 def extract_document(

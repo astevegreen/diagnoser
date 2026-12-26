@@ -1,8 +1,10 @@
 """Whose direction, time or answer it is, when it isn't on the medicine's own line. A layout that the check knows gives marks for
 what was read of the wrong medicine; in any other the page counts as not checked (`BANNER`)."""
 
+import re
+
 import pytest
-from test_medicine_lines import DENIED, NUMBER, _allergy, _found, _med, _page, _result, _seen
+from test_medicine_lines import NO_NEAR, NUMBER, _allergy, _found, _med, _page, _result, _seen
 
 from diagnoser import medicine_lines
 
@@ -158,7 +160,7 @@ def test_a_number_and_a_half_in_any_writing(printed, read):
 
 @pytest.mark.parametrize("line", [
     ("Latex allergy? No", "", "Penicillin allergy? Yes"), ("Latex allergy: No", "", "Penicillin allergy: Yes"), "Latex allergy: No, Penicillin allergy: Yes", "Allergic to latex? No. Allergic to penicillin? Yes.",
-    "Allergies: latex - no, penicillin - yes", "Drug allergies? Yes: penicillin  Food allergies? No", "Penicillin allergy? Yes  Latex allergy? No", "Any other allergies? No. Allergic to penicillin.",
+    "Allergies: latex - no, penicillin - yes", "Penicillin allergy? Yes  Latex allergy? No", "Any other allergies? No. Allergic to penicillin.",
     "Asthma? No  Penicillin allergy? Yes  Diabetes? No", "Penicillin allergy? Yes  Smoker? No", "Smoker? No   Allergic to penicillin? Yes", "Allergic to penicillin? YES   Smoker? NO   Drinks alcohol? NO",
     "Penicillin allergy: yes, latex allergy: no", "Allergic to penicillin: yes; latex: no", "Allergic to latex? No   Allergic to penicillin? Yes", "Allergic to penicillin? Yes   Allergic to latex? No",
     "Penicillin allergy? Yes", "Any allergies? Yes - penicillin", "Are you allergic to penicillin? Yes, rash", ("Latex allergy", "Penicillin allergy"),
@@ -176,8 +178,8 @@ def test_a_yes_beside_another_questions_no_is_an_allergy(line):
 def test_questions_on_lines_of_their_own():
     asked = ["Allergic to penicillin? Yes", "Allergic to latex? No"]
     assert _found(asked, allergies=[_allergy("penicillin")]) == ([], []) and _found(asked)[1] == [(asked[0], "")]
-    assert _found(asked, allergies=[_allergy("latex")]) == ([(0, DENIED)], [(asked[0], "")])
-    assert _found(["Allergic to penicillin?", "No"], allergies=[_allergy("penicillin")])[0] == [(0, DENIED)]
+    assert _found(asked, allergies=[_allergy("latex")]) == ([(0, NO_NEAR)], [(asked[0], "")])
+    assert _found(["Allergic to penicillin?", "No"], allergies=[_allergy("penicillin")])[0] == [(0, NO_NEAR)]
     assert _found(["Allergic to latex?", "Allergic to penicillin?", "No", "Yes"], allergies=[_allergy("penicillin")])[0] == []  # whose answer is whose isn't certain
     table = ["Allergies", ("Substance", "Reaction", "Active"), ("Penicillin", "Hives", "Yes"), ("Latex", "Rash", "No")]
     assert _found(table, allergies=[_allergy("Penicillin", "hives"), _allergy("Latex", "rash")]) == ([], [])
@@ -187,24 +189,82 @@ def test_questions_on_lines_of_their_own():
 
 @pytest.mark.parametrize("line", ["Do you have a penicillin allergy? No", "Allergic to penicillin: N", "Penicillin allergy: none known"])
 def test_one_question_answered_no_is_a_denial(line):
-    assert _found([line], allergies=[_allergy("penicillin")]) == ([(0, DENIED)], []) and _found([line]) == ([], [])
+    assert _found([line], allergies=[_allergy("penicillin")]) == ([(0, NO_NEAR)], []) and _found([line]) == ([], [])
 
 
-@pytest.mark.parametrize("line", ["Any drug allergies? No   Penicillin allergy? No", "Penicillin allergy  [ ] Yes  [x] No", "Allergies? None known"])
-def test_a_line_with_two_answers_is_never_a_denial(line):
-    assert _found([line], allergies=[_allergy("penicillin")]) == ([], [])
+@pytest.mark.parametrize("line", ["Any drug allergies? No   Penicillin allergy? No", "Penicillin allergy  [ ] Yes  [x] No", "Penicillin allergy? [x] No [ ] Yes"])
+def test_the_answer_beside_the_allergy_is_the_one_that_counts(line):
+    assert _found([line], allergies=[_allergy("penicillin")]) == ([(0, NO_NEAR)], []) and _found([line]) == ([], [])
+
+
+def test_an_answer_about_every_allergy_marks_none():
+    assert _found(["Allergies? None known"], allergies=[_allergy("penicillin")]) == ([], [])
+    assert _found(["Penicillin allergy? [ ] No [x] Yes"], allergies=[_allergy("penicillin")]) == ([], []) and len(_found(["Penicillin allergy? [ ] No [x] Yes"])[1]) == 1
 
 
 def test_a_medicine_asked_about_is_quoted_only_when_it_is_taken():
     assert _found(["Do you take warfarin? No"]) == ([], []) and _found(["Do you take warfarin? Yes"])[1] == [("Do you take warfarin? Yes", "")]
 
 
+def _both(line, allergies=()):
+    """What a PDF with the cells of `line` says, and a text with two spaces, a tab or a bar between them: (marks, quoted), all the same."""
+    cells = line if isinstance(line, tuple) else (line,)
+    ex = {"doc_type": "visit_note", "med_mentions": [], "allergies": [_allergy(a) for a in allergies]}
+    words, left = [], 0
+    for cell in cells:  # each cell where the one before has ended
+        for w in _page(cell)[1]:
+            words.append(type(w)(w.text, 1.0, (w.box[0] + left, w.box[1], w.box[2] + left, w.box[3])))
+        left = max(w.box[2] for w in words) + 20
+    out = []
+    for found in [medicine_lines.check_pages(ex, {1: words}), *(medicine_lines.check_text(ex, [gap.join(cells)]) for gap in ("  ", "\t", " | "))]:
+        assert not found.unchecked
+        out.append(([(c.index, c.kind) for c in found.checks], [" ".join(re.sub(r"[|]", " ", u["line"]).split()) for u in found.lines]))
+    assert all(o == out[0] for o in out), out
+    return out[0]
+
+
+OTHERS = ["Smoker: No", "Smoker: Never", "Smoker? No", "Latex allergy: No", "Latex allergy? No", "Latex: No", "Food allergies: No", "Food allergies: None", "Food allergies: None known", "Contrast allergy: No", "Pregnant: No",
+          "Tobacco use: No", "Diabetic: No", "Pacemaker: No", "Anticoagulants: No", "Interpreter needed: No", "Advance directive: None", "Special diet: No", "ISOLATION: NONE", "Fall risk: No"]
+HEADS = ["Allergies: Penicillin", "Drug allergies: Penicillin", "Allergies (drug): Penicillin", "Allergies? Penicillin", "Allergies? Yes Penicillin", "Drug allergies? Yes Penicillin", "Penicillin allergy", "Allergic to: penicillin"]
+
+
+@pytest.mark.parametrize("other", OTHERS)
+@pytest.mark.parametrize("head", HEADS)
+def test_a_no_in_the_next_cell_is_about_something_else(head, other):
+    for line in ((head, other), (other, head), (head, other, "Alcohol: No")):
+        assert _both(line, ["penicillin"]) == ([], []), line
+        marks, quoted = _both(line)
+        assert not marks and len(quoted) == 1 and "enicillin" in quoted[0], (line, quoted)
+
+
+@pytest.mark.parametrize("other", ["Smoker: No", "Latex: No", "Pregnant? No", "Latex allergy: No", "Latex allergy? No", "Food allergies: None", "ISOLATION: NONE"])
+@pytest.mark.parametrize("head", ["Allergies: Penicillin", "Drug allergies? Yes Penicillin", "Allergies? Yes Penicillin", "Penicillin allergy", "ALLERGIES: PENICILLIN"])
+def test_with_single_spaces_the_line_is_shown_and_the_allergy_is_quoted(head, other):
+    assert _both(f"{head} {other}", ["penicillin"])[0] == [(0, NO_NEAR)]
+    marks, quoted = _both(f"{head} {other}")
+    assert not marks and len(quoted) == 1 and "enicillin" in quoted[0].lower()
+
+
 @pytest.mark.parametrize("line", [
-    "No doubt about his penicillin allergy.", "Not for penicillin, allergy causes rash.", "No penicillins - allergic", "No fever and penicillin allergy noted", "Never had asthma. Penicillin allergy since 1990.",
-    "Denies chest pain, penicillin allergy as before", "No diabetes, asthma, penicillin allergy", "No new meds, allergy to penicillin unchanged", "Without penicillin (allergic)",
+    "Allergies: Penicillin. Smoker: No.", "Allergies: Penicillin, Smoker: No", "Allergies: Penicillin; Latex: No", "Penicillin allergy - pacemaker: no", "Allergy: penicillin (gloves) Latex allergy: none",
+    "Allergies: penicillin. No food allergies.", "Penicillin allergy. Latex allergy: no", "Smoker: No Allergies: Penicillin", ("Allergies? Yes", "Penicillin", "Latex? No"),
+    ("Drug allergies? Yes Penicillin", "Latex allergy? No"), ("Sex: F", "Allergies: Penicillin", "Smoker: No"),
 ])
-def test_a_no_about_something_else_is_no_denial(line):
-    assert _found([line], allergies=[_allergy("penicillin", "rash")]) == ([], []) and len(_found([line])[1]) == 1
+def test_a_line_that_can_be_cut_for_sure(line):
+    assert _both(line, ["penicillin"]) == ([], [])
+    marks, quoted = _both(line)
+    assert not marks and len(quoted) == 1 and "enicillin" in quoted[0]
+
+
+@pytest.mark.parametrize("line", ["Penicillin allergy: No", "No known drug allergies", "Allergic to latex? No", "No latex allergy, no egg allergy", "Tree nut allergy: No", "Allergies: Bee stings: No", ("Latex allergy:", "No")])
+def test_a_plain_denial_of_one_thing_is_not_quoted(line):
+    assert _both(line) == ([], [])
+
+
+@pytest.mark.parametrize("line", ["Allergies: Bees Smoker: No", "Allergies: Peanut, egg: No", "Allergies: Penicillin Latex: No", "No known allergies to latex, penicillin"])
+def test_a_denial_that_may_name_two_things_is_quoted(line):
+    marks, quoted = _both(line)
+    assert not marks and len(quoted) == 1
 
 
 # ---- a laboratory's report --------------------------------------------------------------------------

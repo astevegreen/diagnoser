@@ -1,4 +1,4 @@
-"""Medicine lists, denied allergies, forms' questions and laboratory reports made up at random, in the layouts papers use: one read right gets no
+"""Medicine lists, allergies, forms' questions and laboratory reports made up at random, in the layouts papers use: one read right gets no
 mark, and in the same list with a single fact read wrong it is that medicine, or its own printed line, that is marked
 (medicine_lines.py). Invented lists; a seed gives the same list each time."""
 
@@ -11,7 +11,7 @@ import pytest
 from test_medicine_lines import DENIALS, _allergy, _found, _med, _page, _result
 
 from diagnoser import medicine_lines
-from diagnoser.medicine_lines import DENIED
+from diagnoser.medicine_lines import NO_NEAR
 
 NAMES = ("Metoprolol", "Methotrexate", "Folic acid", "Atorvastatin", "Levothyroxine", "Ramipril", "Norvasc", "Eliquis", "Zocor", "Metformin", "Insulin glargine", "Vitamin D3",
          "Warfarin", "Januvia", "Omeprazole", "Fish oil", "Calcium carbonate", "Sertraline", "Synthroid", "Magnesium")
@@ -210,7 +210,7 @@ def test_a_random_form_of_questions_marks_and_quotes_the_right_answer():
         assert (marks, quoted) == ([], []), (lines, yes)
         marks, quoted = _found(lines, allergies=[])
         assert not marks and len(quoted) == 1 and yes.lower() in quoted[0][0].lower(), (lines, yes, quoted)
-        assert (0, DENIED) not in _found(lines, allergies=[_allergy(yes), _allergy(no)])[0], lines
+        assert (0, NO_NEAR) not in _found(lines, allergies=[_allergy(yes), _allergy(no)])[0], lines
 
 
 def test_an_allergy_left_out_of_a_random_list_is_quoted():
@@ -225,7 +225,28 @@ def test_an_allergy_left_out_of_a_random_list_is_quoted():
         assert _found(lines, allergies=read)[1], (lines, read)
 
 
-def test_a_denied_allergy_is_marked_in_a_random_paper_and_quoted_nowhere():
+def test_a_random_no_beside_an_allergy_is_about_the_allergy_only_where_the_line_cannot_be_cut():
+    labels = ("Smoker", "Pregnant", "Tobacco use", "Fall risk", "Latex allergy", "Food allergies", "Pacemaker", "Special diet", "Diabetes")
+    for seed in range(400):
+        rng = random.Random(f"beside {seed}")
+        what, other = rng.choice(("Penicillin", "Sulfa", "Codeine", "Peanut", "Latex")), rng.choice(("Aspirin", "Eggs"))
+        label = rng.choice([x for x in labels if what not in x])
+        sign = rng.choice((":", "?"))
+        both = rng.random() < 0.3
+        head = rng.choice(("Allergies: ", "Drug allergies: ", "ALLERGIES: ", "Allergies? Yes  "))
+        no = f"{label}{sign} {rng.choice(('No', 'NO', 'None'))}"
+        gap = rng.choice(("   ", "\t", " | ", "; ", ". ", " "))
+        line = f"{head}{what}{', ' + other if both else ''}{gap}{no}"
+        read = [_allergy(what), *([_allergy(other)] if both else [])]
+        found = medicine_lines.check_text({"doc_type": "visit_note", "med_mentions": [], "allergies": read}, [line])
+        marks = {c.index for c in found.checks if c.kind == NO_NEAR}
+        assert not found.lines and (not marks if gap != " " else len(read) - 1 in marks), line
+        assert all(b["line"] and b["word"] in ("no", "none") for b in found.beside) and len(found.beside) == len(marks)
+        left = medicine_lines.check_text({"doc_type": "visit_note", "med_mentions": [], "allergies": []}, [line])
+        assert not left.checks and any(what in u["line"] for u in left.lines), line
+
+
+def test_a_plain_denial_is_marked_in_a_random_paper_and_quoted_nowhere():
     those = ("Penicillin", "Latex", "Sulfa", "Peanut", "Codeine", "Aspirin", "Trimethoprim")
     for seed in range(300):
         rng = random.Random(f"denied {seed}")
@@ -236,7 +257,7 @@ def test_a_denied_allergy_is_marked_in_a_random_paper_and_quoted_nowhere():
         lines += ["", *rng.sample((denial, stated), 2)]
         both, only = [_allergy(yes), _allergy(no)], [_allergy(yes)]
         assert _found(lines, _read(meds), only) == ([], []), (lines, "read right")
-        assert _found(lines, _read(meds), both) == ([(1, DENIED)], []), (lines, no)
+        assert _found(lines, _read(meds), both) == ([(1, NO_NEAR)], []), (lines, no)
         marks, quoted = _found(lines, _read(meds))
         assert not marks and [line for line, _missing in quoted] == [stated], (lines, "the stated one left out")
 

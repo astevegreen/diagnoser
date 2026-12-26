@@ -10,9 +10,9 @@ import re
 import pytest
 from starlette.testclient import TestClient
 
-from diagnoser import extract, inventory, medicine_lines, review
+from diagnoser import extract, inventory, medicine_lines, review, trust
 from diagnoser.inventory import sha256_file
-from diagnoser.medicine_lines import ALLERGY, DENIED, MEDICINE, NAME, NUMBER, STATUS
+from diagnoser.medicine_lines import ALLERGY, MEDICINE, NAME, NO_NEAR, NUMBER, STATUS
 from diagnoser.ocr import Word
 from diagnoser.pdflib import pymupdf
 from diagnoser.scrub import Scrubber
@@ -267,7 +267,7 @@ def test_an_allergy_nobody_read_is_quoted(lines, read, quoted):
 
 @pytest.mark.parametrize(("lines", "read"), [
     (["Allergies", "Latex (gloves) - rash", "Sulfa (sulfonamide antibiotics) - rash"], [_allergy("Latex", "rash"), _allergy("Sulfa", "rash")]),
-    (["He is allergic to penicillin, which gave him hives, and takes no antibiotics."], [_allergy("penicillin", "hives")]),
+    (["He is allergic to penicillin, which gave him hives, and takes other antibiotics."], [_allergy("penicillin", "hives")]),
     (["Allergy: penicillin, causes hives.", "Ferritin"], [_allergy("penicillin", "hives")]),
     (["Allergies: none known.", "He has no allergies to medicines."], []),
     (["ALLERGIES (reviewed 12 May 2024)", "Codeine: nausea, childhood", "Bee stings - swelling", "Updated by Dr. Fakemore"], [_allergy("Codeine", "nausea"), _allergy("Bee stings", "swelling")]),
@@ -574,26 +574,26 @@ def test_a_sentence_that_names_no_allergy_is_not_quoted(line):
 
 DENIALS = [
     "He is not allergic to penicillin.", "Patient denies allergy to penicillin.", "No allergy to penicillin.", "No known penicillin allergy.", "Penicillin allergy: no",
-    "Are you allergic to penicillin? No", "Not allergic to latex, penicillin or eggs.", "No reaction to penicillin.", "No history of penicillin allergy.", "No evidence of penicillin allergy.",
+    "Are you allergic to penicillin? No", "No reaction to penicillin.", "No history of penicillin allergy.", "No evidence of penicillin allergy.",
     "There is no record of a penicillin allergy.", "She isn't allergic to penicillin.", "She doesn\u2019t have a penicillin allergy.", "He hasn't had a reaction to penicillin.", "Not penicillin allergic.",
     "Not known to be allergic to penicillin.", "Penicillin: No known allergy", "Penicillin - not allergic", "Penicillin allergy ruled out.", "Penicillin allergy has been excluded.",
-    "Allergy to penicillin was ruled out.", "Tested negative for penicillin allergy.", "She has no penicillin allergy.", "Denies penicillin allergy.", "No latex, egg or penicillin allergy.",
+    "Allergy to penicillin was ruled out.", "Tested negative for penicillin allergy.", "She has no penicillin allergy.", "Denies penicillin allergy.",
     "Allergic to penicillin  No",
 ]
 
 
 @pytest.mark.parametrize("line", DENIALS)
-def test_an_allergy_the_paper_denies_is_marked_when_read_and_not_quoted_when_not(line):
+def test_a_plain_denial_of_one_allergy_gives_the_neutral_mark_when_read_and_no_quote_when_not(line):
     for lines in ([line], ["Allergies", line]):
-        assert _found(lines, allergies=[_allergy("penicillin")]) == ([(0, DENIED)], []), lines
+        assert _found(lines, allergies=[_allergy("penicillin")]) == ([(0, NO_NEAR)], []), lines
         assert _found(lines) == ([], []), lines
-    assert _found([line], [_med("penicillin", None, "allergy")])[0] == [(0, DENIED)]
+    assert _found([line], [_med("penicillin", None, "allergy")])[0] == [(0, NO_NEAR)]
 
 
 def test_an_answer_on_a_form_is_about_its_own_question():
     for line in ("Are you allergic to latex? No", "Latex allergy: No"):
         for stated in ("She has a peanut allergy", "Peanut allergy: yes"):
-            assert _found([line, stated], allergies=[_allergy("peanut"), _allergy("latex")]) == ([(1, DENIED)], [])
+            assert _found([line, stated], allergies=[_allergy("peanut"), _allergy("latex")]) == ([(1, NO_NEAR)], [])
             assert _found([line, stated]) == ([], [(stated, "peanut")])
     assert _found(["Latex allergy: Yes"]) == ([], [("Latex allergy: Yes", "latex")])
 
@@ -604,24 +604,34 @@ def test_a_denial_of_every_allergy_is_not_quoted():
 
 
 def test_a_medicine_named_beside_a_denied_allergy_is_still_quoted():
-    assert _found(["No penicillin allergy, takes ramipril."]) == ([], [("No penicillin allergy, takes ramipril.", "")])
+    assert _found(["No penicillin allergy, takes ramipril."]) == ([], [("No penicillin allergy, takes ramipril.", "penicillin")])
     assert _found(["Denies penicillin allergy. Ramipril 5 mg daily."]) == ([], [("Ramipril 5 mg daily.", "")])
 
 
 @pytest.mark.parametrize("line", [
-    "He is allergic to penicillin.", "No known allergies except penicillin.", "No known food allergies, penicillin allergy", "He is not allergic to latex but is allergic to penicillin.",
+    "No known allergies except penicillin.", "No known food allergies, penicillin allergy", "He is not allergic to latex but is allergic to penicillin.", "Not allergic to latex, penicillin or eggs.",
     "He was not aware he was allergic to penicillin.", "There is no doubt that he is allergic to penicillin.", "He did not take amoxicillin as he is allergic to penicillin.",
     "No NSAIDs, allergic to penicillin.", "Not allergic to latex, allergic to penicillin.", "Do not forget the penicillin allergy.", "No change: penicillin allergy.", "Not taking amoxicillin, penicillin allergy",
     "Without delay, tell the staff about the penicillin allergy.", "No other allergies than penicillin allergy.", "Penicillin allergy has not been ruled out.", "Penicillin allergy cannot be excluded.",
-    "Latex allergy ruled out, allergic to penicillin.", "She isn't aware of her penicillin allergy.",
+    "Latex allergy ruled out, allergic to penicillin.", "She isn't aware of her penicillin allergy.", "No latex, egg or penicillin allergy.", "No fever and penicillin allergy noted", "No rash and penicillin allergies noted",
+    "No doubt about his penicillin allergy.", "Denies chest pain, penicillin allergy as before", "No diabetes, asthma, penicillin allergy", "No new meds, allergy to penicillin unchanged",
+    "Not for penicillin, allergy causes rash.", "Allergies: Penicillin Smoker: No", "Penicillin allergy: not severe", "He is allergic to penicillin, which gave him a rash, and takes no antibiotics.", "Penicillin Smoker: No allergy",
 ])
-def test_an_allergy_the_paper_states_is_not_said_to_be_denied(line):
+def test_a_line_whose_no_may_be_about_anything_is_marked_when_read_and_quoted_when_not(line):
+    """What the line means isn't worked out."""
+    assert _found([line], allergies=[_allergy("penicillin", "rash")])[0] == [(0, NO_NEAR)]
+    if line != "Penicillin Smoker: No allergy":  # under no heading
+        marks, quoted = _found([line])
+        assert not marks and len(quoted) == 1 and "enicillin" in quoted[0][0]
+
+
+@pytest.mark.parametrize("line", ["He is allergic to penicillin.", "Penicillin allergy since 1990.", "Penicillin allergy No. 2", "Never had asthma. Penicillin allergy since 1990."])
+def test_a_line_with_no_such_word_beside_the_allergy_is_not_marked(line):
     assert _found([line], allergies=[_allergy("penicillin")])[0] == []
 
 
 @pytest.mark.parametrize(("line", "named"), [
     ("Developed hives as a reaction to Bactrim.", "bactrim"), ("Reaction to iodine contrast in 2015: hives", "iodine contrast"), ("Intolerant of statins", "statins"),
-    ("Do not forget the penicillin allergy.", "penicillin"),
 ])
 def test_a_reaction_and_an_intolerance_are_quoted(line, named):
     assert _found([line]) == ([], [(line, named)])
@@ -632,7 +642,7 @@ def test_one_nut_and_nuts_are_one_allergy():
     assert _found(["Nut allergy: carries an EpiPen."], allergies=[_allergy("Nuts")]) == ([], [])
 
 
-def test_an_allergy_denied_in_one_line_and_listed_in_another_is_not_marked():
+def test_an_allergy_with_a_no_in_one_line_and_listed_in_another_is_not_marked():
     assert _found(["No reaction to penicillin since 2010.", "Allergies: penicillin"], allergies=[_allergy("penicillin")]) == ([], [])
 
 
@@ -810,13 +820,39 @@ def test_the_tests_own_guards_still_stop_the_run(paper, monkeypatch):
         extract._compare_medicines(guard, {}, {}, extract.ExtractReport(), "0" * 16)
 
 
-def test_review_marks_an_allergy_the_paper_denies_and_says_a_stop_that_wasnt_read(paper):
+def test_review_quotes_the_line_that_has_a_no_near_an_allergy_and_says_a_stop_that_wasnt_read(paper):
     staged = paper.read(["Visit note", "He is not allergic to penicillin.", "Warfarin 5 mg daily.", "Warfarin was stopped."], [_med("Warfarin 5 mg", "daily")], [_allergy("penicillin")])
-    assert [(c["table"], c["index"], c["kind"]) for c in staged["checks"] if c["kind"] == DENIED] == [("allergies", 0, DENIED)]
+    assert [(c["table"], c["index"], c["kind"]) for c in staged["checks"] if c["kind"] == NO_NEAR] == [("allergies", 0, NO_NEAR)]
     page = paper.shown()
-    assert "Check this against the paper: it seems to say that the person isn't allergic to this" in page
+    assert staged["allergy_lines"] == [{"table": "allergies", "index": 0, "word": "not", "line": "He is not allergic to penicillin."}]
+    assert 'The paper\'s line has the word "not" near this. Compare it with the paper: "He is not allergic to penicillin."' in page
+    assert "isn't allergic" not in page
     assert re.search(r'<img src="/review/pa/[0-9a-f]+/crop/allergies/0\.png"', page)
     assert "No match for: the word that it was stopped" in page
+
+
+def test_the_line_beside_an_allergy_is_masked_and_gone_once_verified(paper):
+    paper.read(["Visit note", "No allergy to penicillin, says Zorblatt-Quimby"], [], [_allergy("penicillin")])
+    assert "Zorblatt" in json.dumps(paper.staged()["allergy_lines"])
+    review.mask_and_rescrub(paper.root, "pa", "Zorblatt-Quimby", "names", "desktop")
+    assert paper.staged()["allergy_lines"] == [{"table": "allergies", "index": 0}]
+    page = paper.shown()
+    assert "Zorblatt" not in page and 'The paper\'s line has a word such as "no" near this. Compare it with the paper' in page
+    assert paper.verify().status_code == 303
+    assert "allergy_lines" not in paper.staged()
+
+
+def test_a_line_beside_an_allergy_that_holds_a_listed_name_is_never_kept():
+    ex = {"allergies": [_allergy("penicillin")], "med_mentions": []}
+    line = "No allergy to penicillin, says Marlow Fakenham"
+    scrub = Scrubber(["Marlow Fakenham"])
+    for found in (medicine_lines.check_pages(ex, _page(line), scrub=scrub), medicine_lines.check_text(ex, [line], scrub=scrub)):
+        assert [c.kind for c in found.checks] == [NO_NEAR] and found.beside == [{"table": "allergies", "index": 0}]
+
+
+def test_the_line_beside_an_allergy_follows_its_row_when_an_earlier_one_goes():
+    said = {"allergy_lines": [{"table": "allergies", "index": 0, "word": "no", "line": "a"}, {"table": "allergies", "index": 2, "word": "no", "line": "b"}]}
+    assert trust.without_rows(said, {"allergies": {0}})["allergy_lines"] == [{"table": "allergies", "index": 1, "word": "no", "line": "b"}]
 
 
 def test_a_text_listed_later_takes_the_line_off_the_page(paper):

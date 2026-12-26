@@ -232,7 +232,7 @@ CHECK_LABELS = {
     medicine_lines.NUMBER: "Check this against the paper: a number, a strength or a time read here isn't printed beside this medicine",
     medicine_lines.NAME: "Check this against the paper: this medicine's name isn't printed there as it was read",
     medicine_lines.STATUS: "Check this against the paper: whether this was started, stopped, changed or continued isn't what is printed beside it",
-    medicine_lines.DENIED: "Check this against the paper: it seems to say that the person isn't allergic to this",
+    medicine_lines.NO_NEAR: medicine_lines.says_no_near({}),  # with its word and its line, where they can be shown
     "text_not_on_lines": "the text doesn't match those lines",
     "line_not_in_document": "the cited line isn't in the document",
     "value_from_other_column": "the value stands under another measure's heading",
@@ -1308,6 +1308,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     author = _author(root, doc_id, staging)
     checks: dict[tuple[str, int], list[str]] = {}
     seconds, second_notes = _second_words(staging)
+    beside = {(b.get("table"), b.get("index")): medicine_lines.says_no_near(b) for b in staging.get("allergy_lines") or [] if isinstance(b, dict)}
     for c in [*staging.get("checks", []), *_author_checks(staging, draft.get("authored_by", author))]:
         try:
             checks.setdefault((str(c.get("table")), int(c["index"])), []).append(c["kind"])
@@ -1354,7 +1355,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
             out.append({
                 "only_date": kinds in (["date_unread"], ["event_date_unread"]),
                 "i": i, "page": item.get("page"), "place": place(item), "values": values, "drop": draft.get(f"{prefix}-{i}-drop") == "on",
-                "checks": [CHECK_LABELS.get(k, k.replace("_", " ")) + seconds.get((table, i, k), "") for k in kinds],
+                "checks": [(beside.get((table, i)) if k == medicine_lines.NO_NEAR else None) or CHECK_LABELS.get(k, k.replace("_", " ")) + seconds.get((table, i, k), "") for k in kinds],
                 "said": said,
                 "remembered_fact": remembered_fact,
                 "page_dropped": i in gone.get(table, set()),
@@ -2516,7 +2517,7 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         raise
     left_out = {t: {i for i in range(len(staging["record"].get(t) or [])) if _leaves(form, _tables()[t][0], i)} for t in _DAY_FIELDS}
     staging = staged | date_order.settled(staging, rec, left_out) | {"status": "verified", "verified_at": now}
-    for k in ("review", "reopened", "reading", "unread_lines"):  # the lines aren't listed again, and no later masking reads this file
+    for k in ("review", "reopened", "reading", "unread_lines", "allergy_lines"):  # the lines aren't listed again, and no later masking reads this file
         staging.pop(k, None)
     if isinstance(staging.get("unread_medicines"), list):  # that one was missing can still be said, without its text
         staging["unread_medicines"] = medicine_lines.pages_only(staging["unread_medicines"])
@@ -2579,6 +2580,8 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
         "revisions": kept_revisions(staging, current),
         "checks": [c for c in unseen if isinstance(c, dict) and ("table" in c and "index" in c or c.get("kind") in trust.SECOND_NO_ROW)],
     }
+    if not unseen:
+        staging.pop("allergy_lines", None)
     staging.pop("review", None)
     staging.pop("reading", None)  # one left by a correction made elsewhere since
     staging.pop("verified_at", None)
@@ -3272,6 +3275,9 @@ def mask_and_rescrub(
             if isinstance(medicines := staging.get("unread_medicines"), list):
                 staging["unread_medicines"] = left_out.masked_again([u for u in medicines if isinstance(u, dict) and "page" in u], scrubber)
                 changed = staging["unread_medicines"] != medicines or changed
+            if isinstance(beside := staging.get("allergy_lines"), list):
+                staging["allergy_lines"] = medicine_lines.beside_again([b for b in beside if isinstance(b, dict)], scrubber)
+                changed = staging["allergy_lines"] != beside or changed
             # A dismissed document keeps its draft under "dismissed_review" so
             # Restore can bring it back; it must be rescrubbed like a live one.
             for rev_key in ("review", "dismissed_review"):
