@@ -7,6 +7,7 @@ import re
 import threading
 import time
 import types
+from html import unescape
 from pathlib import Path
 
 import pytest
@@ -469,14 +470,18 @@ def test_extract_batch_limit_and_file_type_filter_without_gemini_key(fx, fake_ke
     _, client = _make_client(fx, mode="real")
 
     # GET /setup/run/extract renders both selectors and SRI enhance.js
-    r_preview = client.get("/setup/run/extract")
+    # A PDF waits and there is no key: no read form, but a link to each kind that needs none
+    first = client.get("/setup/run/extract").text
+    links = [unescape(h) for h in re.findall(r'href="(/setup/run/extract\?[^"]*)"', first)]
+    assert "Text, Word &amp; web pages only" not in first and any("file_type=csv" in h for h in links) and any("file_type=text" in h for h in links)
+    r_preview = client.get(next(h for h in links if "file_type=text" in h))
     assert r_preview.status_code == 200
     assert r_preview.headers["content-security-policy"] == SCRIPT_CSP
     assert f'src="/static/enhance.js" integrity="{_enhance_integrity()}"' in r_preview.text
+    # Without a key, neither the PDFs nor everything at once is offered while a PDF waits
+    assert "All ready files" not in r_preview.text and "PDFs &amp; scanned images only" not in r_preview.text
     for label in (
-        "All ready files",
         "Text, Word &amp; web pages only",
-        "PDFs &amp; scanned images only",
         "Mapped spreadsheets only",
         "All matching files",
         "3 files (test batch)",
