@@ -154,7 +154,7 @@ def test_a_value_with_a_comparator_is_listed_only_when_it_must_be_outside_its_ra
 
 
 def _row(**kw):
-    base = dict.fromkeys(("comparator", "value_std", "ref_low_std", "ref_high_std", "value_num", "ref_low", "ref_high"))
+    base = dict.fromkeys(("comparator", "value_std", "ref_low_std", "ref_high_std", "value_num", "ref_low", "ref_high", "unit_raw", "ref_text"))
     return base | kw
 
 

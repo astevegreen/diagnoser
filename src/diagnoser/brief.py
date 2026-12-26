@@ -117,7 +117,7 @@ from jinja2 import Environment, FileSystemLoader
 
 from diagnoser import allergy_log, allergy_words, history_form, ideas, issues, lab_partners, older_imports, papers_left, regimen
 from diagnoser.agent_scrub import birth_date
-from diagnoser.checks import outside
+from diagnoser.checks import outside, range_ends_inside, range_in_another_unit
 from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, iter_files
@@ -188,6 +188,7 @@ ABNORMAL_FLAGS = frozenset({
 # The flags that plainly mean a normal result. Any other is printed as recorded on a result that isn't here for its flag.
 NORMAL_FLAGS = frozenset({"", "n", "neg", "nl", "wnl", "nr", "normal", "negative", "in range", "within range", "in normal range", "within normal range",
                           "within normal limits", "within reference range", "non-reactive", "non reactive", "nonreactive", "not detected"})
+_NO_FLAG = " .,:;()[]"  # a flag of nothing but these says nothing; "*", "!", "+" and "-" may be a lab's own mark
 _WAYS = {**dict.fromkeys(("h", "hh", "hu", "high", "critical high"), "high"), **dict.fromkeys(("l", "ll", "lu", "low", "critical low"), "low")}
 KIND = "brief"
 PDF, HTML, INPUT = "brief.pdf", "brief.html", "brief.json"
@@ -359,13 +360,20 @@ def _lab_flag(r: dict, added: bool) -> str:
     """The lab's flag as recorded, or "" for one that says nothing abnormal. A result that prints beside the abnormal ones (`added`)
     keeps any flag but a plainly normal one, in words this app doesn't know or a bare sign ("High Risk", "*") too."""
     flag = (r["flag"] or "").strip()
-    normal = " ".join(flag.casefold().split()).strip(" .()[]") in NORMAL_FLAGS if added else not _flagged(flag)
+    normal = " ".join(flag.casefold().split()).strip(_NO_FLAG) in NORMAL_FLAGS if added else not _flagged(flag)
     return "" if normal else flag
 
 
 def _outside(r: dict) -> str | None:
     """"H" or "L" for a result outside the range printed with it (standard units where both are known). A `<` or `>` value counts only
-    when every value it allows is outside, the rule the review screen uses (`checks.outside`)."""
+    when every value it allows is outside, the rule the review screen uses (`checks.outside`). A range in another unit tells nothing."""
+    if range_in_another_unit(r["unit_raw"], r["ref_text"]):
+        return None
+    return _beyond(r)
+
+
+def _beyond(r: dict) -> str | None:
+    """`_outside` by the numbers alone, whatever units stand beside them."""
     v, lo, hi = _bounds(r)
     return None if v is None else outside(v, r["comparator"], lo, hi)
 
@@ -378,9 +386,12 @@ def _bounds(r: dict) -> tuple[float | None, float | None, float | None]:
 
 
 def _inside(r: dict) -> bool:
-    """Whether every value the result allows is inside its printed range: "<10" is inside 0-20, but not surely inside "<5"."""
+    """Whether every value the result allows is inside its printed range: "<10" is inside 0-20, but not surely inside "<5", and
+    14 isn't inside "<14". A range printed in another unit than the result's isn't compared."""
     v, lo, hi = _bounds(r)
-    if v is None or (lo is None and hi is None):
+    if v is None or (lo is None and hi is None) or range_in_another_unit(r["unit_raw"], r["ref_text"]):
+        return False
+    if v in (lo, hi) and r["comparator"] not in ("<", ">") and (lo is None or hi is None) and not range_ends_inside(r["ref_text"]):
         return False
     if r["comparator"] in ("<", "<="):
         return hi is not None and v <= hi and (lo is None or lo <= 0)
@@ -549,6 +560,8 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
     out["needs_confirmation"] = needs_confirmation
     latest = [mine[-1] for rs in series.values() if (mine := [r for r in rs if not mark(r.get("trust"))])]
     out["nothing"] = None if listed else _no_abnormal(latest)
+    shown = ids | {e.row["id"] for e in extra}
+    out["unjudged"] = " ".join(_unjudged([r for r in latest if r["id"] not in shown])) or None if listed else None
     out["range_sources"] = [{"key": f"S{i}", "body": b, "document": d, "year": y, "changed": c}
                             for i, (b, d, y, c) in enumerate(sources, 1)]
     return out
@@ -560,24 +573,32 @@ def _no_abnormal(latest: list[dict]) -> str:
     Both views list a result by what the lab printed (`SET_VIEW_LISTS`), so both speak of the lab's range, never of a set one."""
     if not latest:
         return "No blood test results have been checked in yet."
-    held: dict[str, list[dict]] = {"inside": [], "unsure": [], "bare": []}
-    for r in latest:
-        held[_judged(r)].append(r)
-    inside, unsure, bare = len(held["inside"]), held["unsure"], len(held["bare"])
+    inside = sum(_judged(r) == "inside" for r in latest)
     out = []
     if inside == len(latest):
         out.append("No test's latest checked result is marked outside the lab's range.")
     elif inside:
         out.append(f"Of {len(latest)} tests' latest checked results, {inside} {'is' if inside == 1 else 'are'} inside the lab's range or marked normal by the lab.")
+    out += _unjudged(latest)
+    newest = max((r["day"] or "" for r in latest), default="")
+    out.append("This covers only the papers checked so far" + (f"; the newest result in them is from {newest}." if newest else "; their results carry no date."))
+    return " ".join(out)
+
+
+def _unjudged(latest: list[dict]) -> list[str]:
+    """The sentences on the results that the app can't call inside or outside their range. Under a table of abnormal results they
+    stand too (`unjudged`), for the ones it doesn't show: else a "High Risk" would be left out without a word."""
+    unsure, bare = [r for r in latest if _judged(r) == "unsure"], sum(_judged(r) == "bare" for r in latest)
+    out = []
     if unsure:
-        names = f": {'; '.join(_as_printed(r) for r in unsure)}" if len(unsure) <= UNSURE_NAMED else ""
+        many = len(unsure) > UNSURE_NAMED
+        named = "; ".join(_as_printed(r) for r in unsure if not many or _beyond(r))  # a number past a range in another unit is always named
+        names = f"{', among them' if many else ''}: {named}" if named else ""
         out.append(f"{len(unsure)} result{' has' if len(unsure) == 1 else 's have'} a mark or value that the app can't judge{names}.")
     if bare:
         out.append(f"{bare} test{'' if bare == 1 else 's'} came with no flag and no range to compare with, so this page can't say whether "
                    f"{'its result is' if bare == 1 else 'their results are'} outside one.")
-    newest = max((r["day"] or "" for r in latest), default="")
-    out.append("This covers only the papers checked so far" + (f"; the newest result in them is from {newest}." if newest else "; their results carry no date."))
-    return " ".join(out)
+    return out
 
 
 UNSURE_NAMED = 5  # up to this many results that the app can't judge are named, with what the lab printed; past it they are counted
@@ -586,7 +607,7 @@ UNSURE_NAMED = 5  # up to this many results that the app can't judge are named, 
 def _judged(r: dict) -> str:
     """What can be said of a result that isn't listed as abnormal: "inside" its range (its lab's normal flag, or a value surely
     within the bounds), "unsure" (a flag in words this app doesn't know, or a value it can't place), or "bare" (nothing to go by)."""
-    if (r["flag"] or "").strip():
+    if (r["flag"] or "").strip(_NO_FLAG):
         return "unsure" if _lab_flag(r, True) else "inside"
     if _inside(r):
         return "inside"
@@ -597,7 +618,7 @@ def _judged(r: dict) -> str:
 def _as_printed(r: dict) -> str:
     """A result as its lab printed it: the test, its value, and its flag or range."""
     value = " ".join(x for x in (_value(r), r["unit_raw"]) if x) or "no value"
-    flag = (r["flag"] or "").strip()
+    flag = (r["flag"] or "").strip() if (r["flag"] or "").strip(_NO_FLAG) else ""
     beside = f', marked "{flag}"' if flag else f", range {_range(r)}" if _range(r) else ""
     return f"{r['analyte_raw']} {value}{beside}"
 
@@ -728,16 +749,31 @@ def _no_medicines(conn: sqlite3.Connection, profile: str) -> str:
 
 
 def _never_taken(p: dict) -> bool:
-    """Whether a period ends on the very day it starts: a stop is the first day not taken, so its dose was put right the same day."""
-    return p["stop_precision"] == "day" and regimen.said_start(p) == (p["stop_date"], "day")
+    """Whether a period surely ended by the day it started: a stop is the first day not taken, so its dose was put right the same day."""
+    return bool(p["stop_precision"]) and regimen.bounds(*regimen.said_start(p))[0] >= regimen.bounds(p["stop_date"], p["stop_precision"])[1]
+
+
+def _surely_taken(run: list[dict], at: int) -> bool:
+    """Whether the dose of `run[at]` was surely taken for a day or more, by the last day it can have begun and the first it can have
+    ended. A first dose with no start date was taken only if it was saved before that day, and its planned dates had begun by then; a
+    change with no date may have been put right at once."""
+    ended = regimen.bounds(run[at]["stop_date"], run[at]["stop_precision"])[0]
+    while True:
+        p = run[at]
+        if regimen.typed_start(p)[1] == "unknown":
+            sure = not p.get("by_change") and "" < p["saved"] < ended and (p["start_date"] or "") < ended
+        else:
+            sure = regimen.bounds(*regimen.said_start(p))[1] < ended
+        if sure or not at or _dose(run[at - 1]) != _dose(p):
+            return sure
+        at -= 1
 
 
 def _since(piece: dict, earlier: list[dict], today: str) -> dict:
     """What the list says of when a dose began, and of the ones before it (`regimen.Log.unbroken`): `since`, when this dose began,
     also when a wrong one was typed and put right the same day; `taking_since`, when the first of an unbroken run of doses began,
-    where that says more; `dose_before`, the last other dose, when the change from it was in the last `CHANGED_MONTHS` months and
-    both doses, and the date, are known. A dose that began and ended within one month or year known no closer may be a typing
-    mistake too, so nothing is said of the dose before then."""
+    where that says more; `dose_before`, the last other dose, when the change from it was in the last `CHANGED_MONTHS` months, both
+    doses and the date are known, and it was surely taken (`_surely_taken`): else it may be a typing mistake put right."""
     run, now = [p for p in earlier if not _never_taken(p)] + [piece], _dose(piece)
     at = len(run) - 1
     while at and now != NO_DOSE and _dose(run[at - 1]) == now:
@@ -745,8 +781,7 @@ def _since(piece: dict, earlier: list[dict], today: str) -> dict:
     (day, precision), (first, first_precision) = regimen.said_start(run[at]), regimen.said_start(run[0])
     before = run[at - 1] if at else None
     if before is not None:
-        maybe_wrong = before["stop_precision"] in ("month", "year") and regimen.said_start(before) == (before["stop_date"], before["stop_precision"])
-        if (precision == "unknown" or maybe_wrong or NO_DOSE in (now, _dose(before))
+        if (precision == "unknown" or not _surely_taken(run, at - 1) or NO_DOSE in (now, _dose(before))
                 or regimen.bounds(day, precision)[1] < _months_before(today, CHANGED_MONTHS)):
             before = None
     return {"since": day or NO_START, "taking_since": (first or NO_START) if (first, first_precision) != (day, precision) else None,
@@ -771,6 +806,12 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
     items: dict[str, list[dict]] = {}
     for p in regimen._periods(conn, profile):
         items.setdefault(p["item_id"], []).append(p)
+    log = regimen._cached_log(conn)
+    pieces: dict[str, list[dict]] = {}  # as they stand today: the cache's rows can't know that no stop is dated ahead
+    for p in log.effective(today):
+        if p["stop_precision"] and p["item_id"] in items:
+            ends = {f"{end}_bounds": regimen.bounds(p[f"{end}_date"], p[f"{end}_precision"]) for end in ("start", "stop")}
+            pieces.setdefault(p["item_id"], []).append(items[p["item_id"]][0] | p | ends)
 
     def named(p: dict) -> str:
         return " ".join((p["name_entered"] or "").split()).casefold()
@@ -791,19 +832,16 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
     for item_id, ps in items.items():
         if states.get(item_id) == "planned":
             continue
-        ended = [p for p in ps if p["stop_bounds"] and p["stop_bounds"][0] <= today and p["start_bounds"][0] <= today]
+        ended = [p for p in pieces.get(item_id, ()) if p["stop_bounds"][0] <= today and p["start_bounds"][0] <= today]
         if not ended or again(ps[0]):
             continue
         last = ended[-1]
-        # A dose put right, or typed by mistake, on the day of the stop was never taken: the row gives the one before it.
-        run = [p for p in ended if (p["stop_date"], p["stop_precision"]) == (last["start_date"], "day") and not _never_taken(p)]
-        taken = run[-1] if run and _never_taken(last) else last
         dated = last["stop_precision"] != "unknown"
         if (last["stop_bounds"][1] if dated else last["start_bounds"][0]) < since:
             continue
         side = "side effect" if last["stopped_for_side_effect"] else ""
         reason = last["stop_reason"] or ""
-        row = {"name": last["name_entered"], "kind": last["kind"], "dose": _dose(taken),
+        row = {"name": last["name_entered"], "kind": last["kind"], "dose": _dose(log.last_taken(item_id, today, last["course"]) or last),
                "stopped": last["stop_date"], "precision": last["stop_precision"], "last_planned_day": regimen.planned_last_day(last),
                "reason": (f"{reason} (side effect)" if reason and side else reason or side) or None}
         at = min(last["stop_bounds"][1], today)
@@ -1113,8 +1151,9 @@ def _emptied(section: dict) -> dict:
         out["none_known"], out["instead"], out["unchecked"] = None, NOT_RECORDED, False
     if "waiting" in out:
         out["waiting"] = 0
-    if "nothing" in out:
-        out["nothing"] = None
+    for said in ("nothing", "unjudged"):
+        if said in out:
+            out[said] = None
     return out
 
 

@@ -72,8 +72,9 @@ holds those pieces, each with its course's ranges as JSON
 from a logged stop. A piece starts on its range's first day unless the logged
 start comes later, and stops on the day after its range's last day unless
 the logged stop comes earlier; the course's last piece keeps a logged stop's
-reason and side effect. Where a month or a year leaves the order unclear, the
-logged date stands, except an unknown start, which says nothing. A piece that
+reason and side effect. A start known to its month, its year or not at all
+counts from the first day it can mean, no earlier than the entries before it
+(`_spans`) and the range; `said_start` gives what was typed. A piece that
 follows another of the same period starts on its range's first day, and one
 that another follows stops after its range's last day: the gap between them
 is surely not taken.
@@ -114,6 +115,8 @@ from datetime import timedelta
 from decimal import Decimal
 
 from diagnoser.dates import not_yet
+
+from diagnoser.dates import local_day
 
 KINDS = ("rx", "otc", "vitamin", "supplement", "other")
 PRECISIONS = ("day", "month", "year", "unknown")
@@ -396,10 +399,36 @@ class Log:
         plan = self.plan(item_id)
         return next_day(plan[-1][1]) if plan else None
 
-    def effective(self) -> list[dict]:
+    def effective(self, today: str | None = None) -> list[dict]:
         """The periods cut to their course's planned ranges (module docstring), in the logged order, each period's
-        pieces in date order. Each carries `planned_ranges`."""
-        return [piece for p in self.periods for piece in _cut(p, self.plans.get(p.get("course"), ()))]
+        pieces in date order. Each carries `planned_ranges`. `today` as `pieces` takes it."""
+        return [piece for _n, pieces in self.pieces(today) for piece in pieces]
+
+    def pieces(self, today: str | None = None) -> list[tuple[int, list[dict]]]:
+        """Each logged period's place, from 1, and its pieces (`_cut`). With `today`, a stop or change that may be later is read
+        as no later, since the page takes none dated ahead; `rebuild` leaves it out, so that its rows don't change by the day."""
+        courses: dict[object, list[dict]] = {}
+        for p in self.periods:
+            courses.setdefault(p.get("course"), []).append(p)
+        spans = {id(p): span for mine in courses.values() for p, span in zip(mine, _spans(mine, today))}
+        return [(n, _cut(p, self.plans.get(p.get("course"), ()), spans[id(p)])) for n, p in enumerate(self.periods, 1)]
+
+    def last_taken(self, item_id: str, today: str, course: object) -> dict | None:
+        """The period whose dose was the last of an item's that may have had a day: a dose put right, or typed by mistake, on the day
+        of the stop had none. Read back from `course`, as a later one may never have been taken; one before it counts only when it
+        stopped on the very day the next began. None when none had any."""
+        mine = [p for p in self.periods if p["item_id"] == item_id]
+        while mine and mine[-1]["course"] != course:
+            mine.pop()
+        for at, (p, (s_lo, _s_hi, _e_lo, e_hi)) in reversed(list(enumerate(zip(mine, _spans(mine, today))))):
+            ranges = [(a, next_day(b)) for a, b in self.plans.get(p["course"], ())] or [(_MIN, _MAX)]
+            if any(max(s_lo, a) < min(e_hi, c, next_day(today)) for a, c in ranges):
+                return p
+            before = mine[at - 1] if at else None
+            if before is None or (before["course"] != p["course"] and (
+                    p["start_precision"] != "day" or (before["stop_date"], before["stop_precision"]) != (p["start_date"], "day"))):
+                return None
+        return None
 
     def course(self, item_id: str, past: bool = False) -> list[dict]:
         """The periods, as logged, of the item's open course; with `past`, of its last course that has stopped. Empty
@@ -424,10 +453,10 @@ class Log:
             return False
         return bounds(mine[0]["stop_date"], mine[0]["stop_precision"])[1] < plan[0][0]
 
-    def never_taken(self) -> list[dict]:
+    def never_taken(self, today: str | None = None) -> list[dict]:
         """The last period of each stopped course that surely ran on none of its planned days, in the logged order: it was
         never taken, so `effective` has nothing of it. For the page alone; nothing that counts what was taken reads it."""
-        taken = {piece["course"] for piece in self.effective()}
+        taken = {piece["course"] for piece in self.effective(today)}
         last = {p["course"]: p for p in self.periods if p["course"] not in taken and self.plans.get(p["course"])}
         return [p for p in last.values() if p["stop_precision"] is not None]
 
@@ -453,13 +482,16 @@ class Log:
         if plan and today >= next_day(plan[-1][1]):
             return ("ended", None) if period["stop_precision"] is None else (None, None)  # a stopped course's plan ended first
         course = _mark_later_changes([dict(p) for p in self.periods if p["item_id"] == item_id and p.get("course") == period.get("course")])
-        pieces = [x for p in course for x in _cut(p, plan)] if plan else course
+        pieces = [x for p, span in zip(course, _spans(course)) for x in _cut(p, plan, span)] if plan else course
         now = [x for x in pieces if current(x, today)]
         for x in pieces:
             x.pop("from_its_day", None)  # only `current` needs it: hand back the period as logged
         if now:
             return "current", now[-1]
-        return "planned", next((x for x in pieces if bounds(x["start_date"], x["start_precision"])[0] > today), None)
+        ahead = [x for x in pieces if bounds(x["start_date"], x["start_precision"])[0] > today]
+        first = min((bounds(x["start_date"], x["start_precision"])[0] for x in ahead), default=None)
+        # a dose changed on a day known no closer may leave the old dose a piece from that same day: the latest dose is the next one
+        return "planned", next((x for x in reversed(ahead) if bounds(x["start_date"], x["start_precision"])[0] == first), None)
 
     def unbroken(self, item_id: str, piece: dict) -> list[dict]:
         """The pieces of an item's log that lead up to `piece` (as `state` gives it) without a break, oldest first: a dose
@@ -475,8 +507,10 @@ class Log:
         first = at
         while first > 0:
             before, after = mine[first - 1], mine[first]
-            same_day = (before["stop_date"], before["stop_precision"]) == said_start(after)
-            if after.get("start_unsaid") and bounds(before["start_date"], before["start_precision"])[0] > after["start_date"]:
+            stop = (before["stop_date"], before["stop_precision"])
+            same_day = stop == said_start(after) or (before["course"] == after["course"] and stop == typed_start(after))
+            began, since = bounds(before["start_date"], before["start_precision"])[0], bounds(after["start_date"], after["start_precision"])[0]
+            if after["planned_ranges"] and began > since and (after.get("start_unsaid") or began >= bounds(after["stop_date"], after["stop_precision"])[1]):
                 break  # the dose before, in a later planned range: which came first in this one isn't known
             if not same_day or (before["course"] != after["course"] and after["start_precision"] != "day"):
                 break
@@ -544,6 +578,7 @@ class Log:
                 "stop_date": None, "stop_precision": None, "body_site": _text(ev, "body_site"), "reason": _text(ev, "reason"),
                 "prescriber": _text(ev, "prescriber"), "stop_reason": None, "stopped_for_side_effect": 0,
                 "notes": _text(ev, "notes"), "source": source,
+                "saved": local_day(ev.get("ts")),  # the day the entry was made: a start with no date had surely come by then
             }
             self.courses += 1
             self._open(period | {"course": self.courses})
@@ -680,26 +715,48 @@ def _mark_later_changes(periods: list[dict]) -> list[dict]:
 
 
 def said_start(p: dict) -> tuple[str | None, str]:
-    """A period's or piece's start as a page may say it: (None, "unknown") for a dose that a change with no date opened. Under a
-    plan `_cut` counts such a dose from its range's first day, which nobody gave for it."""
-    return (None, "unknown") if p.get("start_unsaid") else (p["start_date"], p["start_precision"])
+    """A period's or piece's start as a page may say it: as typed ("2026-11"), or (None, "unknown") for a dose that a change
+    with no date opened. Under a plan `_cut` counts such a dose from its range's first day, which nobody gave for it."""
+    return p.get("start_unsaid") or (p["start_date"], p["start_precision"])
 
 
-def _cut(p: dict, plan: tuple[tuple[str, str], ...]) -> list[dict]:
+def typed_start(p: dict) -> tuple[str | None, str]:
+    """A period's or piece's start as logged, also where `_cut` moved it to a planned range's first day."""
+    return p.get("typed_start") or (p["start_date"], p["start_precision"])
+
+
+def _spans(mine: list[dict], today: str | None = None) -> list[tuple[str, str, str, str]]:
+    """The earliest and latest day that each period's start and stop can mean, given the entries around it: `mine` are periods in the
+    logged order, and no entry comes before the one logged before it. By their dates alone where those contradict each other."""
+    dates = [bounds(p[f"{end}_date"], p[f"{end}_precision"]) if p[f"{end}_precision"] else (_MAX, _MAX) for p in mine for end in ("start", "stop")]
+    if today is not None:
+        dates = [(lo, min(hi, today) if lo <= today else hi) for lo, hi in dates]
+    lows, highs = [lo for lo, _hi in dates], [hi for _lo, hi in dates]
+    for n in range(1, len(dates)):
+        lows[n] = max(lows[n], lows[n - 1])
+    for n in reversed(range(len(dates) - 1)):
+        highs[n] = min(highs[n], highs[n + 1])
+    if any(lo > hi for lo, hi in zip(lows, highs)):
+        lows, highs = [lo for lo, _hi in dates], [hi for _lo, hi in dates]
+    return [(lows[n], highs[n], lows[n + 1], highs[n + 1]) for n in range(0, len(dates), 2)]
+
+
+def _cut(p: dict, plan: tuple[tuple[str, str], ...], span: tuple[str, str, str, str]) -> list[dict]:
     """One logged period as its course's plan cuts it (module docstring): itself without a plan, else a piece per
-    range it may overlap, none when it overlaps none (a dose change in a gap that the next change replaces)."""
+    range it may overlap, none when it overlaps none (a dose change in a gap that the next change replaces). `span` is its
+    `_spans`."""
     if not plan:
         return [p | {"planned_ranges": None}]
-    s_lo, s_hi = bounds(p["start_date"], p["start_precision"])
-    e_lo, e_hi = bounds(p["stop_date"], p["stop_precision"]) if p["stop_precision"] else (_MAX, _MAX)
+    s_lo, s_hi, e_lo, e_hi = span
     spans = [(a, next_day(b)) for a, b in plan if s_lo < next_day(b) and e_hi > a]
     out = []
     for n, (a, c) in enumerate(spans):
         piece = p | {"planned_ranges": ranges_json(plan)}
-        if n > 0 or p["start_precision"] == "unknown" or s_hi <= a:
-            piece.update(start_date=a, start_precision="day")
-        if p.get("by_change") and p["start_precision"] == "unknown":
-            piece["start_unsaid"] = True
+        first = max(a, s_lo)
+        if bounds(p["start_date"], p["start_precision"])[0] < first:
+            piece.update(start_date=first, start_precision="day", typed_start=(p["start_date"], p["start_precision"]))
+            if s_hi > first and (p.get("by_change") or p["start_precision"] != "unknown"):  # it may have begun later than this range's first day
+                piece["start_unsaid"] = (p["start_date"], p["start_precision"])
         if n < len(spans) - 1:  # a gap follows: no stop, so none of its reason
             piece.update(stop_date=c, stop_precision="day", stop_reason=None, stopped_for_side_effect=0)
         elif p["stop_precision"] is None or e_lo >= c:  # the plan ends it, no later than a logged stop (whose reason stays)
@@ -763,8 +820,7 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
              json.dumps(it["rxcui_ingredients"], sort_keys=True, ensure_ascii=False, separators=(",", ":")), it["form_route"]),
         )
     # Each logged period's place is its id, whether or not planned dates leave a piece of it (module docstring).
-    periods = [(n + k * PIECE_STEP, piece) for n, p in enumerate(log.periods, 1)
-               for k, piece in enumerate(_cut(p, log.plans.get(p["course"], ())))]
+    periods = [(n + k * PIECE_STEP, piece) for n, pieces in log.pieces() for k, piece in enumerate(pieces)]
     for n, p in periods:
         conn.execute(
             f"INSERT INTO regimen_periods (period_id, {', '.join(_PERIOD_COLS)}) VALUES ({', '.join('?' * (len(_PERIOD_COLS) + 1))})",
@@ -799,11 +855,22 @@ def _periods(conn: sqlite3.Connection, profile: str) -> list[dict]:
         for r in conn.execute(query, (profile,)):
             d = dict(r)
             d["start_bounds"] = bounds(d["start_date"], d["start_precision"])
-            d["stop_bounds"] = bounds(d["stop_date"], d["stop_precision"]) if d["stop_precision"] else None
+            d["stop_bounds"] = _stop_bounds(d)
             out.append(d)
         return _mark_later_changes(out)
     finally:
         conn.row_factory = before
+
+
+def _stop_bounds(p: dict) -> tuple[str, str] | None:
+    """The first and last day a period's stop can mean, None while it is open. A planned piece is over by its range's end, also where
+    the stop's own month or year reaches past it."""
+    if not p["stop_precision"]:
+        return None
+    lo, hi = bounds(p["stop_date"], p["stop_precision"])
+    began = bounds(p["start_date"], p["start_precision"])[0]
+    ends = [next_day(r["to"]) for r in json.loads(p.get("planned_ranges") or "[]") if r["from"] <= began <= r["to"]]
+    return lo, min([hi, *ends]) if lo < min([hi, *ends]) else hi
 
 
 def _may_overlap(p: dict, first: str, last: str) -> bool:
@@ -820,7 +887,7 @@ def current(p: dict, today: str) -> bool:
     refused such a date) leaves the period current until then, as `context` reads it ("active"). A period that a
     later-dated dose change opened counts only from its day, once the doses before it have begun (`from_its_day`)."""
     start = bounds(p["start_date"], p["start_precision"])
-    stop = bounds(p["stop_date"], p["stop_precision"]) if p["stop_precision"] else None
+    stop = _stop_bounds(p)
     if not p.get("planned_ranges"):
         began = p.get("from_its_day")
         if began is not None and began <= today:

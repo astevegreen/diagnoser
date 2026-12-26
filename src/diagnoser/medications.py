@@ -747,9 +747,9 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         else:
             ended[item_id] = {"last": plan[-1]["last"], "end": regimen.next_day(plan[-1]["last"]), "plan": plan}
     history = []
-    never = log.never_taken()  # shown in the history as never taken; it has no piece among `effective`
+    never = log.never_taken(today)  # shown in the history as never taken; it has no piece among `effective`
     never_courses = {p["course"] for p in never}
-    newest_first = sorted(log.effective() + never, key=lambda p: regimen.bounds(p["start_date"], p["start_precision"])[0], reverse=True)
+    newest_first = sorted(log.effective(today) + never, key=lambda p: regimen.bounds(p["start_date"], p["start_precision"])[0], reverse=True)
     for p in newest_first:
         if p["item_id"] not in items:
             continue

@@ -166,13 +166,16 @@ def test_a_plan_needs_an_open_course_and_a_change_after_its_end_is_skipped():
 
 
 @pytest.mark.parametrize("start, precision, first", [
-    ("2027-01", "month", "2027-01"),       # the month may begin after the range's first day: the logged start stands
+    ("2027-01", "month", "2027-01-10"),    # some time that month: from the range's first day, and `said_start` keeps the month
+    ("2027", "year", "2027-01-10"),
     ("2026-12", "month", "2027-01-10"),    # surely before the range: the range's first day
     (None, "unknown", "2027-01-10"),       # an unknown start says nothing
 ])
-def test_a_vague_start_stands_only_where_the_order_is_unclear(start, precision, first):
+def test_a_start_before_the_range_counts_from_its_first_day(start, precision, first):
     log = replay(added(), started(start, precision=precision), planned(plan(("2027-01-10", "2027-01-31"))))
-    assert log.effective()[0]["start_date"] == first
+    (piece,) = log.effective()
+    assert piece["start_date"] == first
+    assert regimen.said_start(piece) == ((start, precision) if start and start.startswith("2027") else (first, "day"))
 
 
 def test_check_tries_a_plan_without_changing_the_log():
