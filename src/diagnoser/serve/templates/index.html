@@ -48,7 +48,7 @@
 {% if cfg_error %}
 <section><h2>This computer's settings</h2><p class="banner fail">{{ cfg_error | linked }}</p></section>
 {% elif not cfg %}
-<section><h2>This computer's settings</h2><p class="banner warn">This computer isn't set up yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
+<section><h2>This computer's settings</h2><p class="banner warn">This computer isn't set up yet. Ask the person who set this up to finish it.</p></section>
 {% else %}
 
 {% set encryption_off = enc and cfg.portable and not enc.ok %}
@@ -218,6 +218,8 @@
         {% endfor %}
       </ul>
       {% endif %}
+      {% elif dash.meds_unlisted %}
+      <p class="muted">No medicine is on the list yet, but {{ dash.meds_unlisted }}. <a href="/medications?profile={{ active_profile }}#reconcile">Answer each one under Differences to sort out</a>.</p>
       {% else %}
       <form method="post" action="/medications/{{ active_profile }}" id="home-med-confirm">
         <input type="hidden" name="action" value="confirm">
@@ -233,9 +235,9 @@
         </ul>
         <p class="muted hint">Unticking alone doesn't stop an item. <a href="/medications?profile={{ active_profile }}#confirm">Stop it on Medications</a>.</p>
         {% else %}
-        <p class="muted">Nothing is being taken.</p>
+        <p class="muted">{{ "Nothing on the list is taken today." if dash.meds_listed else "Nothing is being taken." }}</p>
         {% endif %}
-        <button type="submit" class="{{ '' if dash.meds_stale else 'secondary' }}">{{ 'Confirm current list' if dash.meds_current else 'Confirm: nothing is being taken' }}</button>
+        <button type="submit" class="{{ '' if dash.meds_stale else 'secondary' }}">{{ 'Confirm current list' if dash.meds_current else 'Confirm: nothing on the list is taken today' if dash.meds_listed else 'Confirm: nothing is being taken' }}</button>
       </form>
       {% endif %}
     </div>
@@ -348,7 +350,7 @@
     {% elif dash.follow_ups_unread %}
     <p class="muted">The follow-ups couldn't be read.</p>
     {% elif not dash.cache_ready %}
-    <p class="muted">Your records database isn't ready yet. Click <a href="/setup#update-database">Update database on Setup</a>. (Terminal: <code>uv run diagnoser rebuild</code>.)</p>
+    <p class="muted">Your records database isn't ready yet. Click <a href="/setup#update-database">Update database on Setup</a>.</p>
     {% elif dash.follow_ups_open_count %}
     <div class="dash-card-body">
       <p class="kpi-line">
@@ -531,7 +533,7 @@
     {% else %}
     <p class="banner {{ 'ok' if layout.ok and not layout.warnings and not layout.our_tmp else ('fail' if not layout.ok else 'warn') }}">{{ layout.summary() }}</p>
     {% if not layout.ok or layout.warnings or layout.import_candidates %}
-    <pre>{{ layout.details() }}</pre>
+    <pre>{{ layout.details() | page_words }}</pre>
     {% endif %}
     {% endif %}
   </section>
@@ -541,7 +543,7 @@
     {% if inv is none or inv.error %}
     <p class="banner fail">{{ (inv.error if inv else "No data root configured.") | linked }}</p>
     {% elif not inv.count %}
-    <p class="muted">No files have been listed yet. Add your records folders, then press <a href="/setup#step-inventory">Scan record folders on Setup</a>. (Terminal: <code>uv run diagnoser inventory</code>.)</p>
+    <p class="muted">No files have been listed yet. Add your records folders, then press <a href="/setup#step-inventory">Scan record folders on Setup</a>.</p>
     {% else %}
     <p>{{ inv.count }} file(s){% for profile, t in inv.totals.items() if profile %}; <code>{{ profile }}</code> {{ t.documents }} document(s), {{ t.pages }} page(s){% endfor %}.</p>
     {% if inv.pending %}<p class="banner warn"><a href="/inventory#assign">{{ inv.pending }} file(s) need a profile</a>.</p>{% endif %}

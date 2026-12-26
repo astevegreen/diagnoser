@@ -44,7 +44,12 @@ def read_note(state, cfg, note: note_reading.Held, transcriber, *, on_progress=N
     if rep.cancelled or (not rep.staged and cancel is not None and cancel.is_set()):
         raise tasks.TaskCancelled("Cancelled. The note is as it was. If Gemini had already answered, its reply is kept and reading again is free.")
     if not rep.staged:
-        reason = rep.stopped or next(iter(rep.skipped), "the document was not read")
+        if trouble := setup_page.gemini_trouble(rep):
+            why, fix = trouble
+            if fix.href == "/setup/run/extract":  # a note is read again from its own page
+                fix = setup_page.FixAction("Back to this document", f"/review/{note.profile}/{note.doc_id}")
+            raise setup_page.NotAllRead(f"The document wasn't read. {why} The note is as it was.", fix, 0, 1)
+        reason = next(iter(rep.skipped), "the document was not read")
         if "paid once" in reason:
             reason = "Gemini's reply didn't fit, so no results were read. It was charged once; reading again sends the document again"
         raise UserError(f"{reason.rstrip('.')}. The note is as it was")
@@ -195,6 +200,8 @@ def router(state) -> APIRouter:
                 )
             except tasks.TaskCancelled as exc:
                 tasks.finish_task(state, task.task_id, status="cancelled", summary=str(exc))
+            except setup_page.NotAllRead as exc:
+                tasks.finish_task(state, task.task_id, status="failed", error=str(exc), next_step=(exc.fix.href, exc.fix.label), papers=(0, 1))
             except UserError as exc:
                 tasks.finish_task(state, task.task_id, status="failed", error=plain(exc, 422)[0])
             except Exception as exc:

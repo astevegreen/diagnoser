@@ -33,6 +33,7 @@ stop the run on a rejected key (401, 403) or a used-up quota (429).
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -72,6 +73,7 @@ class RejectedReply(UserError):
 # ---- Gemini's failures, by status code ------------------------------------------------
 
 KEY_CODES = (401, 403)  # the key is wrong, revoked or not allowed this model: every call would fail
+_KEY_WORDS = re.compile(r"API_KEY_INVALID|api key (?:not valid|expired)", re.IGNORECASE)  # a key Gemini doesn't know gets a 400, told by its words
 QUOTA_CODE = 429  # the quota is used up: every call would fail until it resets
 RETRY_CODES = (500, 503)  # Gemini's own trouble: worth another attempt
 ATTEMPTS = 3  # a call that gets 500 or 503 is sent at most this many times in all
@@ -139,7 +141,7 @@ def gemini_error(exc: BaseException, tries: int = 1) -> GeminiError | None:
 
     if isinstance(exc, errors.APIError):
         code = exc.code if isinstance(exc.code, int) else None
-        if code in KEY_CODES:
+        if code in KEY_CODES or (code == 400 and _KEY_WORDS.search(str(exc))):
             return GeminiError(f"Gemini: {KEY_REJECTED} (HTTP {code})", KEY_REJECTED, code)
         if code == QUOTA_CODE:
             return GeminiError(f"Gemini: {QUOTA_REACHED} (HTTP {code})", QUOTA_REACHED, code)

@@ -65,11 +65,11 @@ from markupsafe import Markup
 
 from diagnoser import body_scans, cultures, docname, events, gates, home_readings, markdown_view, microbiome, score_charts, skipped, test_numbers, verifylock, vital_signs
 from diagnoser.config import ConfigError, Context, MachineConfig
-from diagnoser.dates import is_iso_day, local_day
+from diagnoser.dates import day_words, is_iso_day, local_day
 from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
-from diagnoser.serve import banner_links
+from diagnoser.serve import banner_links, page_words
 from diagnoser.serve import tour as _tour
 from diagnoser.serve import upkeep
 from diagnoser.serve.dashboard import backup_due
@@ -114,7 +114,9 @@ _env.filters["place"] = place  # a row's page or lines, one label on every scree
 _env.filters["is_iso_day"] = is_iso_day
 _env.filters["doc_label"] = docname.label  # a document by its type and date, never its id alone (docname.py)
 _env.filters["local_day"] = local_day  # a ruling's UTC stamp, shown as the day it was here (as the brief and record-differential)
+_env.filters["day_words"] = day_words  # a date for a person to read, with the month as a word
 _env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
+_env.filters["page_words"] = page_words.page_words  # a message as the page says it, with no command in it
 _env.filters["linked"] = banner_links.linked  # a banner's text, with the pages it names as links
 _env.filters["person"] = lambda token, nav: next((p["display_name"] for p in (nav or {}).get("profiles_meta", ()) if p["token"] == token), token)
 _env.globals["backup_due"] = backup_due
@@ -134,7 +136,7 @@ MESSAGES = {
     "profile_saved": ("ok", "Saved."),
     "revoked": ("warn", "Confirmation removed. AI tools can't read your records through Diagnoser on this computer any more."),
     "both": ("warn", "Tick both boxes, after checking both settings, to confirm."),
-    "noconfig": ("warn", "This computer isn't set up yet. Run `uv run diagnoser init <data root>` first."),
+    "noconfig": ("warn", "This computer isn't set up yet. Ask the person who set this up to finish it."),
     "reextracted": ("ok", "Re-extracted under the current mapping; check the rows below."),
     "assigned": ("ok", "Saved. Your answers are kept when Diagnoser looks in your folders again."),
     "folder_saved": ("ok", "Saved. Papers in that folder now belong to who you said."),
@@ -203,7 +205,7 @@ MESSAGES = {
     "source_picked": ("ok", "Preferred source saved."),
     "source_rejected": ("ok", "Source mapping proposal rejected."),
     "tour_opening": ("ok", "The tour opens in a window of its own in a few seconds, on made-up records. This window stays on yours."),
-    "tour_failed": ("fail", "The tour window couldn't be started. In a terminal, run `uv run diagnoser serve --fixtures --tour`."),
+    "tour_failed": ("fail", "The tour window couldn't be started. Try once more, or ask the person who set this up."),
     "med_added": ("ok", "Added to the log."),
     "med_started": ("ok", "Started. It is on the current list."),
     "med_start_corrected": ("ok", "Start date corrected."),
@@ -930,7 +932,7 @@ def create_app(state: ServeState) -> FastAPI:
     async def cache_unreadable(request: Request, exc: sqlite3.DatabaseError):
         state.log(exc)
         return _closed(request, 503, "The records database can't be read", (
-            "Press Update database on Setup (terminal: `uv run diagnoser rebuild`), then reload this page. It makes a new database from your files. "
+            "Press Update database on Setup, then reload this page. It makes a new database from your files. "
             f"If this comes back after that, look for the newest error file in {_logs_hint(state)}."
         ))
 

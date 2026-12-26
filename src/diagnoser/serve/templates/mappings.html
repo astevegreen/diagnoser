@@ -48,13 +48,13 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
 {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
 
 {% if model is none %}
-<section><p class="banner warn">This machine has no config yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
+<section><p class="banner warn">This machine has no config yet. Ask the person who set this up to finish it.</p></section>
 {% else %}
 
 <section id="waiting">
   <h2>Test names without a code</h2>
   {% if not model.cache %}
-  <p class="banner warn">There is no records database yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p>
+  <p class="banner warn">There is no records database yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page.</p>
   {% elif model.waiting %}
   {% if model.suggested %}
   <form method="post" action="/mappings" id="suggested">

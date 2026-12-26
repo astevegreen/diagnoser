@@ -172,6 +172,8 @@ class ExtractReport:
     second_failed: int = 0  # ... and those it should have read and didn't: their rows wait in Review
     second_same: bool = False  # Gemini said the second model is the first one under another name
     stopped: str = ""  # why the run stopped early on Gemini errors: a key, a quota, or Gemini unavailable
+    to_read: int = 0  # documents the run set out to read; `staged` of them were
+    unanswered: dict[str, int] = field(default_factory=dict)  # the kinds of Gemini failure met (`GeminiError.kind`) -> documents
     left: int = 0  # documents the stop left unread (a key or quota stop counts the one it hit); they wait for the next run
 
     def rows_read(self) -> str:
@@ -1660,7 +1662,7 @@ def run_extract(
             to_read.append(doc_id)
     batch.hold(to_read)
 
-    total = len(to_read)
+    total = rep.to_read = len(to_read)
     if on_progress is not None:
         on_progress(0, total)
     if cancel is not None and hasattr(transcriber, "cancel"):
@@ -1737,6 +1739,7 @@ def run_extract(
                 if failed is None:
                     in_a_row = 0
                 else:
+                    rep.unanswered[failed.kind] = rep.unanswered.get(failed.kind, 0) + 1
                     if on_error and (failed.kind, failed.code) not in logged:  # Gemini's own words, once per kind
                         logged.add((failed.kind, failed.code))
                         rep.problems.append(f"{failed}: Gemini's answer in {on_error(failed.__cause__ or failed)}")

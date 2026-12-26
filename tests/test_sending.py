@@ -131,7 +131,8 @@ def test_no_file_without_an_author_is_sent_by_any_path(home):
     assert ids == [] and preview.total_ready == 0
     assert setup_page.preview_extract(home.fx.cfg).skipped["nobody has said who wrote it"] == len(pending)
     state = ServeState(ctx=home.fx.ctx, port=PORT, mode="real")
-    assert "No new files were read" in setup_page.run_extract_action(state, home.fx.cfg, home.fake)
+    with pytest.raises(setup_page.NotAllRead, match="No papers were read. .*Some wait for you on Read new papers: say who wrote them"):
+        setup_page.run_extract_action(state, home.fx.cfg, home.fake)
     assert home.fake.calls == []
 
 
@@ -930,7 +931,8 @@ def test_the_promise_holds_through_the_run(home, monkeypatch, when):
         _after_the_check(monkeypatch, both_a_clinics)
     else:
         home.fake = Meanwhile(both_a_clinics)
-    _action(home)
+    with pytest.raises(setup_page.NotAllRead):  # and the page says that nothing was read
+        _action(home)
     assert len(home.fake.calls) == (0 if when == "after the check" else 1)
     assert all(r.author == "self" for r in home.fake.calls)
 

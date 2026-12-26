@@ -53,9 +53,10 @@ from diagnoser import (
 from diagnoser.config import (
     EXTRACT_PAGE_CEILING, SECOND_MODEL_RE, ConfigError, Context, MachineConfig, same_model, validate_exclude_pattern,
 )
-from diagnoser.dates import local_day, normalize_compact_date, normalize_valid_compact_date
+from diagnoser.dates import is_ahead, local_day, normalize_compact_date, normalize_valid_compact_date, not_yet
 from diagnoser.errors import UserError, log_exception, redact
 from diagnoser.paths import _canon, atomic_write_text, is_exclude_pattern, is_within, nfc
+from diagnoser.serve.page_words import page_words
 from diagnoser.serve.tasks import TaskCancelled
 
 _PROFILE_RE = re.compile(layout.PROFILE)
@@ -1343,6 +1344,8 @@ def save_profile(root: Path, profile: str, form: dict[str, str], cfg: MachineCon
             date.fromisoformat(birth_raw)
         except ValueError:
             raise UserError("That birth date isn't a real calendar date.") from None
+        if is_ahead(birth_raw):
+            raise UserError(f"{not_yet(birth_raw)}. Check the birth date.")
 
     sex_given = "sex" in form
     sex = _sex_field(form.get("sex"))
@@ -1536,6 +1539,8 @@ def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
             date.fromisoformat(birth_raw)
         except ValueError:
             raise UserError("That birth date isn't a real calendar date.") from None
+        if is_ahead(birth_raw):
+            raise UserError(f"{not_yet(birth_raw)}. Check the birth date.")
 
     sex = _sex_field(one("sex"))
     order = _order_field(one("date_order"))
@@ -1647,7 +1652,11 @@ def redact_message(
     *,
     extra_labels: dict[str, str] | None = None,
 ) -> str:
-    """Redact file paths, API keys, and listed personal identifiers from any message shown in HTML."""
+    """Any message shown in HTML: file paths, API keys and listed personal identifiers redacted, and in the page's own words."""
+    return page_words(_redacted(ctx, cfg, text, extra_labels=extra_labels))
+
+
+def _redacted(ctx: Context, cfg: MachineConfig | None, text: str, *, extra_labels: dict[str, str] | None = None) -> str:
     labels = ctx.path_labels(cfg)
     if extra_labels:
         labels = {**labels, **extra_labels}
@@ -1784,7 +1793,7 @@ def explain_error(
     is_fixtures: bool = False,
 ) -> tuple[str, list[FixAction]]:
     """Redact an error and translate recoverable gate/setup errors into plain English + FixActions."""
-    redacted = redact_message(ctx, cfg, text, extra_labels=extra_labels)
+    redacted = _redacted(ctx, cfg, text, extra_labels=extra_labels)
     low = redacted.lower()
 
     plain = redacted
@@ -1804,8 +1813,8 @@ def explain_error(
         )
     elif "no record folders" in low or "no [raw_roots]" in low:
         plain = (
-            "No record folders are set up on this computer yet. Check machine status on the Home page "
-            "or run `uv run diagnoser doctor` in a terminal."
+            "No record folders are set up on this computer yet. Look under Data folder on the Home page, "
+            "or ask the person who set this up."
         )
     elif "no backup key" in low or "backup --new-key" in low:
         plain = (
@@ -1822,7 +1831,7 @@ def explain_error(
         plain = "Some files from a shared folder need a person assigned first. Open Inventory to assign each file."
 
     fixes = suggest_fixes(plain, action=action, status_code=status_code, is_fixtures=is_fixtures)
-    return plain, fixes
+    return page_words(plain), fixes
 
 
 def _write_action_log(logs_dir: Path, prefix: str, text: str) -> None:
@@ -2483,6 +2492,77 @@ def check_extract_pages(
     )
 
 
+class NotAllRead(UserError):
+    """A run that stopped early or read nothing, in plain words. `read` of the `total` papers it set out to read were read, and
+    `fix` is the one place to go on from."""
+
+    def __init__(self, message: str, fix: FixAction, read: int = 0, total: int = 0):
+        super().__init__(message)
+        self.fix, self.read, self.total = fix, read, total
+
+
+_AGAIN = FixAction("Back to New papers", "/setup/run/extract")
+_NEW_KEY = FixAction("Put in a new AI reader key", "/setup#gemini-key")
+_NO_ANSWER = ("The AI reader is too busy or isn't answering just now. Wait a while, then try again.", _AGAIN)
+# Why Gemini read nothing more, in ordinary words, and where to go. The first kind that a run met is said, in this order.
+_GEMINI_TROUBLE = {
+    transcribe.KEY_REJECTED: ("The AI reader key saved on this computer was refused, so no paper can be read with it. "
+                              "Put in a new key on Setup, then read the papers again.", _NEW_KEY),
+    transcribe.QUOTA_REACHED: ("The AI reader's limit is used up for now: the number of papers it reads in a day, or the money set aside for it. "
+                               "Try again tomorrow. If it says the same then, ask the person who set this up to look at the limit.", _AGAIN),
+    "network": ("This computer couldn't reach the AI reader over the internet. Check that the internet works, then try again.", _AGAIN),
+    transcribe.UNAVAILABLE: _NO_ANSWER,
+    "timeout": _NO_ANSWER,
+    "request": ("The AI reader refused what was sent. Try again. If it says the same, ask the person who set this up.", _AGAIN),
+}
+
+
+def gemini_trouble(rep: extract.ExtractReport) -> tuple[str, FixAction] | None:
+    """Why Gemini left papers unread, for the page, and the one thing that helps; None when it answered for each."""
+    return next((said for kind, said in _GEMINI_TROUBLE.items() if kind in rep.unanswered), None)
+
+
+def _skip_hints(skipped: dict[str, int]) -> list[tuple[str, FixAction]]:
+    """What the person can do about the files a run skipped, each with its page."""
+    reasons = " ".join(skipped).lower()
+    hints: list[tuple[str, FixAction]] = []
+    if "no profile" in reasons:
+        hints.append(("Some skipped files need a person assigned on Inventory", FixAction("Assign profiles on Inventory", "/inventory#assign")))
+    if any(why.lower() in reasons for why in (*sending.WAITING, sending.UNREADABLE, sending.LEFT_OUT)):
+        hints.append(("Some wait for you on Read new papers: say who wrote them, or check what would be sent", FixAction("Open New papers", "/setup/run/extract")))
+    if "it changed since" in reasons or "changed while this run" in reasons:
+        hints.append(("Some weren't on the page you started from, or changed since: press Add new papers to see them", FixAction("Back to Setup", "/setup#checklist")))
+    if "source mapping" in reasons:
+        hints.append(("Some spreadsheets need column mapping on Source map", FixAction("Open column mappings", "/sources")))
+    if "gemini api key" in reasons:
+        hints.append(("Add an AI reader key on Setup (or extract text files as local scrubbed notes)", FixAction("Add AI reader key", "/setup#gemini-key")))
+    if "file not found" in reasons or "file changed" in reasons or "not classified" in reasons:
+        hints.append(("Run Scan record folders again to refresh changed files", FixAction("Scan record folders", "/setup#checklist")))
+    return hints
+
+
+def _not_all_read(rep: extract.ExtractReport, more: str) -> NotAllRead | None:
+    """What to say of a run that didn't do what it set out to, or None for one that did. `more` is said of the papers read."""
+    total, read = rep.to_read, min(rep.staged, rep.to_read)
+    trouble, hints = gemini_trouble(rep), _skip_hints(rep.skipped)
+    if not trouble and (read or rep.staged or (not total and not hints)):
+        return None
+    if not total:
+        first = "No papers were read."
+    elif read:
+        first = f"{read} of {total} papers {'was' if read == 1 else 'were'} read, and {total - read} {'was' if total - read == 1 else 'were'} not."
+    else:
+        first = "The paper wasn't read." if total == 1 else f"None of the {total} papers were read."
+    if trouble:
+        why, fix = trouble
+    elif hints:
+        why, fix = ". ".join(h for h, _ in hints) + ".", hints[0][1]
+    else:
+        why, fix = "Something went wrong with the files themselves. Try again. If it says the same, ask the person who set this up.", _AGAIN
+    rest = f"What was read is ready for your review.{more} The rest stay on the list, so nothing is lost." if read else "Nothing is lost: what wasn't read stays on the list."
+    return NotAllRead(f"{first} {why} {rest}", fix, read, total)
+
+
 def run_extract_action(
     state: Any,
     cfg: MachineConfig,
@@ -2495,8 +2575,10 @@ def run_extract_action(
     shown: ShownPages | None = None,
     on_progress=None,
     cancel=None,
+    counted=None,
 ) -> str:
-    """Extract pending documents (optionally filtered/limited) and return plain-English counts.
+    """Extract pending documents (optionally filtered/limited) and return plain-English counts. Raises `NotAllRead` for a run
+    that stopped early or read nothing. `counted(read, total)` is told how many papers were read of those it set out to read.
 
     A run over the page ceiling needs `confirm_pages`: the confirm screen's go-ahead, for this batch's page count.
     `shown` is what the page it was started from said it would send; a run never sends more."""
@@ -2516,7 +2598,7 @@ def run_extract_action(
             )
         tr = cli.make_transcriber() if needs_gemini else None
         if isinstance(tr, transcribe.GeminiTranscriber) and tr._client is None and not keystore.has_gemini_key():
-            raise UserError("no Gemini API key is stored; the owner runs `uv run diagnoser set-gemini-key` in their own terminal")
+            raise UserError("no Gemini API key is stored; add one under AI reader key on Setup")
     else:
         tr = transcriber
     check_extract_pages(cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages, model=model,
@@ -2549,31 +2631,18 @@ def run_extract_action(
         )
 
     skipped_count = sum(rep.skipped.values())
+    said = f" {second}" if (second := extract.second_summary(rep)) else ""
+    if (unread := _not_all_read(rep, said + dates_note)) is not None:
+        raise unread
+    if counted is not None and rep.to_read:
+        counted(min(rep.staged, rep.to_read), rep.to_read)
     msg = (f"Extracted {rep.staged} file(s) ({rep.rows_read()}) ready for your review." if rep.staged
            else "No new files were read, so there is nothing new to review.")
-    if said := extract.second_summary(rep):
-        msg += " " + said
-    msg += dates_note
+    msg += said + dates_note
     if skipped_count:
         msg += f" {skipped_count} file(s) skipped."
-        hints: list[str] = []
-        reasons = " ".join(rep.skipped).lower()
-        if "no profile" in reasons:
-            hints.append("Some skipped files need a person assigned on Inventory")
-        if any(why.lower() in reasons for why in (*sending.WAITING, sending.UNREADABLE, sending.LEFT_OUT)):
-            hints.append("Some wait for you on Read new papers: say who wrote them, or check what would be sent")
-        if "it changed since" in reasons or "changed while this run" in reasons:
-            hints.append("Some weren't on the page you started from, or changed since: press Add new papers to see them")
-        if "source mapping" in reasons:
-            hints.append("Some spreadsheets need column mapping on Source map")
-        if "gemini api key" in reasons:
-            hints.append("Add an AI reader key on Setup (or extract text files as local scrubbed notes)")
-        if "file not found" in reasons or "file changed" in reasons or "not classified" in reasons:
-            hints.append("Run Scan record folders again to refresh changed files")
-        if hints:
-            msg += " " + "; ".join(hints) + "."
-    if rep.stopped:  # key rejected, quota reached, or Gemini unavailable: the rest wait for the next run
-        msg += f" {rep.stopped} {rep.left} file(s) left waiting for the next run."
+        if hints := _skip_hints(rep.skipped):
+            msg += " " + "; ".join(h for h, _ in hints) + "."
     return msg
 
 

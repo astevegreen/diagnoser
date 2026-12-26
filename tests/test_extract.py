@@ -8,6 +8,7 @@ The checks run against the PDFs' real text layers.
 import json
 import socket
 
+import httpx
 import pytest
 from conftest import confirm_settings
 
@@ -984,7 +985,8 @@ def test_a_document_that_works_resets_the_count_of_errors_in_a_row(efx):
     assert rep.staged == 1 and sum(rep.skipped.values()) == 3 and not rep.stopped
 
 
-def test_the_page_names_a_rejected_key(efx):
+def test_the_page_says_first_what_was_not_read_and_the_one_way_to_go_on(efx):
+    """A run that stopped early reads as unfinished: how many papers were read, why the rest weren't, and one place to go."""
     from diagnoser import setup_page
     from diagnoser.serve.app import ServeState
 
@@ -997,14 +999,25 @@ def test_the_page_names_a_rejected_key(efx):
     # skipped before the stop, changes with the session.
     ready, _ = setup_page.select_extract_candidates(cfg, file_type="pdf")
     assert len(ready) >= extract.GEMINI_ERRORS_IN_A_ROW
-    msg = setup_page.run_extract_action(state, cfg, _gemini(_Models(_api_error(401, "UNAUTHENTICATED"))), file_type="pdf")
-    assert "Stopped: key rejected" in msg and "set-gemini-key" in msg
-    assert msg.endswith(f" {len(ready)} file(s) left waiting for the next run.") and "skipped" not in msg
-    msg = setup_page.run_extract_action(state, cfg, _gemini(_Models(_api_error(429, "RESOURCE_EXHAUSTED"))), file_type="pdf")
-    assert "Stopped: quota reached" in msg and "skipped" not in msg
-    msg = setup_page.run_extract_action(state, cfg, _gemini(_Models(_api_error(503, "UNAVAILABLE"))), file_type="pdf")
-    assert "Stopped: Gemini unavailable, try later" in msg and "3 file(s) skipped" in msg
-    assert msg.endswith(f" {len(ready) - 3} file(s) left waiting for the next run.")
+
+    def stopped(*answers):
+        with pytest.raises(setup_page.NotAllRead) as got:
+            setup_page.run_extract_action(state, cfg, _gemini(_Models(*answers)), file_type="pdf")
+        said = str(got.value)
+        assert "uv run" not in said and "HTTP" not in said and "Gemini" not in said and "nothing is lost" in said.lower()
+        return said, got.value
+
+    none = f"None of the {len(ready)} papers were read. "
+    refused = "The AI reader key saved on this computer was refused"
+    for answer in (_api_error(401, "UNAUTHENTICATED"), _api_error(400, "API key not valid. Please pass a valid API key.")):
+        said, stop = stopped(answer)
+        assert said.startswith(none + refused) and (stop.read, stop.total, stop.fix.href) == (0, len(ready), "/setup#gemini-key")
+    said, stop = stopped(_api_error(429, "RESOURCE_EXHAUSTED"))
+    assert said.startswith(none + "The AI reader's limit is used up for now") and stop.fix.href == "/setup/run/extract"
+    said, stop = stopped(_api_error(503, "UNAVAILABLE"))
+    assert said.startswith(none + "The AI reader is too busy or isn't answering just now")
+    said, stop = stopped(httpx.ConnectError("synthetic"))
+    assert said.startswith(none + "This computer couldn't reach the AI reader over the internet. Check that the internet works")
 
 
 def test_a_cancel_while_gemini_is_retried_stops_the_run_with_nothing_skipped(efx):

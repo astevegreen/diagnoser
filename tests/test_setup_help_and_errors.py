@@ -339,7 +339,7 @@ def test_recoverable_errors_render_plain_english_and_direct_fix_buttons(fx, fake
     assert "AI privacy settings are not confirmed" in r_agent.text
     assert 'href="/#agent-data"' in r_agent.text
 
-    # 3. No raw roots -> plain-English with `uv run diagnoser doctor` + FixAction to /#layout
+    # 3. No raw roots -> plain English, no command + FixAction to /#layout
     cfg = fx.ctx.load()
     cfg.raw_roots = {}
     fx.ctx.save(cfg)
@@ -347,7 +347,7 @@ def test_recoverable_errors_render_plain_english_and_direct_fix_buttons(fx, fake
     r_roots = client.post("/setup/run/inventory", headers=POST)
     assert r_roots.status_code == 422
     assert "No record folders are set up on this computer yet." in r_roots.text
-    assert "uv run diagnoser doctor" in r_roots.text
+    assert "ask the person who set this up" in r_roots.text and "uv run" not in r_roots.text
     assert 'href="/#layout"' in r_roots.text
 
     # 4. Missing backup key -> plain-English + FixAction to #backup
@@ -431,10 +431,10 @@ def test_an_extract_that_read_nothing_says_so(fx, fake_keyring, monkeypatch):
     rep.skip("0123456789abcdef", "no profile yet; assign it on the page")
     monkeypatch.setattr(cli, "make_transcriber", lambda: object())
     monkeypatch.setattr(extract, "run_extract", lambda *_a, **_kw: rep)
-    assert client.post("/setup/run/extract", data={"shown_pages": "0", "shown_files": "-"}, headers=POST).status_code == 303
-    page = client.get("/setup").text
-    assert "No new files were read, so there is nothing new to review. 1 file(s) skipped." in page
-    assert "ready for your review" not in page and "Extracted 0" not in page
+    r = client.post("/setup/run/extract", data={"shown_pages": "0", "shown_files": "-"}, headers=POST)
+    assert r.status_code == 422 and "No papers were read. Some skipped files need a person assigned " in r.text
+    assert re.search(r'href="/inventory#assign"[^>]*>Assign profiles on Inventory<', r.text)
+    assert "ready for your review" not in r.text and "Extracted 0" not in r.text
 
 
 def test_fixtures_mode_smoke_setup_help_and_extract(tmp_path):
