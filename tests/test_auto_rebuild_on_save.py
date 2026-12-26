@@ -111,7 +111,8 @@ def test_review_last_doc_verify_shows_rebuild_notice_on_review_done(fx):
     form2 = _review_form(review.screen(rfx.data_root, "pb", doc2))
     r = c.post(f"/review/pb/{doc2}", data=form2 | {"action": "verify"}, headers=POST)
     assert r.status_code == 303
-    assert r.headers["location"] == f"/review/pb/{doc2}/medicines?msg=paper_verified"  # it names medicines, so they come first
+    # it names medicines, so they come first; the lab marked a result on it, which the next page repeats
+    assert r.headers["location"] == f"/review/pb/{doc2}/medicines?msg=paper_verified&marks=pb/{doc2}"
     step = c.get(f"/review/pb/{doc2}/medicines").text
     assert "Do this later" in step
     assert "Database refreshed" not in step  # the page's own message says it is saved
