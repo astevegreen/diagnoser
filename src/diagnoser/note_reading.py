@@ -241,6 +241,7 @@ def _combined(root: Path, note: Held, read: dict, checks: list[dict], extra: dic
         "checks": [c | {"index": c["index"] + carried.get(c["table"], 0)} for c in checks],
         "reading": {"at": now, "machine": machine, "before": before, "carried": carried["notes"], "saw": saw},
     }
+    out["allergy_lines"] = [b | {"index": b["index"] + carried.get(b["table"], 0)} for b in extra.get("allergy_lines") or []]
     reads = [
         r if r.get("i") is None else r | {"i": r["i"] + carried.get(r["table"], 0)}
         for r in extra.get("date_reads") or [] if r.get("i") is not None or r.get("field") not in saw

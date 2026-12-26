@@ -564,6 +564,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **M1.2 Digital PDFs:**
   - the text layer plus the page image go to Gemini;
   - each test name and its value must sit on the same row (word boxes);
+  - each number, strength, time and "how often" of a medicine must stand beside its name (in its own part of the line where that lists several, and with the headings of the columns of times it fills in a table), and a word such as started or stopped must be the one printed there or in the heading over it. A printed line that names a medicine or an allergy, or stands under such a heading, and that no row covers in full, is quoted as having no match, never as missed; some such lines are known to go unquoted (docs/follow-ups.md). A direction or a time on a line of its own goes with a medicine only in the layouts the check knows for certain: under each medicine, over each one, or a time over a group. In any other the page counts as not double-checked. What a line denies is never worked out: an allergy that was read gets a neutral mark, with the line, when each item that names it has a word such as "no" (a line is cut only where that is certain), and one that wasn't read is quoted unless the whole item looks like a plain denial of one thing. With single spaces between two things that can be wrong ("Allergies: Penicillin Medications: None"), so Review says on every paper, whatever was found: "The app can miss an allergy. Compare the allergies with the paper yourself." (owner, 26 Dec 2026). It goes by the page's words alone and changes nothing (`medicine_lines.py`, 26 Dec 2026; also on scans, by the local OCR's words, and on text documents);
   - flags are checked against reference ranges, as a trigger for review;
   - the rest get spot checks (Decision 13).
 - **Month first or day first** (owner, 25 Dec 2026; replaces D-4, which read every printed date month first). The model copies a date as printed, and `date_order.py` picks one order for the whole document, on this computer. The strongest signal wins:
@@ -841,6 +842,7 @@ People keep more than clinic records: their own notes, and summaries from an AI 
   - planted OCR errors are caught;
   - AST and ALT rows swapped are caught by the same-row check;
   - a reference-range bound read as a result is caught;
+  - a medicine's misread strength, a dropped dose time, a stop read as a start and an allergy nobody read are marked, and the same papers read right are not;
   - a disagreement between the two engines is highlighted;
   - a scan with a text layer is routed to the scan path;
   - a date that can be read both ways under each signal, and under signals that disagree; a guess never teaches a lab's order.

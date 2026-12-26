@@ -40,6 +40,7 @@ MARKS = {AUTO_READ: "Auto-read", NOT_CHECKED: "Not checked"}  # loaded, though n
 UNCHECKED = tuple(MARKS)  # never offered as the answer to a follow-up, and the brief prints an abnormal one only once a person confirms it
 AUTO_READ_TABLES = frozenset({"lab_results", "measurements"})
 LAB_TYPES = ("lab_report", "lab_panel")  # digital lab PDFs only: a clinic letter quoting results isn't one
+# The marks on medicines (medicine_lines.py) hold no lab row, only a whole report with a printed medicine or allergy nobody read.
 CHECKS_VERSION = "checks-v3"  # raise it when a change alters which rows the checks hold: a reader is tested again (v2: date_order.py; v3: left_out.py)
 
 ROW_CONFIRMED = "row_confirmed"
@@ -172,7 +173,7 @@ def without_rows(said: dict, drops: dict[str, set[int]]) -> dict:
         return None if not _nonneg_int(i) or i in gone else i - sum(1 for g in gone if g < i)
 
     out = dict(said)
-    for key, place in (("checks", "index"), ("date_reads", "i")):
+    for key, place in (("checks", "index"), ("allergy_lines", "index"), ("date_reads", "i")):
         if isinstance(out.get(key), list):
             out[key] = [
                 c if c.get(place) is None else c | {place: at}

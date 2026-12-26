@@ -825,6 +825,57 @@ Still to check:
 - [x] **The full review of the v2 work**, done 25 Dec 2026 on `7a57678` (Steps 1 to 3). What it found beyond the items above, fixed on the same branch: body scans, heart, lung and sleep tests, vital signs, gut bacteria, the issue timeline and the Rows page showed automatic values with no mark; a visit note counted as a lab's first full review; a letter quoting results could be read automatically; a mapped table counted as checked by a person, though only a sample is; confirming a row of the audit sample brought up the next one, without end; correcting a document read automatically lost its warnings; Setup offered auto-read without saying that no model had passed.
 - [x] **The changed pages in a browser**, done 25 Dec 2026 on invented data: Review with flagged rows, crops and folded lists, Rows, Trends, Briefs, the audit sample, Setup, Home with and without people, the quick note, Medications, LOINC map and the Extract page's folder defaults. What it found is fixed: the brief showed a broken picture for a value nobody checked.
 
+## From checking medicines and allergies against the paper (`fix/mark-medicine-misreads`, 26 Dec 2026)
+
+Measured on invented papers read right: 3 marks on the 71 playtest papers (61 medicine lines), all on lines with no full match: "Avoid aspirin and ibuprofen", "Amoxicillin not given because of the penicillin allergy", and "first tablet 36 hours after the last ramipril". Such advice, naming a medicine the person doesn't take, is the usual extra mark. The same papers and the 26 scans among them that have medicines or allergies, all read right: 0 pages counted as not double-checked, and no allergy marked for a "no" on its line.
+
+- [ ] **What the checks on medicines still miss** (technical), all in `medicine_lines.py`:
+  - a page that prints two amounts, two times or both "started" and "stopped" beside one medicine: any of them passes ("2 capsules in the morning and 1 in the evening" read the other way round);
+  - a unit nobody read ("Digoxin 125" for 125 mcg), a bare number without a unit that was dropped, and 14 or more tablets or capsules, which it takes for the size of the pack;
+  - a weekday that was dropped, as a paper may print "M/W/F" (a wrong weekday is marked), and a dropped "CD" or another kind of release it doesn't know;
+  - a stop said as "DC'd", "taken off", "finished" or "avoid";
+  - on a line with several medicines, a second one that is no usual medicine's name and has no strength of its own ("Tylenol and Advil as needed");
+  - two forms of one medicine on one line ("Metoprolol succinate 25 mg, metoprolol tartrate 50 mg"), one read with the other's strength: the line is quoted, but the row isn't marked;
+  - (low) a wrong reason on a marked row: `whole` in `check_rows` accepts the form's word anywhere on a line that names the medicine. "Metoprolol tartrate 50 mg daily" with "Continue metoprolol and sumatriptan succinate.", read as "Metoprolol succinate 50 mg", gives the number reason instead of the name reason. The row is still marked and the true line is quoted. Likely cure, not tried: count a line only when the form follows this medicine's name;
+  - in a table with a column for each time of day, two columns whose amounts were swapped, and a "twice daily" read where only two of three columns are filled is quoted as not saying which;
+  - extra marks: a table with a column for each weekday (a warfarin plan), a "Last given" column, whose time is quoted, "1 AM, 1 PM" in a sentence (taken for the hours), and "Night" as a shift's heading over what was given;
+  - "we chose doxycycline" where it was read as started, as "chose" isn't one of the words for it;
+  - "how to take it" that is neither a number, a time nor "how often": by mouth, with food, before meals, a reason, a side of the body;
+  - a misread allergy marks a row only when the line has a word such as "no" near it: otherwise the printed line is quoted when its name or its reaction wasn't read, apart from the lines named below. A misread severity shows nowhere, nor does an allergy taken back without such a word ("penicillin is fine now", "tolerated penicillin", "de-labelled", or German "keine Penicillinallergie" in one word);
+  - **an allergy that wasn't read and gets no warning**, all with single spaces, as the line passes for a plain denial of one thing. The caution on every paper in Review is there for these (owner, 26 Dec 2026: both warnings go in, with that caution):
+    - "Allergies: Penicillin Medications: None", also with Medication, Medicines or Drugs, and No (`_ONE_IN_WORDS` takes "penicillin medications" for one name);
+    - "Allergies: Penicillin Reaction: None", also with Adverse reactions, Allergic reactions, Intolerance or Sensitivity (the fourth pattern of `_PLAIN_NO`);
+    - "Sex: F. Allergies: Latex Smoker: No", for a name that is no usual medicine's (the `cut` branch of `_plain_no`);
+    - "Allergies - Penicillin Smoker: No", with a dash after the heading;
+    - "NKDA except Latex";
+  - extra neutral marks on an allergy read right, as what the line means isn't worked out: "allergic to penicillin, which gave him a rash, and takes no antibiotics", "Penicillin - reaction not known", "do not give penicillin (allergic)", and single spaces between two things ("Allergies: Penicillin Smoker: No");
+  - extra quotes for an allergy the paper denies in a sentence that says more or names two things: "has no allergy to penicillin and lives alone", "Not allergic to latex, penicillin or eggs", and "Latex", "No" in two cells of a table;
+  - an allergy and its "no" in two cells ("Penicillin", "No") get no mark, as the second cell may be about something else;
+  - a direction or a time on another line than its medicine is compared only in the layouts that `Page._layout` lists. Elsewhere the whole page counts as not double-checked, name and strength included, even when it was read right:
+    - directions and medicines by turns that begin and end with a medicine, or with a direction, when the gaps between the lines don't tell which go together;
+    - a pair split over two pages (both of them), and directions side by side with their medicines side by side below;
+    - a direction for everything ("Take twice daily") over a list that has its own directions, or a sentence with a time right above such a list ("Two daily walks advised");
+    - one direction for two medicines above it ("Take both once daily"), and "twice daily and once daily respectively";
+    - a general line ("Take as directed") over a list with directions below whose last medicine has none: read one line off, nothing is marked and the page isn't counted as unchecked (read right, it is);
+    - a list where every direction was read one line off, as it fits a list in the other order just as well, and now and then one where two directions were read the wrong way round;
+  - "As needed:" over a line that has its own "how often" ("every 6 hours") gives an extra mark when the two are read together;
+  - on a laboratory's report, under a heading such as "Allergens" or "Drugs" where one result was read, another line is quoted only when it holds a dose, so a result missed there shows only among the lines that may have been left out. Where no result was read, the lines are quoted and hold the report;
+  - outside a list of medicines, a second medicine after a comma that isn't a usual one ("Lisinopril 10 mg, folic acid 10 mg");
+  - "sensitive to latex", "latex: avoid" and other ways to say an allergy without that word or "reaction to", and a name of four words or more before "allergy";
+  - on a scan, a name with one letter read otherwise passes as the local OCR's slip, unless both are usual medicines' names. A salt or a kind of release (tartrate, XL) that wasn't read is quoted only when it follows the name;
+  - a combination read as one of its parts at the same strength ("Losartan HCTZ 50 mg" read as "Losartan 50 mg"), unless the other part is a usual medicine's full name;
+  - in a letter's sentence, a second allergy after a longer aside ("allergic to penicillin. The same goes for latex"), and the other way round a short aside after "and" that isn't an allergy may be quoted;
+  - a second allergy printed in brackets after one that was read, "Penicillin (latex)", unless it is a usual medicine's name;
+  - a list that runs on to the next page has no heading there, so only a line with a strength or a usual medicine's name is quoted. The same goes for a bare brand name in a letter;
+  - in a laboratory's report, or a text the person or an AI wrote, only what stands under a printed heading is quoted.
+- [ ] **Lab reports staged before the check on medicines can still be read automatically without it** (technical, low): it runs when a paper is read, and nothing says on a staged report that it ran (`trust.py`, `CHECKS_VERSION`). Reading them again settles it.
+- [ ] **A poor scan's second reading doesn't compare medicines or allergies** (technical). `compare_passes` and its kin cover results, measurements, events, relatives and the scored tables.
+- [ ] **A quoted allergy line isn't among the texts beside "No known allergies"** (technical). `allergy_log._as_reviewed` offers the lines that weren't read (`unread_lines`) of a paper that waits in Review, but not those quoted for its medicines and allergies (`unread_medicines`). So Briefs doesn't list such a line as a mention, and an answer given earlier can keep printing until someone checks the paper.
+- [ ] **An older version that verifies a paper read by this one leaves the quoted lines in the staging file** (technical, low). This version drops their text on Verify (`review.verify`); an older one doesn't know `unread_medicines` and `allergy_lines`, and masking a text later skips a verified paper's staging file. It matters only while two computers run different versions.
+- [ ] **No box on Review for a medicine or an allergy nobody read** (technical). Review says to add it under Medications or Briefs. A button beside the quoted line, as a result has, would keep its source.
+- [ ] **Papers already waiting in Review get these marks only when they are read again** (technical, low). Checking them on opening needs the original file and, for a scan, the local OCR.
+- [ ] **A text kept as a local note is not checked** (technical, low): nothing was read from it, so nothing says that it names a medicine.
+
 ## From the second AI playtest round (`fix/round-two-small`, 26 Dec 2026)
 
 Invented people again, so each finding was checked in the code or the app first. The small ones are fixed on the branch; these are left.
@@ -890,7 +941,6 @@ Wanted by several testers, for the owner to pick from (scope):
 
 Technical, no owner decision needed:
 
-- [ ] **Review has no box for adding a medicine or allergy that the reader missed.** The person has to go to Medications or Briefs.
 - [ ] **Review shows "Add a culture", "Add an antibiotic result" and the like under every paper.** Four testers would hide them.
 - [ ] **One collection date is offered for every row of a vaccine card.**
 - [ ] **A page on Review moved while rows were being opened, and a press landed on "Drop this row".** The tester noticed. Not reproduced yet.

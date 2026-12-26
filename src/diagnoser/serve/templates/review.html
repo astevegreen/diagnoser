@@ -83,6 +83,7 @@
     {% if wrong_person %}<p class="banner warn" id="wrong-person">This document prints another person's name ({% for w in wrong_person %}{{ w | person(nav) }}{% if not loop.last %}, {% endif %}{% endfor %}) and not {{ profile | person(nav) }}'s. Check that it is in the right person's folder before verifying.</p>{% endif %}
     {% if second_notes %}<div class="banner warn" id="second-model"><p>The second model read this document differently. The fields below hold what the first model read; nothing from the second is filled in, so check the page. It read:</p><ul>{% for n in second_notes %}<li>{{ n }}</li>{% endfor %}</ul></div>{% endif %}
     {% for said in doc_checks %}<p class="banner warn">{{ said }}</p>{% endfor %}
+    {% if unchecked_medicine_pages %}<p class="banner warn" id="unchecked-medicines">The app couldn't double-check the medicines and allergies {% if unchecked_medicine_pages == [0] %}in this text. Check them against it.{% else %}on page{{ "s" if unchecked_medicine_pages | length > 1 }} {{ unchecked_medicine_pages | join(", ") }}. Check them against the paper.{% endif %}</p>{% endif %}
     {% if unread_rows %}<p class="banner warn" id="unread-rows">Results-table rows with numbers weren't read on: {% for u in unread_rows %}page {{ u.page }}{% if u.count %} ({{ u.count }} row(s)){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}. Check the page and add any missing results below.</p>{% endif %}
     <form method="post" action="/review/{{ profile }}/{{ doc_id }}">
       {# What Enter in a box presses, so it never picks a date or an order. #}
@@ -104,6 +105,22 @@
         <p class="muted">The button fills in a row below for you to check. If a line isn't a result, leave it: you can still verify.</p>
       </fieldset>
       {% endif %}
+      {% if unread_medicines %}
+      <fieldset class="lab flagged" id="unread-medicines">
+        <legend>Lines to compare with the paper</legend>
+        <p>The app didn't fully match these lines to what it read. Compare them with the paper:</p>
+        <ul class="unread-lines">
+          {% for u in unread_medicines %}
+          <li><span class="muted">{% if u.page %}Page {{ u.page }}{% else %}Line {{ u.at_line }}{% endif %}</span>
+            {% if u.line %}<q>{{ u.line }}</q>{% if u.missing %} <span class="muted">No match for: {{ u.missing }}</span>{% endif %}
+            {% else %}A line with a name or an ID in it, so it isn't shown here. Look at the page.{% endif %}</li>
+          {% endfor %}
+        </ul>
+        <p class="muted">If one of them is a medicine or allergy that isn't in the rows below, add it: a medicine under Medications, an allergy under Briefs. You can still verify.</p>
+      </fieldset>
+      {% endif %}
+      {# On every paper, whatever was found: the check on allergies misses some (owner, 26 Dec 2026). #}
+      <p class="banner warn" id="compare-allergies">The app can miss an allergy. Compare the allergies with the paper yourself.</p>
       {% if source_kind == "tabular" %}
       <p class="muted">Type: <code>{{ doc.doc_type }}</code> · Date: <code>{{ doc.doc_date }}</code></p>
       <h2>Lab results</h2>

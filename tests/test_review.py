@@ -797,6 +797,7 @@ def test_a_fhir_document_shows_no_page_images(ffx):
     assert review.screen(ffx.data_root, "pa", doc)["page_images"] is False
     page = _client(ffx).get(f"/review/pa/{doc}").text
     assert "/page/1.png" not in page and 'class="review single"' in page and "health-record export (FHIR)" in page
+    assert "The app can miss an allergy. Compare the allergies with the paper yourself." in page
     other = _client(ffx).get(f"/review/pa/{_id(ffx, 'letterhead')}").text
     assert "/page/1.png" in other and "health-record export (FHIR)" not in other
 
