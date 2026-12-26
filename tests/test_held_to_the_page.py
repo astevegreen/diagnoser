@@ -158,7 +158,7 @@ def test_a_clinics_text_is_held_too(home, monkeypatch, when, what):  # noqa: F81
 
 
 @pytest.fixture
-def four(fx, monkeypatch):
+def four(reader_key, fx, monkeypatch):
     """Three short letters and a report of six pages, all ready."""
     cfg = _only(fx, A="pa1", B="pa1", C="pa1")
     with pymupdf.open() as doc:

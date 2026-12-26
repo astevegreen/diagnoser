@@ -198,6 +198,32 @@ def no_real_transcriber(monkeypatch):
     monkeypatch.setattr(transcribe, "_make_client", refuse)
 
 
+@pytest.fixture(autouse=True)
+def no_real_keyring(monkeypatch):
+    """No test sees this computer's own key store, so none passes only where a reader key is saved. It starts empty;
+    `reader_key` saves a made-up key in it."""
+    import types
+
+    from diagnoser import keystore
+
+    store: dict[tuple[str, str], str] = {}
+    kr = types.SimpleNamespace(
+        get_password=lambda s, a: store.get((s, a)),
+        set_password=lambda s, a, v: store.__setitem__((s, a), v),
+        get_keyring=lambda: object(),
+    )
+    monkeypatch.setattr(keystore, "_keyring", lambda: kr)
+    return store
+
+
+@pytest.fixture
+def reader_key(no_real_keyring):
+    """A reader key is saved, so the New papers page offers to send."""
+    from diagnoser import keystore
+
+    no_real_keyring[(keystore.SERVICE, keystore.ACCOUNT)] = "synthetic-key-for-tests-only"
+
+
 class _NoWordsEngine:
     name = "no-words"
 
