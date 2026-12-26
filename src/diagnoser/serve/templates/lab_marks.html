@@ -4,7 +4,7 @@
 {% block body %}
 <header class="page-head">
   <h1>Results your lab marked</h1>
-  <p class="page-lede">The papers of {{ profile | person(nav) }} with a result the lab itself marked high or low. Diagnoser only repeats the lab's mark, and says nothing about what it means.</p>
+  <p class="page-lede">The papers of {{ profile | person(nav) }} with a result the lab itself marked: high, low, or with another mark such as "abnormal". Diagnoser only repeats the lab's mark, and says nothing about what it means.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
@@ -39,5 +39,5 @@
   {% for p in marks.settled %}{{ marked_paper(p, profile) }}{% endfor %}
 </details>
 {% endif %}
-<p class="muted">Only marks that say high or low are counted. Look at the paper for any other mark, such as "A" or "abnormal". Marks on gut bacteria, breath, lung and bone density tests aren't counted, nor are those in a health-record download or a spreadsheet.</p>
+<p class="muted">A mark that says the result is normal or negative isn't counted. Marks on gut bacteria, breath, lung and bone density tests aren't counted, nor are those in a health-record download or a spreadsheet.</p>
 {% endblock %}

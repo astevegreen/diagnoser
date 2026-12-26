@@ -6,6 +6,8 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 - **The emergency words stand in large type at the top of Home.** They are the same words as beside each box where you type a symptom.
 - **Medications says that Diagnoser doesn't check whether medicines go together,** and to ask a pharmacist.
+- **After you type a blood pressure in pregnancy,** Diagnoser says that it doesn't judge it and to ask your doctor or midwife. It does so when one of your active issues says that you are pregnant.
+- **The brief and the large-print card say what an unread paper may hold:** a result, a medicine or an allergy, not only results.
 - **The doctor brief starts with your own questions,** and your issues come next. A heading with nothing under it is no longer printed, and the preview names the ones left out. Labs, medicines and allergies always print, because they say in words what is missing.
 - **Small things that got in the way.**
   - Review no longer ends every paper with a list of offers to add a culture, a vaccination and so on. What the paper has none of is under **Add something else the page prints**.
@@ -21,7 +23,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
   - You see what will change before it is saved, on a button that says it in full. A dose change keeps the day you first started. If your list, the paper or the day changes before you press it, nothing is saved, and the page shows what the button would save now.
   - Press **Do this later** at any time. What you answered is saved, and the rest waits on Home and on Medications, under "Medicines your papers name". At the end the page lists what changed, also when the paper was corrected since, and "Papers already settled" on Medications leads back to it.
   - This replaces the questions about papers under "Differences to sort out" on Medications, with their Add, Link and Dismiss. Papers you verified before this version are listed there too, and one button leaves your list as it is for all of them.
-- **The lab's own high and low marks are repeated** after you verify a paper, and on Home until you press **I've seen this**: "The lab marked 3 results on this paper as high or low. Ask your doctor's office about them." Diagnoser counts only marks the lab printed and judges nothing. A mark such as "A" or "abnormal" isn't counted, so look at the paper too. Papers you verified before this version are listed as well, and one press takes them all off Home.
+- **The lab's own high and low marks are repeated** after you verify a paper, and on Home until you press **I've seen this**: "The lab marked 3 results on this paper as high or low. Ask your doctor's office about them." Another mark, such as "A" or "abnormal", gets a sentence of its own. Diagnoser counts only marks the lab printed and judges nothing. Papers you verified before this version are listed as well, and one press takes them all off Home.
 - **The diagnoses your papers name.** After you verify a letter that names diagnoses, each one is shown in the letter's own words beside its printed line. Add it to your issues, say which of your issues it is, or press **Not now, or not mine**. Nothing is added until you say so.
   - Look at the printed line first: a "no", "family history of" or "rule out" beside it changes what it says. When the paper can't be shown, a diagnosis can't be added from it.
   - Papers you verified before this version wait under "Diagnoses your papers name" on Issues.

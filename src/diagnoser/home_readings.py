@@ -12,7 +12,9 @@ reading shows at once; the charts (vital_signs.py) take them beside the document
 
 An entry this version can't read (another version may have written it) is counted, never guessed at.
 
-A value is refused only when it can't be a reading. Whether one is medically unusual is never looked at or mentioned.
+A value is refused only when it can't be a reading. Whether one is medically unusual is never looked at or mentioned. After a blood
+pressure is saved for someone who is pregnant, the page says in the owner's words that nothing judges it (`IN_PREGNANCY`): after
+every one, whatever the numbers. They are taken as pregnant when an active issue of theirs says so in its title (`_PREGNANT`).
 
 What agents see (owner, 23 Dec 2026): the readings on the list, in `query` (the `home_readings` table) and `context`,
 each marked `typed_by` `owner`, the device text through `agent_device`. The table holds no removed reading, and `query`
@@ -281,6 +283,22 @@ def _choice(form: dict, key: str, choices: tuple[str, ...], label: str) -> str |
     if v and v not in choices:
         raise UserError(f"pick the {label} from the list")
     return v or None
+
+
+IN_PREGNANCY = "Diagnoser doesn't judge blood pressure in pregnancy. Ask your doctor or midwife about this reading."  # the owner's words, 26 Dec 2026
+_PREGNANT = re.compile(r"\bpregnan(?:t|cy)\b", re.IGNORECASE)
+# A title that speaks of a pregnancy that isn't now: hoped for, over, or ruled out.
+_NOT_NOW = re.compile(r"\b(?:not|no|non|never|isn't|trying|try|tries|want\w*|wish\w*|hop(?:e|es|ing)|plan\w*|get|getting|become|becoming|before|"
+                      r"after|since|past|previous\w*|prior|former|last|history|lost|loss|ended|post|prevent\w*|avoid\w*|test\w*)\b", re.IGNORECASE)
+
+
+def in_pregnancy(root: Path, profile: str, reading: Reading) -> bool:
+    """Whether the reading is a blood pressure taken during a pregnancy the person has as an active issue."""
+    if reading.sign.key != "blood-pressure":
+        return False
+    return any(i["status"] == "active" and _PREGNANT.search(i["title"]) and not _NOT_NOW.search(i["title"].replace("\u2019", "'"))
+               and reading.taken_at[:len(i["onset"] or "")] >= (i["onset"] or "")
+               for i in issues.load(root, profile).issues.values())
 
 
 def reading_event(root: Path, form: dict, now: datetime | None = None) -> dict:

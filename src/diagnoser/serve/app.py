@@ -2096,10 +2096,17 @@ def create_app(state: ServeState) -> FastAPI:
     async def trends_page(request: Request, profile: str = "", msg: str = "", view: str = "", reading: str = "", undo: str = ""):
         model = _trends_model(request, profile, view, reading)
         cfg = _load(state)
+        saved = model["vitals"]["log"].readings.get(undo) if msg == "reading_saved" and model.get("vitals") else None
+        try:
+            pregnant = saved is not None and home_readings.in_pregnancy(cfg.data_root, model["profile"], saved)
+        except Exception as exc:  # noqa: BLE001 - the reading is saved, so the page still says so
+            state.log(exc)
+            pregnant = False
         resp = _render(
             "trends.html",
             mode=state.mode,
             message=MESSAGES.get(msg),
+            reading_note=home_readings.IN_PREGNANCY if pregnant else "",
             rebuild_notice=state.pop_rebuild_notice(),
             error=None,
             nav=build_nav_context(state, request, cfg, model.get("profile", "")),

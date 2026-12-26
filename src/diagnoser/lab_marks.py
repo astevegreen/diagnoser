@@ -1,11 +1,12 @@
-"""The lab's own high and low marks, repeated after Verify and on Home (owner, 26 Dec 2026), with nothing judged.
+"""The lab's own marks, repeated after Verify and on Home (owner, 26 Dec 2026), with nothing judged.
 
-A lab prints a letter or a word beside a result it calls high or low. The page repeats how many a paper has and sends the
-person to their doctor's office, in the owner's words (`sentence`). It says nothing else about them.
+A lab prints a letter or a word beside a result it calls high, low or something else of note. The page repeats how many a paper has and
+sends the person to their doctor's office, in the owner's words (`sentence`, `other_sentence`). It says nothing else about them.
 
-**What counts** is a mark that was printed and that says a direction: H, L, HH, LL, an arrow, and the same in words (`way`). It is never
-worked out from a range, so a result printed outside its range without a mark isn't counted. A mark without a direction ("A",
-"Abnormal", "*", "Critical", "Positive") isn't counted either: the sentence would call it high or low. Only `lab_results` rows are
+**What counts** is a mark that was printed. One that says a direction (H, L, HH, LL, an arrow, and the same in words: `way`) is counted
+as high or low. Any other ("A", "Abnormal", "*", "Critical", "Positive") is counted apart, in a sentence of its own (`other`), unless it
+plainly means a normal result ("N", "Negative") or is only a dot or a bracket, as the brief reads marks too. Nothing is ever
+worked out from a range, so a result printed outside its range without a mark isn't counted. Only `lab_results` rows are
 looked at, not `measurements` (gut bacteria, breath tests, lung function, bone density). The page says so under its list.
 
 **Which papers:** those a person checked, and those read automatically, less the rows still waiting in Review. A paper that the person or
@@ -28,6 +29,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from diagnoser import docname, events, rowdrop, rowkey, trust
+from diagnoser.brief import _NO_FLAG, NORMAL_FLAGS
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, iter_files
 from diagnoser.paper_medicines import plain_day
@@ -63,11 +65,24 @@ def way(flag) -> str | None:
     return ways.pop() if len(ways) == 1 and all(w in _WAYS or w in _STRONGER for w in words) else None
 
 
+def other(flag) -> bool:
+    """Whether the lab printed a mark that says neither high nor low, and that doesn't plainly mean a normal result."""
+    said = " ".join(flag.casefold().split()).strip(_NO_FLAG) if isinstance(flag, str) else ""
+    return bool(said) and said not in NORMAL_FLAGS and way(flag) is None
+
+
 def sentence(n: int) -> str:
-    """The owner's words, and all the app says about the marks."""
+    """The owner's words about the marks that say high or low."""
     if n == 1:
         return "The lab marked 1 result on this paper as high or low. Ask your doctor's office about it."
     return f"The lab marked {n} results on this paper as high or low. Ask your doctor's office about them."
+
+
+def other_sentence(n: int) -> str:
+    """The owner's words about the other marks (26 Dec 2026). With `sentence`, all the app says about marks."""
+    if n == 1:
+        return 'The lab put another mark, such as "abnormal", on 1 result on this paper. Ask your doctor\'s office about it.'
+    return f'The lab put another mark, such as "abnormal", on {n} results on this paper. Ask your doctor\'s office about them.'
 
 
 @dataclass(frozen=True)
@@ -77,10 +92,12 @@ class Paper:
     day: str  # its printed date, "" when it has none
     rows: tuple[str, ...]  # the marked rows' prints
     seen: bool
+    others: int = 0  # how many of `rows` have a mark that says neither high nor low
 
     @property
     def text(self) -> str:
-        return sentence(len(self.rows))
+        ways = len(self.rows) - self.others
+        return " ".join([sentence(ways)] * bool(ways) + [other_sentence(self.others)] * bool(self.others))
 
     @property
     def shown(self) -> str:
@@ -102,9 +119,10 @@ class Marks:
         return [p for p in self.papers if p.seen]
 
 
-def _marked(rec: dict) -> set[int]:
+def _marked(rec: dict, counts) -> set[int]:
+    """The rows whose mark `counts` (`way` or `other`)."""
     rows = rec.get("lab_results")
-    return {i for i, r in enumerate(rows if isinstance(rows, list) else []) if isinstance(r, dict) and way(r.get("flag"))}
+    return {i for i, r in enumerate(rows if isinstance(rows, list) else []) if isinstance(r, dict) and counts(r.get("flag"))}
 
 
 @lru_cache(maxsize=4096)
@@ -116,7 +134,7 @@ def _read(path: Path, _mtime: int, _size: int) -> dict | None:
         raise ValueError("not a record")
     if rec.get("source_kind") not in (TEXT, *PAGED_KINDS) or rec.get("authored_by") not in (None, "provider"):
         return None
-    return rec if _marked(rec) else None
+    return rec if _marked(rec, way) or _marked(rec, other) else None
 
 
 def _records(root: Path, profile: str) -> tuple[dict[str, dict], bool]:
@@ -164,7 +182,7 @@ def _seen(evs: Iterable[dict]) -> dict[str, set[str]]:
 
 
 def load(root: Path, profile: str, *, auto_read: bool) -> Marks:
-    """The person's papers with a result the lab marked high or low."""
+    """The person's papers with a result the lab marked."""
     records, unread = _records(root, profile)
     if not records:
         return Marks(unread=unread)
@@ -175,18 +193,19 @@ def load(root: Path, profile: str, *, auto_read: bool) -> Marks:
     for doc_id, rec in records.items():
         prints = rowkey.prints(rec["lab_results"])
         gone = drops.get(doc_id, {}).get("lab_results", set()) | held.get(doc_id, set())
-        rows = tuple(prints[i] for i in sorted(_marked(rec) - gone))
+        others = _marked(rec, other) - gone
+        rows = tuple(prints[i] for i in sorted((_marked(rec, way) - gone) | others))
         if rows:
             day = rec.get("doc_date") if isinstance(rec.get("doc_date"), str) else ""
             name = docname.label(rec.get("doc_type"), None)
-            papers.append(Paper(doc_id, f"{name[:1].upper()}{name[1:]}{f' of {plain_day(day)}' if day else ''}", day, rows, set(rows) <= seen.get(doc_id, set())))
+            papers.append(Paper(doc_id, f"{name[:1].upper()}{name[1:]}{f' of {plain_day(day)}' if day else ''}", day, rows, set(rows) <= seen.get(doc_id, set()), len(others)))
     papers.sort(key=lambda p: p.doc_id)
     papers.sort(key=lambda p: p.day, reverse=True)
     return Marks(tuple(papers), unread or bool(skipped))
 
 
 def paper(root: Path, profile: str, doc_id: str, *, auto_read: bool) -> Paper | None:
-    """One paper's marks, for the page after Verify; None when the lab marked nothing high or low on it."""
+    """One paper's marks, for the page after Verify; None when the lab marked nothing on it."""
     return next((p for p in load(root, profile, auto_read=auto_read).papers if p.doc_id == doc_id), None)
 
 

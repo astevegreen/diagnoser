@@ -1,4 +1,4 @@
-"""The lab's own high and low marks (lab_marks.py): repeated after Verify and on Home in the owner's words, never worked out. Synthetic papers only."""
+"""The lab's own marks (lab_marks.py): repeated after Verify and on Home in the owner's words, never worked out. Synthetic papers only."""
 
 import html
 import json
@@ -13,6 +13,8 @@ from test_review import POST, _client, _form, _id, rfx  # noqa: F401 - the fixtu
 A, B = "a100000000000001", "a100000000000002"
 SAID = "The lab marked {} results on this paper as high or low. Ask your doctor's office about them."
 SAID_ONE = "The lab marked 1 result on this paper as high or low. Ask your doctor's office about it."
+OTHER = 'The lab put another mark, such as "abnormal", on {} results on this paper. Ask your doctor\'s office about them.'
+OTHER_ONE = 'The lab put another mark, such as "abnormal", on 1 result on this paper. Ask your doctor\'s office about it.'
 
 
 def _write(fx, doc_id, *flags, day="2026-02-03", profile="pa", kind="digital", **more):
@@ -71,23 +73,33 @@ def _forms(page: str, profile="pa") -> list[dict]:
     (None, None), ("High normal", None), ("High risk", None), ("not high", None), ("H/L", None), ("!", None), ("LOW-RISK", None), (5, None),
     ("Low normal", None), ("Above low normal", None), ("Below high normal", None), ("Out of range", None), ("↑↓", None), ("A C", None), ("Hi risk", None), ("△", None), ("▽", None),
 ])
-def test_only_a_printed_mark_with_a_direction_counts(flag, way):
+def test_only_a_printed_mark_with_a_direction_counts_as_high_or_low(flag, way):
     assert lab_marks.way(flag) == way
+    assert not (way and lab_marks.other(flag))  # never counted twice
+
+
+@pytest.mark.parametrize("flag, counts", [
+    *((f, True) for f in ("A", "AA", "abnormal", "ABNORMAL", "Critical", "C", "*", "!", "Positive", "Detected", "High risk", "Out of range", "H/L", "(A)")),
+    *((f, False) for f in ("", None, 5, ".", " (.) ", "N", "Normal", "Negative", "NEG", "WNL", "within range", "H", "Low", "↑")),
+])
+def test_any_other_mark_counts_unless_it_plainly_means_normal(flag, counts):
+    assert lab_marks.other(flag) is counts
 
 
 def test_the_page_says_what_it_doesnt_count(bare):
     _write(bare, A, "H", "A", "▲")
     page = html.unescape(_client(bare).get("/lab-marks?profile=pa").text)
-    assert SAID.format(2) in page and "Only marks that say high or low are counted. Look at the paper for any other mark" in page
+    assert f"{SAID.format(2)} {OTHER_ONE}" in page and "A mark that says the result is normal or negative isn't counted." in page
     assert "gut bacteria, breath, lung and bone density tests aren't counted" in page and "has them all" not in page
 
 
 def test_the_sentence_is_the_owners_word_for_word():
     assert lab_marks.sentence(3) == SAID.format(3) and lab_marks.sentence(1) == SAID_ONE
+    assert lab_marks.other_sentence(2) == OTHER.format(2) and lab_marks.other_sentence(1) == OTHER_ONE
 
 
 def test_a_result_outside_its_range_without_a_mark_isnt_counted(bare):
-    rec = _write(bare, A, None, "A")
+    rec = _write(bare, A, None, "N")
     rec["lab_results"][0] |= {"ref_low": 10, "ref_high": 20, "ref_text": "10-20"}  # 1 is below it
     (bare.data_root / "verified" / "pa" / f"{A}.json").write_text(json.dumps(rec), encoding="utf-8")
     assert _texts(bare) == []
@@ -139,12 +151,18 @@ def test_after_verify_the_next_page_says_what_the_lab_marked(rfx):  # noqa: F811
     assert to == f"/review/next?msg=verified&marks=pa/{doc}"
     page = _follow(c, to)
     said = _block(page)
-    assert SAID.format(3) in said and said.startswith("The paper you just checked: Lab panel of ")  # the page shows the next paper
+    assert f"{SAID.format(3)} {OTHER_ONE}" in said and said.startswith("The paper you just checked: Lab panel of ")  # the page shows the next paper
     assert f'href="/review/pa/{doc}/rows"' in page
 
 
-def test_after_verify_nothing_is_said_when_the_lab_marked_nothing_high_or_low(rfx):  # noqa: F811
-    _doc, c, to = _checked(rfx, "", "A", "*")
+def test_after_verify_a_paper_with_only_other_marks_gets_their_sentence_alone(rfx):  # noqa: F811
+    doc, c, to = _checked(rfx, "", "A", "*")
+    said = _block(_follow(c, to))
+    assert to.endswith(f"&marks=pa/{doc}") and OTHER.format(2) in said and "high or low" not in said
+
+
+def test_after_verify_nothing_is_said_when_the_lab_marked_nothing(rfx):  # noqa: F811
+    _doc, c, to = _checked(rfx, "", "N", "Normal")
     assert to == "/review/next?msg=verified" and _block(_follow(c, to)) == ""
 
 
@@ -227,6 +245,15 @@ def test_a_correction_that_marks_another_result_lists_the_paper_again_and_a_drop
     assert [d for d, _t in _texts(bare)] == [A]
 
 
+def test_a_paper_seen_before_the_other_marks_counted_is_listed_once_more(bare):
+    rec = _write(bare, A, "H", "A")
+    high = rowkey.prints(rec["lab_results"])[0]
+    events.append(bare.data_root, "pa", "desktop", events.new(lab_marks.SEEN, papers={A: [high]}))
+    assert _texts(bare) == [(A, f"{SAID_ONE} {OTHER_ONE}")]
+    lab_marks.see(bare.data_root, "pa", "desktop", [_marks(bare).papers[0].shown], auto_read=True)
+    assert _texts(bare) == []
+
+
 def test_a_press_on_an_old_page_never_hides_a_mark_it_didnt_show(bare):
     _write(bare, A, "H")
     c = _client(bare)
@@ -269,6 +296,6 @@ def test_a_paper_that_cant_be_read_is_said_and_takes_nothing_down(bare):
 
 
 def test_home_says_nothing_without_a_mark(bare):
-    _write(bare, A, None, "A")
+    _write(bare, A, None, "N")
     page = _client(bare).get("/?profile=pa").text
     assert 'id="lab-marks"' not in page and "marked" not in page

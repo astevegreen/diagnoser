@@ -1,4 +1,4 @@
-"""The lab's own high and low marks (lab_marks.py) after Verify, on Home and on their list.
+"""The lab's own marks (lab_marks.py) after Verify, on Home and on their list.
 
 `GET /lab-marks?profile=` lists every paper with such a mark; Home shows the newest few. `POST /lab-marks/<profile>` takes papers off
 Home (`action=seen`) or puts them back (`back` for one paper, `undo` for a press). `create_app`'s middleware guards both."""

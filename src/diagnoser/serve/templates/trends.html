@@ -10,6 +10,7 @@
   {% endif %}
 </header>
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
+{% if reading_note %}<p class="banner info" id="reading-note"><strong>{{ reading_note }}</strong></p>{% endif %}
 {% if undo_reading %}
 <form method="post" action="/trends/{{ profile }}/reading{% if view == "set" %}?view=set{% endif %}" class="undo-bar" aria-label="Undo">
   <input type="hidden" name="reading_id" value="{{ undo_reading }}">
