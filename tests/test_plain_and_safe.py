@@ -157,7 +157,9 @@ def test_an_issue_already_stored_with_a_day_ahead_can_still_be_corrected(fx, c):
 
 def test_a_very_small_or_large_number_is_written_in_full_digits():
     for value, words in ((1e-05, "0.00001"), (2.5e-07, "0.00000025"), (-3e-06, "-0.000003"), (1.2e16, "12000000000000000"),
-                         (0.1 + 0.2, "0.3"), (1234567.0, "1234567"), (5.0, "5"), (0.0, "0")):
+                         (0.1 + 0.2, "0.3"), (1234567.0, "1234567"), (5.0, "5"), (0.0, "0"),
+                         (1234567890123456.0, "1234567890123456"), (-9007199254740991.0, "-9007199254740991"), (1.2e23, "120000000000000000000000"),
+                         (1234567890123456, "1234567890123456"), (-0.0, "0"), (round(-0.001, 2), "0")):
         assert normalize.number_words(value) == words
     assert normalize.shown_value(None, None, None, 1e-05, 1e-05) == "0.00001"
     code, unit = next((code, unit) for code, (_std, factors) in normalize.UNITS.items() for unit, f in factors.items() if f not in (0, 1))

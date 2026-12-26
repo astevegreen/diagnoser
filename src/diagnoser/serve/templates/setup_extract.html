@@ -204,6 +204,7 @@
     <input type="hidden" name="file_type" value="again">
     <input type="hidden" name="shown_pages" value="{{ again_plan.pages }}">
     <input type="hidden" name="shown_files" value="{{ send_again.shown_files }}">
+    <input type="hidden" name="shown_mark" value="{{ again_mark }}">
     <input type="hidden" name="shown_second_model" value="{% if send_again.second_pages %}{{ send_again.second_model }}{% endif %}">
     <p>The AI reader answered, but its answer couldn't be used. Sending a paper again may cost money again.</p>
     <p class="muted">{% if again_plan.second_pages %}Up to {% endif %}{{ again_plan.pages }} page(s) go to Gemini, {{ again_plan.estimate }}. This is an estimate.{% if again_plan.second_pages %} Up to {{ again_plan.second_pages }} of those pages may go to your second model, <code>{{ again_plan.second_model }}</code>, which can cost more a page.{% endif %}</p>
@@ -237,7 +238,7 @@
 </div>
 {% endif %}
 {% if authors_first %}{{ authors_section }}{% endif %}
-{% set again_first = send_again and not preview.total_ready %}
+{% set again_first = send_again and (look_again or not preview.total_ready) %}
 {% if again_first %}{{ again_section }}{% endif %}
 
 {% if preview %}

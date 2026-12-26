@@ -86,6 +86,24 @@ def test_an_empty_list_from_the_phone_waits_while_the_database_cant_say(fx):
     assert "Sent: nothing on the list." not in _shown(c) and not medications.load(fx.data_root, "pa").confirmed
 
 
+def test_an_empty_list_that_waits_has_nothing_left_to_do_once_the_list_is_confirmed(fx):
+    since = "You have confirmed your list since, so there is nothing left to do here."
+    events.append(fx.data_root, "pa", "desktop", events.new(regimen.CONFIRMED, "2026-01-05T09:00:00Z", date="2026-01-05", items=[]))
+    fx.ctx.cache_db.unlink(missing_ok=True)
+    assert _empty_list(fx).queued == 1
+    c = _client(fx)
+    page = _shown(c)
+    assert "Not saved:" in page and since not in page and "Confirm your list on Medications" in page  # that one was before
+    run_rebuild(fx.ctx, fx.cfg)
+    medications.act(fx.data_root, "pa", {"action": "confirm"}, "desktop", fx.ctx.cache_db)
+    page = _shown(c)
+    assert f"Sent: nothing on the list. {since}" in page and "Done, remove this" in page
+    assert "Not saved:" not in page and "confirm the list on Medications" not in page and "Confirm your list on Medications" not in page
+    [waiting] = phone_queue.page_model(fx.data_root, "pa", fx.ctx.cache_db)["answers"]
+    assert _post(c, {"action": "done", "entry": waiting["id"]}).status_code == 303
+    assert "Sent: nothing on the list." not in _shown(c)
+
+
 def test_an_empty_list_from_the_phone_waits_while_a_paper_names_a_medicine(fx, run):
     doc = "e" * 16
     (fx.data_root / "verified" / "pa" / f"{doc}.json").write_text(json.dumps(

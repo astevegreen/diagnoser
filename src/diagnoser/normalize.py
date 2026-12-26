@@ -531,7 +531,11 @@ def _in_full(said: str) -> str:
 
 def number_words(value: float) -> str:
     """A number as a person reads it: every digit it has, never as a power, without the dust of a conversion
-    (0.30000000000000004 is 0.3)."""
+    (0.30000000000000004 is 0.3). A whole number has no such dust, so it keeps all its digits, and zero has no sign."""
+    if value == 0:
+        return "0"
+    if float(value).is_integer():
+        return f"{Decimal(repr(value)).to_integral_value():f}"
     return _in_full(f"{value:.15g}")
 
 

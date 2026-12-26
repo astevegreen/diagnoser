@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import sqlite3
 import tomllib
 from dataclasses import dataclass, field, replace
@@ -2406,13 +2407,15 @@ class ShownPages:
     second_model: str = ""
     files: dict[str, str] | None = None  # doc_id -> how it goes (sending.way), for each file it named; None for a form without them
     batch: bool = False  # it named one batch ("This batch: ..."), so any other file is outside it, one that stays here too
+    mark: str = ""  # the `again_mark` of a form that sends papers again
 
 
-def parse_shown(pages: str | None, second_model: str | None, files: str | None = None, batch: str | None = None) -> ShownPages:
+def parse_shown(pages: str | None, second_model: str | None, files: str | None = None, batch: str | None = None,
+                mark: str | None = None) -> ShownPages:
     """The page's own counts from its hidden fields. A missing or garbled count is none shown, and without its files the
     batch is refused (`check_extract_pages`)."""
     named = None if files is None else {doc_id: how for doc_id, _, how in (f.partition(":") for f in files.split())}
-    return ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""), named if pages is not None else None, bool(batch))
+    return ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""), named if pages is not None else None, bool(batch), str(mark or ""))
 
 
 def model_of(transcriber) -> str:
@@ -2514,7 +2517,8 @@ class NotAllRead(UserError):
 
 
 _AGAIN = FixAction("Back to New papers", "/setup/run/extract")
-_SEND_AGAIN = FixAction("Go to New papers", "/setup/run/extract#send-again")
+# Without a "#": from New papers itself, a link to a place on it would only scroll, and leave the old list and its old button standing.
+_SEND_AGAIN = FixAction("Go to New papers", "/setup/run/extract?look=again")
 _NEW_KEY = FixAction("Put in a new AI reader key", "/setup#gemini-key")
 _NO_ANSWER = ("The AI reader is too busy or isn't answering just now. Wait a while, then try again.", _AGAIN)
 # Why Gemini read nothing more, in ordinary words, and where to go. The first kind that a run met is said, in this order.
@@ -2534,6 +2538,27 @@ _GEMINI_TROUBLE = {
 def gemini_trouble(rep: extract.ExtractReport) -> list[tuple[str, FixAction]]:
     """Why Gemini left papers unread, for the page, each reason once with the one thing that helps; none when it answered for each."""
     return list(dict.fromkeys(said for kind, said in _GEMINI_TROUBLE.items() if kind in rep.unanswered))
+
+
+def again_mark(state: Any, cfg: MachineConfig, doc_ids: list[str]) -> str:
+    """What a "Send again" form was made for: the unusable answers kept for its papers, and that nothing was sent again since.
+    The second part changes with each such run (`run_extract_action`) and with each start of the page, as a connection that
+    broke off, or the same answer once more, leaves the kept answers as they were."""
+    kept = []
+    for doc_id in sorted(doc_ids):
+        for path in sorted((cfg.data_root / "staging").glob(f"*/{doc_id}.json")):
+            try:
+                transcripts = json.loads(path.read_text(encoding="utf-8"))["transcripts"]
+                kept.append([doc_id, {slot: entry for slot, entry in transcripts.items() if slot.startswith(transcribe.REJECTED)}])
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                kept.append([doc_id, None])
+    return hashlib.sha256(json.dumps([getattr(state, "again_round", ""), kept], sort_keys=True).encode()).hexdigest()
+
+
+def check_again(state: Any, cfg: MachineConfig, doc_ids: list[str] | None, shown: ShownPages | None) -> None:
+    """Refuse a "Send again" form that was used already, or whose papers or kept answers changed since: each sends at most once."""
+    if shown is not None and shown.mark != again_mark(state, cfg, doc_ids or []):
+        raise NotAllRead("This list has changed. Look at it again before sending.", replace(_SEND_AGAIN, label="Look at the list again"))
 
 
 def _skip_hints(skipped: dict[str, int]) -> list[tuple[str, FixAction]]:
@@ -2564,12 +2589,18 @@ def _unexplained(rep: extract.ExtractReport, missed: int) -> int:
     return max(0, missed - known - sum(n for why, n in rep.unread.items() if _skip_hints({why: n})))
 
 
+def _read_elsewhere(rep: extract.ExtractReport) -> str:
+    n = rep.elsewhere
+    return f" {n} {'was' if n == 1 else 'were'} already read on another computer." if n else ""
+
+
 def _not_all_read(rep: extract.ExtractReport, more: str) -> NotAllRead | None:
     """What to say of a run that didn't read every paper it set out to, or None for one that did. `more` is said of the papers read.
 
     The main reason and its page come first, then the other reasons, then how many papers none of them covers, then what to do
     about files it never set out to read."""
-    total, read = rep.to_read, min(rep.staged, rep.to_read)
+    total = rep.to_read - rep.elsewhere  # a paper that another computer read during the run is no failure of this one
+    read = min(rep.staged, total)
     hints = _skip_hints(rep.skipped)
     if read == total and (total or not hints):
         return None
@@ -2594,6 +2625,7 @@ def _not_all_read(rep: extract.ExtractReport, more: str) -> NotAllRead | None:
         why += f" {unknown}"
     if left_out := [f"{h}." for h, fix_ in hints if (h, fix_) not in of_these]:
         why += f" Other papers were left out from the start: {' '.join(left_out)}"
+    why += _read_elsewhere(rep)
     rest = f"What was read is ready for your review.{more} The rest stay on the list, so nothing is lost." if read else "Nothing is lost: what wasn't read stays on the list."
     return NotAllRead(f"{first} {why} {rest}", fix, read, total)
 
@@ -2638,6 +2670,8 @@ def run_extract_action(
             raise UserError("no Gemini API key is stored; add one under AI reader key on Setup")
     else:
         tr = transcriber
+    if again:
+        check_again(state, cfg, doc_ids, shown)
     check_extract_pages(cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages, model=model,
                         file_type=file_type, batch_limit=batch_limit, shown=shown, files=preview.files)
     if again and not doc_ids:
@@ -2655,6 +2689,8 @@ def run_extract_action(
     if preview.second_pages and getattr(state, "mode", "real") != "fixtures":
         extra["second_transcriber"] = cli.make_second_transcriber(cfg)
     doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
+    if again:
+        state.again_round = secrets.token_hex(8)  # from here on papers may go out, so no form made before now is good again
     rep = extract.run_extract(
         cfg,
         tr,
@@ -2673,15 +2709,16 @@ def run_extract_action(
 
     if preview.refused and extract.REJECTED_SKIP not in rep.skipped:  # a batch never held them, but no run says nothing of them
         rep.skipped[extract.REJECTED_SKIP] = preview.refused
-    skipped_count = sum(rep.skipped.values())
+    skipped_count = sum(rep.skipped.values()) - rep.elsewhere
     said = f" {second}" if (second := extract.second_summary(rep)) else ""
     if (unread := _not_all_read(rep, said + dates_note)) is not None:
         raise unread
-    if counted is not None and rep.to_read:
-        counted(min(rep.staged, rep.to_read), rep.to_read)
+    if counted is not None and (total := rep.to_read - rep.elsewhere):
+        counted(min(rep.staged, total), total)
     msg = (f"Extracted {rep.staged} file(s) ({rep.rows_read()}) ready for your review." if rep.staged
+           else "No papers were read here." if rep.elsewhere
            else "No new files were read, so there is nothing new to review.")
-    msg += said + dates_note
+    msg += _read_elsewhere(rep) + said + dates_note
     if skipped_count:
         msg += f" {skipped_count} file(s) skipped."
         if hints := _skip_hints(rep.skipped):

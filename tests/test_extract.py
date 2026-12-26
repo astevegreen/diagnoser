@@ -1025,7 +1025,7 @@ def test_the_page_says_first_what_was_not_read_and_the_one_way_to_go_on(efx):
         assert said.startswith(none + "This computer couldn't reach the AI reader over the internet, or the connection broke off. Check that the internet works, "
                                "then try again. A paper that was being read may be charged again. ")
     said, stop = stopped({"not": "the contract"})  # a reply that can't be used is no fault of the paper's
-    assert said.startswith(none + "The AI reader answered, but its answer couldn't be used. ") and stop.fix.href == "/setup/run/extract#send-again"
+    assert said.startswith(none + "The AI reader answered, but its answer couldn't be used. ") and stop.fix.href == "/setup/run/extract?look=again"
     assert "Sending a paper again may cost money again." in said and "files themselves" not in said
 
 

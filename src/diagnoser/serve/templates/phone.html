@@ -82,13 +82,19 @@
     <p><strong>{{ a.said }}</strong></p>
     {% if not a.names %}
     <p>Sent: nothing on the list.</p>
+    {% if a.since %}
+    <p>You have confirmed your list since, so there is nothing left to do here.</p>
+    {% else %}
     <p>Not saved: {% if a.why %}{{ a.why | linked }}.{% else %}when it came in, the app couldn't be sure that your papers name no other medicine. Nothing stands in the way now, so confirm the list on Medications.{% endif %}</p>
+    {% endif %}
     {% else %}
     <p>{{ "Ticked" if a.list else "Name sent" }}: {{ a.names | join(", ") }}{% for m in a.more %}<br>{{ m }}{% endfor %}</p>
     <p class="muted">{{ "Unclear on this list" if a.list else "It could be" }}:</p>
     <ul>{% for e in a.entries %}<li>{{ e }}</li>{% endfor %}</ul>
     {% endif %}
+    {% if not a.since %}
     <p><a href="/medications?profile={{ profile }}">{{ "Confirm your list on Medications" if a.list else "Make this change on Medications" }}</a></p>
+    {% endif %}
     <form method="post" action="/phone/{{ profile }}">
       <input type="hidden" name="action" value="done"><input type="hidden" name="entry" value="{{ a.id }}">
       <button type="submit" class="secondary" aria-label="Done, remove this: {{ a.said }}, {{ a.names | join(', ') or 'nothing on the list' }}">Done, remove this</button>

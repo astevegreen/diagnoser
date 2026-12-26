@@ -329,6 +329,7 @@ class ServeState:
     upkeep_reading: tuple | None = None
     upkeep_generation: int = 0
     last_activity: float = 0.0
+    again_round: str = field(default_factory=lambda: secrets.token_hex(8))  # setup_page.again_mark: new with each "Send again"
     tasks: dict[str, TaskState] = field(default_factory=dict)
     bg_refs_thread: threading.Thread | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -2650,6 +2651,8 @@ def create_app(state: ServeState) -> FastAPI:
         if cfg is None or not cfg.data_root:
             return RedirectResponse("/", status_code=303)
         model = _issues_model(request, cfg, profile)
+        if msg == "checkin_logged" and not _has_checkin(cfg.data_root, model["profile"], undo):
+            msg = ""  # undone since, or another person's: as on Home, nothing is said to be saved
         undo_checkin = undo if msg in ("checkin_logged", "checkin_removed") and _EVENT_ID_RE.fullmatch(undo or "") else ""
         resp = _render(
             "issues.html",

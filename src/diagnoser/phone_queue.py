@@ -178,7 +178,8 @@ def _said(ev: dict) -> str:
 
 
 def answers(root: Path, profile: str, log: regimen.Log, cache_db: Path | None = None) -> list[dict]:
-    """Each open answer the person settles by hand (`_by_hand`), oldest first: {id, said, names, list, more, entries, why}.
+    """Each open answer the person settles by hand (`_by_hand`), oldest first: {id, said, names, list, more, entries, since, why}.
+    `since` is for a list with nothing on it: the person has confirmed their list after sending it, so nothing is left to do.
     `why` is for a list with nothing on it: the reason it can't be confirmed now, or "" when it can.
     `entries` are the items its shared names fit, `more` the rest of what was typed. An answer that both machines
     imported is listed once."""
@@ -195,10 +196,12 @@ def answers(root: Path, profile: str, log: regimen.Log, cache_db: Path | None = 
                 now = log.items[i]["name_entered"]
                 fits[i] = _told_apart(log, log.items[i]) + ("" if phone.fold(now) == phone.fold(name) else f", {' '.join(name.split())} before its name was corrected")
         more = [f"{label}: {ev[k]}" for k, label in (("reason", "Reason"), ("stop_reason", "Reason"), ("notes", "Notes")) if ev.get(k)]
+        since = not ids and str((log.confirmed.get(profile) or {}).get("ts") or "") > str(ev.get("ts") or "")
         out.setdefault(str(ev.get("response_id") or ev["id"]), {
             "id": ev["id"], "said": _said(ev), "names": list(dict.fromkeys(" ".join(n.split()) for n in _all_names(ev))),
             "list": ev.get("change") == "confirm_list", "more": more + (["It was a side effect"] if ev.get("side_effect") else []),
-            "entries": [fits[i] for i in sorted(fits)], "why": medications.nothing_taken_refused(root, profile, cache_db) if not ids else ""})
+            "entries": [fits[i] for i in sorted(fits)], "since": since,
+            "why": medications.nothing_taken_refused(root, profile, cache_db) if not ids and not since else ""})
     return list(out.values())
 
 
