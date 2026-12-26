@@ -229,7 +229,7 @@ class Papers:
 
     def _undoable(self, what: str, doc: str, was: str, now: str, before: dict, after: dict, cut: bool) -> None:
         """Keep what each person had, and hold what they get back against it."""
-        returns = (now, doc) in self.first
+        returns, held = (now, doc) in self.first, [k for k in self.first if k[1] == doc]  # in the order they had it
         for p in PEOPLE:
             key, had, has = (p, doc), before[p, doc], after[p, doc]
             whole = self.cut[key][0] if key in self.cut and self.cut[key][1] == had else had
@@ -246,8 +246,9 @@ class Papers:
                     assert has == whole, f"{self.name[doc]} didn't come back as it was"
             elif was == now == p and has != had and what == "undo" and key in self.cut and self.cut[key][1] == had and not cut:
                 assert has == self.cut.pop(key)[0]
-        if returns:  # the other one had it only in between, and never checked it
-            self.first.pop((PEOPLE[now == "pa"], doc), None)
+        if returns:  # whoever had it after them never checked it
+            for key in held[held.index((now, doc)) + 1:]:
+                self.first.pop(key, None)
         other = {q: PEOPLE[q == "pa"] for q in PEOPLE}
         for p in PEOPLE:
             if (p, doc) in self.first and self.checked(other[p], doc) and what in ("verify", "read"):
