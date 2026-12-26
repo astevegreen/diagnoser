@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Large-print card · Diagnoser{% endblock %}
+{% block scripts %}<script src="/static/brief-preview.js" integrity="{{ script_sri }}" defer></script>{% endblock %}
+{% block body %}
+<p class="upkeep-back no-print"><a href="/">← Home</a></p>
+<header class="page-head">
+  <h1>Medicines, conditions and allergies</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+
+{% if error %}
+<p class="banner fail" role="alert">{{ error | linked }}.</p>
+<p><a href="/setup" class="btn-link big">Open Setup</a></p>
+{% elif not brief %}
+<p class="banner warn">No person has been added yet.</p>
+<p><a href="/setup#add-person" class="btn-link big">Add the first person</a></p>
+{% else %}
+
+{% if brief.papers_behind %}
+<p class="banner warn" role="status">Papers were added or changed since the database was last updated, so an allergy or a result may be missing here. Run <a href="/setup#update-database">Update database on Setup</a>, then reload this page.</p>
+{% else %}
+<div class="card-actions no-print">
+  <button type="button" class="big" data-print hidden>Print</button>
+  <p role="status" data-printed hidden>The print window should be open. Nothing there? Press Print again.</p>
+  <p>To print, you can also press Ctrl+P.</p>
+</div>
+{% endif %}
+
+<div class="large-card">
+  <p class="card-who">Name: <strong>{{ who.name or "______________" }}</strong><br>
+    Date of birth: <strong>{{ who.birth_date | day_words if who.birth_date else "______________" }}</strong></p>
+  <p>Prepared by the patient &middot; not medical advice &middot; {{ brief.generated | day_words }}{% if not who.name %} &middot; profile {{ brief.profile }}{% endif %}</p>
+  {% for line in papers_said %}<p class="card-warn">{{ line }}</p>{% endfor %}
+
+  {% set sec = s.medications %}
+  <section aria-labelledby="card-medicines">
+    <h2 id="card-medicines">Medicines</h2>
+    {% if sec.rows %}
+    <ul class="card-list">
+      {% for r in sec.rows %}
+      <li><strong>{{ r.name }}</strong>
+        <div>{{ r.dose }}{% if r.dose_before %} (before: {{ r.dose_before }}){% endif %}</div>
+        <div>Since: {{ r.since | day_words }}{% if r.taking_since %}; {% if r.taking_since == "start date not given" %}taken before then too, start date not given{% else %}taking it since {{ r.taking_since | day_words }}{% endif %}{% endif %}{% if r.until %}; until {{ r.until | day_words }}{% endif %}</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p>{{ sec.nothing | day_words }}</p>
+    {% endif %}
+    {% if sec.planned and sec.planned.rows %}
+    <h3>Planned, not taken today</h3>
+    <ul class="card-list">
+      {% for r in sec.planned.rows %}
+      <li><strong>{{ r.name }}</strong>
+        <div>{{ r.dose }}</div>
+        <div>Next from: {{ r.next | day_words if r.next else "date not known" }}</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if sec.open_reconciliation %}
+    <p class="card-warn">{{ sec.open_reconciliation }} difference{{ "" if sec.open_reconciliation == 1 else "s" }} between this list and the patient's papers {{ "is" if sec.open_reconciliation == 1 else "are" }} not checked yet</p>
+    <p class="no-print">Check {{ "it" if sec.open_reconciliation == 1 else "them" }} on <a href="/medications?profile={{ profile }}#paper-medicines">Medications</a>, under Medicines your papers name and Differences to sort out, and this line goes.</p>
+    {% endif %}
+  </section>
+
+  <section aria-labelledby="card-conditions">
+    <h2 id="card-conditions">Conditions</h2>
+    {% if s.issues.rows %}
+    <ul class="card-list">
+      {% for r in s.issues.rows %}
+      <li><strong>{{ r.title }}</strong>{% if r.body_site %} ({{ r.body_site }}){% endif %}
+        {% if r.onset %}<div>Onset: {{ r.onset | day_words }}</div>{% endif %}
+        {% if r.status and r.status != "active" %}<div>Status: {{ r.status }}</div>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p>No active issues recorded for this profile.</p>
+    {% endif %}
+  </section>
+
+  {% set sec = s.allergies %}
+  <section aria-labelledby="card-allergies">
+    <h2 id="card-allergies">Allergies</h2>
+    {% if not sec.rows %}{# never a bare dash or an empty box, which reads as "none" (owner, 25 Dec 2026) #}
+    <p><strong>Allergies: {{ sec.instead }}</strong></p>
+    {% if allergy.asks %}
+    <p class="no-print"><b>Any allergies?</b> To a medicine, a food or anything else. {% if allergy.none %}Your earlier answer doesn't cover everything found since.{% endif %}
+      <a href="/briefs?profile={{ profile }}#allergies">Answer on the Briefs page</a></p>
+    {% elif allergy.held %}
+    <p class="no-print">The <a href="/briefs?profile={{ profile }}#allergies">Briefs page</a> says why, under Allergies.</p>
+    {% endif %}
+    {% else %}
+    {% if sec.unchecked %}<p class="card-warn">Allergies: {{ may_be_one }}</p>{% endif %}
+    {% if allergy.to_settle or allergy.unchecked %}
+    <p class="no-print">Allergies from an imported file wait for you: <a href="/briefs?profile={{ profile }}#older-allergies">check them on the Briefs page</a>.</p>
+    {% endif %}
+    <ul class="card-list">
+      {% for r in sec.rows %}
+      <li><strong>{{ r.substance }}{% if r.certainty %} (not confirmed){% endif %}</strong>
+        {% if r.reaction %}<div>Reaction: {{ r.reaction }}</div>{% endif %}
+        {% if r.severity %}<div>Severity: {{ r.severity }}</div>{% endif %}
+        {% if r.basis %}<div>Basis: {{ r.basis }}{% if r.papers and r.papers > 1 %}, {{ r.papers }} papers{% endif %}</div>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+</div>
+{% endif %}
+{% endblock %}

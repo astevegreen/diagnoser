@@ -143,6 +143,11 @@ One style each, by class, so templates only choose:
 - **Add new papers**: `section.add-papers` at the top of Home once a person exists, and the same button on Review
   (`_add_papers.html`). `.big` (44px at Normal) is for the one button that carries a person to the next step: this one,
   the confirm page's **Yes, read these papers**, and **Start reviewing**. Each page of that path has one clear next button.
+- **Paper for the doctor** (owner, 26 Dec 2026): `section#doctor-paper` on Home, above Add new papers, for the active
+  person: one `.big` link to Briefs, where the paper is made and printed, and a `.big.secondary` link to the card.
+- **Large-print card** (`/card`, `serve/card.py`): `.large-card` with `ul.card-list` per section, never a table, so it
+  reads on a phone and at Extra large. `.card-warn` is the brief's own line about something missing or unchecked, and it
+  prints. It prints black on white in either appearance; `.no-print` is what stays on the screen.
 - **A paper's medicines** (`paper_medicines.html`, `paper_medicine_form.html`): `.review.beside-list` puts the lines
   (two thirds) beside the list. Each line is a `details.issue` with its picture, then `.answer-list`, one full-width `.big`
   answer per row. No answer looks preferred, since the app has no opinion: none is primary and nothing is preselected.
