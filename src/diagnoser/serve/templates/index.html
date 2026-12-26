@@ -208,7 +208,7 @@
       {% endif %}
       {% endif %}
       {% if dash.meds_reconcile_count %}
-      <p>{{ dash.meds_reconcile_count }} item{{ '' if dash.meds_reconcile_count == 1 else 's' }} to compare with your records (reconcile).</p>
+      <p>{{ dash.meds_reconcile_count }} question{{ '' if dash.meds_reconcile_count == 1 else 's' }} about your medicines: your checked papers and your list say different things.</p>
       {% endif %}
       {% if dash.meds_files_said %}
       {% if dash.meds_current %}
@@ -244,7 +244,7 @@
       {% if active_profile %}
       <a href="/medications?profile={{ active_profile }}#confirm" class="btn-link secondary">Open Medications</a>
       {% if dash.meds_reconcile_count %}
-      <a href="/medications?profile={{ active_profile }}#reconcile">Sort out differences ({{ dash.meds_reconcile_count }})</a>
+      <a href="/medications?profile={{ active_profile }}#reconcile">Answer the questions ({{ dash.meds_reconcile_count }})</a>
       {% endif %}
       {% endif %}
     </footer>

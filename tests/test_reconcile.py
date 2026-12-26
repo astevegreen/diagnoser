@@ -100,7 +100,8 @@ def test_a_record_dated_outside_every_period_conflicts(fx):
 @pytest.mark.parametrize(
     "start, stop, day, context, kind",
     [
-        ("2026", None, "2026-06-01", "stopped", None),  # started some time in 2026: maybe not yet running on that day
+        ("2026", None, "2026-06-01", "stopped", "date_conflict"),  # may have been running: the paper and the list disagree, so ask
+        ("2027", None, "2026-06-01", "stopped", None),  # not running yet on that day
         ("2025-01-05", "2026-03", "2026-03-20", "med_list", None),  # stopped some time in March: maybe still running
         ("2026-03", None, "2026-02-27", "med_list", "date_conflict"),  # before the earliest day "March" can mean
         ("2025", "2026", "2027-01-02", "med_list", "date_conflict"),  # after the latest day "2026" can mean

@@ -378,7 +378,12 @@ _NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?"
 _IN_NAME = re.compile(rf"(?<![\w.,/-])(?P<n>{_NUM})(?P<more>(?:\s*[/-]\s*(?:{_NUM}))*)\s*-?\s*(?P<unit>{_STRENGTH})"
                       rf"(?P<per>\s*(?:/|per\b)\s*(?:(?:{_NUM})\s*)?[^\W\d_]+)?", re.IGNORECASE)
 _BARE_IN_NAME = re.compile(rf"([^\W\d_]{{5,}})\s+(?P<n>{_NUM})", re.IGNORECASE)
-_NUMBERED = frozenset({"omega", "tylenol", "vitamin", "factor", "coenzyme"})  # "Omega 3" is a name, not 3 of it
+# "Omega 3" and "Prevnar 20" are names, not 3 or 20 of something: products, vaccines above all, told apart by a number.
+_NUMBERED = frozenset({
+    "omega", "tylenol", "vitamin", "factor", "coenzyme", "ubiquinol", "lactobacillus", "polysorbate",
+    "prevnar", "prevenar", "pneumovax", "vaxneuvance", "capvaxive", "synflorix", "pneumococcal", "gardasil", "cervarix", "silgard",
+    "papillomavirus", "meningococcal", "vaccine", "valent", "conjugate", "polysaccharide", "strain", "serotype", "interferon", "interleukin",
+})
 
 
 def split_name(name: str) -> tuple[str, str, str]:
@@ -408,11 +413,15 @@ def _number(text: str) -> str:
     return text.replace(",", "") if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", text) else text.replace(",", ".")
 
 
+# "5/325 mg", "50 mg/1000 mg", "160-800 mg": a combination's strengths, or a range. A strength per volume ("20 mg/5 mL") isn't one.
+_SEVERAL = re.compile(rf"(?:{_NUM})\s*-?\s*(?:{_STRENGTH})?\s*(?:[/+-]|\band\b|\bwith\b)\s*(?:{_NUM})\s*-?\s*(?!mls?\b|cc\b){_STRENGTH}", re.IGNORECASE)
+
+
 def stated(dose: str | None, sig: str | None = None) -> tuple[str, str]:
-    """(amount, unit) of the one dose a record states outright, else ("", ""): a range, two amounts, or directions that make
-    it another amount ("500 mg", "take 2 tablets") are left for the person to fill in."""
+    """(amount, unit) of the one dose a record states outright, else ("", ""): a range, two amounts, a combination's strengths
+    ("5/325 mg"), or directions that make it another amount ("500 mg", "take 2 tablets") are left for the person to fill in."""
     got = read(dose)
-    if not got:
+    if not got or _SEVERAL.search(re.sub(r"[\u2010-\u2015\u2212]", "-", dose or "").replace("\u2044", "/").replace("\u2215", "/")):
         return "", ""
     both = read(f"{dose}, {sig}") if sig else got
     strengths = [d for d in got if d[1] in {base for base, _f in _STRENGTHS}]
@@ -435,16 +444,25 @@ _SAID = [(re.compile(rf"\b(?:{words}){_A_DAY}"), {"per_day": n}) for n, words in
         (r"\bb\.?i\.?d\b\.?", {"per_day": 2}), (r"\bt\.?i\.?d\b\.?", {"per_day": 3}), (r"\bq\.?i\.?d\b\.?", {"per_day": 4}),
         (r"\bevery\s+other\s+day\b", {"every_days": 2}), (r"\bonce\s+(?:a|per|each|every)?\s*week(?:ly)?\b", {"every_days": 7}),
         (r"\bas\s+needed\b|\bp\.?r\.?n\b\.?", {"prn": True}))]
-_MORE_OFTEN = re.compile(r"\b(?:every|each|daily|nightly|weekly|monthly|then|times|hours?|hourly|alternat\w*|q\d\w*|week|month|days?|if|until|up\s+to|max\w*|or)\b")
+# What may stand beside those words without changing them. Anything else ("not more than", "1-", "or", "for 10 days") leaves
+# how often unsaid: a list of what is harmless can't miss a wording nobody thought of, as a list of what isn't would.
+_AMOUNT_TAKEN = re.compile(rf"(?<![\w./-]){_SPAN}\s*-?\s*(?:{_STRENGTH}|{_FORM})|\b(?:one|two|three|four|half|an?)\s+(?:an?\s+)?{_FORM}")
+_BESIDE = re.compile(r"\b(?:at\s+(?:bedtime|night|mealtimes?)|in\s+the\s+(?:morning|evening|afternoon)|by\s+mouth|with(?:\s+a)?\s+(?:food|meals?|water|breakfast|dinner|lunch)|"
+                     r"(?:before|after)\s+(?:food|meals?|breakfast|dinner|lunch|bed)|take|takes|taking|taken|po|oral|orally|tablets?|capsules?|"
+                     r"for\s+(?:high\s+)?(?:pain|sleep|nausea|heartburn|anxiety|allergies|cholesterol|diabetes|blood\s+(?:pressure|sugar)|reflux|itching|headaches?|fever))\b"
+                     r"|\bw/\s*(?:food|meals?)\b")
 
 
 def often(*texts: str | None) -> dict | None:
     """How often a record says it is taken, as the log stores it, when it says so outright and only one way; else None.
-    A bare "daily" or "every 8 hours" says nothing here: neither is guessed at."""
-    t = " ; ".join(x.casefold() for x in texts if x)
+    A bare "daily", "every 8 hours", "1-2 times a day" or "not more than twice a day" says nothing here: none is guessed at."""
+    t = " ; ".join(re.sub(r"[\u2010-\u2015\u2212]", "-", x.casefold()) for x in texts if x)
     found: list[dict] = []
     for pattern, freq in _SAID:
         t, n = pattern.subn(" ", t)
         if n and freq not in found:
             found.append(freq)
-    return found[0] if len(found) == 1 and not _MORE_OFTEN.search(t) else None
+    if len(found) != 1:
+        return None
+    rest = _BESIDE.sub(" ", _AMOUNT_TAKEN.sub(" ", t))
+    return None if re.search(r"[^\s.,;:()]", rest) else found[0]

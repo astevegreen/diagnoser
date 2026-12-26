@@ -400,6 +400,20 @@ def mfx(kfx):
     return kfx
 
 
+@pytest.fixture
+def two(mfx):
+    """The same document, its 60 mg being of a second medicine on the log: a question of its own."""
+    for k, sec, f in ((regimen.ADDED, 0, {"name": "Samplestatin", "item_kind": "rx", "ingredients": ["Samplestatin"]}),
+                      (regimen.STARTED, 1, {"date": "2025-01-01", "precision": "day", "dose_amount": 20, "dose_unit": "mg"})):
+        events.append(mfx.data_root, "pa", "desktop", events.new(k, f"2025-01-01T09:01:0{sec}Z", item_id="it-00000000000000a2", **f))
+    path = mfx.data_root / "verified" / "pa" / f"{DOC}.json"
+    rec = json.loads(path.read_text(encoding="utf-8"))
+    rec["med_mentions"][2]["name_raw"] = "Samplestatin"
+    path.write_text(json.dumps(rec), encoding="utf-8")
+    run_rebuild(mfx.ctx, mfx.cfg)
+    return mfx
+
+
 def _doses(fx, status):
     conn = sqlite3.connect(fx.ctx.cache_db)
     try:
@@ -420,35 +434,44 @@ def _dismiss(fx, dose, **form):
                                                 "reason": "the letter is wrong"} | form, "desktop", cache_db=fx.ctx.cache_db)
 
 
-def test_a_medication_answer_follows_its_row_through_a_drop_and_a_correction(mfx):
-    assert _page_doses(mfx) == ["40 mg", "60 mg"]
-    _dismiss(mfx, "40 mg")
-    assert _page_doses(mfx) == ["60 mg"]
-    _drop(mfx, "med_mentions", 0)
-    run_rebuild(mfx.ctx, mfx.cfg)
-    assert (_doses(mfx, "resolved"), _doses(mfx, "open"), _page_doses(mfx)) == (["40 mg"], ["60 mg"], ["60 mg"])
-    _correct(mfx, **{"med-0-drop": "on", "med-1-dose_raw": "45 mg"})
-    run_rebuild(mfx.ctx, mfx.cfg)
-    assert (_doses(mfx, "resolved"), _doses(mfx, "open"), _page_doses(mfx)) == (["45 mg"], ["60 mg"], ["60 mg"])
-    first = dump_hash(mfx.ctx.cache_db)
-    run_rebuild(mfx.ctx, mfx.cfg)
-    assert dump_hash(mfx.ctx.cache_db) == first
+def test_a_medication_answer_follows_its_row_through_a_drop_and_a_correction(two):
+    assert _page_doses(two) == ["40 mg", "60 mg"]
+    _dismiss(two, "40 mg")
+    assert _page_doses(two) == ["60 mg"]
+    _drop(two, "med_mentions", 0)
+    run_rebuild(two.ctx, two.cfg)
+    assert (_doses(two, "resolved"), _doses(two, "open"), _page_doses(two)) == (["40 mg"], ["60 mg"], ["60 mg"])
+    _correct(two, **{"med-0-drop": "on", "med-1-dose_raw": "45 mg"})
+    run_rebuild(two.ctx, two.cfg)
+    assert (_doses(two, "resolved"), _doses(two, "open"), _page_doses(two)) == (["45 mg"], ["60 mg"], ["60 mg"])
+    first = dump_hash(two.ctx.cache_db)
+    run_rebuild(two.ctx, two.cfg)
+    assert dump_hash(two.ctx.cache_db) == first
 
 
-def test_a_medication_answer_made_on_a_cache_older_than_a_correction_finds_its_row(mfx):
-    _correct(mfx, **{"med-0-drop": "on"})
-    _dismiss(mfx, "40 mg")  # at position 1 in this cache, where the corrected document has 60 mg
-    run_rebuild(mfx.ctx, mfx.cfg)
-    assert (_doses(mfx, "resolved"), _page_doses(mfx)) == (["40 mg"], ["60 mg"])
+def test_a_medication_answer_made_on_a_cache_older_than_a_correction_finds_its_row(two):
+    _correct(two, **{"med-0-drop": "on"})
+    _dismiss(two, "40 mg")  # at position 1 in this cache, where the corrected document has 60 mg
+    run_rebuild(two.ctx, two.cfg)
+    assert (_doses(two, "resolved"), _page_doses(two)) == (["40 mg"], ["60 mg"])
 
 
-def test_a_medication_answer_by_position_applies_as_before_and_holds_rows_in_place(mfx):
-    events.append(mfx.data_root, "pa", "desktop", events.new(reconcile.ANSWERED, "2025-03-01T12:00:00Z", key=f"dose_mismatch:{DOC}:1:{ITEM}",
+def test_a_medication_answer_by_position_applies_as_before_and_holds_rows_in_place(two):
+    events.append(two.data_root, "pa", "desktop", events.new(reconcile.ANSWERED, "2025-03-01T12:00:00Z", key=f"dose_mismatch:{DOC}:1:{ITEM}",
                                                                action="dismiss", reason="x"))
-    run_rebuild(mfx.ctx, mfx.cfg)
-    assert (_doses(mfx, "resolved"), _page_doses(mfx)) == (["40 mg"], ["60 mg"])
+    run_rebuild(two.ctx, two.cfg)
+    assert (_doses(two, "resolved"), _page_doses(two)) == (["40 mg"], ["60 mg"])
     with pytest.raises(UserError, match="1 medication answer"):
-        _drop(mfx, "med_mentions", 0)
+        _drop(two, "med_mentions", 0)
+
+
+def test_two_doses_of_one_medicine_in_a_document_are_one_question_and_one_answer(mfx):
+    (row,) = [r for r in reconcile.open_rows(mfx.ctx.cache_db, mfx.data_root, "pa") if r["kind"] == "dose_mismatch"]
+    assert row["unclear"] and len(row["lines"]) == 2
+    _dismiss(mfx, row["dose_raw"])
+    assert _page_doses(mfx) == []
+    run_rebuild(mfx.ctx, mfx.cfg)
+    assert _doses(mfx, "open") == [] and _page_doses(mfx) == []
 
 
 def test_the_medications_page_sends_the_key_and_a_form_from_before_the_rows_moved_is_refused(mfx):

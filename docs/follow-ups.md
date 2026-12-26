@@ -21,7 +21,7 @@ Owner decisions and the backlog. Tick an item off, or delete it, once it is reso
 ### Questions about medicines (25 Dec 2026, `feat/medicine-questions`)
 
 - [ ] **The wording of the questions a checked paper raises about a medicine** (`medquestions.py`, `_medicine_fields.html`). They say only what the paper and the list say. Read them once on `serve --fixtures` or in the pull request. Options: 1. keep them as built (recommended: they use the words the playtest people used); 2. send changes, sentence by sentence.
-- [ ] **A corrected name and the red flags** (medical). After a name is corrected, the safety rules go on counting the earlier name too, so no flag can go away with it. So an entry first typed as the wrong medicine keeps that medicine's flags and trend marks. The page says to correct a name only for the same medicine. Options: 1. leave it so; 2. let the person say "it was never that medicine", which would drop the earlier name.
+- [ ] **A corrected name and the red flags** (medical). After a name is corrected, the safety rules go on counting the earlier name too, so no flag can go away with it. So an entry first typed as the wrong medicine keeps that medicine's flags and trend marks. The page says to correct a name only for the same medicine. Options: 1. leave it so; 2. let the person say "it was never that medicine", which would drop the earlier name. The drug code belongs to the same decision: until the new name has a code of its own from the name lookup, the entry goes on under the earlier name's code (RxCUI), so label lookups and what agents read of it may be about the earlier medicine. With option 2 that code goes too.
 
 ### Safety rules (21 Dec 2026, `feat/safety-rule-drafts`)
 

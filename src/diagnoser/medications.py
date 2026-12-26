@@ -48,6 +48,8 @@ The forms:
   mention to a log item, or keep the log as it is (a reason is optional).
   Each answer is a `reconciliation_answered` event; the row leaves the page
   at once and is marked resolved by the next `rebuild`;
+- **undo an answer:** beside the message of an answer just given (`undo`): the
+  list, its history and the red flags are as if it had never been given;
 - **confirm a proposal:** an agent's `regimen propose` row carries the add
   and start forms, filled in from the proposal (name, kind, ingredients,
   dose, start and stop). Nothing is written until the owner submits; what
@@ -118,7 +120,8 @@ def _stamps(root: Path, profile: str, n: int, kinds: tuple[str, ...] = regimen.E
     they were made, and the other machine's clock may run ahead of ours. Moving
     a stamp a second past the last one keeps them in the order made.
     """
-    last = max((str(ev.get("ts", "")) for _, ev in events.read(root, kinds, profile)), default="")
+    # an answer taken back counts too: what is logged after it comes after it (`events.standing`)
+    last = max((str(ev.get("ts", "")) for _, ev in events.read(root, (*kinds, events.UNDONE), profile)), default="")
     t = datetime.now(timezone.utc).replace(microsecond=0)
     if _iso(t) <= last:  # a stamp from a clock ahead of ours: go one second past it
         try:
@@ -354,12 +357,12 @@ def _add_events(root: Path, profile: str, form: dict, source: str) -> tuple[list
 
 
 def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key: str, action: str, evs: list[dict],
-                  row_key: str | None = None, also: list[tuple[str, str | None]] = ()) -> None:
+                  row_key: str | None = None, said: dict | None = None) -> None:
     """Write the log events that answer `key`, then the answer, as one checked batch.
 
     Each event is its own append, so a failure can leave only some of them: the ones already written for this key
     name the item, and the retry adds the rest to it. What the owner has logged on the item since stands: then only
-    the answer is left to write. `also` are the other rows that say the same, answered with it."""
+    the answer is left to write. `said` is what the answer keeps of the question (`medquestions`)."""
     from diagnoser import reconcile
     from diagnoser.phone import fold
 
@@ -381,8 +384,8 @@ def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key:
         ev["reconciles"] = mark  # the replay ignores it; a retry finds the item by it
         if done and done[-1].get("save_id"):
             ev["save_id"] = done[-1]["save_id"]
-    _write(root, log, profile, machine, evs, after=tuple(
-        events.new(reconcile.ANSWERED, key=k, action=action, item_id=item_id, row_key=rk) for k, rk in ((key, row_key), *also)))
+    _write(root, log, profile, machine, evs, after=(
+        events.new(reconcile.ANSWERED, key=key, action=action, item_id=item_id, row_key=row_key, **(said or {})),))
 
 
 def _open_flags(root: Path, profile: str) -> set[str]:
@@ -394,8 +397,8 @@ def _open_flags(root: Path, profile: str) -> set[str]:
 
 # The saves that can raise a red flag: a start, or a change of the days an item was taken. `<key>_flag` is the message then.
 FLAGGED = ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-           "med_renamed", "rec_added", "rec_updated", "rec_confirmed", "phone_mapped", "phone_added")
-_MAY_FLAG = ("add", "start", "fix_start", "plan", "rename", "reconcile_add", "reconcile_update", "reconcile_confirm")
+           "med_renamed", "rec_added", "rec_updated", "rec_confirmed", "rec_undone", "phone_mapped", "phone_added")
+_MAY_FLAG = ("add", "start", "fix_start", "plan", "rename", "reconcile_add", "reconcile_update", "reconcile_confirm", "reconcile_undo")
 
 
 def say_flag(root: Path, profile: str, save: Callable[[], str]) -> str:
@@ -420,6 +423,8 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
             raise UserError(f"{events.files_said(log.files_skipped)} just now, so this may be answered already; "
                             "reload the page in a moment, then try again")
         return _reconcile(root, profile, form, machine, log, cache_db)
+    if action == "reconcile_undo":
+        return undo(root, profile, str(form.get("answer") or ""), machine)
     if action in ("units_iu_same", "units_iu_undo"):
         return _units_iu(root, profile, form, machine, cache_db)
     if action == "add":
@@ -547,9 +552,8 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
     if action == "reconcile_dismiss":
         reason = _text(form, "reason")
         _refuse_identifiers(root, [reason])
-        said = [(key, row["row_key"]), *(asked["also"] if asked else [])]
-        for (k, rk), ts in zip(said, _stamps(root, profile, len(said))):
-            reconcile.answer(root, profile, machine, k, "dismiss", reason=reason, ts=ts, row_key=rk)
+        reconcile.answer(root, profile, machine, key, "dismiss", reason=reason, ts=_answer_stamp(root, profile), row_key=row["row_key"],
+                         **(asked["answer"] if asked else {}))
         return "rec_dismissed"
     if action == "reconcile_update":
         return _update(root, profile, form, machine, log, asked)
@@ -563,16 +567,65 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
         item_id = str(form.get("item_id") or "")
         if item_id not in log.items:
             raise UserError("pick an item from this profile's log")
-        said = [key, *(k for k, _ in asked["also"])]
-        for k, ts in zip(said, _stamps(root, profile, len(said))):
-            reconcile.answer(root, profile, machine, k, "link", item_id=item_id, ts=ts)
+        reconcile.answer(root, profile, machine, key, "link", item_id=item_id, ts=_answer_stamp(root, profile))
         return "rec_linked"
+    if asked is None or asked["kind"] not in ("new", "past"):
+        raise UserError("the paper says more than one thing about that medicine; add it with the form on Medications")
     if not (resolve_date_form(form, "stop_date") or form.get("taking_now")):
         form = form | {"taking_now": "yes"}  # it was asked as "Do you take it now?"
     evs, typed = _add_events(root, profile, _taking_now(form), "reconciled")
     _refuse_identifiers(root, typed)
-    _write_answer(root, log, profile, machine, key, "add", evs)
+    _write_answer(root, log, profile, machine, key, "add", evs, said=asked["answer"])
     return "rec_added"
+
+
+def _answer_stamp(root: Path, profile: str) -> str:
+    from diagnoser import reconcile
+
+    return _stamps(root, profile, 1, (*regimen.EVENT_KINDS, reconcile.ANSWERED))[0]
+
+
+def answer_given(root: Path, profile: str, form: dict) -> str:
+    """The id of the answer a form just gave, for its Undo; "" when it gave none."""
+    from diagnoser import reconcile
+
+    if form.get("action") not in ("reconcile_update", "reconcile_add", "reconcile_link", "reconcile_dismiss") or str(form.get("key")).startswith("proposed:"):
+        return ""
+    return next((str(ev["id"]) for _, ev in reversed(events.read(root, (reconcile.ANSWERED,), profile))
+                 if ev.get("key") == form.get("key") and (ev.get("row_key") or None) == (form.get("row_key") or None) and ev.get("id")), "")
+
+
+def undo(root: Path, profile: str, answer_id: str, machine: str) -> str:
+    """Take back an answer to a question about a medicine: the list, its history and the red flags are again as if it had
+    never been given, and the question is open again from the next rebuild. The files keep what was undone; one event says
+    not to count it (`events.standing`). Refused once something later was logged on the same item, or the list was
+    confirmed: that was said of the list as the answer left it."""
+    from diagnoser import phone, reconcile
+
+    evs = [ev for _, ev in events.read(root, (*regimen.EVENT_KINDS, reconcile.ANSWERED, events.UNDONE), profile)]
+    if answer_id and any(ev["kind"] == events.UNDONE and ev.get("answer") == answer_id for ev in evs):
+        return "rec_undone"  # the same Undo sent twice
+    answered = next((ev for ev in evs if ev["kind"] == reconcile.ANSWERED and ev.get("id") == answer_id), None)
+    if answered is None or answered["key"].startswith("proposed:"):
+        raise UserError("that answer can't be found; reload the page")
+    mark = f"{answered['key']}#{answered['row_key']}" if answered.get("row_key") else answered["key"]
+    mine = [ev for ev in evs if ev["kind"] in regimen.EVENT_KINDS and ev.get("reconciles") == mark and ev.get("id")] if answered["action"] in ("add", "update") else []
+    if mine:
+        ids = {ev["id"] for ev in mine}
+        items = {ev["item_id"] for ev in mine}
+        added = {ev["item_id"] for ev in mine if ev["kind"] == regimen.ADDED}
+        later = evs[evs.index(mine[0]) + 1:]
+        touched = any(ev["kind"] == regimen.CONFIRMED or ev["kind"] in regimen.EVENT_KINDS and ev.get("item_id") in items and ev.get("id") not in ids for ev in later)
+        everything = [ev for _, ev in events.read_about(root, profile)] if added else []
+        named = any(ev.get("item_id") in added and ev.get("id") not in {*ids, answer_id} for ev in everything)
+        if touched or named or added & set(phone.load_aliases(root).get(profile, {}).values()):
+            raise UserError("something was logged on that medicine, or your list was confirmed, after that answer, so it can't be undone; correct the medicine on Medications")
+        before = regimen.replay([(profile, ev) for ev in evs]).skipped
+        if regimen.replay([(profile, ev) for ev in evs if ev.get("id") not in ids]).skipped > before:
+            raise UserError("other entries rest on that answer, so it can't be undone; correct the medicine on Medications")
+    ev = events.new(events.UNDONE, _answer_stamp(root, profile), answer=answer_id, log=[ev["id"] for ev in mine])
+    events.append(root, profile, machine, ev)
+    return "rec_undone"
 
 
 def _update(root: Path, profile: str, form: dict, machine: str, log: regimen.Log, asked: dict | None) -> str:
@@ -583,6 +636,10 @@ def _update(root: Path, profile: str, form: dict, machine: str, log: regimen.Log
     if asked is None or asked["kind"] not in medquestions.EVENTS or form.get("asked") != asked["kind"]:
         raise UserError("that question has changed since the page was shown; reload the page")
     kind, item_id = asked["kind"], asked["item_id"]
+    if asked["picks"]:
+        item_id = str(form.get("item_id") or "")
+        if item_id not in {e["item_id"] for e in asked["picks"]}:
+            raise UserError("pick which one on your list the paper means")
     day, precision = _date(form, "date", "unknown")
     if precision == "unknown" and kind in ("change", "stop", "earlier"):
         raise UserError("give the date; a month or a year is enough")
@@ -598,7 +655,7 @@ def _update(root: Path, profile: str, form: dict, machine: str, log: regimen.Log
         typed = [fields["stop_reason"]]
     _refuse_identifiers(root, typed)
     ev = events.new(medquestions.EVENTS[kind], item_id=item_id, date=day, precision=precision, **fields)
-    _write_answer(root, log, profile, machine, asked["key"], "update", [ev], row_key=asked["row_key"], also=asked["also"])
+    _write_answer(root, log, profile, machine, asked["key"], "update", [ev], row_key=asked["row_key"], said=asked["answer"])
     return "rec_updated"
 
 
@@ -764,7 +821,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         "skipped": log.skipped, "kinds": KIND_LABELS, "frequencies": [k for k in FREQUENCIES if k], "today": today,
         # the questions, one per medicine, and the agents' proposals (each its own, with the forms it fills in)
         "reconcile": [*questions, *(_row(r, items, log, today) for r in rows if r["kind"] == "proposed")],
-        "change_dates": {q["item_id"]: q["pre"]["date"] for q in questions if q["kind"] == "change"},
+        "change_dates": {q["item_id"]: q["pre"]["date"] for q in questions if q["kind"] == "change" and not q["picks"]},
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),
         "all_items": sorted(items.values(), key=lambda v: v["name_entered"].casefold()),
         "typed": {}, "ask_strength": None,  # what a refused add form held, and the strength its name does

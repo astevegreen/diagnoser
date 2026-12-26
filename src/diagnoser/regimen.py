@@ -86,7 +86,8 @@ refuses such an entry before it is written.
 `record_med_mentions` is created here and filled by `records.load_records`
 from each verified document's `med_mentions`. `reconciliation_items` is
 filled by `reconcile.apply` (and `proposed` rows by the propose step); its
-`key` keeps an answer attached to its row across rebuilds.
+`key` keeps an answer attached to its row across rebuilds, and its `detail` is what the page needs to ask it plainly
+(`reconcile.py`).
 
 Query helpers, because SQLite views can't take parameters:
 
@@ -194,7 +195,8 @@ CREATE TABLE reconciliation_items (
     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
     resolution TEXT,
     resolved_at TEXT,
-    key TEXT
+    key TEXT,
+    detail TEXT
 );
 """
 

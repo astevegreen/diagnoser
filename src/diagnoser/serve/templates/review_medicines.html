@@ -8,7 +8,8 @@
   <p class="page-lede">The paper you just checked is saved. It and your medicine list say different things. Nothing on your list changes until you say so.</p>
 </header>
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
-{% if rebuild_notice and rebuild_notice[0] != "ok" %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
+{% include "_undo.html" %}
+{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
 <section id="medicine-question">
   <h2>{{ q.title }}</h2>

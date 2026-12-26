@@ -483,7 +483,7 @@ def test_every_log_column_is_readable_or_left_out_by_name(lfx):
         "red_flag_hits": {"key"},
         "regimen_items": {"name_entered", "rxcui_ingredients", "form_route"},
         "regimen_periods": {"dose_amount", "dose_unit", "frequency", "body_site", "reason", "prescriber", "stop_reason", "notes"},
-        "reconciliation_items": {"proposal", "resolution", "key"},
+        "reconciliation_items": {"proposal", "resolution", "key", "detail"},
         "garmin_activities": {"activity_key", "source_file"},
         "garmin_weekly": set(),
         "biometrics_daily": {"source_file"},
