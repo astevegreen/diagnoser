@@ -8,22 +8,27 @@ Each answer is an event, written by the page and never by the CLI. The brief and
   ends every answer before it, so an older one on another machine doesn't come back;
 - `allergy_added`: `substance`, optionally `reaction`, `date`. `allergy_removed` and `allergy_restored`: `allergy`
   (the added one's event id);
-- `allergy_text_not_mine`: `sentence` (`allergy_words.key`, a hash), "This isn't an allergy of mine";
-  `allergy_text_not_mine_undone`: `sentence`.
+- `allergy_text_not_mine`: `sentence`, "This isn't an allergy of mine"; `allergy_text_not_mine_undone`: `sentence`. It is a
+  hash (`allergy_words.key`) of one exact place and its whole text: the document or event, the section or row, the
+  medicine where there is one. A change to any of them asks again. The same answer about a paper that can't be read at
+  all ("It names no allergy of mine") is a hash of the paper and why it can't.
 
 **When the brief prints NKA** (owner, 25 Dec 2026): the person's answer stands, everything that could name an allergy
 was read, and nothing in it does (`Standing.nka`).
 
 - **What could name one:** the verified documents, the ones that wait in Review with their saved drafts and what a second
-  model read, everything the person logged (`_LOG`), and the questions they wrote for the doctor.
-  `allergy_words.named_in` answers for a whole record, `allergy_words.sentences` for a text.
+  model read, everything the person logged (`_said`), and the questions they wrote for the doctor. A word of an allergy or
+  a reaction is enough, whatever the text says of it (`allergy_words.named_in`): nothing here interprets a denial.
 - **What was read:** a file that can't be opened, a document whose record isn't on this computer, one whose reading was
-  refused, and an older FHIR import whose original is gone (`_import_unread`) all count as not read.
+  refused, and an older FHIR import whose original is gone all count as not read. Each says what to do (`Standing.unread`).
 - **Whether the answer stands:** an allergy added since ends it, and so does a paper that named one since, even when that
   row was then dropped or corrected, or the paper dismissed (`_Papers.ended`). Once ended, the person is asked again.
 
-A sentence alone (a note, a stop reason) holds NKA back without ending the answer, until the person says that it isn't an
-allergy of theirs. A recorded allergy, an allergy condition and an unread paper are settled where they live.
+A free text alone (a note, a stop reason) holds NKA back without ending the answer, until the person says that it isn't an
+allergy of theirs. A recorded allergy and an allergy condition are settled where they live.
+
+A paper that was found and never sent to be read doesn't hold NKA back: the answer is the person's own statement. The page
+and the preview say how many there are (`not_read`).
 
 A document that says "no known drug allergies" speaks of drugs alone, so nothing here reads one as the person's answer.
 A possible allergy that only an AI suggested is an idea (`ideas.py`), never on a brief, and doesn't count here.
@@ -51,13 +56,14 @@ _ROW_DROPPED = "row_dropped"  # `rowdrop.KIND`; that module imports the review s
 _VERIFIED, _REOPENED, _DISMISSED, _DOC_RESTORED = "document_verified", "document_reopened", "document_dismissed", "document_restored"
 _DOCUMENT = (_VERIFIED, rowkey.REVISED, _REOPENED, _DISMISSED, _DOC_RESTORED, _ROW_DROPPED)
 SUBSTANCE_MAX, REACTION_MAX = 120, 200
-LOG = "log"  # the source of a sentence the person logged, where a paper's is its doc_id
+QUESTIONS = "questions"  # the source of a question for the doctor, where a paper's is its doc_id and an entry's its event id
 # Events that hold no words of the person's own: an AI's, a rule's or a table's. Any other kind is read, a new one too.
 _NOT_THEIRS = frozenset({
     *KINDS, *_DOCUMENT, "clarify_proposed", "literature_search", "owner_paper", "map_proposed", "map_rejected", "safety_rule_accepted",
     "safety_rule_declined", "set_range_accepted", "source_mapping_proposed", "source_mapping_answered", "panel_accepted", "panel_declined",
     "regimen_proposed", "missing_record_marked", "red_flag_acknowledged"})
 _NOT_WORDS = frozenset({"id", "ts", "kind", "key", "row_key", "table", "scope", "status", "action", "via", "by", "machine"})  # names and codes
+_NO_TEXT = frozenset({"date", "precision", "source", "item_kind"})  # beside "NKDA" in one entry, these add nothing to it
 _WHERE = (("regimen", "your medicines"), ("issue", "your issues"), ("checkin", "a check-in"), ("phone", "a phone note"), ("exclusion", "what you ruled out"))
 # The lists whose row can name an allergy: a correction that changed one, with its old version gone, may have taken it out.
 _NAMING = frozenset(RECORD_COLUMNS) - {"family_history", "lab_results", "measurements", "immunizations", "cultures", "susceptibilities", "questionnaires"}
@@ -80,9 +86,9 @@ class Standing:
     none: dict | None
     recorded: bool = False  # a verified document holds one
     waiting: bool = False  # one that waits in Review does
-    unread: str = ""  # why some of what may hold one couldn't be read
+    unread: list[dict] = field(default_factory=list)  # what may hold one and couldn't be read: {"text", "links", "key", "name"}
     papers: list[dict] = field(default_factory=list)  # the documents behind `recorded` and `waiting`: {"doc_id", "label", "waiting"}
-    sentences: list[dict] = field(default_factory=list)  # each free text that may name one: {"key", "text", "where", "doc_id", "waiting"}
+    mentions: list[dict] = field(default_factory=list)  # each free text that may name one (`_mention`)
     not_mine: list[dict] = field(default_factory=list)  # those the person said aren't an allergy of theirs
 
     @property
@@ -99,17 +105,26 @@ class Standing:
         if self.waiting:
             return "a paper that waits in Review names an allergy; check that paper first, then answer this"
         if self.unread:
-            return f"something that may name an allergy couldn't be read: {self.unread}"
-        if self.sentences:
-            n = len(self.sentences)
-            return ("a sentence in your records may name an allergy; read it below, and if it doesn't, press This isn't an allergy of mine" if n == 1 else
-                    f"{n} sentences in your records may name an allergy; read them below, and for each that doesn't, press This isn't an allergy of mine")
+            return "something that may name an allergy couldn't be read: " + " ".join(dict.fromkeys(u["text"] for u in self.unread))
+        if self.mentions:
+            n = len(self.mentions)
+            return ("a text in your records may name an allergy; read it below, and if it doesn't, press This isn't an allergy of mine" if n == 1 else
+                    f"{n} texts in your records may name an allergy; read them below, and for each that doesn't, press This isn't an allergy of mine")
         return ""
 
     @property
     def asks(self) -> bool:
         """Whether to ask "Any allergies?": nothing is recorded and the person hasn't said."""
         return not (self.none or self.added or self.recorded or self.waiting)
+
+
+    @property
+    def papers_with(self) -> list[dict]:
+        """`mentions` by paper, and the person's own entries by where they are: {"label", "doc_id", "waiting", "mentions"}."""
+        out: dict[tuple, dict] = {}
+        for m in self.mentions:
+            out.setdefault((m["doc_id"], m["paper"]), {"label": m["paper"], "doc_id": m["doc_id"], "waiting": m["waiting"], "mentions": []})["mentions"].append(m)
+        return list(out.values())
 
 
 def _names_allergy(ev: dict) -> bool:
@@ -174,7 +189,7 @@ def _records(folder: Path) -> tuple[dict[str, dict], int]:
     return out, bad
 
 
-def _as_reviewed(staging: dict) -> Iterator[dict]:
+def _as_reviewed(staging: dict, record_too: bool = True) -> Iterator[dict]:
     """What a document that waits in Review may say: its record, the rows a second model read otherwise, the lines no
     row was read from, and the draft the person saved on the screen, as records."""
     from diagnoser import review
@@ -182,23 +197,34 @@ def _as_reviewed(staging: dict) -> Iterator[dict]:
     record = staging["record"]
     if not isinstance(record, dict):
         raise ValueError("record")
-    yield record
+    if record_too:
+        yield record
+    lines = [{"page": line.get("page"), "text": line["line"]} for line in staging.get("unread_lines") or [] if isinstance(line, dict) and isinstance(line.get("line"), str)]
+    if lines:
+        yield {"notes": lines}
+
+    def row(table: str, n) -> dict:
+        rows = record.get(table)
+        return rows[n] if isinstance(rows, list) and isinstance(n, int) and 0 <= n < len(rows) and isinstance(rows[n], dict) else {}
+
     for check in staging.get("checks") or []:
         if isinstance(check, dict) and isinstance(check.get("second"), dict) and check.get("table") in RECORD_COLUMNS:
-            yield {check["table"]: [check["second"]]}
-    for line in staging.get("unread_lines") or []:
-        if isinstance(line, dict):
-            yield {"notes": [{k: v for k, v in line.items() if isinstance(v, str)}]}
+            yield {check["table"]: [row(check["table"], check.get("index")) | check["second"]]}
     draft = (staging.get("review") or {}).get("draft") if isinstance(staging.get("review"), dict) else None
     if isinstance(draft, dict):
         for table, (prefix, _fields) in review._tables().items():
             for one in filter(None, (prefix, review.ADDED.get(table))):
-                rows: dict[str, dict] = {}
+                typed: dict[str, dict] = {}
                 for name, value in draft.items():
-                    if isinstance(value, str) and value.strip() and (m := re.fullmatch(rf"{one}-(\d+)-(\w+)", str(name))):
-                        rows.setdefault(m[1], {})[m[2]] = value
-                if rows:
-                    yield {table: list(rows.values())}
+                    if isinstance(value, str) and (m := re.fullmatch(rf"{one}-(\d+)-(\w+)", str(name))):
+                        typed.setdefault(m[1], {})[m[2]] = value.strip()
+                changed = []
+                for n, fields in typed.items():
+                    was = row(table, int(n)) if one == prefix else {}
+                    if any(v != str(was.get(k) if was.get(k) is not None else "").strip() for k, v in fields.items()):
+                        changed.append({k: v for k, v in (was | fields).items() if v not in ("", None)})
+                if changed:
+                    yield {table: changed}
 
 
 class _Papers:
@@ -213,7 +239,9 @@ class _Papers:
         self.verified, bad = _records(root / "verified" / profile)
         self.staged, bad_staged = _records(root / "staging" / profile)
         self.bad = bad + bad_staged
-        self.refused = self.elsewhere = self.imports = 0
+        self.refused: list[str] = []
+        self.elsewhere: list[str] = []
+        self.imports: list[str] = []
         self.events: dict[str, list[dict]] = {}
         for ev in evs:
             if ev.get("kind") in _DOCUMENT and isinstance(ev.get("doc_id"), str):
@@ -236,9 +264,10 @@ class _Papers:
             return []
 
     def _end(self, doc_id: str, at: str, was: Iterable[allergy_words.Found], now: Iterable[allergy_words.Found] = ()) -> None:
-        """An answer given before `at` doesn't stand when what the document said then holds an allergy it no longer says."""
-        still = {(f.hard, f.text) for f in now}
-        if any((f.hard, f.text) not in still and (f.hard or allergy_words.key(doc_id, f.text) not in self.not_mine) for f in was):
+        """An answer given before `at` doesn't stand when what the document said then holds an allergy it no longer says, in
+        the same place and with the same whole text."""
+        still = {(f.hard, f.key(doc_id)) for f in now}
+        if any((f.hard, f.key(doc_id)) not in still and (f.hard or f.key(doc_id) not in self.not_mine) for f in was):
             self.ended = max(self.ended, at)
 
     def _at(self, doc_id: str, *kinds: str, **fields) -> str:
@@ -268,12 +297,14 @@ class _Papers:
     def _staged(self, doc_id: str, staging: dict) -> None:
         status, verified = staging.get("status"), doc_id in self.verified
         if staging.get("record") is None:
-            self.refused += status != "skipped" and not verified  # its reading was refused, or never finished
+            if status != "skipped" and not verified:  # its reading was refused, or never finished
+                self.refused.append(doc_id)
             return
-        if status in ("verified", "auto_read") and verified:
-            return  # its verified copy speaks for it
+        if status == "verified" and verified:
+            return  # a person checked it, so its verified copy speaks for it; one read automatically may still be doubted
+        own = not (status == "auto_read" and verified)  # its verified copy says the same, less the rows dropped since
         try:
-            found = [f for rec in _as_reviewed(staging) for f in allergy_words.named_in(rec)]
+            found = [f for rec in _as_reviewed(staging, own) for f in allergy_words.named_in(rec)]
         except ValueError:
             self.bad += 1
             return
@@ -291,62 +322,93 @@ class _Papers:
             if doc_id not in self.staged:  # nobody can say what it said
                 self.ended = max(self.ended, self._at(doc_id, _DISMISSED))
         elif kinds[-1] != _DOC_RESTORED or doc_id not in self.staged:
-            self.elsewhere += 1
+            self.elsewhere.append(doc_id)
 
     def _import(self, root: Path, profile: str, doc_id: str, rec: dict) -> None:
         from diagnoser import fhir
 
         left_out = fhir.left_out_allergies(root, profile, doc_id, rec)
         if left_out is None:
-            self.imports += 1
-        else:
-            self.named += [(doc_id, rec, False, allergy_words.Found(name, "allergies", -1, hard=True)) for name in left_out]
+            self.imports.append(doc_id)
+        else:  # it has no row to drop, so it is asked about here
+            self.named += [(doc_id, rec, False, allergy_words.Found(text, "allergies", -1, section="left out when it was imported", nth=n))
+                           for n, text in enumerate(left_out)]
 
-    @property
-    def unread(self) -> str:
-        def count(n: int, one: str, many: str) -> str:
-            return f"{n} {one if n == 1 else many}" if n else ""
+    def unread(self, root: Path) -> list[dict]:
+        """What couldn't be read, each with what to do about it. A paper that this computer may never be able to read can
+        be answered for by the person, who can (`key`)."""
+        out = [{"text": "A saved document can't be opened. If Google Drive is still copying it, wait for that; if not, restore a backup.",
+                "links": [("/setup/restore/review", "Restore a backup")]}] * self.bad
+        out += [{"text": "A paper you checked isn't on this computer. If Google Drive is still copying it, wait for that. If it never comes, read the paper "
+                         "again, or restore a backup.",
+                 "doc_id": d, "links": [("/setup/run/extract", "Read new papers"), ("/setup/restore/review", "Restore a backup")]} for d in self.elsewhere]
+        out += [{"text": "A paper wasn't read, because the AI's answer for it couldn't be used. Read it yourself: if it names an allergy, add that below.",
+                 "doc_id": d, "links": [("/setup/run/extract#waiting", "See why it waits")], "key": allergy_words.key(d, "refused")} for d in self.refused]
+        out += [{"text": "A health-record export was imported by an older version that could leave an allergy out, and its original is gone. Put the same file "
+                         "in the inbox and import it again. If you don't have it, look at your record where it came from: if that names an allergy, add it below.",
+                 "doc_id": d, "links": [("/setup#step-import_rebuild", "Import inbox & Garmin")], "key": allergy_words.key(d, "import")} for d in self.imports]
+        if any(u.get("doc_id") for u in out):
+            from diagnoser.inventory import Inventory
 
-        return "; ".join(filter(None, (
-            count(self.bad, "saved document couldn't be opened", "saved documents couldn't be opened"),
-            count(self.elsewhere, "paper you checked isn't on this computer yet", "papers you checked aren't on this computer yet"),
-            count(self.refused, "paper wasn't read, because the AI's answer for it was refused; read it again",
-                  "papers weren't read, because the AI's answers for them were refused; read them again"),
-            count(self.imports, "health-record export was imported by an older version that could leave an allergy out, and its original is gone; put the same file in the inbox and import it again",
-                  "health-record exports were imported by an older version that could leave an allergy out, and their originals are gone; put the same files in the inbox and import them again"))))
+            try:
+                entries = Inventory.load_or_empty(root / "private" / "inventory.json").entries
+            except UserError:
+                entries = {}
+            out = [u | {"name": entries[d].name if (d := u.get("doc_id")) in entries and entries[d].path else f"document {d}" if d else ""} for u in out]
+        return out
 
 
 # ---- what the person says ----------------------------------------------------------------------------------------
 
 
-def _said(ev: dict) -> Iterator[str]:
-    """The texts of one event that are the person's own words. An answer is read with its question."""
-    def strings(value, name: str = "") -> Iterator[str]:
+def _said(ev: dict) -> Iterator[tuple[str, str]]:
+    """(where in the entry, the text) for each text of one event that is the person's own words. An answer is one text with
+    its question."""
+    def strings(value, name: str, at: str) -> Iterator[tuple[str, str]]:
         if isinstance(value, str):
-            if name not in _NOT_WORDS and not name.endswith("_id"):
-                yield value
+            if value.strip() and name not in _NOT_WORDS and not name.endswith("_id"):
+                yield at, value
         elif isinstance(value, dict):
-            if isinstance(q := value.get("question"), str):
-                answer = " ".join(str(value[k]) for k in ("answer", "detail") if value.get(k))
-                yield f"{q.rstrip(' ?.')}? {answer}" if answer else ""
+            if isinstance(value.get("question"), str):
+                yield at, " \u00b7 ".join(str(value[k]) for k in dict.fromkeys(("question", "answer", "detail", *value)) if k not in ("id", "key") and value.get(k))
                 return
             for k, v in value.items():
-                yield from strings(v, str(k))
+                yield from strings(v, str(k), f"{at}.{k}")
         elif isinstance(value, list):
-            for v in value:
-                yield from strings(v, name)
+            for n, v in enumerate(value):
+                yield from strings(v, name, f"{at}.{n}")
 
     if ev.get("kind") in _NOT_THEIRS or ev.get("by") == "agent" or (ev.get("kind") == "exclusion_added" and ev.get("scope") == "allergen"):
         return
-    yield from strings(ev)
+    yield from strings(ev, "", "")
+
+
+def _mention(key: str, text: str, paper: str, detail: str = "", doc_id: str | None = None, waiting: bool = False) -> dict:
+    """One text for the page: the words around each allergy word (`shown`), and all of it when that isn't all."""
+    shown, whole = allergy_words.parts(text), allergy_words.parts(text, whole=True)
+    return {"key": key, "text": text, "shown": shown, "whole": whole if shown != whole else None, "paper": paper, "detail": detail, "doc_id": doc_id, "waiting": waiting}
 
 
 def _logged(evs: list[dict]) -> Iterator[dict]:
+    medicines: dict[str, str] = {}
+    issues: dict[str, str] = {}
+    for ev in evs:  # the names as they are now
+        if isinstance(ev.get("item_id"), str) and isinstance(ev.get("name"), str):
+            medicines[ev["item_id"]] = ev["name"]
+        if isinstance(ev.get("issue_id"), str) and isinstance(ev.get("issue"), str):
+            issues[ev["issue_id"]] = ev["issue"]
     for ev in evs:
-        for text in _said(ev):
-            for sentence in allergy_words.sentences(text):
-                where = next((w for start, w in _WHERE if str(ev.get("kind")).startswith(start)), "your entries")
-                yield {"key": allergy_words.key(LOG, sentence), "text": sentence, "where": f"{where}, {str(ev.get('ts'))[:10]}", "doc_id": None, "waiting": False}
+        said = list(_said(ev))
+        for at, text in said:
+            if not allergy_words.names(text):
+                continue
+            if allergy_words.only_none(text) and not any(a != at and a.rsplit(".", 1)[-1] not in _NO_TEXT for a, _t in said):
+                continue
+            medicine = medicines.get(str(ev.get("item_id")), "")
+            where = next((w for start, w in _WHERE if str(ev.get("kind")).startswith(start)), "your entries")
+            about = medicine or issues.get(str(ev.get("issue_id")), "")
+            yield _mention(allergy_words.key(str(ev.get("id") or ev.get("ts")), str(ev.get("kind")), at, medicine, text), text,
+                           f"What you logged: {where}", ", ".join(filter(None, (about if about != text else "", str(ev.get("ts"))[:10]))))
 
 
 def _asked(root: Path, profile: str) -> Iterator[dict]:
@@ -356,9 +418,9 @@ def _asked(root: Path, profile: str) -> Iterator[dict]:
     page = brief_agent.for_page(root, profile, date.today().isoformat())
     if page["unread"]:
         raise UserError(page["unread"])
-    for q in (*page["own"], *(w["text"] for w in page["waiting"] if not w["ai"])):
-        for sentence in allergy_words.sentences(q):
-            yield {"key": allergy_words.key(LOG, sentence), "text": sentence, "where": "your questions for the doctor", "doc_id": None, "waiting": False}
+    for q in dict.fromkeys((*page["own"], *(w["text"] for w in page["waiting"] if not w["ai"]))):
+        if allergy_words.names(q):
+            yield _mention(allergy_words.key(QUESTIONS, q), q, "Your questions for the doctor")
 
 
 def standing(root: Path, profile: str, recorded: bool = False) -> Standing:
@@ -366,7 +428,7 @@ def standing(root: Path, profile: str, recorded: bool = False) -> Standing:
     aren't searched for another."""
     evs = [ev for _who, ev in events.read(root, None, profile)]
     log = replay(evs)
-    out = Standing(list(log.added.values()), list(log.removed.values()), None if recorded else log.none, recorded, unread=events.problem(root, profile))
+    out = Standing(list(log.added.values()), list(log.removed.values()), None if recorded else log.none, recorded)
     if recorded or log.added:
         return out
     papers = _Papers(root, profile, evs, log.not_mine)
@@ -374,8 +436,10 @@ def standing(root: Path, profile: str, recorded: bool = False) -> Standing:
     for doc_id, rec, waiting, f in papers.named:
         label = docname.label(rec.get("doc_type"), rec.get("doc_date"))
         if not f.hard:
-            k = allergy_words.key(doc_id, f.text)
-            found.setdefault(k, {"key": k, "text": f.text, "where": label, "doc_id": doc_id, "waiting": waiting})
+            page = f"page {f.at[0]}" if f.at and f.at[0] else ""
+            k = f.key(doc_id)
+            if k not in found:
+                found[k] = _mention(k, f.text, label, ", ".join(filter(None, (f.section, page))), doc_id, waiting)
             continue
         if waiting:
             out.waiting = True
@@ -383,20 +447,53 @@ def standing(root: Path, profile: str, recorded: bool = False) -> Standing:
             out.recorded = True
         if (paper := {"doc_id": doc_id, "label": label, "waiting": waiting}) not in out.papers:
             out.papers.append(paper)
-    unread = [out.unread, papers.unread]
+    unread = papers.unread(root)
+    if problem := events.problem(root, profile):
+        unread.append({"text": f"Of what you logged, {problem}. If Google Drive is still copying, wait for that; if not, restore a backup.",
+                       "links": [("/setup/restore/review", "Restore a backup")]})
+    said = list(_logged(evs))
     try:
-        said = [*_logged(evs), *_asked(root, profile)]
+        said += _asked(root, profile)
     except UserError as exc:
-        said = list(_logged(evs))
-        unread.append(str(exc))
+        unread.append({"text": f"Your questions for the doctor: {exc}.", "links": [(f"/briefs?profile={profile}#questions", "Questions for the doctor")]})
     for s in said:
         found.setdefault(s["key"], s)
-    out.sentences = [s for s in found.values() if s["key"] not in log.not_mine]
+    out.mentions = [s for s in found.values() if s["key"] not in log.not_mine]
     out.not_mine = [s for s in found.values() if s["key"] in log.not_mine]
-    out.unread = "; ".join(filter(None, unread))
+    for u in unread:
+        if u.get("key") in log.not_mine:
+            out.not_mine.append(_mention(u["key"], u["text"], u["name"] or "a paper that wasn't read"))
+        else:
+            out.unread.append(u)
     if out.recorded or (log.none and papers.ended >= log.none["ts"]):
         out.none = None
     return out
+
+
+def not_read(root: Path, profile: str) -> int | None:
+    """How many papers the last scan found in this person's folders, or in one that nobody was picked for, with no reading
+    kept. None when the scan's list can't be read. A picture that isn't a paper, or isn't said to be, doesn't count."""
+    from diagnoser import inventory, pages
+
+    try:
+        inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
+        owners = inventory.root_owners(root)
+    except (UserError, OSError):
+        return None
+    read = {p.stem for p in (root / "verified").glob("*/*.json")}
+    found = set()
+    for doc_id, e in inv.entries.items():
+        if e.missing or doc_id in read or not (e.is_document or (e.problem and e.kind != pages.IMAGE)) or inventory.profile_of(e, owners) not in (profile, None):
+            continue
+        staged, bad = {}, False
+        for path in (root / "staging").glob(f"*/{doc_id}.json"):
+            try:
+                staged = json.loads(path.read_bytes())
+            except (OSError, ValueError):
+                bad = True
+        if bad or not (isinstance(staged, dict) and staged.get("record") is not None):
+            found.add(e.file_sha256 or doc_id)
+    return len(found)
 
 
 def apply(conn: sqlite3.Connection) -> None:
@@ -449,8 +546,8 @@ def act(root: Path, profile: str, form: dict, machine: str, today: str | None = 
         done = "allergy_removed" if action == "remove" else "allergy_restored"
     elif action in ("not_mine", "undo_not_mine"):
         now, key = standing(root, profile), str(form.get("sentence") or "")
-        if key not in {s["key"] for s in (now.sentences if action == "not_mine" else now.not_mine)}:
-            raise UserError("that sentence changed since the page was loaded; read it again below")
+        if key not in {s.get("key") for s in ((*now.mentions, *now.unread) if action == "not_mine" else now.not_mine)}:
+            raise UserError("that text changed since the page was loaded; read it again below")
         ev = events.new(NOT_MINE if action == "not_mine" else NOT_MINE_UNDONE, sentence=key)
         done = "allergy_not_mine" if action == "not_mine" else "allergy_not_mine_undone"
     else:

@@ -598,7 +598,7 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
     """The medicines stopped in the last `STOPPED_MONTHS` months, latest first, each by its last course.
 
     None that is current again, under its own entry, another of the same name, or one with the same ingredients by their
-    RxNorm codes (or typed names) and no other form: when that isn't sure, both are listed; none between two planned ranges, which
+    RxNorm codes (or typed names) and the same known form: when that isn't sure, both are listed; none between two planned ranges, which
     isn't stopped; and none never taken, which has no period. A stop known to its month or year counts when it may fall in
     those months, and one with no date only when the medicine was started in them. The reason is the log's own."""
     from diagnoser import regimen
@@ -619,7 +619,8 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
     now = [ps[0] for ps in items.values() if any(regimen.current(p, today) for p in ps)]
 
     def again(p: dict) -> bool:
-        return any(named(p) == named(c) or (made_of(p) == made_of(c) and len({f.casefold() for f in (p["form_route"], c["form_route"]) if f}) < 2)
+        return any(named(p) == named(c) or (made_of(p) == made_of(c) and p["form_route"] and c["form_route"]
+                                                and p["form_route"].casefold() == c["form_route"].casefold())
                    for c in now)
 
     found: dict[str, tuple[str, dict]] = {}
@@ -667,7 +668,7 @@ def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: di
     rows = [r for r in rows if not (r["certainty"] and _allergen(r) & stated)]
     out = _section(rows, limits["allergies"])
     out["none_known"] = said.none["date"] if said is not None and said.nka and not rows else None
-    out["instead"] = MAY_BE_ONE if said is not None and (said.recorded or said.waiting or said.sentences) else NOT_RECORDED
+    out["instead"] = MAY_BE_ONE if said is not None and (said.recorded or said.waiting or said.mentions) else NOT_RECORDED
     negatives = []
     if _has_table(conn, "exclusions"):
         negatives = _rows(

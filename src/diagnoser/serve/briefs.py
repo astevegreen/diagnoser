@@ -181,7 +181,7 @@ def router(state) -> APIRouter:
         from diagnoser import trends
 
         if not base or not profile:
-            return {"allergy": None, "paper_allergies": []}
+            return {"allergy": None, "paper_allergies": [], "not_read": 0}
         conn = trends.open_cache(state.ctx.cache_db)
         papers: list[str] = []
         if conn is not None:
@@ -191,7 +191,7 @@ def router(state) -> APIRouter:
                     (profile,)) if not allergy_words.says_none(x[0])]
             finally:
                 conn.close()
-        return {"allergy": allergy_log.standing(base, profile, bool(papers)), "paper_allergies": papers}
+        return {"allergy": allergy_log.standing(base, profile, bool(papers)), "paper_allergies": papers, "not_read": allergy_log.not_read(base, profile)}
 
     def _page(request: Request, cfg, profile: str, status: int = 200, message=None, error: str | None = None, **typed):
         base = cfg.data_root if cfg is not None and cfg.data_root else None

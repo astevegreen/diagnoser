@@ -195,6 +195,9 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
         <a href="/briefs?profile={{ brief.profile }}#allergies">Add an allergy</a>
       </div>
       {% endif %}
+      {% if (preview.allergy.asks or sec.none_known) and preview.not_read != 0 %}
+      <p class="empty no-print">{% if preview.not_read is none %}The list of papers can't be read now, so some may not have been read.{% else %}{{ preview.not_read }} paper{{ " that was found hasn't" if preview.not_read == 1 else "s that were found haven't" }} been read yet. <a href="/setup/run/extract">Read new papers</a>{% endif %}</p>
+      {% endif %}
       {% if preview.allergy.held %}
       <p class="empty no-print">The <a href="/briefs?profile={{ brief.profile }}#allergies">Briefs page</a> says why, under Allergies.</p>
       {% endif %}
