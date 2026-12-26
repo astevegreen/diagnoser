@@ -963,3 +963,5 @@ Technical, no owner decision needed:
 - [ ] **A part of a long text that was never read stays with the first person when the read parts move** (technical, small). A move changes only parts that have a staging or a verified file, so a part read later is read for whoever the folder says. `take_out` could carry the unread parts' person over on Inventory.
 - [ ] **A medicine whose start was taken back is offered as "one you took before"** (wording, low) when a paper's line is answered with "I take this now".
 - [ ] **A typed value isn't questioned on a scan whose reading was in doubt, or in a correction of one** (technical, known limit). There is no text to hold it against.
+- [ ] **One damaged file blocks "Put it back" for a whole text** (technical, small). The page says to let Google Drive finish; if waiting doesn't help, it could name which file and what to do (`not_mine.put_back`).
+- [ ] **A paid AI reply can be lost when a move is undone** (technical, rare). When the other person's file held only a kept reply, putting the paper back deletes it with that copy, so a new reading would be paid for again. No record is lost (`not_mine.take_out`).
