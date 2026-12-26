@@ -38,7 +38,7 @@ The event kinds, each under `events/<profile>/`:
   `past: true`, that of the item's last course that has stopped);
 - `regimen_item_renamed`: `item_id`, `name`, and `ingredients` when the item listed none but its own name, so the
   corrected name is the ingredient too. The medicine is the same one: its id, history and links stay, and its earlier
-  names go on counting for the red flags and for matching the records (`former_names`, an ingredient's `aka`).
+  names go on counting for the red flags (`former_names`, an ingredient's `aka`).
 
 The entries one form on the page saves share a `save_id`; the log ignores it, and the red flags read them as one
 (`issues.replay`).
@@ -86,8 +86,7 @@ refuses such an entry before it is written.
 `record_med_mentions` is created here and filled by `records.load_records`
 from each verified document's `med_mentions`. `reconciliation_items` is
 filled by `reconcile.apply` (and `proposed` rows by the propose step); its
-`key` keeps an answer attached to its row across rebuilds, and its `detail` is what the page needs to ask it plainly
-(`reconcile.py`).
+`key` keeps an answer attached to its row across rebuilds.
 
 Query helpers, because SQLite views can't take parameters:
 
@@ -195,8 +194,7 @@ CREATE TABLE reconciliation_items (
     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
     resolution TEXT,
     resolved_at TEXT,
-    key TEXT,
-    detail TEXT
+    key TEXT
 );
 """
 
@@ -343,7 +341,6 @@ class Log:
         self.plans: dict[int, tuple[tuple[str, str], ...]] = {}  # course -> its planned (first, last) days
         self.courses = 0
         self.skipped = 0
-        self.left_out: set[str] = set()  # the items those entries name
         self.files_skipped = 0  # event files that couldn't be opened, so the log may lack entries (`events.read_counted`)
 
     def apply(self, profile, ev: dict) -> None:
@@ -352,7 +349,6 @@ class Log:
             self._apply(profile, ev)
         except Skip:
             self.skipped += 1
-            self.left_out.add(str(ev.get("item_id")))
 
     def copy(self) -> Log:
         """A copy to try entries on; the original doesn't change."""
@@ -363,7 +359,7 @@ class Log:
         trial.open = {k: same.get(id(v)) or dict(v) for k, v in self.open.items()}
         trial.confirmed = dict(self.confirmed)
         trial.plans, trial.courses, trial.skipped = dict(self.plans), self.courses, self.skipped
-        trial.files_skipped, trial.left_out = self.files_skipped, set(self.left_out)
+        trial.files_skipped = self.files_skipped
         return trial
 
     def check(self, profile, ev: dict) -> None:

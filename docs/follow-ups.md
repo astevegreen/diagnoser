@@ -25,16 +25,20 @@ Owner decisions and the backlog. Tick an item off, or delete it, once it is reso
   2. Print plain NKA once every mention found is answered.
   3. Leave it out.
 
-### Questions about medicines (25 Dec 2026, `feat/medicine-questions`)
+### Medicines (25 Dec 2026, `feat/medicine-questions`)
 
-- [ ] **The wording of the questions a checked paper raises about a medicine** (`medquestions.py`, `_medicine_fields.html`). They say only what the paper and the list say. Read them once on `serve --fixtures` or in the pull request. Options: 1. keep them as built (recommended: they use the words the playtest people used); 2. send changes, sentence by sentence.
 - [ ] **A corrected name and the red flags** (medical). After a name is corrected, the safety rules go on counting the earlier name too, so no flag can go away with it. So an entry first typed as the wrong medicine keeps that medicine's flags and trend marks. The page says to correct a name only for the same medicine. Options: 1. leave it so; 2. let the person say "it was never that medicine", which would drop the earlier name. The drug code belongs to the same decision: until the new name has a code of its own from the name lookup, the entry goes on under the earlier name's code (RxCUI), so label lookups and what agents read of it may be about the earlier medicine. With option 2 that code goes too.
 
 Technical, no owner decision needed:
 
-- [ ] **A longer name for a listed medicine is asked about by every newer paper.** "Metformin (Glucophage)" or "Fluticasone nasal spray" isn't quite "Metformin" or "Fluticasone", so the page asks what is right, and "No change" holds only until a newer paper says it. An answer "it is the same medicine" could keep the name as another name of the entry, as it does for a medicine that isn't on the list.
-- [ ] **Two papers of one day that disagree.** Both questions say so and stand side by side. Once the person says yes to a new dose from that day, the other paper's stop of the same day isn't asked again: it may mean the old dose.
-- [ ] **An unclear question takes one answer.** When a paper both stops and prescribes the same medicine, the person picks one of the choices; a second change goes on Medications by hand.
+- [ ] **Questions about medicines after Verify: a simpler design.** Built on `feat/medicine-questions` (up to `4bf0583`) and taken out of this release, because the app worked out a "Yes" from a paper's words and its last check still found four ways to get that wrong:
+  - directions are mostly ignored;
+  - a patch or an injection counts as the tablet of the same name;
+  - a salt swap at the same dose loses the new medicine;
+  - a change in how often it is taken is offered as a stop.
+
+  The direction for the next build: after Verify, show all the paper's medicine lines beside the person's list, say which are word for word the same, and let the person make each change themselves, with no Yes worked out by the app. "metFORMIN (GLUCOPHAGE) 500 MG tablet" should count as Metformin, since otherwise a hospital list of ten medicines raises ten questions.
+- [ ] **A paper that uses a name from before a correction.** Medications lists it as not on the log, with "It is already on the log as" to link it. The comparison with the papers (`reconcile.py`) knows an entry by its present name and its drug code only.
 
 ### Safety rules (21 Dec 2026, `feat/safety-rule-drafts`)
 

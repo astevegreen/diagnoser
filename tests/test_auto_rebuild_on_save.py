@@ -9,7 +9,7 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import fixtures, inventory, issues, medications, rebuild, reconcile, review
+from diagnoser import fixtures, inventory, issues, medications, rebuild, review
 from diagnoser.errors import UserError
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
@@ -105,7 +105,7 @@ def test_review_verify_auto_rebuilds_and_draft_does_not(fx, monkeypatch):
     assert "Database refreshed." not in page2.text
 
 
-def test_review_last_doc_verify_shows_rebuild_notice_on_review_done(fx, monkeypatch):
+def test_review_last_doc_verify_shows_rebuild_notice_on_review_done(fx):
     rfx = _review_fx(fx)
     _, c = _client(rfx)
     doc1 = _doc_id(rfx, "letterhead")
@@ -113,7 +113,6 @@ def test_review_last_doc_verify_shows_rebuild_notice_on_review_done(fx, monkeypa
 
     review.verify(rfx.data_root, "pa", doc1, _review_form(review.screen(rfx.data_root, "pa", doc1)), "desktop")
     form2 = _review_form(review.screen(rfx.data_root, "pb", doc2))
-    monkeypatch.setattr(reconcile, "open_rows", lambda *a: [])  # it names a medicine, which would be asked about first
     r = c.post(f"/review/pb/{doc2}", data=form2 | {"action": "verify"}, headers=POST)
     assert r.status_code == 303
     assert r.headers["location"] == "/review?msg=verified"

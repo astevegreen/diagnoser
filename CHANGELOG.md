@@ -9,15 +9,6 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 - **Easier to read, in plainer words.** Pick Normal, Large or Extra large text beside Appearance. Many headings and messages now say what they mean instead of using technical words.
 - **A new front page for families**, and a guide for whoever helps someone set Diagnoser up.
 - **A report read automatically whose dates later come into doubt goes back to Review,** and its unchecked results stay out of Trends and briefs until someone checks the dates.
-- **A checked paper that says something else about a medicine now asks you, right after Verify.** One question for each medicine, in plain words: "This paper, dated 2026-02-20, says Metformin is 1000 mg twice a day. Your list says 500 mg. Is that your new dose?"
-  - Answer **Yes, update my list**, **No, keep my list** or **Decide later**. Nothing on your list changes until you say yes. A question left for later stays on Home and on Medications.
-  - It asks the same way about a medicine the paper says you stopped, one that isn't on your list, and one your list has without saying you take it.
-  - A newer paper replaces an older question only when it speaks plainly about the same entry on your list. After "No, keep my list", the same difference is asked about again only by a newer paper, and the question says so.
-  - A Yes is offered only when the paper plainly means one change to one entry. When it doesn't (you have two strengths and it names neither, it says two things, or its doses can't be compared), it shows you the paper's words and you say what is right: you stopped it, you take another dose, it is a different medicine to add, or no change. Nothing is picked for you.
-  - Another salt, release form or combination counts as another medicine: a paper that stops metoprolol tartrate and prescribes metoprolol succinate asks about the stop and the start, each on its own.
-  - Pressed the wrong answer? **Undo** beside it puts your list back as it was and asks again. Update every computer before you use it: an older version doesn't know an answer was undone.
-  - The date is filled in from the paper and you can change it. A dose, how often or a date that the paper doesn't state plainly is left empty.
-  - The same medicine at another strength ("Metformin 500 mg" and "Metformin 1000 mg") is asked about as a change, not offered as a second one to add. After updating, you may see questions about older papers: a dose is now also compared when your list gives none, and how often it is taken counts too.
 - **Doctor briefs say more about medicines and allergies:**
   - The brief lists the allergies in your records and the ones you add under Allergies on **Briefs**, or says they aren't recorded.
   - **Medicines you stopped in the last 6 months** are listed with the day you stopped.
@@ -25,7 +16,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
   - Update every computer: an older version doesn't know the allergies you add there.
 - **Medications page:**
   - **Correct the name** of an entry. Its history, dates and links stay, and safety rules still know it by the earlier name. Update every computer before you correct a name: an older version doesn't know the correction.
-  - **Adding a medicine asks "Are you taking this now?"** One you take now is on the current list even when you don't know since when. If the name you type holds a strength ("Famotidine 20 mg"), it asks whether that is your dose.
+  - **Adding a medicine asks "Are you taking this now?"** One you take now is on the current list even when you don't know since when.
   - "Last taken before" is now **Date you stopped**, with what it means beside it: the first day you no longer took it.
 - **Make your backup key and restore a backup on the page,** under Encrypted backup on Setup. Neither needs a typed command any more.
   - The key is shown once and used only after you paste it back and say you kept it. Diagnoser doesn't keep it: if you lose it, nobody can open your backups.

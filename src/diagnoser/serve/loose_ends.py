@@ -211,7 +211,7 @@ def _health(state, block: Block, root: Path, profile: str, events_ok: bool) -> N
         elif events_ok:
             block.checked.append("medication list confirmation")
             if block.database and not med["reconcile"]:
-                block.checked.append("questions about your medicines")
+                block.checked.append("medication differences to sort out")
         if n := len(med["reconcile"]):
-            block.health.append({"text": f"{n} question{'' if n == 1 else 's'} about your medicines to answer",
+            block.health.append({"text": f"{n} medication difference{'' if n == 1 else 's'} to sort out",
                                  "href": f"/medications?profile={profile}#reconcile"})

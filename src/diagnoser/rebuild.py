@@ -324,8 +324,6 @@ def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> t
             keyed += [((str(ev.get("ts") or ""), day, machine, seq, profile), profile, ev) for seq, ev in parsed]
     keyed.sort(key=lambda o: o[0])
     kept, n_twice = events.once_per_answer(keyed)
-    gone = events.standing([o for o in kept if events.weighed(o[2])])  # taken back, or written alike by two machines
-    kept = [o for o in kept if (o[1], str(o[2].get("id"))) not in gone]
     rows = [(ids[profile], key[2], key[1], key[3], ev.get("id"), ev.get("ts"), ev.get("kind"), _canon_json(ev)) for key, profile, ev in kept]
     if rows:
         conn.executemany(
