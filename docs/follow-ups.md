@@ -929,7 +929,9 @@ The brief, for the owner:
 
 Wanted by several testers, for the owner to pick from (scope):
 
-- [ ] **One large-print card** with tablets, conditions and allergies, and a big "Paper for the doctor" button on Home (the oldest testers asked for both). Decided 26 Dec 2026, the owner: build these two first of this list; not built yet.
+- [x] **One large-print card** with tablets, conditions and allergies, and a big "Paper for the doctor" button on Home (the oldest testers asked for both). Decided 26 Dec 2026, the owner: build these two first of this list. Built: `/card` and the two buttons on Home.
+  - [ ] **Jargon in the no-cache message** (technical). With no database yet, `/card` and other pages say "there is no cache yet", and name a command.
+  - [ ] **Home now has two big primary buttons** (Paper for the doctor, Add new papers). Check in the next playtest round that people pick the right one.
 - [ ] **A quicker way to check a pile of papers.** One tester had 14, checked one and gave up. 43 results are 43 blocks of boxes.
 - [ ] **Keep one paper from being sent to the AI reader** ("keep this one here"). A tester claimed to have written a letter so that it wouldn't be sent. Also asked for: a record of what was sent.
 - [ ] **Delete a paper and everything made from it.**

@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **A large-print card, and a Paper for the doctor button on Home.** **Large-print card** shows the medicines you take now, your active issues and your allergies in large type, to print and carry. It says what the brief says, also when something is unconfirmed or not checked yet. **Paper for the doctor** leads to Briefs, where the longer summary is made.
 - **One Add new papers button** at the top of Home and on Review. It looks in your papers folders, shows each new file by name and what would happen to it, and leads on to Review.
 - **A paper's medicines beside your list.** After you verify a paper that names medicines, Diagnoser shows each line as it was read, with the picture of the paper where it has one, beside the medicines on your list. For each line you say what it is for you: I take this now, My dose changed, I stopped this, It's already on my list, or Leave my list as it is.
   - Diagnoser suggests no answer. It says only when a line is word for word the same as your list, and folds those lines together. Compare each line with the picture first, because the reading can be wrong. A line that was marked on Review shows its mark here too.

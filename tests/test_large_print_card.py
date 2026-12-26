@@ -16,22 +16,16 @@ from diagnoser import allergy_log, brief, issues, medications, papers_left, regi
 from diagnoser.fixtures import OWNER, SPOUSE
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve import app as app_module
-from diagnoser.serve.app import CSP, SCRIPT_CSP, ServeState, create_app
-from diagnoser.serve.card import card_router
+from diagnoser.serve.app import SCRIPT_CSP, ServeState, create_app
 
 PORT = 54398
 ORIGIN = f"http://127.0.0.1:{PORT}"
 POST = {"Origin": ORIGIN}
-# Until app.py includes the router (and lets /card keep SCRIPT_CSP), the tests attach it themselves.
-REGISTERED = bool(app_module._SCRIPT_PAGE_PATH.fullmatch("/card"))
 
 
 def _client(fx) -> TestClient:
     state = ServeState(ctx=fx.ctx, port=PORT, mode="real")
-    app = create_app(state)
-    if not any(getattr(r, "path", "") == "/card" for r in app.routes):
-        app.include_router(card_router(state, app_module._render, app_module._load))
-    c = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    c = TestClient(create_app(state), base_url=ORIGIN, follow_redirects=False)
     assert c.get("/_auth", params={"t": state.new_token()}).status_code == 302
     return c
 
@@ -186,7 +180,7 @@ def test_the_card_has_a_print_button_and_the_script_that_shows_it(fx):
     c = _client(fx)
     r = c.get("/card")
     assert "data-print hidden>Print</button>" in r.text and 'src="/static/brief-preview.js"' in r.text
-    assert r.headers["content-security-policy"] == (SCRIPT_CSP if REGISTERED else CSP)
+    assert r.headers["content-security-policy"] == SCRIPT_CSP
 
 
 def test_home_has_the_paper_for_the_doctor_and_the_card(fx):
@@ -261,6 +255,16 @@ def test_one_persons_card_never_holds_anothers(fx):
         card = html.split('<div class="large-card">')[1].split("</main>")[0]
         assert f"Name: {SPOUSE}" in _text(card) and OWNER not in card
         assert all(f"Betaword{end}" in card for end in ("med", " issue", " nut")) and "Alphaword" not in card
+
+
+@pytest.mark.parametrize("path, field, value", [("/settings/theme", "theme", "dark"), ("/settings/text-size", "size", "xlarge")])
+def test_a_look_picked_on_the_card_comes_back_to_the_same_person(fx, path, field, value):
+    run_rebuild(fx.ctx, fx.cfg)
+    c = _client(fx)
+    back = re.search(r'name="next" value="([^"]*)"', _card(c, profile="pb"))[1]
+    assert back == "/card?profile=pb"
+    r = c.post(path, data={field: value, "next": back}, headers=POST)
+    assert r.status_code == 303 and r.headers["location"] == back
 
 
 def test_an_unknown_person_changes_no_choice(fx):
