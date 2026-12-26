@@ -6,6 +6,7 @@ import json
 import sqlite3
 import types
 
+from conftest import pressed
 from fastapi.testclient import TestClient
 
 from diagnoser import cli, extract, fixtures, inventory, keystore, rebuild, review
@@ -161,7 +162,7 @@ def test_setup_extract_page_checkbox_and_local_note_run_without_api_key(fx, monk
 
     # Running with text_as_note=1 must never construct GeminiTranscriber
     monkeypatch.setattr(cli, "make_transcriber", lambda: (_ for _ in ()).throw(AssertionError("should not call Gemini")))
-    r_post = client.post("/setup/run/extract", data={"text_as_note": "1"}, headers=POST)
+    r_post = client.post("/setup/run/extract", data=pressed(client, text_as_note="1"), headers=POST)
     assert r_post.status_code == 303
     assert r_post.headers["location"] == "/setup"
 

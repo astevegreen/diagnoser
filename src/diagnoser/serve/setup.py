@@ -434,6 +434,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             folder_names={token: path.name for token, path in cfg.raw_roots.items()},
             names=dict(_profiles(cfg.data_root)),
             no_person=setup_page.NO_PERSON,
+            nobodys_folder=setup_page.NOBODYS_FOLDER,
             author_reasons=[setup_page.SENDING_SKIPS[r] for r in sending.WAITING],
             message=_parts_message(request) or messages.get(msg),
             plan=plan,
@@ -456,6 +457,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         shown_pages: str | None = Form(None),
         shown_second_model: str = Form(""),
         shown_files: str | None = Form(None),
+        shown_batch: str = Form(""),
     ):
         local_note = text_as_note == "1"
 
@@ -464,7 +466,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             return setup_page.run_extract_action(
                 s, c, text_as_note=local_note, file_type=file_type, batch_limit=limit,
                 confirm_pages=setup_page.parse_confirm_pages(confirm_pages),
-                shown=setup_page.parse_shown(shown_pages, shown_second_model, shown_files),
+                shown=setup_page.parse_shown(shown_pages, shown_second_model, shown_files, shown_batch),
             )
 
         return _run_action(request, _do, action="extract")
@@ -792,7 +794,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         batch_limit_raw = str(form.get("batch_limit") or "")
         text_as_note = str(form.get("text_as_note") or "") == "1"
         confirm_pages = setup_page.parse_confirm_pages(str(form.get("confirm_pages") or ""))
-        shown = setup_page.parse_shown(form.get("shown_pages"), form.get("shown_second_model"), form.get("shown_files"))
+        shown = setup_page.parse_shown(form.get("shown_pages"), form.get("shown_second_model"), form.get("shown_files"), form.get("shown_batch"))
         backup_dest = str(form.get("backup_dest") or "")
 
         cfg = load(state)

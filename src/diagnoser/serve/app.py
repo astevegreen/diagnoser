@@ -136,6 +136,9 @@ MESSAGES = {
     "noconfig": ("warn", "This computer isn't set up yet. Run `uv run diagnoser init <data root>` first."),
     "reextracted": ("ok", "Re-extracted under the current mapping; check the rows below."),
     "assigned": ("ok", "Saved. Your answers are kept when Diagnoser looks in your folders again."),
+    "folder_saved": ("ok", "Saved. Papers in that folder now belong to who you said."),
+    "folder_unpicked": ("warn", "Nothing was saved: tick whose papers are in that folder."),
+    "folder_failed": ("fail", "Whose papers are in that folder couldn't be saved. Try again, or add the person on Setup and pick the folder there."),
     "pictures_saved": ("ok", "Saved. Pictures you marked as documents can be read now. Your answers are kept when Diagnoser looks in your folders again."),
     "authors_saved": ("ok", "Saved who wrote those files. Files written by you or an AI chat are listed below to check before anything is sent."),
     "folder_authors_saved": ("ok", "Saved folder default authors. New files in those folders will use them; personal files still wait for your approval before sending."),
@@ -841,6 +844,10 @@ def inventory_model(cfg, *, listings: bool = True) -> dict:
         "folders": inventory.folder_summary(inv, owners),
         "mixed": long_texts.one_a_file([r for r in doc_rows if r["choices"] and (r["e"].kind != pages.IMAGE or r["e"].is_document)]),
         "pending": len(inventory.needs_profile(inv, owners)),
+        "unowned": [
+            {"root": tok, "name": cfg.raw_roots[tok].name if tok in cfg.raw_roots else tok, "files": n}
+            for tok, n in inventory.unowned_folders(inv, owners).items()
+        ],
         "picture_groups": picture_groups,
         "undecided_pictures": inventory.undecided_pictures(inv),
         "missing": missing_rows,
@@ -1086,6 +1093,8 @@ def create_app(state: ServeState) -> FastAPI:
             waiting_author = setup_page.waiting_for_owner(cfg.data_root, inv)
             if preview.total_ready > 0 or preview.unmapped_csv > 0 or waiting_author > 0:
                 return RedirectResponse("/setup/run/extract", status_code=303)
+            if inventory.unowned_folders(inv, owners):
+                return RedirectResponse("/inventory#whose-folder", status_code=303)
             if inventory.needs_profile(inv, owners):
                 return RedirectResponse("/inventory#assign", status_code=303)
             if inventory.undecided_pictures(inv):  # a photo of a paper is read only once the owner says it is one
@@ -1234,6 +1243,8 @@ def create_app(state: ServeState) -> FastAPI:
             owners = inventory.root_owners(cfg.data_root)
             if setup_page.unread_papers(cfg, inv, owners):
                 return "/setup/run/extract", "Next: go on to your new papers"
+            if inventory.unowned_folders(inv, owners):
+                return "/inventory#whose-folder", "Next: say whose folder it is"
             if inventory.needs_profile(inv, owners):
                 return "/inventory#assign", "Next: say whose each paper is"
             if inventory.undecided_pictures(inv):
@@ -1248,7 +1259,7 @@ def create_app(state: ServeState) -> FastAPI:
         model = {"mode": state.mode, "cfg": cfg, "inv": None}
         if cfg is not None and cfg.data_root:
             model["inv"] = inventory_model(cfg)
-        return _render("inventory.html", message=MESSAGES.get(msg), next_step=next_for_papers(cfg) if msg in ("assigned", "pictures_saved") else None, nav=build_nav_context(state, request, cfg), **model)
+        return _render("inventory.html", message=MESSAGES.get(msg), next_step=next_for_papers(cfg) if msg in ("assigned", "pictures_saved", "folder_saved") else None, nav=build_nav_context(state, request, cfg), **model)
 
     @app.post("/inventory/assign")
     async def assign_profiles(request: Request):
@@ -1268,6 +1279,25 @@ def create_app(state: ServeState) -> FastAPI:
         except UserError:
             return RedirectResponse("/inventory", status_code=303)
         return RedirectResponse(f"/inventory?msg={'assigned' if changed else 'unchanged'}", status_code=303)
+
+    @app.post("/inventory/whose-folder")
+    async def whose_folder(request: Request):
+        """Whose papers are in a folder that is nobody's yet. Like whose a document is, only the page records it."""
+        from diagnoser import setup_page
+
+        form = await request.form()
+        cfg = _load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/inventory?msg=noconfig", status_code=303)
+        people = [v for v in form.getlist("person") if isinstance(v, str)]
+        if not people:
+            return RedirectResponse("/inventory?msg=folder_unpicked#whose-folder", status_code=303)
+        try:
+            setup_page.give_folder(cfg.data_root, cfg, str(form.get("root") or ""), people)
+        except (UserError, OSError) as exc:
+            state.log(exc)
+            return RedirectResponse("/inventory?msg=folder_failed#whose-folder", status_code=303)
+        return RedirectResponse("/inventory?msg=folder_saved", status_code=303)
 
     @app.post("/inventory/pictures")
     async def decide_pictures(request: Request):

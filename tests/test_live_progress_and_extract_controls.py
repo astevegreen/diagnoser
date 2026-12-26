@@ -10,6 +10,7 @@ import types
 from pathlib import Path
 
 import pytest
+from conftest import pressed
 from fastapi.testclient import TestClient
 
 from diagnoser import backup, cli, extract, fixtures, inventory, keystore, setup_page, sources
@@ -269,7 +270,7 @@ def test_cancel_extract_preserves_already_staged_files_and_marks_cancelled(fx, f
     try:
         r = client.post(
             "/setup/tasks/extract",
-            data={"file_type": "text", "text_as_note": "1"},
+            data=pressed(client, file_type="text", text_as_note="1"),
             headers=JSON_POST,
         )
         assert r.status_code == 202
@@ -488,7 +489,7 @@ def test_extract_batch_limit_and_file_type_filter_without_gemini_key(fx, fake_ke
     # Extract only 3 Markdown/text notes locally even though PDFs are waiting and no Gemini key exists
     r_text = client.post(
         "/setup/run/extract",
-        data={"file_type": "text", "batch_limit": "3", "text_as_note": "1"},
+        data=pressed(client, file_type="text", batch_limit="3", text_as_note="1"),
         headers=POST,
     )
     assert r_text.status_code == 303 and r_text.headers["location"] == "/setup"
@@ -502,7 +503,7 @@ def test_extract_batch_limit_and_file_type_filter_without_gemini_key(fx, fake_ke
         assert doc["record"]["source_kind"] == "text"
 
     # Extract mapped CSV locally without Gemini key even though PDFs are still waiting
-    r_csv = client.post("/setup/run/extract", data={"file_type": "csv"}, headers=POST)
+    r_csv = client.post("/setup/run/extract", data=pressed(client, file_type="csv"), headers=POST)
     assert r_csv.status_code == 303
     assert "Extracted 1 file(s)" in client.get("/setup").text
 
@@ -555,7 +556,7 @@ def test_backup_sync_route_and_fixtures_mode_smoke(fx, tmp_path, fake_keyring):
     # Extract text batch works in --fixtures mode with text_as_note=1
     r_ext = c_fx.post(
         "/setup/run/extract",
-        data={"file_type": "text", "batch_limit": "3", "text_as_note": "1"},
+        data=pressed(c_fx, file_type="text", batch_limit="3", text_as_note="1"),
         headers=POST,
     )
     assert r_ext.status_code == 303

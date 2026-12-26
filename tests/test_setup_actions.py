@@ -6,6 +6,7 @@ import json
 import types
 
 import pytest
+from conftest import pressed
 from fastapi.testclient import TestClient
 
 from diagnoser import cli, extract, fixtures, inventory, keystore, setup_page, sources
@@ -172,7 +173,7 @@ def test_extract_two_step_preview_and_confirm(fx, fake_keyring, monkeypatch):
     monkeypatch.setattr(cli, "make_transcriber", lambda: object())
     monkeypatch.setattr(extract, "run_extract", fake_run_extract)
 
-    r = client.post("/setup/run/extract", headers=POST)
+    r = client.post("/setup/run/extract", data=pressed(client), headers=POST)
     assert r.status_code == 303
     assert r.headers["location"] == "/setup"
     assert called == [True]

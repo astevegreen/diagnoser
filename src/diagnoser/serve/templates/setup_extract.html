@@ -262,7 +262,7 @@
     <li><strong>{{ preview.unmapped_csv }}</strong> spreadsheet file(s) without a column mapping yet &mdash; <a href="/sources">map columns</a>.</li>
     {% endif %}
     {% for reason, count in preview.skipped.items() %}
-    <li><strong>{{ count }}</strong> file(s): {{ reason }}{% if "Inventory page" in reason %} &mdash; <a href="/inventory#pictures">decide now</a>{% elif reason == no_person %} &mdash; <a href="/inventory#assign">say whose</a>{% elif reason.startswith("couldn't be opened") %} &mdash; <a href="/inventory#files">see which</a>{% elif reason in author_reasons %} &mdash; <a href="#authors">decide now</a>{% endif %}.</li>
+    <li><strong>{{ count }}</strong> file(s): {{ reason }}{% if "Inventory page" in reason %} &mdash; <a href="/inventory#pictures">decide now</a>{% elif reason == no_person %} &mdash; <a href="/inventory#assign">say whose</a>{% elif reason == nobodys_folder %} &mdash; <a href="/inventory#whose-folder">say whose folder</a>{% elif reason.startswith("couldn't be opened") %} &mdash; <a href="/inventory#files">see which</a>{% elif reason in author_reasons %} &mdash; <a href="#authors">decide now</a>{% endif %}.</li>
     {% endfor %}
   </ul>
   {% endif %}
@@ -273,9 +273,13 @@
 
   {% if preview.total_ready %}
   <form method="post" action="/setup/run/extract" data-async-task-action="/setup/tasks/extract" class="setup-form fields" aria-labelledby="extract-preview-heading">
-    <input type="hidden" name="shown_pages" value="{{ preview.pages }}">
-    <input type="hidden" name="shown_files" value="{{ preview.shown_files }}">
-    <input type="hidden" name="shown_second_model" value="{% if preview.second_pages %}{{ preview.second_model }}{% endif %}">
+    {# What the press is held to: the batch this page names, or every ready file when it names no batch. #}
+    {% set one_batch = batch and plan and (chosen_limit or chosen_type != "all") %}
+    {% set held = batch if one_batch else preview %}
+    <input type="hidden" name="shown_pages" value="{{ plan.pages if one_batch else preview.pages }}">
+    <input type="hidden" name="shown_files" value="{{ held.shown_files }}">
+    <input type="hidden" name="shown_second_model" value="{% if held.second_pages %}{{ held.second_model }}{% endif %}">
+    {% if one_batch %}<input type="hidden" name="shown_batch" value="{{ chosen_type }}:{{ chosen_limit or '' }}">{% endif %}
     <details class="more-fields"{% if chosen_limit or chosen_type != "all" %} open{% endif %}>
     <summary>Read only some of them</summary>
     <div class="form-group">

@@ -197,7 +197,7 @@ def test_progress_is_the_real_count_or_starting(fx, monkeypatch):
     c.post("/home/scan-papers", headers=POST)
     hold, real = threading.Event(), extract.run_extract
     monkeypatch.setattr(extract, "run_extract", lambda *a, **k: (hold.wait(5), real(*a, **k))[1])
-    r = c.post("/setup/tasks/extract", data={"text_as_note": "1"}, headers=JSON_POST)
+    r = c.post("/setup/tasks/extract", data=_shown(c.get("/setup/run/extract").text) | {"text_as_note": "1"}, headers=JSON_POST)
     try:
         assert r.status_code == 202 and r.json()["progress_text"].startswith("0 of 3 files")
     finally:

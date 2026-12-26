@@ -17,9 +17,12 @@ until the owner has looked at exactly what would be sent:
 sends it. Its `mark` is a hash of the author, the masked text, and the file and
 pages whose pictures go. The owner's approval keeps the mark (`Entry.approved`),
 so another file, another author, or a privacy list that masks something else
-asks again. `extract` checks it on what it is about to send, and reads the
-owner's word and the privacy list again right before each request (`recheck`):
-the page can change either while a run goes on.
+asks again. `extract` checks it on what it is about to send.
+
+**Every request**, a clinic's document too, is held to the `way` the document
+was to go: `recheck` works it out again right before each one, from the
+inventory, the profiles, the privacy list and the file as they are then. The
+page can change any of them while a run goes on.
 
 `blocked`, which only says whether a document would go, for the pages' lists and
 counts, may take the mark of a text from `_marks` instead of masking it again.
@@ -39,7 +42,7 @@ from pathlib import Path
 
 from diagnoser import pictures, textdoc
 from diagnoser.errors import UserError
-from diagnoser.inventory import KEEP_NOTE, LEAVE_OUT, PERSONAL, SEND, Entry, Inventory, folder_of, sha256_file
+from diagnoser.inventory import KEEP_NOTE, LEAVE_OUT, PERSONAL, SEND, Entry, Inventory, folder_of, profile_of, root_owners, sha256_file
 from diagnoser.pages import BLANK, DIGITAL, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text, rel_key
 from diagnoser.records import AUTHORS
@@ -47,6 +50,7 @@ from diagnoser.records import AUTHORS
 NO_AUTHOR = "no author yet; say on the New papers page who wrote it"
 NOT_APPROVED = "written by you or with an AI, and not approved; look at what would be sent on the New papers page"
 CHANGED = "what would be sent changed since you approved it; look at it again on the New papers page"
+FILE_CHANGED = "file changed since the inventory; run the inventory again"
 CHANGED_MEANWHILE = "what you said about it, or your privacy list, changed while this run went on; run it again"
 SENT_BEFORE = "already sent to Gemini, but not sent again: "  # and why: a second reading, or another try, that didn't go
 NOT_AS_SHOWN = "not on the New papers page as it was when you started this, or it changed since; open the page again"
@@ -187,20 +191,31 @@ def require(entry: Entry, path: Path, masker: textdoc.Masker) -> Outgoing | None
 
 def way(entry: Entry, profile: str | None, listed: str) -> str:
     """How a document goes, as a page promised it: a hash of whose it is, who wrote it, what the owner allowed (for a
-    personal one the mark of exactly what they saw), the file and its pages. `listed` is the version of the masker for a
-    clinic's text (`textdoc.Masker.version`): that text goes with the names on the list masked, so another list is
-    another way. Whether a text stays here as a note is the confirm form's own tick, and not in it."""
-    masked = listed if entry.source_kind == TEXT and entry.author not in PERSONAL else None
-    how = [entry.doc_id, profile, entry.author, entry.sending, entry.approved, entry.sha256, entry.file_sha256,
-           entry.source_kind, entry.page_kinds, masked]
-    return hashlib.sha256(json.dumps(how, sort_keys=True).encode("utf-8")).hexdigest()[:24]
+    personal one the mark of exactly what they saw), what they said of a picture, whether the file is there, its hash
+    and its pages. `listed` is the version of the masker for a clinic's text (`textdoc.Masker.version`): that text goes
+    with the names on the list masked, so another list is another way. It stands apart after a dot, since it counts only
+    for a text that is sent (`same_way`). Whether a text stays here as a note is the confirm form's own tick."""
+    how = [entry.doc_id, profile, entry.author, entry.sending, entry.approved, entry.picture, entry.missing, entry.sha256,
+           entry.file_sha256, entry.source_kind, entry.page_kinds]
+    masked = entry.source_kind == TEXT and entry.author not in PERSONAL
+    return _short(json.dumps(how, sort_keys=True)) + (f".{_short(listed)}" if masked else "")
 
 
-def recheck(root: Path, entry: Entry, path: Path, lines: list[str] | None = None, sent: bool = False) -> None:
-    """Right before a request: a UserError unless the inventory and the privacy list, as they are on disk now, still let
-    this document go as `require` cleared it. A run lasts, and the owner can change either meanwhile. `lines` are a text
-    document's masked lines in the request. `sent` says a request with this document has gone out before, which the
-    reason then says too."""
+def _short(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:24]
+
+
+def same_way(held: str, now: str, sent: bool = True) -> bool:
+    """Whether a document goes as `held` said. One that isn't `sent` stays on this computer, so the list it is masked
+    with may change: it is scrubbed with the one that holds then."""
+    return held == now if sent else held.partition(".")[0] == now.partition(".")[0]
+
+
+def recheck(root: Path, entry: Entry, path: Path, held: str, sent: bool = False) -> None:
+    """The one gate right before every request: a UserError unless the inventory, whose folder it is, the privacy list and
+    the file, as they are on disk now, still make this document go the way (`way`) it was `held` to: what the page
+    promised, or what held when the run began. A run lasts, and any of them can change meanwhile. `sent` says a request
+    with this document has gone out before, which the reason then says too."""
     try:
         now = Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(entry.doc_id)
         if now is None:
@@ -208,12 +223,17 @@ def recheck(root: Path, entry: Entry, path: Path, lines: list[str] | None = None
         if (now.author, now.sending, now.approved) != (entry.author, entry.sending, entry.approved):
             raise UserError(CHANGED_MEANWHILE if now.kept_as_note else undecided(now) or CHANGED_MEANWHILE)
         personal = now.author in PERSONAL
-        if personal or lines is not None:
-            masker = textdoc.Masker.from_identities(root / "private" / "identities.json", personal=personal)
-            if personal:
-                require(now, path, masker)
-            elif textdoc.masked_entry(path, entry, masker) != lines:
-                raise UserError(CHANGED_MEANWHILE)
+        masker = textdoc.Masker.from_identities(root / "private" / "identities.json", personal=personal)
+        if not same_way(held, way(now, profile_of(now, root_owners(root)), masker.version)):
+            raise UserError(CHANGED_MEANWHILE)
+        try:
+            same_file = sha256_file(path) == now.file_sha256
+        except OSError:
+            same_file = False
+        if not same_file:
+            raise UserError(FILE_CHANGED)
+        if personal:
+            require(now, path, masker)
     except UserError as exc:
         if sent:
             raise UserError(f"{SENT_BEFORE}{exc}") from None
