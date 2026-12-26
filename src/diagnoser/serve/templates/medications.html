@@ -195,7 +195,7 @@
   {% else %}
   <p class="dash-note warn">This list has never been confirmed. Confirm it below once it is right.</p>
   {% endif %}
-  {% if names_waiting %}<p class="dash-note">{{ names_waiting }} name{{ '' if names_waiting == 1 else 's' }} to look up for this profile. <a href="/setup#step-meds_issues">Look up medication names on Setup</a> (that looks up the names waiting for everyone here, and sends the names only, with no person named).</p>{% endif %}
+  {% if names_waiting %}<p class="dash-note"><span>{{ names_waiting }} name{{ '' if names_waiting == 1 else 's' }} to look up for this profile. <a href="/setup#step-meds_issues">Look up medication names on Setup</a> (that looks up the names waiting for everyone here, and sends the names only, with no person named).</span></p>{% endif %}
   <form method="post" action="/medications/{{ profile }}/auto-lookup" id="med-auto-lookup" class="inline-setting">
     <label class="checkbox-row"><input type="checkbox" name="auto_lookup_names" value="on"{% if auto_lookup_med_names %} checked{% endif %}> Automatically look up new medication names in the background after saving</label>
     <span class="muted hint">Off by default. When on, saving a new medication looks up, in the background, the names still waiting for everyone here, not only the new one, up to a limit each time. Ingredient names go to RxNav and openFDA, those of vitamins and supplements to NIH's DSLD too, and drug names from genome reports to RxNav. No person is named.{% if mode == "fixtures" %} Demo mode never calls outside services.{% endif %}</span>
@@ -203,7 +203,7 @@
   </form>
   {% for t in twins %}<p class="banner warn">One phone answer ({{ t.what }}) is logged for both {{ t.names | join(" and ") }}. Both entries are kept. If one is wrong, {{ t.how }} below; this note goes once you do.</p>{% endfor %}
   {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} among the saved entries didn't fit the log and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
-  {% if not_started %}<p class="dash-note warn">On your list, but not marked as taken: {% for it in not_started %}<a href="#med-{{ it.item_id }}">{{ it.name_entered }}</a>{% if not loop.last %}, {% endif %}{% endfor %}. If you take {{ "it" if not_started | length == 1 else "one of them" }} now, say so there before you confirm the list.</p>{% endif %}
+  {% if not_started %}<p class="dash-note warn"><span>On your list, but not marked as taken: {% for it in not_started %}<a href="#med-{{ it.item_id }}">{{ it.name_entered }}</a>{% if not loop.last %}, {% endif %}{% endfor %}. If you take {{ "it" if not_started | length == 1 else "one of them" }} now, say so there before you confirm the list.</span></p>{% endif %}
   {% if current %}
   <form id="confirm" method="post" action="/medications/{{ profile }}" {{ tour("med-confirm") }}>
     <input type="hidden" name="action" value="confirm">
