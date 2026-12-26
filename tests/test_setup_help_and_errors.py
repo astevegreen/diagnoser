@@ -107,9 +107,8 @@ def test_setup_inline_help_and_safety_reminders(fx, fake_keyring):
     assert "Folder name only" in plain
     assert "never a full path or slashes" in plain
 
-    # Gemini key: optional vs required + Paste only here, never in chat beside input
-    assert "Required vs. optional" in plain
-    assert "CSV/TSV" in plain
+    # Gemini key: what it is needed for + Paste only here, never in chat beside input
+    assert "Needed to read PDFs and photos. Not needed for spreadsheets and notes." in plain
     assert "Paste only here, never in chat." in plain
     assert re.search(
         r'<div class="secret-input-row">\s*<input[^>]*id="gemini-key-input"[^>]*>\s*<span id="gemini-key-safety"[^>]*>Paste only here, never in chat\.</span>',
@@ -132,6 +131,7 @@ def test_extract_preview_inline_help_for_controls(fx, fake_keyring):
     inventory.write(cfg, rep.inventory)
 
     _, client = _make_client(fx, mode="real")
+    keystore.store_gemini_key(FAKE_KEY)  # in the fake vault: without a key the form isn't offered (test_key_first.py)
     r = client.get("/setup/run/extract")
     assert r.status_code == 200
     assert r.headers["content-security-policy"] == SCRIPT_CSP

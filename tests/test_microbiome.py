@@ -258,7 +258,7 @@ def test_a_cache_from_before_the_table_still_opens_the_page(fx, client):
     conn.close()
     page = client.get("/trends/microbiome?profile=pa")
     assert page.status_code == 200 and "No gut microbiome values yet" in page.text
-    assert client.get("/trends?profile=pa").status_code == 200
+    assert client.get("/trends?profile=pa").status_code == 200  # the results on no chart need that table too
     assert client.get("/trends/pa/microbiome/0000000000000000.html").status_code == 404
 
 

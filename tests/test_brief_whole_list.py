@@ -45,6 +45,10 @@ def _lists(fx, **kw) -> tuple[list[list[str]], list[list[str]], str]:
     return ([[r[0], *r[2:]] for r in _printed_rows('<section id="medications">' + part)] for part in (now, planned)), html
 
 
+# The dose before it is printed too, unless the day of the change isn't known at all (2).
+SAID = {n: "5mgonceaday" + ("" if n == 2 else "(before:20mgonceaday)") for n in (1, 2, 3, 4)}
+
+
 @pytest.mark.parametrize("agents", [False, True])
 def test_a_change_known_to_its_month_inside_planned_dates_prints_the_new_dose_alone(afx, agents):  # noqa: F811
     for n, (date, precision) in enumerate([("2026-11", "month"), (None, "unknown"), ("2026", "year"), ("2026-11-10", "day")], 1):
@@ -55,7 +59,7 @@ def test_a_change_known_to_its_month_inside_planned_dates_prints_the_new_dose_al
         _add(afx, n, "Twice", "2026-10-01", **_mg(n))
     run_rebuild(afx.ctx, afx.cfg)
     (now, planned), _html = _lists(afx, agents=agents)
-    assert [r[:2] for r in now] == [[f"taperol{n}", "5mgonceaday"] for n in (1, 2, 3, 4)] + [["twice", "5mgonceaday"], ["twice", "6mgonceaday"]]
+    assert [r[:2] for r in now] == [[f"taperol{n}", dose] for n, dose in SAID.items()] + [["twice", "5mgonceaday"], ["twice", "6mgonceaday"]]
     assert planned == []
 
 
@@ -110,7 +114,7 @@ def test_every_medicine_is_there_once_with_the_medications_pages_dose(afx, seed)
     assert want_now and want_planned
     for view in ({}, {"agents": True}):
         (now, planned), _html = _lists(afx, **view)
-        assert sorted(r[:2] for r in now) == want_now and sorted(planned) == want_planned
+        assert sorted([r[0], r[1].split("(before:")[0]] for r in now) == want_now and sorted(planned) == want_planned
 
 
 def test_a_blank_name_is_an_unnamed_allergy(afx):  # noqa: F811

@@ -800,7 +800,11 @@ def test_what_the_second_model_read_is_masked_like_the_row(lab):
     listed = "Quillon Testperson"
     assert scrub.survivors(listed)
     _read(lab, _model(lab, _changed(row=(0, {"ref_range": f"70-99 {listed}", "value": "19"}), extra={"analyte": listed}, facility="SynthLab"), SECOND))
-    for text in (json.dumps(_staging(lab)["checks"]), json.dumps(_verified(lab)), _page(lab).split("<main", 1)[-1]):
+    page = _page(lab).split("<main", 1)[-1]
+    for own in (f'<p class="muted">{listed} ·', f"Add it to {listed}'s privacy list"):  # whose paper it is, in the page's own words
+        assert page.count(own) == 1
+        page = page.replace(own, "")
+    for text in (json.dumps(_staging(lab)["checks"]), json.dumps(_verified(lab)), page):
         assert listed not in text
     assert "19 mg/dL" in _screen(lab)["labs"][0]["checks"][0]
     checks = [{"kind": trust.SECOND_DIFFERS, "table": "lab_results", "index": 0, "page": 1, "second": {"lab_results": [
