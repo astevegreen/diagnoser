@@ -97,7 +97,7 @@
           {% for u in unread_lines %}
           <li><span class="muted">Page {{ u.page }}</span>
             {% if u.line %}<q>{{ u.line }}</q>
-            {% if u.added %}<span class="badge ok">Added below</span>{% elif lab_adds %}<button type="submit" name="action" value="add_line-{{ u.key }}" class="secondary" formnovalidate aria-label="Add as a result: {{ u.line }}">Add as a result</button>{% endif %}
+            {% if u.added %}<span class="badge ok">Added below</span>{% elif lab_adds %}{% if u.changed %}<span class="badge warn">The row below was changed</span> {% endif %}<button type="submit" name="action" value="add_line-{{ u.key }}" class="secondary" formnovalidate aria-label="Add as a result: {{ u.line }}">Add as a result</button>{% endif %}
             {% else %}A line with a name or an ID in it, so it isn't shown here. Look at the page.{% endif %}</li>
           {% endfor %}
         </ul>
