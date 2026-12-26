@@ -10,18 +10,21 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 - **A new front page for families**, and a guide for whoever helps someone set Diagnoser up.
 - **A report read automatically whose dates later come into doubt goes back to Review,** and its unchecked results stay out of Trends and briefs until someone checks the dates.
 - **Doctor briefs say more about medicines and allergies:**
-  - The brief lists every allergy in your records and every one you add under Allergies on **Briefs**, with its whole name and reaction, or says they aren't recorded. With many, it runs to another page. The same allergy from several papers is one line that says how many. A medicine or a condition that a paper records as an allergy is listed too, marked "(not confirmed)".
+  - The brief lists every allergy in your records and every one you add under Allergies on **Briefs**, with its whole name and reaction, or says they aren't recorded. With many, it runs to another page. Each one is printed as its paper has it. Only entries that say exactly the same are one line, which says how many papers. A medicine or a condition that a paper records as an allergy is listed too, marked "(not confirmed)".
   - **Check the allergies if you imported a FHIR file before this version.** Importing the same file again doesn't correct them. An older version could:
     - leave out an allergy that the file gives only by a code, or beside "No known allergies";
     - leave out the substance, so that only "Drug allergy" shows where the file also names penicillin;
     - show one severity for several reactions, so that a severe one shows as mild, or leave out a reaction that the file only describes;
     - leave out the notes beside an allergy or a reaction, such as "then went into shock".
 
-    Compare the names, reactions and severities under Allergies on the brief with the list your clinic or its portal shows, and add what is missing under Allergies on **Briefs**. Type the severity together with the reaction, such as "hives, severe": the form has no box for it, and the old severity stays beside what you add.
+    Compare the names, reactions and severities under Allergies on the brief with the list your clinic or its portal shows, and add what is missing under Allergies on **Briefs**. Type the severity together with the reaction, such as "hives, severe": the form has no box for it, and the old entry stays on a line of its own.
   - **Every medicine you take now is on the brief**, with its whole name, dose and how often. It used to stop at 10, and at 4 on a full page. The other sections give way first, and each says how many it leaves out; a brief that needs a second page anyway keeps them at their normal length.
   - **A medicine with planned dates still to come** has its own list, "Planned, not taken today", with its dose and next date. When its dose changed on a date you know only to the month, the brief shows the new dose alone.
   - **Some normal results print too:** those that go with an abnormal one, such as free T4 beside an abnormal TSH, and a B12 of 200 to 350 pg/mL or an A1c of 5.7 to 6.4%. Each says why it is there ("shown with TSH", "near a limit") and nothing about what it means.
-  - With no allergy listed, the brief says "Allergies: not confirmed. Please ask the patient." when a paper or something you wrote may name one.
+  - **No allergies?** Say so under Allergies on **Briefs**, and the brief prints "NKA (patient's own answer, 25 Dec 2026)", with the day you answered. NKA is short for "no known allergies".
+    - The page first shows every text in your records that may name an allergy, as a reminder. The search can miss some, so go by what you know.
+    - If something new turns up that may name one, or a paper isn't in the database yet, the brief says "Allergies: not confirmed. Please ask the patient." until you answer again. The page marks what is new.
+    - You can take the answer back, and adding an allergy ends it. A recorded allergy is always listed.
   - After an import, the preview says it is out of date and Save as PDF is refused, until you run Update database.
   - **Medicines you stopped in the last 6 months** are listed with the day you stopped.
   - **Questions kept from an earlier visit** come with "Still want to ask these?", so an old question isn't printed without your say.

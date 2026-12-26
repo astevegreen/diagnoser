@@ -202,7 +202,7 @@ def test_a_strength_typed_in_the_name_is_saved_as_typed_with_no_dose_worked_out(
 
 def test_entries_of_the_build_with_questions_still_load(fx, page):
     """`feat/medicine-questions` (never handed out) wrote answers and an undo that this build doesn't know. They are passed
-    over, so what was undone there counts again here (docs/follow-ups.md)."""
+    over, so what was undone there counts again here, a known limit."""
     _item(fx, MET, "Metformin")
     key = "dose_mismatch:0123456789abcdef:0:" + MET
     _put(fx, regimen.CHANGED, "2026-03-01T09:00:00Z", id="ev-00000000000000c1", item_id=MET, date="2026-02-20", precision="day", dose_amount=1000, dose_unit="mg",

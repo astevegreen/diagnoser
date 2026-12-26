@@ -517,11 +517,16 @@ def _reaction(text, severity=None, **more):
 
 
 @pytest.mark.parametrize(("more", "reaction", "severity"), [
-    ({"note": [{"text": "went into shock"}], "reaction": [_reaction("rash", "mild", note=[{"text": "then shock"}])]}, "rash; then shock; went into shock", "mild"),
-    ({"reaction": [_reaction("rash", "mild", note=[{"text": "then shock"}]), _reaction("wheeze", "severe")]}, "rash, then shock (mild); wheeze (severe)", None),
+    ({"note": [{"text": "went into shock"}], "reaction": [_reaction("rash", "mild", note=[{"text": "then shock"}])]}, "rash (mild), then shock; went into shock", None),
+    ({"reaction": [_reaction("rash", "mild", note=[{"text": "then shock"}]), _reaction("wheeze", "severe")]}, "rash (mild), then shock; wheeze (severe)", None),
     ({"note": [{"text": "word " * 200 + "end"}]}, "word " * 200 + "end", None),
     ({"note": {"text": "one note, no list"}}, "one note, no list", None),
-    ({"criticality": "high", "reaction": [_reaction("rash", "mild")]}, "rash; criticality: high", "mild"),
+    ({"criticality": "high", "reaction": [_reaction("rash", "mild")]}, "rash (mild); criticality: high", None),
+    ({"criticality": "high", "note": [{"text": "went into shock"}], "reaction": [_reaction("rash", "mild")]}, "rash (mild); criticality: high; went into shock", None),
+    ({"criticality": "high", "note": [{"text": "went into shock"}], "reaction": [_reaction("rash")]}, "rash; criticality: high; went into shock", None),
+    ({"reaction": [_reaction("rash", "mild", description="after an hour")]}, "rash (mild), after an hour", None),
+    ({"note": [{"text": "went into shock"}], "reaction": [{"severity": "mild"}]}, "reaction not named (mild); went into shock", None),
+    ({"reaction": [{"severity": "mild"}]}, None, "mild"),
     ({"criticality": "high", "reaction": [_reaction("rash", "mild"), _reaction("wheeze", "severe")]}, "rash (mild); wheeze (severe); criticality: high", None),
     ({"criticality": "low", "reaction": [_reaction("rash", "mild")]}, "rash", "mild"),
 ])
@@ -540,9 +545,9 @@ def test_a_denial_gains_nothing_by_a_criticality():
     ([_reaction("hives"), _reaction("anaphylaxis", "severe")], "hives; anaphylaxis (severe)", None),
     ([_reaction("hives", "mild"), {"severity": "severe"}], "hives (mild); reaction not named (severe)", None),
     ([{"manifestation": [{"text": "hives"}, {"text": "wheeze"}], "severity": "mild"}, _reaction("anaphylaxis", "severe")], "hives, wheeze (mild); anaphylaxis (severe)", None),
-    ([_reaction("hives", "severe"), _reaction("wheeze", "severe")], "hives; wheeze", "severe"),
+    ([_reaction("hives", "severe"), _reaction("wheeze", "severe")], "hives (severe); wheeze (severe)", None),
     ([_reaction("hives", "mild"), {}], "hives", "mild"),
-    ([{"description": "throat closed", "severity": "severe"}], "throat closed", "severe"),
+    ([{"description": "throat closed", "severity": "severe"}], "throat closed (severe)", None),
     ([_reaction("hives", description="hives"), {"manifestation": [{"coding": [{"system": "http://snomed.info/sct", "code": "39579001"}]}]}], "hives; SNOMED CT 39579001", None),
 ])
 def test_each_severity_stays_beside_its_own_reaction_and_no_reaction_is_lost(reactions, reaction, severity):
@@ -563,6 +568,11 @@ def test_each_severity_stays_beside_its_own_reaction_and_no_reaction_is_lost(rea
     ({"coding": [{"system": fhir.RXNORM, "code": "7980"}]}, [{"coding": [{"system": "urn:x", "code": "LATEX"}]}], "unnamed allergy (RxNorm 7980); code LATEX"),
     ({"text": " ", "coding": [{"system": fhir.RXNORM, "code": "7980", "display": " Penicillin "}]}, [], "Penicillin"),
     ({"text": "  "}, [{"text": " "}], "unnamed allergy"),
+    ({"text": "Drug allergy", "coding": [{"system": fhir.RXNORM, "code": "7980"}]}, [], "Drug allergy; RxNorm 7980"),
+    ({"text": "Allergy to a drug", "coding": [{"system": "http://fdasis.nlm.nih.gov", "code": "Q42T66VG0C"}]}, [{"text": "Latex"}], "Allergy to a drug; Latex; UNII Q42T66VG0C"),
+    ({"text": "Penicillin", "coding": [{"system": fhir.RXNORM, "code": "7980"}]}, [], "Penicillin"),
+    ({"text": "Vitamin"}, [{"text": "Vitamin A"}], "Vitamin; Vitamin A"),
+    ({"text": "Allergy to a penicillin"}, [{"text": "Penicillin"}], "Allergy to a penicillin"),
 ])
 def test_every_substance_that_differs_from_the_name_is_kept(code, causes, name):
     row = _allergy_row(code=code, reaction=[{"substance": c} for c in causes])
