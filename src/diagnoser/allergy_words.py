@@ -2,13 +2,13 @@
 
 Nothing here interprets. `named_in` reads every list of a document's record and returns each place that uses a word of an
 allergy or a reaction (`_WORDS`): in its text, or in the title of its section. A denial, a doubt, a relative's or a past
-allergy counts all the same, because all it does is hold back the brief's "NKA" until the person has looked
-(`allergy_log.py`), and a wrong "NKA" is the worse mistake. Each find is one of two sorts:
+allergy counts all the same, because all it does is show the person the text before they say that they have none
+(`allergy_log.py`), and a missed allergy is the worse mistake. Each find is one of two sorts:
 
 - `hard`: the record says so in a place of its own. An allergy row, a medicine marked as an allergy, a condition whose
   label or ICD-10 code is an allergy's, an idea of an allergy that a person raised. It is settled where that row lives;
 - a free text, a test result that wasn't negative, or an idea of an allergy that only an AI raised or that was ruled
-  out. The person can say it isn't an allergy of theirs.
+  out. It is a mention to show them.
 
 The one text that doesn't count is a whole field that is exactly one entry of a short closed list (`only_none`: "NKA",
 "Allergies: none"), with nothing beside it (`_on_its_own`). "NKDA" speaks of drugs alone, so it isn't on that list.

@@ -779,7 +779,7 @@ def test_a_brief_no_step_fits_is_the_normal_one_again_and_says_how_long_it_is(bf
     sizes = []
     monkeypatch.setattr(brief, "html_to_pdf", _pages_pdf([2] * len(brief.FITS), sizes))
     path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
-    assert n["brief_pages"] == 2 and len(sizes) == len(brief.FITS) and sizes[-2:] == ["6.5", "8"]
+    assert n["brief_pages"] == 2 and sizes == ["8", "7.5", "7", "7", "6.5", "6.5", "8"]  # a step with nothing to cut isn't printed
     labs = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))["sections"]["labs"]
     assert (len(labs["rows"]), labs["more"]) == (brief.LIMITS["labs"], 2)  # cutting them further gained nothing
     assert "+2 more not shown" in (path.parent / brief.HTML).read_text(encoding="utf-8")

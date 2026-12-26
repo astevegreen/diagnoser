@@ -1,42 +1,32 @@
-"""What the person says of their own allergies on the Briefs page, and when the brief may print NKA.
+"""What the person says of their own allergies on the Briefs page, and when the brief prints their "no known allergies".
 
 Each answer is an event, written by the page and never by the CLI. The brief and the page replay the files themselves
 (`standing`), so an answer counts at once. `rebuild` copies the added allergies into the `allergies` table (`apply`,
 `basis` `self`, no document) for search, `query` and `context`. The kinds, each under `events/<profile>/`:
 
-- `allergies_none`: `date` (the local day), "No known allergies". `allergies_none_undone`: `answer` (its event id). It
-  ends every answer before it, so an older one on another machine doesn't come back;
+- `allergies_none`: `date` (the local day), `shown` (the key of each thing the page showed beside the question), "No known
+  allergies". `allergies_none_undone`: `answer` (its event id). It ends every answer before it, so an older one on
+  another machine doesn't come back;
 - `allergy_added`: `substance`, optionally `reaction`, `date`. `allergy_removed` and `allergy_restored`: `allergy`
   (the added one's event id);
-- `allergy_text_not_mine`: `sentence`, "This isn't an allergy of mine"; `allergy_text_not_mine_undone`: `sentence`. It is a
-  hash (`allergy_words.key`) of one exact place and its whole text: the document or event, the section or row, the
-  medicine where there is one. A change to any of them asks again. The same answer about a paper that can't be read at
-  all ("It names no allergy of mine") is a hash of the paper and why it can't.
+- `allergy_text_not_mine` and `allergy_text_not_mine_undone`: no longer written or used.
 
-**Nothing prints NKA now** (`NKA_PRINTS`): the owner is deciding how it is worded (docs/follow-ups.md). While it is off no
-brief prints NKA, the page asks nothing, and nothing is searched. Answers given before stay in the files, unused; adding an
-allergy and taking one off work as ever.
+**"NKA (patient's own answer, 25 Dec 2026)"** (`nka_words`; owner, 25 Dec 2026) is the person's statement, never the app's
+finding, so nothing here proves that no paper mentions an allergy. It prints only while (`Standing.nka`):
 
-**When the brief prints NKA**, once it is on: the person's answer stands, everything that could name an allergy
-was read, and nothing in it does (`Standing.nka`).
+- the person's answer stands. An allergy added since, or one taken out of a paper since, ends it;
+- no allergy is recorded: on their own list, in a paper, or in one that waits in Review (`Standing.held`);
+- they were shown everything there is to show (`Standing.new`). The page lists it above the button: each text that uses
+  a word of an allergy or a reaction, whatever it says of it (`allergy_words.named_in`), in the papers, in what they
+  logged and in their questions for the doctor; each paper that couldn't be read; and each that isn't in the database
+  yet. Something that turns up later asks again.
 
-- **What could name one:** the verified documents, the ones that wait in Review with their saved drafts and what a second
-  model read, everything the person logged (`_said`), and the questions they wrote for the doctor. A word of an allergy or
-  a reaction is enough, whatever the text says of it (`allergy_words.named_in`): nothing here interprets a denial.
-- **What was read:** a file that can't be opened, a document whose record isn't on this computer, one whose reading was
-  refused, and an older FHIR import whose original is gone all count as not read. Each says what to do (`Standing.unread`).
-  The person can answer for a paper that this computer may never read; not for a damaged file, whose paper nobody can name.
-- **Whether the answer stands:** an allergy added since ends it, and so does a paper that named one since, even when that
-  row was then dropped or corrected, or the paper dismissed (`_Papers.ended`). Once ended, the person is asked again.
+A `key` (`allergy_words.key`) is a hash of one exact place and its whole text, so a changed text is a new one and an event
+quotes nothing. A damaged file, or a list of papers that can't be read, may hide a recorded allergy, and no answer covers
+it: it has no key and holds the answer until it is settled.
 
-A free text alone (a note, a stop reason) holds NKA back without ending the answer, until the person says that it isn't an
-allergy of theirs. A recorded allergy and an allergy condition are settled where they live.
-
-A paper that was found and never sent to be read doesn't hold NKA back: the answer is the person's own statement. The page
-and the preview say how many there are (`not_read`).
-
-A document that says "no known drug allergies" speaks of drugs alone, so nothing here reads one as the person's answer.
-A possible allergy that only an AI suggested, or that was ruled out, is never on a brief, and is asked about like a text.
+With an answer that doesn't print, or with a mention and no answer, the brief says "not confirmed" (`Standing.maybe`).
+A document that says "no known drug allergies" is never the person's answer.
 """
 
 from __future__ import annotations
@@ -54,7 +44,6 @@ from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, iter_files
 from diagnoser.records import RECORD_COLUMNS
 
-NKA_PRINTS = False  # whether a brief may ever print NKA, and the page asks for and looks after that answer
 NONE, NONE_UNDONE, ADDED, REMOVED, RESTORED, NOT_MINE, NOT_MINE_UNDONE = KINDS = (
     "allergies_none", "allergies_none_undone", "allergy_added", "allergy_removed", "allergy_restored",
     "allergy_text_not_mine", "allergy_text_not_mine_undone")
@@ -71,16 +60,28 @@ _NOT_THEIRS = frozenset({
 _NOT_WORDS = frozenset({"id", "ts", "kind", "key", "row_key", "table", "scope", "status", "action", "via", "by", "machine"})  # names and codes
 _NO_TEXT = frozenset({"date", "precision", "source", "item_kind"})  # beside "NKDA" in one entry, these add nothing to it
 _WHERE = (("regimen", "your medicines"), ("issue", "your issues"), ("checkin", "a check-in"), ("phone", "a phone note"), ("exclusion", "what you ruled out"))
-# The lists whose row can name an allergy: a correction that changed one, with its old version gone, may have taken it out.
-_NAMING = frozenset(RECORD_COLUMNS) - {"family_history", "lab_results", "measurements", "immunizations", "cultures", "susceptibilities", "questionnaires"}
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def day_words(day: str) -> str:
+    """"25 Dec 2026", in English whatever the computer's language."""
+    try:
+        d = date.fromisoformat(day)
+    except ValueError:
+        return day
+    return f"{d.day} {_MONTHS[d.month - 1]} {d.year}"
+
+
+def nka_words(day: str) -> str:
+    """What the brief prints after "Allergies: " for an answer given on `day`, in the owner's words (25 Dec 2026)."""
+    return f"NKA (patient's own answer, {day_words(day)})"
 
 
 @dataclass
 class Log:
     added: dict[str, dict] = field(default_factory=dict)  # event id -> {"id", "substance", "reaction", "date"}
     removed: dict[str, dict] = field(default_factory=dict)
-    none: dict | None = None  # the standing "No known allergies": {"id", "date", "ts"}
-    not_mine: set[str] = field(default_factory=set)  # sentence keys
+    none: dict | None = None  # the standing "No known allergies": {"id", "date", "shown"}
 
 
 @dataclass
@@ -92,18 +93,43 @@ class Standing:
     none: dict | None
     recorded: bool = False  # a verified document holds one
     waiting: bool = False  # one that waits in Review does
-    unread: list[dict] = field(default_factory=list)  # what may hold one and couldn't be read: {"text", "links", "key", "name"}
     papers: list[dict] = field(default_factory=list)  # the documents behind `recorded` and `waiting`: {"doc_id", "label", "waiting"}
+    # What to show beside the question, each with its `key` and whether it is `new` since the answer:
     mentions: list[dict] = field(default_factory=list)  # each free text that may name one (`_mention`)
-    not_mine: list[dict] = field(default_factory=list)  # those the person said aren't an allergy of theirs
+    unread: list[dict] = field(default_factory=list)  # what may hold one and couldn't be read: {"text", "links", "name"}; no key: see `held`
+    pending: list[dict] = field(default_factory=list)  # each paper that isn't in the database yet: {"name", "doc_id", "waiting"}
 
     @property
-    def on(self) -> bool:
-        return NKA_PRINTS
+    def shown(self) -> list[dict]:
+        return [m for m in (*self.mentions, *self.unread, *self.pending) if m["key"]]
+
+    @property
+    def seen(self) -> str:
+        """Names all of `shown`, for the form: an answer counts for exactly what its page showed."""
+        return allergy_words.key(*sorted(m["key"] for m in self.shown))
+
+    @property
+    def new(self) -> list[dict]:
+        """What the standing answer was given without."""
+        return [m for m in self.shown if m["new"]]
 
     @property
     def nka(self) -> bool:
-        return NKA_PRINTS and bool(self.none) and not self.held
+        return bool(self.none) and not self.held and not self.new
+
+    @property
+    def words(self) -> str:
+        """What the brief prints for the standing answer."""
+        return nka_words(self.none["date"]) if self.none else ""
+
+    @property
+    def said_on(self) -> str:
+        return day_words(self.none["date"]) if self.none else ""
+
+    @property
+    def maybe(self) -> bool:
+        """Whether an allergy isn't confirmed: something may name one, or the person's answer doesn't cover all there is."""
+        return self.recorded or self.waiting or bool(self.mentions) or (bool(self.none) and not self.nka)
 
     @property
     def held(self) -> str:
@@ -114,24 +140,19 @@ class Standing:
             return "one of your papers names an allergy; if it's wrong, open that document's rows and drop it there first"
         if self.waiting:
             return "a paper that waits in Review names an allergy; check that paper first, then answer this"
-        if self.unread:
-            return "something that may name an allergy couldn't be read: " + " ".join(dict.fromkeys(u["text"] for u in self.unread))
-        if self.mentions:
-            n = len(self.mentions)
-            return ("a text in your records may name an allergy; read it below, and if it doesn't, press This isn't an allergy of mine" if n == 1 else
-                    f"{n} texts in your records may name an allergy; read them below, and for each that doesn't, press This isn't an allergy of mine")
-        return ""
+        return " ".join(dict.fromkeys(u["text"] for u in self.unread if not u["key"])).rstrip(".")
 
     @property
     def asks(self) -> bool:
-        """Whether to ask "Any allergies?": nothing is recorded and the person hasn't said."""
-        return NKA_PRINTS and not (self.none or self.added or self.recorded or self.waiting)
+        """Whether to ask "Any allergies?": nothing is recorded, and no answer covers all there is."""
+        return not (self.added or self.recorded or self.waiting or self.nka)
 
     @property
     def papers_with(self) -> list[dict]:
-        """`mentions` by paper, and the person's own entries by where they are: {"label", "doc_id", "waiting", "mentions"}."""
+        """`mentions` by paper, the ones with a new mention first: {"label", "doc_id", "waiting", "mentions"}. The person's own
+        entries are grouped by where they are."""
         out: dict[tuple, dict] = {}
-        for m in self.mentions:
+        for m in sorted(self.mentions, key=lambda m: not m["new"]):
             out.setdefault((m["doc_id"], m["paper"]), {"label": m["paper"], "doc_id": m["doc_id"], "waiting": m["waiting"], "mentions": []})["mentions"].append(m)
         return list(out.values())
 
@@ -150,7 +171,7 @@ def replay(evs: Iterable[dict]) -> Log:
     for ev in evs:
         kind, ident = ev.get("kind"), ev.get("id")
         if kind == NONE:
-            log.none = {"id": str(ident), "date": str(ev.get("date") or str(ev.get("ts"))[:10]), "ts": str(ev.get("ts") or "")}
+            log.none = {"id": str(ident), "date": str(ev.get("date") or str(ev.get("ts"))[:10]), "shown": {str(k) for k in ev.get("shown") or ()}}
         elif kind == NONE_UNDONE:
             log.none = None
         elif kind == ADDED:
@@ -162,11 +183,7 @@ def replay(evs: Iterable[dict]) -> Log:
             source, target = (log.added, log.removed) if kind == REMOVED else (log.removed, log.added)
             if (entry := source.pop(str(ev.get("allergy")), None)) is not None:
                 target[entry["id"]] = entry
-        elif kind == NOT_MINE:
-            log.not_mine.add(str(ev.get("sentence")))
-        elif kind == NOT_MINE_UNDONE:
-            log.not_mine.discard(str(ev.get("sentence")))
-        elif kind in (_ROW_DROPPED, rowkey.REVISED) and _names_allergy(ev):
+        elif kind in (_ROW_DROPPED, rowkey.REVISED) and _names_allergy(ev):  # a paper held one after the answer: ask again
             log.none = None
     return log
 
@@ -238,14 +255,12 @@ def _as_reviewed(staging: dict, record_too: bool = True) -> Iterator[dict]:
 
 
 class _Papers:
-    """What one person's documents say of allergies now (`named`), and when each that named one last did (`ended`)."""
+    """What one person's documents say of allergies now (`named`), and which of them couldn't be read."""
 
-    def __init__(self, root: Path, profile: str, evs: list[dict], not_mine: set[str]):
+    def __init__(self, root: Path, profile: str, evs: list[dict]):
         from diagnoser import rowdrop
 
         self.named: list[tuple[str, dict, bool, allergy_words.Found]] = []  # (doc_id, its record, waits in Review, what)
-        self.ended = ""  # the latest moment a paper stopped naming one: an answer from before it doesn't stand
-        self.not_mine = not_mine
         self.verified, bad = _records(root / "verified" / profile)
         self.staged, bad_staged = _records(root / "staging" / profile)
         self.bad = bad + bad_staged
@@ -273,36 +288,8 @@ class _Papers:
             self.bad += 1
             return []
 
-    def _end(self, doc_id: str, at: str, was: Iterable[allergy_words.Found], now: Iterable[allergy_words.Found] = ()) -> None:
-        """An answer given before `at` doesn't stand when what the document said then holds an allergy it no longer says, in
-        the same place and with the same whole text."""
-        still = {(f.hard, f.key(doc_id)) for f in now}
-        if any((f.hard, f.key(doc_id)) not in still and (f.hard or f.key(doc_id) not in self.not_mine) for f in was):
-            self.ended = max(self.ended, at)
-
-    def _at(self, doc_id: str, *kinds: str, **fields) -> str:
-        return max((str(ev.get("ts") or "") for ev in self.events.get(doc_id, ())
-                    if ev.get("kind") in kinds and all(ev.get(k) == v for k, v in fields.items())), default="")
-
     def _verified(self, doc_id: str, rec: dict, gone: dict[str, set[int]]) -> None:
-        found = self._read(rec)
-        now = [f for f in found if f.row not in gone.get(f.table, ())]
-        self.named += [(doc_id, rec, False, f) for f in now]
-        for f in found:
-            if f not in now:
-                self._end(doc_id, self._at(doc_id, _ROW_DROPPED, table=f.table), [f])
-        staging = self.staged.get(doc_id, {})
-        earlier = {r.get("revision", 1): r for r in staging.get("revisions") or [] if isinstance(r, dict)}
-        for ev in self.events.get(doc_id, ()):  # each correction, against what the document said before it
-            rows, n = ev.get("rows"), ev.get("revision")
-            if ev.get("kind") != rowkey.REVISED or not isinstance(n, int):
-                continue
-            if (before := earlier.get(n - 1)) is not None:
-                self._end(doc_id, str(ev.get("ts") or ""), self._read(before), now)
-            elif isinstance(rows, dict) and _NAMING & {t for t, changed in rows.items() if changed}:
-                self.ended = max(self.ended, str(ev.get("ts") or ""))
-        if staging.get("status") in ("verified", "auto_read") and isinstance(staging.get("record"), dict):  # as it was read, before the person's edits
-            self._end(doc_id, self._at(doc_id, _VERIFIED, rowkey.REVISED) or str(staging.get("verified_at") or ""), self._read(staging["record"]), now)
+        self.named += [(doc_id, rec, False, f) for f in self._read(rec) if f.row not in gone.get(f.table, ())]
 
     def _staged(self, doc_id: str, staging: dict) -> None:
         status, verified = staging.get("status"), doc_id in self.verified
@@ -310,28 +297,20 @@ class _Papers:
             if status != "skipped" and not verified:  # its reading was refused, or never finished
                 self.refused.append(doc_id)
             return
-        if status == "verified" and verified:
-            return  # a person checked it, so its verified copy speaks for it; one read automatically may still be doubted
+        if status == "skipped" or (status == "verified" and verified):
+            return  # not this person's record; or a person checked it, so its verified copy speaks for it; one read automatically may still be doubted
         own = not (status == "auto_read" and verified)  # its verified copy says the same, less the rows dropped since
         try:
             found = [f for rec in _as_reviewed(staging, own) for f in allergy_words.named_in(rec)]
         except ValueError:
             self.bad += 1
             return
-        if status == "skipped":  # not this person's record, but it may have ended an answer while it waited
-            self._end(doc_id, max(self._at(doc_id, _DISMISSED), str(staging.get("dismissed_at") or "")), found)
-        else:
-            self.named += [(doc_id, staging["record"], True, f) for f in found]
+        self.named += [(doc_id, staging["record"], True, f) for f in found]
 
     def _missing(self, doc_id: str) -> None:
         """A document the log says was checked, with no record on this computer."""
         kinds = [ev["kind"] for ev in self.events[doc_id] if ev["kind"] != _ROW_DROPPED]
-        if not kinds:
-            return
-        if kinds[-1] == _DISMISSED:
-            if doc_id not in self.staged:  # nobody can say what it said
-                self.ended = max(self.ended, self._at(doc_id, _DISMISSED))
-        elif kinds[-1] != _DOC_RESTORED or doc_id not in self.staged:
+        if kinds and kinds[-1] != _DISMISSED and (kinds[-1] != _DOC_RESTORED or doc_id not in self.staged):
             self.elsewhere.append(doc_id)
 
     def _import(self, root: Path, profile: str, doc_id: str, rec: dict) -> None:
@@ -345,10 +324,10 @@ class _Papers:
                            for n, text in enumerate(left_out)]
 
     def unread(self, root: Path) -> list[dict]:
-        """What couldn't be read, each with what to do about it. A paper that this computer may never be able to read can
-        be answered for by the person, who can (`key`)."""
+        """What couldn't be read, each with what to do about it. A paper that this computer may never be able to read has a
+        `key`: once it was shown, the person's answer covers it."""
         out = [{"text": "A saved document can't be opened. If Google Drive is still copying it, wait for that; if not, restore a backup.",
-                "links": [("/setup/restore/review", "Restore a backup")]}] * self.bad
+                "links": [("/setup/restore/review", "Restore a backup")], "key": None}] * self.bad
         out += [{"text": "A paper you checked isn't on this computer. If Google Drive is still copying it, wait for that. If it never comes, have the paper read "
                          "again, or restore a backup. If you can do neither, read the paper yourself: if it names an allergy, add that below.",
                  "doc_id": d, "links": [("/setup/run/extract", "Read new papers"), ("/setup/restore/review", "Restore a backup")],
@@ -447,10 +426,10 @@ def standing(root: Path, profile: str, recorded: bool = False) -> Standing:
     aren't searched for another."""
     evs = [ev for _who, ev in events.read(root, None, profile)]
     log = replay(evs)
-    out = Standing(list(log.added.values()), list(log.removed.values()), log.none if NKA_PRINTS and not recorded else None, recorded)
-    if recorded or log.added or not NKA_PRINTS:
+    out = Standing(list(log.added.values()), list(log.removed.values()), None, recorded)
+    if recorded or log.added:
         return out
-    papers = _Papers(root, profile, evs, log.not_mine)
+    papers = _Papers(root, profile, evs)
     found: dict[str, dict] = {}
     for doc_id, rec, waiting, f in papers.named:
         label = docname.label(rec.get("doc_type"), rec.get("doc_date"))
@@ -466,53 +445,57 @@ def standing(root: Path, profile: str, recorded: bool = False) -> Standing:
             out.recorded = True
         if (paper := {"doc_id": doc_id, "label": label, "waiting": waiting}) not in out.papers:
             out.papers.append(paper)
-    unread = papers.unread(root)
+    out.unread = papers.unread(root)
     if problem := events.problem(root, profile):
-        unread.append({"text": f"Of what you logged, {problem}. If Google Drive is still copying, wait for that; if not, restore a backup.",
-                       "links": [("/setup/restore/review", "Restore a backup")]})
+        out.unread.append({"text": f"Of what you logged, {problem}. If Google Drive is still copying, wait for that; if not, restore a backup.",
+                           "links": [("/setup/restore/review", "Restore a backup")], "key": None})
     said = list(_logged(evs))
     try:
         said += _asked(root, profile)
     except UserError as exc:
-        unread.append({"text": f"Your questions for the doctor: {exc}.", "links": [(f"/briefs?profile={profile}#questions", "Questions for the doctor")]})
+        out.unread.append({"text": f"Your questions for the doctor: {exc}.", "links": [(f"/briefs?profile={profile}#questions", "Questions for the doctor")], "key": None})
     for s in said:
         found.setdefault(s["key"], s)
-    out.mentions = [s for s in found.values() if s["key"] not in log.not_mine]
-    out.not_mine = [s for s in found.values() if s["key"] in log.not_mine]
-    for u in unread:
-        if u.get("key") in log.not_mine:
-            out.not_mine.append(_mention(u["key"], u["text"], u["name"] or "a paper that wasn't read"))
-        else:
-            out.unread.append(u)
-    if out.recorded or (log.none and papers.ended >= log.none["ts"]):
-        out.none = None
+    out.mentions = list(found.values())
+    if (pending := _pending(root, profile, papers)) is None:
+        out.unread.append({"text": "The list of your papers can't be read now, so nobody can tell which ones aren't in the database yet. Scan your record folders again.",
+                           "links": [("/setup#step-inventory", "Scan record folders")], "key": None})
+    out.pending = pending or []
+    out.none = None if out.recorded else log.none
+    for m in (*out.mentions, *out.unread, *out.pending):
+        m["new"] = bool(out.none) and m["key"] not in out.none["shown"]
     return out
 
 
-def not_read(root: Path, profile: str) -> int | None:
-    """How many papers the last scan found in this person's folders, or in one that nobody was picked for, with no reading
-    kept. None when the scan's list can't be read. A picture that isn't a paper, or isn't said to be, doesn't count."""
+def _pending(root: Path, profile: str, papers: _Papers) -> list[dict] | None:
+    """The papers that aren't in the database yet: the ones that wait in Review, and the ones the last scan found in this
+    person's folders, or in one that nobody was picked for, with no reading kept. None when the scan's list can't be read.
+    A picture that isn't a paper, or isn't said to be, isn't one of them."""
     from diagnoser import inventory, pages
 
+    def paper(doc_id: str, waiting: bool, name: str) -> dict:
+        return {"key": allergy_words.key(doc_id, "pending"), "name": name, "doc_id": doc_id, "waiting": waiting}  # one key: reading it alone asks nothing
+
+    out = {}
+    for doc_id, staging in papers.staged.items():
+        rec = staging.get("record")
+        if isinstance(rec, dict) and staging.get("status") != "skipped" and doc_id not in papers.verified and doc_id not in papers.elsewhere:
+            out[doc_id] = paper(doc_id, True, docname.label(rec.get("doc_type"), rec.get("doc_date")))
     try:
         inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
         owners = inventory.root_owners(root)
     except (UserError, OSError):
         return None
-    read = {p.stem for p in (root / "verified").glob("*/*.json")}
-    found = set()
+    told = {*papers.refused, *papers.elsewhere, *papers.staged}
+    read = {p.stem for folder in ("verified", "staging") for p in (root / folder).glob("*/*.json")}  # one read for somebody else isn't this person's
+    copies = set()
     for doc_id, e in inv.entries.items():
-        if e.missing or doc_id in read or not (e.is_document or (e.problem and e.kind != pages.IMAGE)) or inventory.profile_of(e, owners) not in (profile, None):
+        if (e.missing or doc_id in told or doc_id in read or not (e.is_document or (e.problem and e.kind != pages.IMAGE))
+                or inventory.profile_of(e, owners) not in (profile, None) or (e.file_sha256 or doc_id) in copies):
             continue
-        staged, bad = {}, False
-        for path in (root / "staging").glob(f"*/{doc_id}.json"):
-            try:
-                staged = json.loads(path.read_bytes())
-            except (OSError, ValueError):
-                bad = True
-        if bad or not (isinstance(staged, dict) and staged.get("record") is not None):
-            found.add(e.file_sha256 or doc_id)
-    return len(found)
+        copies.add(e.file_sha256 or doc_id)
+        out[doc_id] = paper(doc_id, False, e.name)
+    return list(out.values())
 
 
 def apply(conn: sqlite3.Connection) -> None:
@@ -537,15 +520,15 @@ def act(root: Path, profile: str, form: dict, machine: str, today: str | None = 
     evs = [ev for _who, ev in events.read(root, (*KINDS, *_DOCUMENT), profile)]
     log = replay(evs)
     action = form.get("action")
-    if not NKA_PRINTS and action not in ("add", "remove", "restore"):
-        raise UserError("the brief doesn't print that there are no allergies, so there is nothing to answer; reload the page")
     if action == "none":
         now = standing(root, profile)
         if now.held:  # said at once, and nothing is saved: an answer is only taken when the brief can print it
             raise UserError(now.held)
-        if now.none:
+        if now.nka:
             return "allergies_none"  # pressed twice
-        ev, done = events.new(NONE, date=today), "allergies_none"
+        if form.get("seen") != now.seen:
+            raise UserError("what may name an allergy changed since the page was loaded; read the list under Allergies, then answer again")
+        ev, done = events.new(NONE, date=today, shown=sorted(m["key"] for m in now.shown)), "allergies_none"
     elif action == "undo_none":
         if not log.none or form.get("answer") != log.none["id"]:
             raise UserError("that answer was already changed; reload the page")
@@ -554,7 +537,7 @@ def act(root: Path, profile: str, form: dict, machine: str, today: str | None = 
         substance = issues._form_text(form, "substance", SUBSTANCE_MAX, "type what the allergy is to")
         reaction = issues._form_text(form, "reaction", REACTION_MAX)
         if allergy_words.says_none(substance):
-            raise UserError("to say that there are none, press No known allergies" if NKA_PRINTS else "to say that there are none, leave the list empty. Type only what the allergy is to")
+            raise UserError("to say that there are none, press No known allergies")
         issues._clean(root, {"allergy": substance, "reaction": reaction})
         if substance.casefold() in (a["substance"].casefold() for a in log.added.values()):
             raise UserError("that allergy is already on the list; to change it, take it off and add it again")
@@ -565,12 +548,6 @@ def act(root: Path, profile: str, form: dict, machine: str, today: str | None = 
             raise UserError("that allergy's place on the list changed; reload the page")
         ev = events.new(REMOVED if action == "remove" else RESTORED, allergy=ident)
         done = "allergy_removed" if action == "remove" else "allergy_restored"
-    elif action in ("not_mine", "undo_not_mine"):
-        now, key = standing(root, profile), str(form.get("sentence") or "")
-        if key not in {s.get("key") for s in ((*now.mentions, *now.unread) if action == "not_mine" else now.not_mine)}:
-            raise UserError("that text changed since the page was loaded; read it again below")
-        ev = events.new(NOT_MINE if action == "not_mine" else NOT_MINE_UNDONE, sentence=key)
-        done = "allergy_not_mine" if action == "not_mine" else "allergy_not_mine_undone"
     else:
         raise UserError("unknown action")
     ev["ts"] = _stamps(root, profile, 1, (*KINDS, *_DOCUMENT))[0]
