@@ -987,6 +987,17 @@ def test_a_vaccine_card_is_offered_no_one_date_for_all_its_rows(rfx):
     assert 'id="candidate-dates"' not in html and "Use this date for all rows" not in html
     assert "has its collection date" not in html
 
+    # A lab result typed in on the page has no date of its own, so once it is kept the question is back.
+    draft = {"labadd-0-at": "1", "labadd-0-analyte_raw": "Tetanus antibody", "labadd-0-value_raw": "1.2"}
+    review.save_draft(rfx.data_root, "pa", doc, _form(review.screen(rfx.data_root, "pa", doc)) | draft)
+    assert 'id="candidate-dates"' in _client(rfx).get(f"/review/pa/{doc}").text
+
+    # A visit letter that names a vaccination has a day of its own to pick.
+    st["record"]["notes"] = [{"page": 1, "section": "Plan", "text": "Come back in the spring."}]
+    spath.write_text(json.dumps(st), encoding="utf-8")
+    assert 'id="candidate-dates"' in _client(rfx).get(f"/review/pa/{doc}").text
+    del st["record"]["notes"]
+
     # With a lab result on the same paper there is a row the one date can go on, so it is asked as before.
     st["record"]["lab_results"] = [{"page": 1, "analyte_raw": "Sodium", "value_raw": "140", "collected_at": None}]
     spath.write_text(json.dumps(st), encoding="utf-8")
@@ -1329,6 +1340,28 @@ def test_flagged_rows_only_review_with_crops(fx):
 
 
 
+
+
+def test_a_row_placed_off_a_turned_page_gets_no_picture():
+    """A page stored turned gives its words where they stood before the turn, so a row can fall below the page as shown."""
+    from diagnoser.pdflib import pymupdf
+
+    row = {"analyte_raw": "Ferritin", "value_raw": "12"}
+    with pymupdf.open() as doc:
+        doc.new_page(width=612, height=792).insert_text((72, 740), "Ferritin 12 ng/mL")
+        assert review._boxes_in(doc, [("lab_results", 0, 1, row)])
+        doc[0].set_rotation(90)
+        assert all(y1 > y0 for _, y0, _, y1 in review._boxes_in(doc, [("lab_results", 0, 1, row)]).values())
+        assert review._boxes_in(doc, [("lab_results", 0, 1, row)]) == {}
+
+
+def test_no_picture_size_is_given_for_a_file_that_is_gone_or_changed(rfx):
+    doc = _id(rfx, "letterhead")
+    assert review.page_sizes(rfx.cfg, doc)
+    rfx.files["letterhead"].write_bytes(rfx.files["letterhead"].read_bytes() + b" ")
+    assert review.page_sizes(rfx.cfg, doc) == {}
+    rfx.files["letterhead"].unlink()
+    assert review.page_sizes(rfx.cfg, doc) == {}
 
 
 def test_adding_a_kind_of_row_the_paper_has_none_of_is_folded_away_but_there(rfx):

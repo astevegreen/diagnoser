@@ -1453,11 +1453,11 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "unread_rows": [u for u in staging.get("unread_rows") or [] if u.get("page") not in {x["page"] for x in unread_lines}],
         "doc_checks": ([here_waiting["_date_doubt_said"]] if doubt else [])
         + [DOC_CHECK_LABELS[k] for k in DOC_CHECK_LABELS if any(c.get("kind") == k for c in staging.get("checks") or [])
-           and not (k == "multiple_candidate_dates" and _each_row_its_own_date(staging["record"]))],
+           and not (k == "multiple_candidate_dates" and _each_row_its_own_date(staging["record"], draft))],
         "whose": _whose(root, profile, staging, draft),
         "typed_over": typed_over.questions(staging, draft, cfg=cfg, doc_id=doc_id, reopened=reopened),
         "second_notes": second_notes,
-        "candidate_dates": _shown_candidate_dates(staging, labs, others),
+        "candidate_dates": _shown_candidate_dates(staging, labs, others, draft),
         "date_order": date_order.shown(staging, said_order),
         "encoding": staging.get("encoding"),
         "labs": labs,
@@ -1866,16 +1866,18 @@ def _typed_over(form: dict[str, str], prefix: str, i: int, fields: list[str], ro
     return any(_norm_compare_val(form[key]) != _norm_compare_val(row.get(f)) for f in fields if (key := f"{prefix}-{i}-{f}") in form)
 
 
-def _each_row_its_own_date(record: dict) -> bool:
-    """Whether the paper's dated rows are vaccinations or procedures, as a vaccine card's are: each keeps the day the page
-    prints for it (`HAPPENED`), and no row is one a single collection date could go on (`_DATED`)."""
-    return any(record.get(t) for t in HAPPENED) and not any(record.get(t) for t in _DATED)
+def _each_row_its_own_date(record: dict, draft: dict[str, str]) -> bool:
+    """Whether the paper holds vaccinations or procedures and nothing else, as a vaccine card does: each keeps the day the page
+    prints for it (`HAPPENED`), so there is no row a single collection date could go on. A row typed in that takes one (`_DATED`)
+    counts, and so does anything else read from the paper: a visit letter has a day of its own."""
+    others = any(record.get(t) for t in ("lab_results", *OTHER_TABLES) if t not in HAPPENED)
+    return any(record.get(t) for t in HAPPENED) and not others and not any(_added_rows(draft, t) for t in _DATED)
 
 
-def _shown_candidate_dates(staging: dict, labs: list[dict], others: list[dict]) -> list[str]:
+def _shown_candidate_dates(staging: dict, labs: list[dict], others: list[dict], draft: dict[str, str]) -> list[str]:
     """Candidate dates for the single-question prompt: hidden on reopened docs, multi-date tables and vaccine cards."""
     cands = [d for d in (staging.get("candidate_dates") or []) if isinstance(d, str) and is_iso_day(d)]
-    if len(cands) < 2 or staging.get("status") == REOPENED or _each_row_its_own_date(staging["record"]):
+    if len(cands) < 2 or staging.get("status") == REOPENED or _each_row_its_own_date(staging["record"], draft):
         return []
     distinct = {r["values"].get("collected_at") for r in labs if r["values"].get("collected_at")}
     for g in others:
@@ -2940,7 +2942,7 @@ def page_sizes(cfg, doc_id: str, dpi: int = PAGE_DPI) -> dict[int, tuple[int, in
         path = locate(base, entry.path) if base else None
         if path is None or sha256_file(path) != entry.sha256:
             return {}
-        return {n: pixels(*pictures.load_page(path, entry.format, n)[1]) for n in range(1, (entry.pages or 1) + 1)}
+        return {n: pixels(*size) for n, size in enumerate(pictures.page_sizes(path, entry.format), 1)}
     except Exception:  # noqa: BLE001  a locked, damaged or missing file: MuPDF's errors derive straight from Exception
         return {}
 
@@ -3129,12 +3131,9 @@ def _boxes_in(doc, flagged_rows: list[tuple[str, int, int, dict]], alone: bool =
         y0, y1 = band
         pad = max(36.0, 2.5 * (y1 - y0))
         above = max(144.0, 10 * (y1 - y0)) if alone else pad  # and as far as the heading of a short list, such as "Family history"
-        boxes[(table, idx)] = (
-            float(rect.x0),
-            max(float(rect.y0), y0 - above),
-            float(rect.x1),
-            min(float(rect.y1), y1 + pad),
-        )
+        top, bottom = max(float(rect.y0), y0 - above), min(float(rect.y1), y1 + pad)
+        if bottom > top:  # on a page stored turned, a row can be placed off the page as shown: no picture then
+            boxes[(table, idx)] = (float(rect.x0), top, float(rect.x1), bottom)
     return boxes
 
 
