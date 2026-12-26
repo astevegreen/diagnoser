@@ -41,6 +41,7 @@ NOT_LISTED = {
     "/setup/restore/run": "a step of Setup",
     "/setup/restore/forget": "a step of Setup",
     "/card": "Large-print card on Home",
+    "/lab-marks": "a link under the results your lab marked, on Home",
     "/search": "the search box on every page",
     "/trends/microbiome": "a link on Trends",
     "/tour": "Take the tour on Home",
