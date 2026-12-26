@@ -157,7 +157,7 @@ def test_a_finished_symptom_starts_a_closed_issue_with_its_dates(shelf):
 @pytest.mark.parametrize(("changes", "said"), [
     ({"ended_partial": "2025"}, "pick “It's over” as well"),
     ({"ended_partial": "2023", "over": "1"}, "can't end before it started"),
-    ({"ended": "2999-01-01", "over": "1"}, "the end is in the future"),
+    ({"ended": "2999-01-01", "over": "1"}, "2999 hasn't come yet"),
     ({"ended_partial": "last winter", "over": "1"}, "type the end as"),
     ({"title": " "}, "title"),
     ({"symptom_key": "1-00000000.0000000000000000.0"}, "isn't one the page listed"),

@@ -21,7 +21,7 @@
 {% endif %}
 <section>
   {% if not cfg %}
-  <p class="banner warn">This computer isn't set up yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p>
+  <p class="banner warn">This computer isn't set up yet. Ask the person who set this up to finish it.</p>
   {% else %}
   <div class="empty-state ok">
     <p class="empty-state-title">{% if progress and progress.skipped > 0 %}Nothing is waiting: every extracted document is verified or dismissed.{% else %}Nothing is waiting: every document brought in for review is verified.{% endif %}</p>

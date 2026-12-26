@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import brief, cli, events, medications, regimen
+from diagnoser.dates import day_words
 from diagnoser.errors import UserError
 from diagnoser.fixtures import EMAIL, MRN, OWNER, SSN
 from diagnoser.rebuild import build
@@ -302,7 +303,7 @@ def _current_list(page):
 def test_a_stop_stored_for_a_later_day_shows_when_it_takes_effect_and_no_forms(fx):
     item_id = _stored_later(fx, regimen.STOPPED, date=LATER, precision="day")
     page = _client(fx).get("/medications").text
-    assert f"Its stop takes effect on {LATER}" in _current_list(page)
+    assert f"Its stop takes effect on {day_words(LATER)}" in _current_list(page)
     assert f'name="item_id" value="{item_id}"' not in page.replace(_current_list(page), "")
 
 
@@ -312,8 +313,8 @@ def test_a_dose_change_stored_for_a_later_day_counts_from_its_day(fx):
     assert _brief_doses(fx) == ["10 mg"]
     page = _client(fx).get("/medications").text
     current = _current_list(page)
-    assert "10 mg" in current and "since 2020-01-01" in current
-    assert f"A dose change takes effect on {LATER}" in current
+    assert "10 mg" in current and "since 1 Jan 2020" in current
+    assert f"A dose change takes effect on {day_words(LATER)}" in current
     assert f'name="item_id" value="{item_id}"' not in page.replace(current, "")
     log = _log(fx)
     assert log.state(item_id, LATER)[1]["dose_amount"] == 40.0  # from its day
@@ -364,7 +365,7 @@ def test_a_planned_item_with_a_later_stop_says_when_it_takes_effect(fx):
     events.append(fx.data_root, "pa", "laptop", events.new(regimen.STOPPED, "2021-03-01T00:00:00Z", item_id=item_id, date=LATER,
                                                           precision="day"))
     planned = _client(fx).get("/medications").text.split('id="planned"', 1)[1].split("</ul>", 1)[0]
-    assert "Laterol" in planned and f"Its stop takes effect on {LATER}" in planned
+    assert "Laterol" in planned and f"Its stop takes effect on {day_words(LATER)}" in planned
 
 
 def test_an_item_whose_plan_has_ended_can_still_be_stopped(fx):
@@ -791,7 +792,7 @@ def test_a_planned_course_can_be_added_with_an_earlier_stop(fx, last, ends):
     ({"date": "2025-06-10", "stop_date": "2025-06-09"}, "the stop date is before the start"),
     ({"date": "2025-06-10", "stop_date": "2025-05"}, "the stop date is before the start"),
     ({"plan_from_1": "2025-06-10", "plan_to_1": "2025-06-20", "stop_date": "2025-06-01"}, "the stop date is before the start"),
-    ({"date": "2025-06-10", "stop_date": (date.today() + timedelta(days=2)).isoformat()}, "that date is after today"),
+    ({"date": "2025-06-10", "stop_date": (date.today() + timedelta(days=2)).isoformat()}, "hasn&#39;t come yet"),
     ({"date": "2025-06-10", "stop_date_partial": "June"}, "type the date as YYYY-MM-DD"),
     ({"date": "2025-06-10", "stop_reason": "finished"}, "not when; give the stop date too"),
     ({"side_effect": "yes"}, "not when; give the stop date too"),
@@ -891,7 +892,7 @@ def test_a_past_medications_start_date_can_be_corrected(fx):
     def fix(n, **more):
         return _post(c, {"action": "fix_start", "item_id": item_id, "date": _days_ago(n), "past": "yes"} | more)
 
-    for n, why in ((85, "before the item&#39;s last stop"), (30, "after the item&#39;s first dose change"), (-3, "after today")):
+    for n, why in ((85, "before the item&#39;s last stop"), (30, "after the item&#39;s first dose change"), (-3, "hasn&#39;t come yet")):
         r = fix(n)
         assert r.status_code == 422 and why in r.text
     # A page that showed it as being taken: the stop came since.

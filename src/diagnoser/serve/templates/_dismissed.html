@@ -6,8 +6,8 @@
   <ul class="dash-list">
     {% for d in dismissed %}
     <li>
-      <span><strong>{{ d.filename }}</strong> <span class="muted dash-meta">{{ d.doc_date or "no date" }} · <code>{{ d.profile }}</code>{% if d.dismissed_at %} · dismissed {{ d.dismissed_at[:10] }}{% endif %}</span></span>
-      <form method="post" action="/review/{{ d.profile }}/{{ d.doc_id }}/restore" class="inline"><button type="submit" class="secondary">Restore</button></form>
+      <span><strong>{{ d.filename }}</strong> <span class="muted dash-meta">{{ d.doc_date or "no date" }} · {{ d.profile | person(nav) }}{% if d.dismissed_at %} · dismissed {{ d.dismissed_at | local_day }}{% endif %}</span></span>
+      <form method="post" action="/review/{{ d.profile }}/{{ d.doc_id }}/restore" class="inline"><button type="submit" class="secondary undo">Restore</button></form>
     </li>
     {% endfor %}
   </ul>

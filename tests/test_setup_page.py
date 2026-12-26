@@ -269,7 +269,7 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(setup_page, "_mappings_step", lambda *a: (True, False, ""))
         rebuild.run_rebuild(fx.ctx, cfg)
-        medications.act(root, "pa", {"action": "confirm", "items": []}, cfg.machine_id)
+        medications.act(root, "pa", {"action": "confirm", "items": []}, cfg.machine_id, cache_db=fx.ctx.cache_db)
         issues.act(root, "pa", {"action": "create", "title": "Elbow ache"}, cfg.machine_id)
         rebuild.run_rebuild(fx.ctx, cfg)
         assert setup_page.build_checklist(state, cfg).next_step.id == "extract_review"
@@ -308,7 +308,7 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     assert not broken.done and "couldn't be checked" in broken.status_text and "behind" not in broken.status_text
 
     # Complete step 9: confirm medications + add an issue
-    medications.act(root, "pa", {"action": "confirm", "items": []}, cfg.machine_id)
+    medications.act(root, "pa", {"action": "confirm", "items": []}, cfg.machine_id, cache_db=fx.ctx.cache_db)
     issues.act(root, "pa", {"action": "create", "title": "Knee ache"}, cfg.machine_id)
     rebuild.run_rebuild(fx.ctx, cfg)
     s7 = setup_page.build_checklist(state, cfg)

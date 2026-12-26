@@ -4,7 +4,7 @@
 {% block body %}
 <header class="page-head">
   <h1>Briefs</h1>
-  <p class="page-lede">A one-page brief of the records: preview it, choose its sections, then save it as a PDF.</p>
+  <p class="page-lede">A short summary of the records for a doctor, on one page where it fits. Preview it, choose its sections, then save it as a PDF, which also holds copies of the pages it cites from your papers.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
@@ -15,7 +15,8 @@
 {% if profile %}
 <section id="make" {{ tour("brief-make") }}>
   <h2>Today's brief</h2>
-  <p class="muted">See the one-page brief in your browser before you save it. Untick a section to leave it out of both the preview and the PDF.</p>
+  <p class="muted">See the summary in your browser before you save it. Untick a section to leave it out of both the preview and the PDF.</p>
+  {% if papers_said %}<div class="banner warn" id="papers-left"><b>Not everything is on this brief.</b> {{ papers_said | join(" ") | replace("this page", "the brief") }} The brief says so above the lab results. Go on with them under <a href="/setup">Setup</a> (Add new papers), or check the ones already read on <a href="/review">Review</a>.</div>{% endif %}
   <form method="get" action="/briefs/{{ profile }}/preview" class="brief-sections">
     <fieldset>
       <legend>Sections</legend>
@@ -39,7 +40,7 @@
       <button type="submit">Preview the brief</button>
       <button type="submit" class="secondary" formmethod="post" formaction="/briefs/{{ profile }}/render">Save as PDF</button>
     </div>
-    <p class="muted hint">Save as PDF prints the brief with Microsoft Edge, adds the cited pages after it, and keeps it in the list below. It can take a minute.</p>
+    <p class="muted hint">Save as PDF makes the summary with Microsoft Edge, puts copies of the pages it cites from your papers after it, and keeps the whole PDF in the list below. It can take a minute.</p>
   </form>
 </section>
 
@@ -121,7 +122,7 @@
   <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
     <input type="hidden" name="action" value="undo_none">
     <input type="hidden" name="answer" value="{{ a.none.id }}">
-    <button type="submit" class="secondary">Undo</button>
+    <button type="submit" class="secondary undo">Undo</button>
   </form>
 </div>
 {% endmacro %}
@@ -132,7 +133,7 @@
   <input type="hidden" name="doc_id" value="{{ doc }}">
   <input type="hidden" name="seen" value="{{ seen }}">
   <input type="hidden" name="choice" value="{{ choice }}">
-  <button type="submit"{% if secondary %} class="secondary"{% endif %} aria-label="{{ label }}: {{ about }}">{{ label }}</button>
+  <button type="submit"{% if secondary %} class="secondary{% if choice == "undo" %} undo{% endif %}"{% endif %} aria-label="{{ label }}: {{ about }}">{{ label }}</button>
 </form>
 {% endmacro %}
 {% macro older_allergies(older) %}
@@ -151,7 +152,7 @@
   {% for i in doc.waiting %}
   <li><div>
     <p>In the file: {% if i.file %}{{ said(i.file) }}{% else %}nothing there matches the line below.{% endif %}</p>
-    <p>Recorded: {% if i.recorded %}{{ said(i.recorded) }}{% if i.theirs %} <span class="muted">&middot; as you corrected it. The brief prints your words until you choose.</span>{% endif %}{% elif i.withheld %}nothing now. You changed or dropped a line of this document that may have been this one, so the brief doesn't print it. It says "Allergies: {{ may_be_one }}" until you choose.{% elif i.loose %}no line is certain to be this one. Look at the ones below that match nothing in the file.{% else %}nothing. The older version left it out.{% endif %}</p>
+    <p>Recorded: {% if i.recorded %}{{ said(i.recorded) }}{% if i.theirs %} <span class="muted">&middot; as it reads since you corrected this document. The brief prints these words until you choose.</span>{% endif %}{% elif i.withheld %}nothing now. You changed or dropped a line of this document that may have been this one, so the brief doesn't print it. It says "Allergies: {{ may_be_one }}" until you choose.{% elif i.loose %}no line is certain to be this one. Look at the ones below that match nothing in the file.{% else %}nothing. The older version left it out.{% endif %}</p>
     <div class="setup-btn-row">
       {% if i.file %}{{ settle(doc.doc_id, i.key, "file", "Use what the file says" if i.recorded else "Add it", i.file.substance, false) }}{% endif %}
       {% if i.recorded %}{{ settle(doc.doc_id, i.key, "recorded", "Keep the recorded line", i.recorded.substance) }}{% else %}{{ settle(doc.doc_id, i.key, "leave_out", "Leave it out", i.file.substance) }}{% endif %}
@@ -169,7 +170,7 @@
 <p>What was recorded from it. The brief marks each one "(not confirmed)" and leaves out its severity, unless you corrected that line:</p>
 <ul class="dash-list">{% for r in doc.unsure_rows %}<li><span>{{ said(r) }}</span></li>{% endfor %}</ul>
 {% else %}
-<p>No allergy that needs checking was recorded from it, but the file may hold one.</p>
+<p>No {{ "other " if doc.waiting }}allergy that needs checking was recorded from it, but the file may hold one.</p>
 {% endif %}
 <p>If you have the file, put it in the inbox and press <a href="/setup#step-import_rebuild">Import inbox &amp; Garmin</a>: what differs then shows here. If you don't, compare with the list your clinic or its portal shows. <a href="/review/{{ profile }}/{{ doc.doc_id }}/rows">Drop a line that is wrong</a>, and add below what is missing. Then press the button.</p>
 <div class="setup-btn-row">{{ settle(doc.doc_id, doc.key, "recorded", "I checked these allergies", doc.label) }}</div>
@@ -266,7 +267,7 @@
         <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
           <input type="hidden" name="action" value="restore">
           <input type="hidden" name="allergy" value="{{ a.id }}">
-          <button type="submit" class="secondary" aria-label="Put back {{ a.substance }}">Put back</button>
+          <button type="submit" class="secondary undo" aria-label="Put back {{ a.substance }}">Put back</button>
         </form></li>
       {% endfor %}
     </ul>
@@ -276,7 +277,8 @@
 
 <section id="questions">
   <h2>Questions for the doctor</h2>
-  <p class="muted">Write up to 5 questions or short points of your own to print in the brief's Questions box. They print first. On a later day you are asked whether you still want them. AI tools you use can read these questions through <code>brief show</code>, with listed names masked.</p>
+  <p class="muted">Write up to 5 questions or short points of your own to print in the brief's Questions box. They print first. On a later day you are asked whether you still want them. If you let AI tools read your records (on <a href="/#agent-data">Home</a>), they can read these questions too, with the names on your privacy lists hidden.</p>
+  {% include "_emergency.html" %}
   {% if questions_unread %}
   <p class="banner warn" role="alert">Your saved questions aren't shown: {{ questions_unread }}. A brief made now says they are missing. Reload this page to try again. If this stays, restore that file from a backup, or move it out of its folder in the data folder and write your questions again.</p>
   {% endif %}

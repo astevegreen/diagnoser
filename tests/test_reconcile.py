@@ -9,7 +9,7 @@ from conftest import confirm_settings
 from fastapi.testclient import TestClient
 
 from diagnoser import events, reconcile, regimen, rxnorm
-from diagnoser.fixtures import OWNER, SSN
+from diagnoser.fixtures import OWNER
 from diagnoser.rebuild import build
 from diagnoser.serve.app import ServeState, create_app
 
@@ -365,10 +365,11 @@ def pfx(fx, run):
 
 def test_the_page_lists_the_open_questions(pfx):
     page = _client(pfx).get("/medications").text
-    assert 'id="reconcile"' in page and "Omeprazole 20 mg" in page and "dose differs" in page
+    assert 'id="reconcile"' in page and "/review/pa/a000000000000001/medicines" in page
+    assert "Omeprazole 20 mg" not in page and "dose differs" not in page  # a paper's lines are asked about beside its picture (test_paper_medicines.py)
     scripts = re.findall(r"<script\b[^>]*>.*?</script>", page, re.I | re.S)
     assert len(scripts) == 1 and 'src="/static/enhance.js"' in scripts[0] and 'integrity="sha256-' in scripts[0]
-    assert 'value="reconcile_link"' in page and 'value="reconcile_add"' in page
+    assert "reconcile_link" not in page and "reconcile_add" not in page
 
 
 def _dose_row(fx):
@@ -390,47 +391,19 @@ def test_dismiss_needs_a_reason_then_leaves_the_page(pfx):
     assert (ev["key"], ev["action"], ev["reason"]) == (key, "dismiss", "the letter is wrong")
 
 
-def test_add_from_a_mention_writes_the_item_and_the_answer(pfx):
-    r = _post(_client(pfx), {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg", "name": "Omeprazole",
-                             "item_kind": "otc", "date": "2026-01"})
-    assert r.status_code == 303 and "msg=rec_added" in r.headers["location"]
-    log = regimen.replay(events.read(pfx.data_root, regimen.EVENT_KINDS, "pa"))
-    new = next(k for k, v in log.items.items() if v["name_entered"] == "Omeprazole")
-    assert (log.open[new]["start_date"], log.open[new]["source"]) == ("2026-01", "reconciled")
-    (ev,) = [e for _, e in events.read(pfx.data_root, (reconcile.ANSWERED,), "pa")]
-    assert (ev["action"], ev["item_id"]) == ("add", new)
-
-
-@pytest.mark.parametrize("data", [
-    {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg", "name": f"Omeprazole for {OWNER}", "item_kind": "otc"},
-    {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg", "name": "Omeprazole", "item_kind": "otc",
-     "ingredients": f"Omeprazole, {SSN}"},
-    {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg", "name": "Omeprazole", "item_kind": "otc",
-     "date": "2026-01", "reason": f"from {OWNER}"},
-    {"action": "reconcile_dismiss", "reason": f"ask {OWNER}"},
-])
-def test_an_identifier_typed_into_a_reconcile_answer_is_refused(pfx, data):
+def test_an_identifier_typed_into_a_reconcile_answer_is_refused(pfx):
     kinds = (*regimen.EVENT_KINDS, reconcile.ANSWERED)
     before = events.read(pfx.data_root, kinds)
-    r = _post(_client(pfx), data if "key" in data else data | _dose_row(pfx))
+    r = _post(_client(pfx), {"action": "reconcile_dismiss", "reason": f"ask {OWNER}"} | _dose_row(pfx))
     assert r.status_code == 422 and "an identifier is in what you typed" in r.text
     assert events.read(pfx.data_root, kinds) == before
-
-
-def test_link_needs_an_item_of_this_profile(pfx):
-    c = _client(pfx)
-    key = "unlogged_mention:pa:omeprazole 20 mg"
-    assert _post(c, {"action": "reconcile_link", "key": key, "item_id": "it-ffffffffffffffff"}).status_code == 422
-    r = _post(c, {"action": "reconcile_link", "key": key, "item_id": "it-00000000000000a1"})
-    assert r.status_code == 303 and "msg=rec_linked" in r.headers["location"]
 
 
 @pytest.mark.parametrize(
     "data, reason",
     [
         ({"action": "reconcile_dismiss", "key": "unlogged_mention:pa:nothing", "reason": "x"}, "no longer open"),
-        ({"action": "reconcile_link", "key": "dose_mismatch:a000000000000001:1:it-00000000000000a1", "item_id": "it-00000000000000a1"},
-         "only a medication a record names"),
+        ({"action": "reconcile_link", "key": "unlogged_mention:pa:omeprazole 20 mg", "item_id": "it-00000000000000a1"}, "unknown action"),
     ],
 )
 def test_a_question_that_isnt_open_or_doesnt_fit_is_refused(pfx, data, reason):
@@ -441,65 +414,11 @@ def test_a_question_that_isnt_open_or_doesnt_fit_is_refused(pfx, data, reason):
 
 def test_every_hint_on_the_page_is_linked_to_its_field(pfx):
     page = _client(pfx).get("/medications").text
-    assert 'value="reconcile_add"' in page
     ids = re.findall(r'\sid="([^"]*)"', page)
     assert len(ids) == len(set(ids))
     named = {i for value in re.findall(r'aria-describedby="([^"]*)"', page) for i in value.split()}
     assert named and named <= set(ids)
     assert set(re.findall(r'<label[^>]*\sfor="([^"]*)"', page)) <= set(ids)
-
-
-def test_a_mention_of_an_item_that_already_ended_is_added_with_its_stop(pfx):
-    c = _client(pfx)
-    form = c.get("/medications").text.split('value="reconcile_add"')[1].split("</form>")[0]
-    assert "Already stopped?" in form and 'name="stop_date"' in form and 'name="side_effect"' in form
-    r = _post(c, {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg", "name": "Omeprazole", "item_kind": "otc",
-                  "date": "2026-01", "stop_date_partial": "2026-02", "stop_reason": "finished course"})
-    assert r.status_code == 303 and "msg=rec_added" in r.headers["location"]
-    log = regimen.replay(events.read(pfx.data_root, regimen.EVENT_KINDS, "pa"))
-    new = next(k for k, v in log.items.items() if v["name_entered"] == "Omeprazole")
-    [p] = [p for p in log.periods if p["item_id"] == new]
-    assert (p["start_date"], p["stop_date"], p["stop_reason"], p["source"]) == ("2026-01", "2026-02", "finished course", "reconciled")
-    assert new not in log.open
-
-
-@pytest.mark.parametrize("n,stop", [(1, {}), (2, {}), (3, {}), (3, {"stop_date": "2026-02-10"}), (4, {"stop_date": "2026-02-10"})])
-def test_an_add_from_a_mention_that_failed_part_way_is_finished_by_a_retry(pfx, monkeypatch, n, stop):
-    """The nth write fails: the item, its start, its stop when one is given, the answer."""
-    data = {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg", "name": "Omeprazole", "item_kind": "otc", "date": "2026-01"} | stop
-    real, calls = events.append, []
-
-    def failing(*args):
-        calls.append(1)
-        if len(calls) == n:
-            raise OSError("the disk is full")
-        return real(*args)
-
-    c = _client(pfx)
-    monkeypatch.setattr(events, "append", failing)
-    assert _post(c, data).status_code == 422
-    monkeypatch.setattr(events, "append", real)
-    for _ in range(2):  # the retry, then the same form once more
-        r = _post(c, data)
-        assert r.status_code == 303 and "msg=rec_added" in r.headers["location"]
-    log = regimen.replay(events.read(pfx.data_root, regimen.EVENT_KINDS, "pa"))
-    (new,) = [k for k, v in log.items.items() if v["name_entered"] == "Omeprazole"]
-    assert [(p["start_date"], p["stop_date"]) for p in log.periods if p["item_id"] == new] == [("2026-01", stop.get("stop_date"))]
-    (ev,) = [e for _, e in events.read(pfx.data_root, (reconcile.ANSWERED,), "pa")]
-    assert (ev["action"], ev["item_id"]) == ("add", new)
-
-
-def test_reconcile_add_refuses_saved_phone_alias_name(pfx):
-    from diagnoser import phone
-
-    events.append(pfx.data_root, "pa", "desktop",
-                  events.new(regimen.ADDED, "2026-01-01T00:00:00Z", item_id="it-existing", name="Existing", item_kind="otc"))
-    phone.save_alias(pfx.data_root, "pa", "Omeprazole", "it-existing")
-    before = events.read(pfx.data_root, regimen.EVENT_KINDS + (reconcile.ANSWERED,), "pa")
-    r = _post(_client(pfx), {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg",
-                             "name": "Omeprazole", "item_kind": "otc"})
-    assert r.status_code == 422 and "already uses that name" in r.text
-    assert events.read(pfx.data_root, regimen.EVENT_KINDS + (reconcile.ANSWERED,), "pa") == before
 
 
 # ---- units against IU (owner, 10 Dec 2026) -----------------------------------------------

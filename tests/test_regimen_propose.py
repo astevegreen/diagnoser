@@ -556,4 +556,4 @@ def test_a_proposal_naming_an_item_with_a_later_stop_says_nothing_can_be_logged_
                                                             precision="day"))
     _propose(pfx, run, "Atorvastatin", "--kind", "rx", "--start", "2025-01")
     page = _client(pfx).get("/medications").text
-    assert "nothing can be logged for it until its stop on 2099-01-01" in page
+    assert "nothing can be logged for it until its stop on 1 Jan 2099" in page

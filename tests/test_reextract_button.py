@@ -60,7 +60,7 @@ def test_button_shows_for_staged_table_and_text_note_only(fx):
         page = client.get(f"/review/pa/{doc}").text
         assert f'action="/review/pa/{doc}/reextract"' in page
         assert ("Re-read this note" if doc == note else "Re-extract with the current mapping") in page
-        assert f"uv run diagnoser extract {'--text-as-note ' if doc == note else ''}{doc}" in page
+        assert "uv run diagnoser" not in page  # the button is the way; no page names a command
     assert "Re-read this note" in client.get(f"/review/pa/{note}").text
     assert "Re-read this note" not in client.get(f"/review/pa/{table}").text
     assert "--text-as-note" not in client.get(f"/review/pa/{table}").text

@@ -150,6 +150,7 @@ def clinic_authors(request, monkeypatch):
 def pressed(client, **choices) -> dict[str, str]:
     """What the New papers page's form sends when its button is pressed: its hidden fields, and the owner's `choices`."""
     page = client.get("/setup/run/extract", params={k: v for k, v in choices.items() if k in ("file_type", "batch_limit", "text_as_note")}).text
+    page = re.sub(r'<section id="send-again".*?</section>', "", page, flags=re.DOTALL)  # its button is another form
     return {n: html.unescape(v) for n, v in re.findall(r'name="(shown_\w+)" value="([^"]*)"', page)} | choices
 
 
@@ -195,6 +196,32 @@ def no_real_transcriber(monkeypatch):
         raise AssertionError("a test tried to build the real Gemini client")
 
     monkeypatch.setattr(transcribe, "_make_client", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_real_keyring(monkeypatch):
+    """No test sees this computer's own key store, so none passes only where a reader key is saved. It starts empty;
+    `reader_key` saves a made-up key in it."""
+    import types
+
+    from diagnoser import keystore
+
+    store: dict[tuple[str, str], str] = {}
+    kr = types.SimpleNamespace(
+        get_password=lambda s, a: store.get((s, a)),
+        set_password=lambda s, a, v: store.__setitem__((s, a), v),
+        get_keyring=lambda: object(),
+    )
+    monkeypatch.setattr(keystore, "_keyring", lambda: kr)
+    return store
+
+
+@pytest.fixture
+def reader_key(no_real_keyring):
+    """A reader key is saved, so the New papers page offers to send."""
+    from diagnoser import keystore
+
+    no_real_keyring[(keystore.SERVICE, keystore.ACCOUNT)] = "synthetic-key-for-tests-only"
 
 
 class _NoWordsEngine:

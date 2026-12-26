@@ -43,7 +43,8 @@ item has the name itself.
 
 An answer whose name several items share, or a list that ticks one item twice, is
 never picked for (`_by_hand`). The page shows each on a row of its own, with what
-it says and the items it fits. The person makes the change on the Medications
+it says and the items it fits. A list with nothing on it that import didn't take, as the
+person's papers may name a medicine, is shown so too, with the Medications page's own reason. The person makes the change on the Medications
 page, then removes the row (`done`: a `phone_dismissed` for that answer alone).
 
 A queued entry is open until an event `resolves` it or a `phone_dismissed`
@@ -118,7 +119,9 @@ def _means(ev: dict, items: phone._Items, profile: str, name: str) -> str | None
 def _by_hand(ev: dict, items: phone._Items, profile: str) -> bool:
     """Whether the page can't settle this answer with a pick: a name on it is shared by several items, or was when it
     was sent or shortly before (`sharing`), or two ticks of a list mean one item. It stays so whatever the person then changes on the log, so that a
-    pick never follows what they did by hand."""
+    pick never follows what they did by hand. A list with nothing on it has no name to pick for."""
+    if ev.get("change") == "confirm_list" and not _all_names(ev):
+        return True
     ids = [i for n in _all_names(ev) if (i := _means(ev, items, profile, n))]
     return any(len(items.sharing(profile, n, ev.get("ts"))) > 1 for n in _all_names(ev)) or len(set(ids)) < len(ids)
 
@@ -168,14 +171,16 @@ def _said(ev: dict) -> str:
         return f"The list of what you take, {day}"
     freq = (ev.get("frequency") or {}).get("text")
     amount, unit = ev.get("dose_amount"), ev.get("dose_unit")
-    dose = " ".join(x for x in (f"{amount:g}" if amount is not None else "", unit or "") if x)
+    dose = " ".join(x for x in (regimen.number_text(amount) if amount is not None else "", unit or "") if x)
     parts = [dose, freq.casefold() if freq and freq.casefold() in regimen.FREQUENCIES else freq, day]
     return " ".join([str(ev.get("change")).capitalize(), ", ".join(p for p in parts if p)]) if dose else ", ".join(
         p for p in (str(ev.get("change")).capitalize(), *parts[1:]) if p)
 
 
-def answers(root: Path, profile: str, log: regimen.Log) -> list[dict]:
-    """Each open answer the person settles by hand (`_by_hand`), oldest first: {id, said, names, list, more, entries}.
+def answers(root: Path, profile: str, log: regimen.Log, cache_db: Path | None = None) -> list[dict]:
+    """Each open answer the person settles by hand (`_by_hand`), oldest first: {id, said, names, list, more, entries, since, why}.
+    `since` is for a list with nothing on it: the person has confirmed their list after sending it, so nothing is left to do.
+    `why` is for a list with nothing on it: the reason it can't be confirmed now, or "" when it can.
     `entries` are the items its shared names fit, `more` the rest of what was typed. An answer that both machines
     imported is listed once."""
     items = phone._Items(root)
@@ -191,10 +196,12 @@ def answers(root: Path, profile: str, log: regimen.Log) -> list[dict]:
                 now = log.items[i]["name_entered"]
                 fits[i] = _told_apart(log, log.items[i]) + ("" if phone.fold(now) == phone.fold(name) else f", {' '.join(name.split())} before its name was corrected")
         more = [f"{label}: {ev[k]}" for k, label in (("reason", "Reason"), ("stop_reason", "Reason"), ("notes", "Notes")) if ev.get(k)]
+        since = not ids and str((log.confirmed.get(profile) or {}).get("ts") or "") > str(ev.get("ts") or "")
         out.setdefault(str(ev.get("response_id") or ev["id"]), {
             "id": ev["id"], "said": _said(ev), "names": list(dict.fromkeys(" ".join(n.split()) for n in _all_names(ev))),
             "list": ev.get("change") == "confirm_list", "more": more + (["It was a side effect"] if ev.get("side_effect") else []),
-            "entries": [fits[i] for i in sorted(fits)]})
+            "entries": [fits[i] for i in sorted(fits)], "since": since,
+            "why": medications.nothing_taken_refused(root, profile, cache_db) if not ids and not since else ""})
     return list(out.values())
 
 
@@ -513,11 +520,11 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
     raise UserError("unknown action")
 
 
-def page_model(root: Path, profile: str) -> dict:
+def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
     """The quick notes and names waiting for this profile, its saved aliases, and the profile's log items either can mean."""
     log = medications.load(root, profile)
     items = sorted((v for v in log.items.values() if v["profile"] == profile), key=lambda v: (v["name_entered"].casefold(), v["item_id"]))
     names = [phone.fold(v["name_entered"]) for v in items]
     items = [v | {"label": _told_apart(log, v) if names.count(n) > 1 else v["name_entered"]} for n, v in zip(names, items)]
-    return {"answers": answers(root, profile, log), "waiting": queue(root, profile), "aliases": aliases(root, profile), "items": items, "kinds": medications.KIND_LABELS,
+    return {"answers": answers(root, profile, log, cache_db), "waiting": queue(root, profile), "aliases": aliases(root, profile), "items": items, "kinds": medications.KIND_LABELS,
             "q": checkin_form.BY_KEY, "severity": issues.SEVERITY, **notes_model(root, profile, log)}

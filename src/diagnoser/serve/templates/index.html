@@ -13,9 +13,21 @@
   {% endif %}
 </header>
 
-{% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
-{% if home_notice %}<p class="banner {{ home_notice[0] }}" role="status">{{ home_notice[1] | linked }}</p>{% endif %}
+{# After a quick note, or the medicines on their card, the page opens at that card, far below: what was saved is said there (`said_at` is its id). #}
+{% set said_at = "" %}
+{% if active_profile %}
+{% if message and msg_key in ("checkin_logged", "note_issue_started") %}{% set said_at = "home-quick-note" %}
+{% elif message and msg_key == "med_confirmed" %}{% set said_at = "dash-medications" %}
+{% elif home_notice and home_notice[2] %}{% set said_at = home_notice[2] %}{% endif %}
+{% endif %}
+{% macro said_here(place) %}
+{% if place == said_at %}
+{% if message %}<p class="banner {{ message[0] }}"{% if place %} role="status" id="home-said"{% endif %}>{{ message[1] | linked }}</p>{% endif %}
+{% if home_notice %}<p class="banner {{ home_notice[0] }}" role="{{ 'alert' if place else 'status' }}"{% if place and not message %} id="home-said"{% endif %}>{{ home_notice[1] | linked }}</p>{% endif %}
 {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
+{% endif %}
+{% endmacro %}
+{{ said_here("") }}
 
 {% if cfg and profiles and not cfg_error %}
 <section class="add-papers" id="add-papers" aria-labelledby="add-papers-title">
@@ -48,7 +60,7 @@
 {% if cfg_error %}
 <section><h2>This computer's settings</h2><p class="banner fail">{{ cfg_error | linked }}</p></section>
 {% elif not cfg %}
-<section><h2>This computer's settings</h2><p class="banner warn">This computer isn't set up yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
+<section><h2>This computer's settings</h2><p class="banner warn">This computer isn't set up yet. Ask the person who set this up to finish it.</p></section>
 {% else %}
 
 {% set encryption_off = enc and cfg.portable and not enc.ok %}
@@ -64,8 +76,8 @@
   {% if not cfg.agent_settings.settled %}
   <li>
     <span class="attention-dot warn" aria-hidden="true"></span>
-    <span class="attention-text"><strong>Agent data settings need confirmation:</strong> <span>Until you confirm both AI privacy settings (or mark that you don't use those tools), agent read commands refuse to run on this machine.</span></span>
-    <a class="attention-action" href="#agent-data">Confirm below</a>
+    <span class="attention-text"><strong>Do you use Claude or Antigravity on this computer?</strong> <span>These AI tools can't read your records through Diagnoser until you confirm two privacy settings. If you don't use them, say so there and this goes away.</span></span>
+    <a class="attention-action" href="#agent-data">Answer below</a>
   </li>
   {% endif %}
 </ul>
@@ -106,6 +118,9 @@
   {% endif %}
   {% for note in loose.notes %}
   <p class="dash-note info">{{ note }}</p>
+  {% endfor %}
+  {% for item in loose.later %}
+  <p class="dash-note info"><span>{{ item.text }} <a href="{{ item.href }}">Open</a></span></p>
   {% endfor %}
   {% if loose.clear %}
   <p class="muted">Checked {{ loose.checked_at }}: {{ loose.checked | join(", ") }}. This is about tasks, not about health.</p>
@@ -187,6 +202,7 @@
       {% endif %}
       {% endif %}
     </header>
+    {{ said_here("dash-medications") }}
     {% if not active_profile %}
     <p class="muted">Add a person on Setup (<code>private/profiles.toml</code>) to track medications.</p>
     {% elif dash.meds_unread %}
@@ -218,6 +234,10 @@
         {% endfor %}
       </ul>
       {% endif %}
+      {% elif dash.meds_unlisted %}
+      <p class="muted">No medicine is on the list yet, but {{ dash.meds_unlisted }}. <a href="/medications?profile={{ active_profile }}#paper-medicines">Answer each one on Medications</a>.</p>
+      {% elif dash.meds_unsure %}
+      <p class="muted">No medicine is on the list as taken now, but {{ dash.meds_unsure | linked }}.</p>
       {% else %}
       <form method="post" action="/medications/{{ active_profile }}" id="home-med-confirm">
         <input type="hidden" name="action" value="confirm">
@@ -233,9 +253,9 @@
         </ul>
         <p class="muted hint">Unticking alone doesn't stop an item. <a href="/medications?profile={{ active_profile }}#confirm">Stop it on Medications</a>.</p>
         {% else %}
-        <p class="muted">Nothing is being taken.</p>
+        <p class="muted">{{ "Nothing on the list is taken today." if dash.meds_listed else "Nothing is being taken." }}</p>
         {% endif %}
-        <button type="submit" class="{{ '' if dash.meds_stale else 'secondary' }}">{{ 'Confirm current list' if dash.meds_current else 'Confirm: nothing is being taken' }}</button>
+        <button type="submit" class="{{ '' if dash.meds_stale else 'secondary' }}">{{ 'Confirm current list' if dash.meds_current else 'Confirm: nothing on the list is taken today' if dash.meds_listed else 'Confirm: nothing is being taken' }}</button>
       </form>
       {% endif %}
     </div>
@@ -256,40 +276,46 @@
       <h2>Quick note</h2>
     </header>
     <div class="dash-card-body">
-      <p class="muted">Plain rules on this PC (no AI, no network). Nothing is saved until you confirm, and a medicine named here never changes the medication list.</p>
+      {{ said_here("home-quick-note") }}
       {% if home_note_error %}<p class="banner fail" role="alert">Not saved: {{ home_note_error | linked }}.</p>{% endif %}
       {% if undo_checkin %}
       <form method="post" action="/issues/{{ active_profile }}" class="undo-bar" aria-label="Undo">
         <input type="hidden" name="action" value="remove_checkin">
         <input type="hidden" name="checkin_id" value="{{ undo_checkin }}">
         <span>Wrong issue or wrong date?</span>
-        <button type="submit" class="secondary">Undo this check-in</button>
+        <button type="submit" class="secondary undo">Undo this check-in</button>
       </form>
       {% endif %}
+      <p class="muted">Plain rules on this PC (no AI, no network). Nothing is saved until you press Save, and a medicine named here never changes the medication list.</p>
       {% if not home_note and home_note_typed %}
       {% set others = [("How bad", home_note_typed.severity), ("Triggers", home_note_typed.triggers), ("Treatment", home_note_typed.treatment), ("Day", home_note_typed.checkin_date)] | selectattr(1) | list %}
       {% if others %}<p>You also typed: {% for label, value in others %}{{ label }}: {{ value }}{% if not loop.last %}; {% endif %}{% endfor %}.</p>{% endif %}
       {% if home_note_typed.issue_id %}<p>You had picked an issue. Pick it again before you log this.</p>{% endif %}
       {% if home_note_typed.ticked %}<p>You had ticked: {{ home_note_typed.ticked | join("; ") }}. Tick them again before you log this.</p>{% endif %}
       {% endif %}
+      {% include "_emergency.html" %}
       <form method="post" action="/home/quick-note/{{ active_profile }}#home-quick-note">
         <input type="hidden" name="action" value="draft">
         <div class="form-group">
           <label for="home-note-text">Note</label>
           <textarea id="home-note-text" name="note" rows="2" placeholder="e.g., left knee 6/10 after stairs, took ibuprofen">{{ home_note.text if home_note else (home_note_typed.notes if home_note_typed else '') }}</textarea>
         </div>
-        <button type="submit" class="secondary">Draft check-in</button>
+        <button type="submit" class="secondary">Next: check it, then save</button>
       </form>
       {% if home_note %}
       {% set t = home_note_typed %}
       {% set issue = t.issue_id if t else home_note.draft.issue_id %}
-      {% if home_note.note_issues %}
       <form method="post" action="/home/quick-note/{{ active_profile }}#home-quick-note" id="home-quick-note-confirm">
         <input type="hidden" name="action" value="confirm">
         <input type="hidden" name="form_id" value="{{ home_note.form_id }}">
         <div class="form-group">
           <label for="home-note-issue">Issue</label>
-          <select id="home-note-issue" name="issue_id" required><option value="">pick the issue</option>{% for i in home_note.note_issues %}<option value="{{ i.issue_id }}"{% if i.issue_id == issue %} selected{% endif %}>{{ i.title }}{% if i.status != "active" %} (closed){% endif %}</option>{% endfor %}</select>
+          <select id="home-note-issue" name="issue_id" required><option value="">pick the issue</option>{% for i in home_note.note_issues %}<option value="{{ i.issue_id }}"{% if i.issue_id == issue %} selected{% endif %}>{{ i.title }}{% if i.status != "active" %} (closed){% endif %}</option>{% endfor %}<option value="new"{% if issue == "new" or not home_note.note_issues %} selected{% endif %}>Something new: start an issue for it</option></select>
+        </div>
+        <div class="form-group">
+          <label for="home-note-title">Name for the new issue</label>
+          <input id="home-note-title" name="title" size="30" maxlength="200" value="{{ t.title if t else home_note.text | truncate(80, true, "") }}">
+          <span class="muted hint">Only used when you start a new issue.</span>
         </div>
         <div class="form-group">
           <label for="home-note-severity">{{ home_note.q.severity.label }}</label>
@@ -314,13 +340,10 @@
         </div>
         {{ sign_boxes(home_note.safety, "home-note", t) }}
         <div class="form-actions">
-          <button type="submit">Log this check-in</button>
+          <button type="submit">Save this note</button>
           <a href="/?profile={{ active_profile }}#home-quick-note" class="btn-link secondary">Cancel</a>
         </div>
       </form>
-      {% else %}
-      <p class="muted">This profile has no issue yet. <a href="/issues?profile={{ active_profile }}#add">Add an issue</a>, then come back to log this note.</p>
-      {% endif %}
       {% endif %}
     </div>
   </article>
@@ -346,7 +369,7 @@
     {% elif dash.follow_ups_unread %}
     <p class="muted">The follow-ups couldn't be read.</p>
     {% elif not dash.cache_ready %}
-    <p class="muted">Your records database isn't ready yet. Click <a href="/setup#update-database">Update database on Setup</a>. (Terminal: <code>uv run diagnoser rebuild</code>.)</p>
+    <p class="muted">Your records database isn't ready yet. Click <a href="/setup#update-database">Update database on Setup</a>.</p>
     {% elif dash.follow_ups_open_count %}
     <div class="dash-card-body">
       <p class="kpi-line">
@@ -392,7 +415,7 @@
     </header>
     <div class="dash-card-body">
       {% if dash.review_waiting %}
-      <p>{{ dash.review_waiting }} document(s) wait for you to check and verify them{% if active_profile and dash.review_waiting_profile != dash.review_waiting %} ({{ dash.review_waiting_profile }} for <code>{{ active_profile }}</code>){% endif %}.</p>
+      <p>{{ dash.review_waiting }} document(s) wait for you to check and verify them{% if active_profile and dash.review_waiting_profile != dash.review_waiting %} ({{ dash.review_waiting_profile }} for {{ active_profile | person(nav) }}){% endif %}.</p>
       {% else %}
       <p class="muted">No documents are waiting for review.</p>
       {% endif %}
@@ -476,19 +499,19 @@
   <summary>This computer, encryption &amp; status</summary>
 
   <section id="agent-data">
-    <h2>Agent data settings</h2>
+    <h2>AI tools and your records</h2>
     {% if cfg.agent_settings.confirmed %}
-    <p class="banner ok">Confirmed on {{ cfg.agent_settings.confirmed_at }}. The agent read commands may run on this machine.</p>
+    <p class="banner ok">Confirmed on {{ cfg.agent_settings.confirmed_at | local_day }}. AI tools you use on this computer, such as Claude or Antigravity, can read your records through Diagnoser, with what is on your privacy lists hidden.</p>
     <form method="post" action="/settings/agent-data/revoke">
       <button type="submit" class="secondary">Remove the confirmation</button>
     </form>
     {% elif cfg.agent_settings.not_used %}
-    <p class="banner ok">Marked as not used on this computer. Agent read commands stay blocked until you confirm both AI privacy settings.</p>
+    <p class="banner ok">You said that you don't use Claude or Antigravity on this computer. AI tools can't read your records through Diagnoser until you confirm two privacy settings.</p>
     <form method="post" action="/settings/agent-data/revoke">
       <button type="submit" class="secondary">I use Claude or Antigravity now</button>
     </form>
     {% else %}
-    <p>Until you confirm both settings below, <code>query</code>, <code>doc</code>, <code>context</code>, <code>label</code> and <code>brief show</code> refuse to run on this machine.</p>
+    <p>If you use Claude or Antigravity on this computer, they can read your records through Diagnoser, with what is on your privacy lists hidden, but only once you confirm the two settings below. This isn't about the Gemini reader that reads your papers, which is set up on <a href="/setup#gemini-key">Setup</a>.</p>
     <form method="post" action="/settings/agent-data">
       <label><input type="checkbox" name="claude_training_off">
         Claude's model-training setting is off (claude.ai/settings/data-privacy-controls).</label>
@@ -499,7 +522,7 @@
     <form method="post" action="/settings/agent-data/not-used">
       <button type="submit" class="secondary">I don't use Claude or Antigravity</button>
     </form>
-    <p class="muted">Only this page can record the confirmation; there is no command for it.</p>
+    <p class="muted">For whoever types commands: these are the <strong>Agent data settings</strong>. Until they are confirmed, <code>query</code>, <code>doc</code>, <code>context</code>, <code>label</code> and <code>brief show</code> refuse to run on this computer. Only this page can record the confirmation; there is no command for it.</p>
     {% endif %}
   </section>
 
@@ -529,7 +552,7 @@
     {% else %}
     <p class="banner {{ 'ok' if layout.ok and not layout.warnings and not layout.our_tmp else ('fail' if not layout.ok else 'warn') }}">{{ layout.summary() }}</p>
     {% if not layout.ok or layout.warnings or layout.import_candidates %}
-    <pre>{{ layout.details() }}</pre>
+    <pre>{{ layout.details() | page_words }}</pre>
     {% endif %}
     {% endif %}
   </section>
@@ -539,7 +562,7 @@
     {% if inv is none or inv.error %}
     <p class="banner fail">{{ (inv.error if inv else "No data root configured.") | linked }}</p>
     {% elif not inv.count %}
-    <p class="muted">No files have been listed yet. Add your records folders, then press <a href="/setup#step-inventory">Scan record folders on Setup</a>. (Terminal: <code>uv run diagnoser inventory</code>.)</p>
+    <p class="muted">No files have been listed yet. Add your records folders, then press <a href="/setup#step-inventory">Scan record folders on Setup</a>.</p>
     {% else %}
     <p>{{ inv.count }} file(s){% for profile, t in inv.totals.items() if profile %}; <code>{{ profile }}</code> {{ t.documents }} document(s), {{ t.pages }} page(s){% endfor %}.</p>
     {% if inv.pending %}<p class="banner warn"><a href="/inventory#assign">{{ inv.pending }} file(s) need a profile</a>.</p>{% endif %}

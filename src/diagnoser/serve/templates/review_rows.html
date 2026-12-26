@@ -6,7 +6,7 @@
 <header>
   <p><a href="/trends?profile={{ profile }}#timeline">← Trends</a> · <a href="/review/{{ profile }}/{{ doc_id }}/ai-view">See what AI sees</a></p>
   <h1>Rows of <code>{{ doc_id }}</code></h1>
-  <p class="muted">Profile <code>{{ profile }}</code>{% if doc_date %} · {{ doc_date }}{% endif %}{% if doc_type %} · {{ doc_type | replace("_", " ") }}{% endif %} · {% if auto_read %}read automatically, not verified by a person{% else %}verified, revision {{ revision }}{% endif %}</p>
+  <p class="muted">{{ profile | person(nav) }}{% if doc_date %} · {{ doc_date }}{% endif %}{% if doc_type %} · {{ doc_type | replace("_", " ") }}{% endif %} · {% if auto_read %}read automatically, not verified by a person{% else %}verified, revision {{ revision }}{% endif %}</p>
   {% if place %}{{ part_place(place) }}{% endif %}
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
@@ -21,6 +21,8 @@
   <p class="muted">Drop a row that isn't a real result, such as a stray line the reading picked up. The verified file keeps it, so Restore brings it back. Either takes effect at the next <a href="/setup#update-database">Update database on Setup</a>. Your other decisions (duplicate choices, follow-up closures, medication answers) stay on their rows. An older decision may name its row by position only; that row and the ones before it stay where they are.</p>
   {% for t in tables %}
   <h2>{{ t.heading }}</h2>
+  {% if t.rows | selectattr("symptom") | rejectattr("in_issues") | list %}{% include "_emergency.html" %}{% endif %}
+
   <div class="scroll">
   <table>
     <tr><th>Row</th>{% for l in t.labels %}<th>{{ l }}</th>{% endfor %}<th></th></tr>
@@ -43,7 +45,7 @@
         <input type="hidden" name="table" value="{{ t.table }}">
         <input type="hidden" name="row" value="{{ r.i }}">
         <input type="hidden" name="row_key" value="{{ r.key }}">
-        {% if r.dropped %}<button type="submit" name="action" value="restore" class="secondary">Restore</button>{% else %}<button type="submit" name="action" value="drop" class="secondary">Drop</button>{% endif %}
+        {% if r.dropped %}<button type="submit" name="action" value="restore" class="secondary undo">Restore</button>{% else %}<button type="submit" name="action" value="drop" class="secondary">Drop</button>{% endif %}
       </form>{% endif %}</td>
     </tr>
     {% if r.symptom %}<tr class="row-more"><td colspan="{{ t.labels | length + 2 }}">{{ symptom_issue(r, profile, issues, systems, "symptom-" ~ r.i) }}</td></tr>{% endif %}

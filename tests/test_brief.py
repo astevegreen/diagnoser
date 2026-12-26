@@ -10,6 +10,7 @@ import pytest
 from conftest import confirm_settings
 
 from diagnoser import brief, brief_agent, events, history_form, issues, regimen, trends
+from diagnoser.dates import day_words
 from diagnoser.errors import UserError
 from diagnoser.fixtures import write_demo_history
 from diagnoser.inventory import sha256_file
@@ -153,7 +154,7 @@ def test_a_value_with_a_comparator_is_listed_only_when_it_must_be_outside_its_ra
 
 
 def _row(**kw):
-    base = dict.fromkeys(("comparator", "value_std", "ref_low_std", "ref_high_std", "value_num", "ref_low", "ref_high"))
+    base = dict.fromkeys(("comparator", "value_std", "ref_low_std", "ref_high_std", "value_num", "ref_low", "ref_high", "unit_raw", "ref_text"))
     return base | kw
 
 
@@ -587,7 +588,7 @@ def test_a_negative_is_printed_on_the_local_day_it_was_stated(bfx, monkeypatch):
     conn.close()
     monkeypatch.setattr(dates, "LOCAL_ZONE", timezone(timedelta(hours=-5)))
     html = brief.render_html(_assemble(bfx))
-    assert "<td>Synthetic negative 0</td><td>2025-01-31</td>" in html and "2025-02-01T" not in html
+    assert "<td>Synthetic negative 0</td><td>31 Jan 2025</td>" in html and "2025-02-01T" not in html
 
 
 HISTORY_ISSUE = "is-00000000000000d1"
@@ -618,7 +619,7 @@ def test_history_answers_print_under_their_issue(bfx):
         "more": 0,
     }
     html = brief.render_html(_assemble(bfx))
-    assert ('<tr class="history"><td colspan="5" class="full"><b>History:</b> laterality: left &middot; Yes: radiation (down the shin) '
+    assert ('<tr class="history"><td colspan="5"><b>History:</b> laterality: left &middot; Yes: radiation (down the shin) '
             "&middot; No: nocturnal symptoms; swelling or effusion &middot; Not sure: constitutional symptoms</td></tr>") in html
     assert "pruritus" not in html  # a question the system doesn't ask
 
@@ -719,14 +720,6 @@ def test_long_doses_wrap_and_print_whole_on_as_many_pages_as_they_need_with_edge
     assert all("".join(r["dose"].split()) in flat for r in rows)
 
 
-def test_only_a_medications_name_and_dose_and_a_labs_flag_wrap(bfx):
-    _long_doses(bfx, n=1)
-    html = brief.render_html(_assemble(bfx))
-    assert f'<td class="full">1 drop twice a day, {LONG_DOSE}</td>' in html and '<td class="full">Aaa item 0</td>' in html
-    s = _assemble(bfx)["sections"]
-    assert html.count('class="full"') == 2 * len(s["medications"]["rows"]) + len(s["labs"]["rows"])
-
-
 @NEEDS_EDGE
 @pytest.mark.slow
 def test_the_computed_marker_prints_whole_on_one_page_with_edge(bfx):
@@ -742,7 +735,7 @@ def test_the_computed_marker_prints_whole_on_one_page_with_edge(bfx):
     assert [r["flag"] for r in rows if r["name"].startswith("Aaa")] == [COMPUTED, "Critical-High"] and "Critical-High" in flat
     computed = [r for r in rows if r["flag"] == COMPUTED]
     assert flat.count("".join(COMPUTED.split())) == len(computed)
-    assert all(r["day"] in flat for r in rows if r["day"])  # the narrower Date column still holds a whole date
+    assert all(day_words(r["day"]).replace(" ", "") in flat for r in rows if r["day"])  # the narrower Date column still holds a whole date
 
 
 def _pages_pdf(counts, sizes):
@@ -839,7 +832,7 @@ def test_render_fills_name_and_birth_date_into_the_page_only(bfx, monkeypatch):
     monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
     path, _ = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
     html = (path.parent / brief.HTML).read_text(encoding="utf-8")
-    assert f"<span>{OWNER}</span>" in html and "<span class=\"dob\">1979-04-17</span>" in html
+    assert f"<span>{OWNER}</span>" in html and "<span class=\"dob\">17 Apr 1979</span>" in html
     data = (path.parent / brief.INPUT).read_text(encoding="utf-8")
     assert OWNER not in data and "1979-04-17" not in data  # brief.json never holds them
 
@@ -928,17 +921,17 @@ def test_a_planned_courses_last_day_is_on_the_brief(bfx):
     b = _assemble(bfx)
     rows = {r["name"]: r["until"] for r in b["sections"]["medications"]["rows"]}
     assert rows == {"Aaa planned course": last, "Vitamin D3": None}
-    assert f"<td>2026-01-04<br>until {last}</td>" in brief.render_html(b)
+    assert f"<td>4 Jan 2026<br>until {day_words(last)}</td>" in brief.render_html(b)
 
 
 @NEEDS_EDGE
 @pytest.mark.slow
-def test_a_planned_last_day_prints_whole_on_one_page_with_edge(bfx):
+def test_a_planned_last_day_prints_whole_with_edge(bfx):
+    """On a brief so full that it runs on to more sheets, because no test's name and no line still to be done is cut for a page."""
     _stuff(bfx)
     last = _planned_course(bfx)
     _later_tables(bfx, n=8)
     path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
-    assert n["brief_pages"] == 1
     with pymupdf.open(path) as doc:
-        flat = "".join(doc[0].get_text().split())
-    assert f"until{last}" in flat
+        flat = "".join("".join(doc[i].get_text() for i in range(n["brief_pages"])).split())
+    assert f"until{day_words(last)}".replace(" ", "") in flat

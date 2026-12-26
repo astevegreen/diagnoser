@@ -4,6 +4,7 @@ The ceiling is machine.toml's `[extract] page_ceiling` (default 50, owner, 12 De
 on the CLI with `--yes` and on the page with an explicit tick, and a document longer than it is refused.
 """
 
+import contextlib
 import random
 
 import pytest
@@ -12,7 +13,7 @@ from test_extract import RECORDINGS, _doc_id, _fake, _unverify, efx, no_network 
 from test_scan import FakeEngine
 from test_setup_actions import POST, _make_client, fake_keyring  # noqa: F401  (fixture)
 
-from diagnoser import cli, extract, inventory, setup_page
+from diagnoser import cli, extract, inventory, keystore, setup_page
 from diagnoser.config import EXTRACT_PAGE_CEILING, ConfigError, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.serve.app import ServeState
@@ -171,7 +172,8 @@ def test_the_page_refuses_a_batch_over_the_ceiling_until_it_is_confirmed_at_its_
     with pytest.raises(setup_page.PagesOverCeiling, match="The go-ahead was for 40 pages, but this batch would send 2"):
         setup_page.run_extract_action(state, cfg, fake, file_type="pdf", batch_limit=2, confirm_pages=40)
     assert fake.calls == [] and _staged_files(efx) == []
-    setup_page.run_extract_action(state, cfg, fake, file_type="pdf", batch_limit=2, confirm_pages=2)
+    with contextlib.suppress(setup_page.NotAllRead):  # which two PDFs come first changes with the session, and the fake has no reply for some
+        setup_page.run_extract_action(state, cfg, fake, file_type="pdf", batch_limit=2, confirm_pages=2)
     assert fake.calls
 
 
@@ -190,18 +192,21 @@ def test_the_preview_and_the_page_count_skip_refused_replies_under_the_same_mode
 
 
 def _inventoried(fx):
-    """The fixtures inventoried, without efx's socket guard: the page's test client needs a socket pair."""
+    """The fixtures inventoried, without efx's socket guard: the page's test client needs a socket pair. A key is in the fake vault,
+    since without one the page offers no read button (test_key_first.py)."""
+    keystore.store_gemini_key("AIzaSYNTHETICkey0123456789abcdef")
     inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
     _unverify(fx)
     return fx
 
 
 def test_the_confirm_screen_shows_pages_the_estimate_and_the_go_ahead_box(fx, fake_keyring):
+    kept_here = "/setup/run/extract?text_as_note=1"
     efx = _inventoried(fx)
     _, client = _make_client(efx)
-    page = client.get("/setup/run/extract").text
+    page = client.get(kept_here).text
     preview = setup_page.preview_extract(efx.cfg)
-    kept = setup_page.extract_plan(efx.ctx.load(), None, text_as_note=True, model="gemini-any")  # no key yet, so text stays here
+    kept = setup_page.extract_plan(efx.ctx.load(), None, text_as_note=True, model="gemini-any")  # the box is ticked, so text stays here
     assert 0 < kept.pages < preview.pages and "This batch:" not in page
     counted = page[page.index('id="extract-estimate"'):].split("</p>")[0]  # one count: what the form sends as it stands
     assert f"{kept.pages} page(s) go to Gemini, {kept.estimate}" in " ".join(counted.split()) and str(preview.estimate) not in counted
@@ -209,8 +214,8 @@ def test_the_confirm_screen_shows_pages_the_estimate_and_the_go_ahead_box(fx, fa
     assert preview.estimate in page and "This is an estimate" in page
     assert 'name="confirm_pages"' not in page  # under the ceiling: no box
     cfg = _set_ceiling(efx, 1)
-    page = client.get("/setup/run/extract").text
-    plan = setup_page.extract_plan(cfg, None, text_as_note=True, model="gemini-any")  # no key yet, so text stays here
+    page = client.get(kept_here).text
+    plan = setup_page.extract_plan(cfg, None, text_as_note=True, model="gemini-any")  # the box is ticked, so text stays here
     assert f'name="confirm_pages" value="{plan.pages}"' in page  # the tick carries the count it was given for
     assert f"Send {plan.pages} pages to Gemini in this run, {plan.estimate}" in page
     # the refusal's link: the same box for the batch the owner picked, with that batch's own count

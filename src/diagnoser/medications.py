@@ -40,31 +40,33 @@ The forms:
   confirmed (an unticked item stays on the log until it is stopped). The page
   sends what it showed of each item (`shown`: the item, dose and start), and
   a list that has changed since is refused;
-- **reconcile:** each open row of the reconciliation queue (`reconcile.py`,
-  as of the last `rebuild`) is answered here: add the mentioned medication to
-  the log, link the mention to a log item, or dismiss the row with a reason.
-  Each answer is a `reconciliation_answered` event; the row leaves the page
-  at once and is marked resolved by the next `rebuild`;
+- **a paper's medicine lines** are compared with the list on their own page
+  (`paper_medicines.py`), which this one leads to;
+- **reconcile:** the other open rows of the reconciliation queue
+  (`reconcile.py`, as of the last `rebuild`) are answered here: a dose that
+  differs by units against IU alone, a prescription no record names, and an
+  agent's proposal. Each can be dismissed with a reason, a
+  `reconciliation_answered` event; the row leaves the page at once and is
+  marked resolved by the next `rebuild`;
 - **confirm a proposal:** an agent's `regimen propose` row carries the add
   and start forms, filled in from the proposal (name, kind, ingredients,
   dose, start and stop). Nothing is written until the owner submits; what
   they submit, edited or not, is written as the add and start forms write it
   (and a stop when a stop date is given), the start marked
   `source=reconciled`, then the `confirm` answer. When the proposal names an
-  item already on the log, the start form on that item comes first, as a
-  record's mention offers a link before a new item. A second submit of the
-  same form writes nothing;
+  item already on the log, the start form on that item comes first. A second
+  submit of the same form writes nothing;
 - **units against IU:** a dose question that differs by units against IU
   alone offers "Units and IU are the same for <ingredient>", one per
   ingredient of the item not yet named. Each is a `reconciliation_units_iu`
   event (reconcile.py); the list of names below the questions has an undo
   for each. A second submit of the same naming writes nothing.
 
-Adding from a mention and confirming a proposal write one batch, the answer
-last, each log event carrying `reconciles: <key>`. A retry after a write that
-failed part-way finds them and writes only the rest, never a second item: what
-the first try wrote stands, whatever the retry's fields say. A retry that names
-another item is refused, and says which item the first try went to.
+Confirming a proposal writes one batch, the answer last, each log event
+carrying `reconciles: <key>`. A retry after a write that failed part-way finds
+them and writes only the rest, never a second item: what the first try wrote
+stands, whatever the retry's fields say. A retry that names another item is
+refused, and says which item the first try went to.
 
 On every form, each typed free-text field (a name, ingredient, form, unit,
 frequency note, reason or note) is checked against `private/identities.json`
@@ -75,6 +77,7 @@ from __future__ import annotations
 
 import re
 import secrets
+import sqlite3
 from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -99,15 +102,23 @@ def load(root: Path, profile: str) -> regimen.Log:
     return log
 
 
-def _stamps(root: Path, profile: str, n: int, kinds: tuple[str, ...] = regimen.EVENT_KINDS) -> list[str]:
-    """n timestamps, each after the profile's last event of these kinds (the regimen's by default) and the one before.
+def last_stop(root: Path, profile: str, item_id: str) -> str:
+    """The id of the stop that ended the item's last course, for its Undo; "" when there is none."""
+    return load(root, profile).stops.get(item_id, "")
+
+
+def _stamps(root: Path, profile: str, n: int, kinds: tuple[str, ...] | None = None) -> list[str]:
+    """n timestamps, each after the profile's last event of these kinds (by default the regimen's, and the answers to
+    questions about it) and the one before.
 
     Events replay by time, then the file's day, machine and line. Two entries
     in the same second from two machines replay by machine name, not by when
     they were made, and the other machine's clock may run ahead of ours. Moving
     a stamp a second past the last one keeps them in the order made.
     """
-    last = max((str(ev.get("ts", "")) for _, ev in events.read(root, kinds, profile)), default="")
+    from diagnoser import reconcile
+
+    last = max((str(ev.get("ts", "")) for _, ev in events.read(root, kinds or (reconcile.ANSWERED, *regimen.EVENT_KINDS), profile)), default="")
     t = datetime.now(timezone.utc).replace(microsecond=0)
     if _iso(t) <= last:  # a stamp from a clock ahead of ours: go one second past it
         try:
@@ -143,8 +154,9 @@ def _date(form: dict, key: str, empty: str, ahead: str | None = None) -> tuple[s
             except regimen.Skip:
                 raise UserError("the date isn't a real date") from None
             later_ok = ahead is not None and regimen.bounds(v, precision)[1] <= ahead
-            if not later_ok and regimen.after_today(v, precision, date.today().isoformat()):
-                raise UserError(regimen.AHEAD)
+            today = date.today().isoformat()
+            if not later_ok and regimen.after_today(v, precision, today):
+                raise UserError(regimen.ahead(v, today))
             return v, precision
     raise UserError("type the date as YYYY-MM-DD, YYYY-MM or YYYY")
 
@@ -303,7 +315,7 @@ def _taking_now(form: dict) -> dict:
     return form
 
 
-def _add_events(root: Path, profile: str, form: dict, source: str) -> tuple[list[dict], list[str | None]]:
+def _add_events(root: Path, profile: str, form: dict) -> tuple[list[dict], list[str | None]]:
     """An add form's events (the item; its start when a date, dose, planned range or stop is given; its planned
     ranges; its stop), and the text typed in it. With planned ranges and no start date, it starts on the first
     planned day; with only a stop, its start is unknown."""
@@ -321,7 +333,7 @@ def _add_events(root: Path, profile: str, form: dict, source: str) -> tuple[list
         if precision == "unknown" and ranges:
             day, precision = ranges[0]["from"], "day"
         reason = _text(form, "reason")
-        evs.append(events.new(regimen.STARTED, item_id=added["item_id"], date=day, precision=precision, reason=reason, source=source, **dose))
+        evs.append(events.new(regimen.STARTED, item_id=added["item_id"], date=day, precision=precision, reason=reason, source="self", **dose))
         typed += [reason, *_dose_typed(dose)]
         stop, why = _stop_events(form, evs[-1])
         if ranges:
@@ -344,7 +356,7 @@ def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key:
     done = [ev for ev in written if ev.get("reconciles") == key]
     item_id = (done or evs)[0]["item_id"]
     if done:
-        begun = log.items[item_id]["name_entered"] if item_id in log.items else item_id
+        begun = log.items[item_id]["name_entered"] if item_id in log.items else "another medicine"
         new = evs[0]["kind"] == regimen.ADDED
         same = fold(evs[0]["name"]) == fold(begun) and any(ev["kind"] == regimen.ADDED for ev in done) if new else evs[0]["item_id"] == item_id
         if not same:
@@ -369,8 +381,8 @@ def _open_flags(root: Path, profile: str) -> set[str]:
 
 # The saves that can raise a red flag: a start, or a change of the days an item was taken. `<key>_flag` is the message then.
 FLAGGED = ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-           "med_renamed", "rec_added", "rec_confirmed", "phone_mapped", "phone_mapped_once", "phone_added")
-_MAY_FLAG = ("add", "start", "fix_start", "plan", "rename", "reconcile_add", "reconcile_confirm")
+           "med_renamed", "med_stop_undone", "rec_confirmed", "paper_added", "phone_mapped", "phone_mapped_once", "phone_added")
+_MAY_FLAG = ("add", "start", "fix_start", "plan", "rename", "undo_stop", "reconcile_confirm")
 
 
 def say_flag(root: Path, profile: str, save: Callable[[], str]) -> str:
@@ -382,15 +394,21 @@ def say_flag(root: Path, profile: str, save: Callable[[], str]) -> str:
 
 def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None = None) -> str:
     """Apply one form post; returns the message key. Raises UserError with a reason the page shows."""
-    if form.get("action") not in _MAY_FLAG:
-        return _act(root, profile, form, machine, cache_db)
-    return say_flag(root, profile, lambda: _act(root, profile, form, machine, cache_db))
+    with events.WRITE:
+        if form.get("action") not in _MAY_FLAG:
+            return _act(root, profile, form, machine, cache_db)
+        return say_flag(root, profile, lambda: _act(root, profile, form, machine, cache_db))
 
 
 def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None) -> str:
     log = load(root, profile)
     action = form.get("action")
-    if action in ("reconcile_add", "reconcile_link", "reconcile_dismiss", "reconcile_confirm"):
+    if action == "papers_leave":
+        from diagnoser import paper_medicines
+
+        shown = {tuple(x.split(":", 1)) for x in str(form.get("lines") or "").split()}
+        return paper_medicines.leave_all(cache_db, root, profile, machine, shown)
+    if action in ("reconcile_dismiss", "reconcile_confirm"):
         if log.files_skipped:  # the question may be answered, or the medicine added, in an entry that can't be seen
             raise UserError(f"{events.files_said(log.files_skipped)} just now, so this may be answered already; "
                             "reload the page in a moment, then try again")
@@ -399,7 +417,7 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         return _units_iu(root, profile, form, machine, cache_db)
     if action == "add":
         form = _taking_now(form)
-        evs, typed = _add_events(root, profile, form, "self")
+        evs, typed = _add_events(root, profile, form)
         _refuse_identifiers(root, typed)
         if form.get("taking_now") == "yes":
             trial = log.copy()
@@ -412,7 +430,7 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         _write(root, log, profile, machine, evs)
         return "med_added"
     item_id = str(form.get("item_id") or "")
-    if action in ("start", "change", "stop", "plan", "fix_start", "rename") and item_id not in log.items:
+    if action in ("start", "change", "stop", "undo_stop", "plan", "fix_start", "rename") and item_id not in log.items:
         raise UserError("that item isn't on this profile's log")
     if action == "rename":
         return _rename(root, profile, form, machine, log, log.items[item_id])
@@ -432,7 +450,7 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         if shown is None:  # a past course: the history shows its first piece
             shown = next((p for p in log.effective() if p["course"] == course[0]["course"]), None)
         # with planned dates the page may show a planned first day in place of the start just saved: say so
-        if shown and shown["start_date"] != day and shown["start_date"] in {first for first, _ in plan}:
+        if shown and not shown.get("start_unsaid") and shown["start_date"] != day and shown["start_date"] in {first for first, _ in plan}:
             return "med_start_corrected_past" if past else "med_start_corrected_planned"
         return "med_start_corrected"
     if action == "plan":
@@ -449,7 +467,7 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         _write(root, log, profile, machine, [ev])
         return "med_started"
     if action == "change":
-        day, precision = _date(form, "date", "today")
+        day, precision = _date(form, "date", "unknown")  # never the day it was typed in, which the brief would print as "since"
         dose = _dose(form)
         if all(v is None for v in dose.values()):
             raise UserError("give the new dose")
@@ -466,15 +484,23 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
                         stop_reason=stop_reason, side_effect=form.get("side_effect") == "yes")
         _write(root, log, profile, machine, [ev])
         return "med_stopped"
+    if action == "undo_stop":
+        _write(root, log, profile, machine, [events.new(regimen.STOP_UNDONE, item_id=item_id, stop_id=str(form.get("stop_id") or ""))])
+        return "med_stop_undone"
     if action == "confirm":
         today = date.today().isoformat()
-        seen = page_model(root, profile, today)
+        try:
+            seen = page_model(root, profile, today, cache_db)
+        except sqlite3.DatabaseError:  # damaged: the list itself is in the saved entries
+            seen = page_model(root, profile, today)
         if seen["files_skipped"]:
             raise UserError(f"{seen['files_said']} just now, so the list may lack something and can't be confirmed; "
                             "reload the page in a moment, then confirm it")
         now = seen["current"]  # a confirmation is saved only about the list the owner saw
         if set(form.get("shown", [])) != {c["shown"] for c in now}:
             raise UserError("the list isn't the one the page you confirmed from showed; check the list, then confirm it again")
+        if not now and (why := _not_empty_yet(seen["from_papers"], seen["unsure"])):
+            raise UserError(why)
         ticked = sorted({c["item"]["item_id"] for c in now} & set(form.get("items", [])))
         ev = events.new(regimen.CONFIRMED, date=today, items=ticked)
         _write(root, log, profile, machine, [ev])
@@ -510,9 +536,9 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
     row = next((r for r in reconcile.open_rows(cache_db, root, profile) if r["key"] == key), None)
     action = form["action"]
     if row is None:
-        sent = {"reconcile_confirm": ("confirm", "rec_confirmed"), "reconcile_add": ("add", "rec_added")}.get(action)
-        if sent and any(ev.get("key") == key and ev.get("action") == sent[0] for _, ev in events.read(root, (reconcile.ANSWERED,), profile)):
-            return sent[1]  # the same form sent twice: saved the first time, nothing more is written
+        if action == "reconcile_confirm" and any(ev.get("key") == key and ev.get("action") == "confirm"
+                                                  for _, ev in events.read(root, (reconcile.ANSWERED,), profile)):
+            return "rec_confirmed"  # the same form sent twice: saved the first time, nothing more is written
         raise UserError("that question is no longer open; reload the page")
     if (form.get("row_key") or None) != row["row_key"]:  # rebuilt since the page was shown: another mention has its key
         raise UserError("that question is no longer open; reload the page")
@@ -521,22 +547,9 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
         _refuse_identifiers(root, [reason])
         reconcile.answer(root, profile, machine, key, "dismiss", reason=reason, ts=_stamps(root, profile, 1)[0], row_key=row["row_key"])
         return "rec_dismissed"
-    if action == "reconcile_confirm":
-        if row["kind"] != "proposed":
-            raise UserError("only an agent's proposal can be confirmed; answer the others with their own forms")
-        return _confirm(root, profile, form, machine, log, key)
-    if row["kind"] != "unlogged_mention":
-        raise UserError("only a medication a record names can be added or linked; confirm a proposal, dismiss the others, or fix the log")
-    if action == "reconcile_link":
-        item_id = str(form.get("item_id") or "")
-        if item_id not in log.items:
-            raise UserError("pick an item from this profile's log")
-        reconcile.answer(root, profile, machine, key, "link", item_id=item_id, ts=_stamps(root, profile, 1)[0])
-        return "rec_linked"
-    evs, typed = _add_events(root, profile, form, "reconciled")
-    _refuse_identifiers(root, typed)
-    _write_answer(root, log, profile, machine, key, "add", evs)
-    return "rec_added"
+    if row["kind"] != "proposed":
+        raise UserError("only an agent's proposal can be confirmed; answer the others with their own forms")
+    return _confirm(root, profile, form, machine, log, key)
 
 
 def _units_iu(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None) -> str:
@@ -619,15 +632,41 @@ def _dose_text(p: dict) -> str:
 
     parts = []
     if p.get("dose_amount") is not None:
-        parts.append(f"{float(p['dose_amount']):g}")
+        parts.append(regimen.number_text(p["dose_amount"]))
     if p.get("dose_unit"):
         parts.append(p["dose_unit"])
     freq = p.get("frequency")
     if freq:
         f = json.loads(freq) if isinstance(freq, str) else freq
-        label = next((k for k, v in FREQUENCIES.items() if v and {kk: vv for kk, vv in f.items() if kk != "text"} == v), "")
+        label = _often(f)
         parts.append(", ".join(x for x in (label, "" if str(f.get("text") or "").casefold() == label else f.get("text")) if x))
     return " ".join(parts) or "dose not given"
+
+
+def _often(f: dict) -> str:
+    """How often, in the words of the form where it has them."""
+    timing = {k: v for k, v in f.items() if k != "text"}
+    label = next((k for k, v in FREQUENCIES.items() if v and timing == v), "")
+    if not label and "per_day" in f:
+        label = f"{regimen.number_text(f['per_day'])} times a day"
+    elif not label and "every_days" in f:
+        label = f"every {regimen.number_text(f['every_days'])} days"
+    return label
+
+
+def _same_dose(a: dict, b: dict) -> bool:
+    """Whether two doses say the same, field by field; a frequency's text that only repeats it doesn't count."""
+    import json
+
+    def fields(p: dict) -> tuple:
+        f = p.get("frequency") or {}
+        f = json.loads(f) if isinstance(f, str) else f
+        text = " ".join(str(f.get("text") or "").split())
+        amount = p.get("dose_amount")
+        return (None if amount is None else float(amount), (p.get("dose_unit") or "").casefold(), {k: v for k, v in f.items() if k != "text"},
+                "" if text.casefold() == _often(f) else text)
+
+    return fields(a) == fields(b)
 
 
 def _when(d: str | None, precision: str | None) -> str:
@@ -640,8 +679,52 @@ def _shown(item_id: str, dose: str, since: str) -> str:
     return f"{item_id} {dose}, since {since}"
 
 
+
+def unlisted_said(n: int) -> str:
+    """Why an empty list isn't offered as "nothing is being taken": the person's papers name medicines it lacks."""
+    return f"your papers name {n} medicine{'' if n == 1 else 's'} that {'is' if n == 1 else 'are'} not on this list yet"
+
+
+def _not_empty_yet(from_papers: int, unsure: str) -> str:
+    return (f"{unlisted_said(from_papers)}. Answer each one on Medications, under Medicines your papers name or Differences to sort out, then confirm the list" if from_papers else unsure)
+
+
+def nothing_taken_refused(root: Path, profile: str, cache_db: Path | None) -> str:
+    """Why "nothing is being taken" can't be saved for this person now, in the page's words, or "": for what the phone sent."""
+    try:
+        from_papers = page_model(root, profile, cache_db=cache_db)["from_papers"]
+    except sqlite3.DatabaseError:  # damaged, so `papers_unsure` says it
+        from_papers = 0
+    return _not_empty_yet(from_papers, papers_unsure(root, profile, cache_db))
+
+
+UNSURE = ("the app can't tell yet whether your papers name a medicine that isn't on this list. Press Update database on Setup, "
+          "then confirm the list")
+
+
+def papers_unsure(root: Path, profile: str, cache_db: Path | None) -> str:
+    """Why an empty list can't be called empty yet, or "": the papers are known from the database alone, so with none, a damaged
+    one, one of another version, or papers checked since it was made, a medicine they name would go unsaid."""
+    from diagnoser import brief, evidence, versioning
+    from diagnoser.trends import open_cache
+
+    try:
+        conn = open_cache(cache_db) if cache_db else None
+        if conn is None:
+            return UNSURE
+        try:
+            if skew := versioning.cache_skew(cache_db, evidence.SCHEMA_VERSION):
+                return versioning.cache_refusal(skew) if skew == "newer" else UNSURE
+            return UNSURE if brief.papers_behind(conn, root, cache_db, profile) else ""
+        finally:
+            conn.close()
+    except (sqlite3.DatabaseError, OSError):
+        return UNSURE
+
+
 def page_model(root: Path, profile: str, today: str | None = None, cache_db: Path | None = None) -> dict:
-    from diagnoser import reconcile
+    from diagnoser import paper_medicines, reconcile
+    from diagnoser.rxnorm import fold
 
     log = load(root, profile)
     today = today or date.today().isoformat()
@@ -655,7 +738,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         course = log.course(item_id)
         course_start = (course[0]["start_date"] or "") if course else ""
         if state == "current":
-            since, dose = _when(piece["start_date"], piece["start_precision"]), _dose_text(piece)
+            since, dose = _when(*regimen.said_start(piece)), _dose_text(piece)
             current.append({"item": items[item_id], "since": since, "dose": dose, "shown": _shown(item_id, dose, since),
                             "until": regimen.planned_last_day(piece), "plan": plan, "waits": log.waits(item_id, today), "course_start": course_start})
         elif state == "planned":
@@ -664,15 +747,15 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         else:
             ended[item_id] = {"last": plan[-1]["last"], "end": regimen.next_day(plan[-1]["last"]), "plan": plan}
     history = []
-    never = log.never_taken()  # shown in the history as never taken; it has no piece among `effective`
+    never = log.never_taken(today)  # shown in the history as never taken; it has no piece among `effective`
     never_courses = {p["course"] for p in never}
-    newest_first = sorted(log.effective() + never, key=lambda p: regimen.bounds(p["start_date"], p["start_precision"])[0], reverse=True)
+    newest_first = sorted(log.effective(today) + never, key=lambda p: regimen.bounds(p["start_date"], p["start_precision"])[0], reverse=True)
     for p in newest_first:
         if p["item_id"] not in items:
             continue
         history.append({
             "name": items[p["item_id"]]["name_entered"], "dose": _dose_text(p),
-            "start": _when(p["start_date"], p["start_precision"]),
+            "start": _when(*regimen.said_start(p)),
             "stop": _when(p["stop_date"], p["stop_precision"]) if p["stop_precision"] else None,
             "stop_reason": p["stop_reason"], "side_effect": bool(p["stopped_for_side_effect"]),
             "planned": regimen.planned_last_day(p) is not None, "never_taken": p["course"] in never_courses,
@@ -688,18 +771,29 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         course = log.course(k, past=k not in log.open)
         past_starts[k] = {"start": course[0]["start_date"] or "", "past": k not in log.open}
     taken = {p["item_id"] for p in log.periods if p["course"] not in never_courses}
+    named = paper_medicines.papers(cache_db, root, profile, log, today)
     confirmed = log.confirmed.get(profile)
     age = (date.fromisoformat(today) - date.fromisoformat(confirmed["date"])).days if confirmed else None
+    open_rows = reconcile.open_rows(cache_db, root, profile)
+    # One answer closes a name's question for good, but each paper's line waits for its own answer, so the lines count too.
+    waiting = len({fold(x.name) for p in named for x in p.waiting})
+    kinds = [r["kind"] for r in open_rows]
+    from_papers = max(waiting, kinds.count("unlogged_mention")) + kinds.count("proposed")
     return {
+        "from_papers": from_papers, "unlisted": unlisted_said(from_papers),
+        "unsure": "" if current else papers_unsure(root, profile, cache_db),
         "current": current, "planned": planned, "ended": ended, "history": history, "not_started": not_started, "stopped": stopped,
         "past_starts": past_starts, "never_taken": {p["item_id"] for p in never} - taken,
         "confirmed": confirmed, "confirmed_age": age, "stale": age is None or age > STALE_DAYS,
         "twins": _phone_twins(root, profile, items),
         "files_skipped": log.files_skipped, "files_said": events.files_said(log.files_skipped),
         "skipped": log.skipped, "kinds": KIND_LABELS, "frequencies": [k for k in FREQUENCIES if k], "today": today,
-        "reconcile": [_row(r, items, log, today) for r in reconcile.open_rows(cache_db, root, profile)],
+        # a question about a paper's medicine line is asked on that paper's page, but for the naming of units that only this page has
+        "reconcile": [_row(r, items, log, today) for r in open_rows
+                      if r["kind"] not in reconcile.MENTION_KINDS or r.get("units_iu")],
+        "papers": [p for p in named if p.waiting], "papers_settled": [p for p in named if not p.waiting],
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),
-        "all_items": sorted(items.values(), key=lambda v: v["name_entered"].casefold()),
+        "undo_stops": {stop: {"item_id": k, "name": items[k]["name_entered"]} for k, stop in log.stops.items() if k in items},
         "typed": {},  # what a refused add form held
         "startable": not_started + stopped, "plan_blank_rows": PLAN_BLANK_ROWS,
     }
@@ -709,7 +803,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
 _TWIN_CHANGES = {
     regimen.STARTED: ("a start", (regimen.STOPPED,), "stop one of them"),
     regimen.CHANGED: ("a dose change", (regimen.CHANGED, regimen.STOPPED), "change the dose of one of them or stop it"),
-    regimen.STOPPED: ("a stop", (regimen.STARTED,), "start one of them again"),
+    regimen.STOPPED: ("a stop", (regimen.STARTED, regimen.STOP_UNDONE), "start one of them again"),
 }
 
 

@@ -9,7 +9,7 @@
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
   <p>{{ doc_ref(doc_id, doc_type, doc_date) }}</p>
-  <p class="muted">{% if filename != doc_id %}<span class="path">{{ filename }}</span> · {% endif %}Profile <code>{{ profile }}</code>{% if lines %} · {{ lines }} line(s){% endif %}</p>
+  <p class="muted">{% if filename != doc_id %}<span class="path">{{ filename }}</span> · {% endif %}{{ profile | person(nav) }}{% if lines %} · {{ lines }} line(s){% endif %}</p>
   {% if place %}{{ part_place(place) }}{% endif %}
 </header>
 

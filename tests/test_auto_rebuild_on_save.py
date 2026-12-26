@@ -88,21 +88,17 @@ def test_review_verify_auto_rebuilds_and_draft_does_not(fx, monkeypatch):
     assert rfx.ctx.cache_db.exists()
     assert _query_one(rfx.ctx.cache_db, "SELECT status FROM documents WHERE doc_id = ?", (doc1,)) == ("verified",)
 
-    # Intermediate redirect GET /review/next?msg=verified must NOT pop rebuild_notice
     r_next = c.get(r_verify.headers["location"])
     assert r_next.status_code == 303
     assert r_next.headers["location"] == f"/review/pb/{doc2}?msg=verified"
 
-    # Rendered review.html receives the banner and pops it
+    # A save that worked says so in the page's own message, and nothing about the database
     page = c.get(r_next.headers["location"])
     assert page.status_code == 200
     assert page.headers["content-security-policy"] == CSP
     assert "<script" not in page.text
-    assert '<p class="banner ok" role="status">Database refreshed.</p>' in page.text
+    assert "Database refreshed" not in page.text
 
-    # Subsequent GET has popped the notice
-    page2 = c.get(f"/review/pb/{doc2}")
-    assert "Database refreshed." not in page2.text
 
 
 def test_review_last_doc_verify_shows_rebuild_notice_on_review_done(fx):
@@ -115,16 +111,16 @@ def test_review_last_doc_verify_shows_rebuild_notice_on_review_done(fx):
     form2 = _review_form(review.screen(rfx.data_root, "pb", doc2))
     r = c.post(f"/review/pb/{doc2}", data=form2 | {"action": "verify"}, headers=POST)
     assert r.status_code == 303
-    assert r.headers["location"] == "/review?msg=verified"
+    assert r.headers["location"] == f"/review/pb/{doc2}/medicines?msg=paper_verified"  # it names medicines, so they come first
+    step = c.get(f"/review/pb/{doc2}/medicines").text
+    assert "Do this later" in step
+    assert "Database refreshed" not in step  # the page's own message says it is saved
 
-    done = c.get(r.headers["location"])
+    done = c.get("/review")
     assert done.status_code == 200
     assert "Nothing is waiting" in done.text
-    assert '<p class="banner ok" role="status">Database refreshed.</p>' in done.text
     assert _query_one(rfx.ctx.cache_db, "SELECT status FROM documents WHERE doc_id = ?", (doc2,)) == ("verified",)
-
-    # Popped on first render
-    assert "Database refreshed." not in c.get("/review").text
+    assert "Database refreshed." not in done.text
 
 
 def test_medications_save_auto_rebuilds_cache_and_pops_banner(fx):
@@ -148,8 +144,7 @@ def test_medications_save_auto_rebuilds_cache_and_pops_banner(fx):
     assert page.headers["content-security-policy"] == SCRIPT_CSP
     scripts = re.findall(r"<script\b[^>]*>.*?</script>", page.text, re.I | re.S)
     assert len(scripts) == 1 and 'src="/static/enhance.js"' in scripts[0]
-    assert '<p class="banner ok" role="status">Database refreshed.</p>' in page.text
-    assert "Database refreshed." not in c.get("/medications?profile=pa").text
+    assert "Database refreshed" not in page.text
 
 
 def test_medications_page_opens_at_the_top(fx):
@@ -172,7 +167,7 @@ def test_issues_save_auto_rebuilds_on_change_and_skips_on_unchanged(fx, monkeypa
     assert r.status_code == 303
     assert r.headers["location"] == "/issues?profile=pa&msg=issue_created"
     iid = _query_one(fx.ctx.cache_db, "SELECT issue_id FROM issues WHERE title = 'Left zindle pain'")[0]
-    assert '<p class="banner ok" role="status">Database refreshed.</p>' in c.get(r.headers["location"]).text
+    assert "Database refreshed" not in c.get(r.headers["location"]).text
 
     r_chk = c.post(
         "/issues/pa",
@@ -181,7 +176,7 @@ def test_issues_save_auto_rebuilds_on_change_and_skips_on_unchanged(fx, monkeypa
     )
     assert r_chk.status_code == 303
     assert _query_one(fx.ctx.cache_db, "SELECT severity_0_10, character FROM issue_checkins WHERE issue_id = ?", (iid,)) == (5, "dull ache")
-    assert '<p class="banner ok" role="status">Database refreshed.</p>' in c.get(r_chk.headers["location"]).text
+    assert "Database refreshed" not in c.get(r_chk.headers["location"]).text
 
     # Unchanged update must skip rebuild cleanly
     calls = []
@@ -317,6 +312,6 @@ def test_auto_rebuild_handles_failures_safely_without_leaking_paths_or_failing_s
     assert bool(logs) is should_log
 
 
-def test_messages_revised_and_rec_linked_do_not_require_manual_rebuild():
+def test_messages_revised_and_paper_listed_do_not_require_manual_rebuild():
     assert MESSAGES["revised"] == ("ok", "Saved as a new revision; the earlier one is kept.")
-    assert MESSAGES["rec_linked"] == ("ok", "Linked: that name now counts as this item.")
+    assert MESSAGES["paper_listed"] == ("ok", "Saved. Your list stays as it is.")
