@@ -83,28 +83,77 @@
 {% macro pieces(parts) %}{% for piece, hit in parts %}{% if hit %}<mark class="hit">{{ piece }}</mark>{% else %}{{ piece }}{% endif %}{% endfor %}{% endmacro %}
 {% macro mention(m) %}{{ pieces(m.shown) }}{% if m.detail %} <span class="muted">&middot; {{ m.detail }}</span>{% endif %}
 {% if m.whole %}<details class="sub"><summary>Show the whole text</summary><p>{{ pieces(m.whole) }}</p></details>{% endif %}{% endmacro %}
-{% macro papers_not_read(n) %}{% if n is none %}The list of papers can't be read now, so some may not have been read.{% elif n %}{{ n }} paper{{ " that was found hasn't" if n == 1 else "s that were found haven't" }} been read yet, so nobody has looked there for an allergy. <a href="/setup/run/extract">Read new papers</a>{% endif %}{% endmacro %}
+{% macro new_mark(m) %}{% if m.new %} <span class="badge warn">New</span>{% endif %}{% endmacro %}
+{% macro reminder(a) %}
+{% if a.mentions %}
+<h3>What may name an allergy</h3>
+<p class="muted">Each text uses a word of an allergy or a reaction, whatever it says of it.</p>
+{% for p in a.papers_with %}
+<h4>{% if p.doc_id %}<a href="/review/{{ profile }}/{{ p.doc_id }}{{ '' if p.waiting else '/rows' }}">{{ p.label }}</a>{% else %}{{ p.label }}{% endif %}</h4>
+<ul class="dash-list">
+  {% for m in p.mentions %}<li><div>{{ mention(m) }}{{ new_mark(m) }}</div></li>{% endfor %}
+</ul>
+{% endfor %}
+{% endif %}
+{% if a.unread %}
+<h3>Couldn't be read</h3>
+<ul class="dash-list">
+  {% for u in a.unread | sort(attribute="new", reverse=true) %}
+  <li><span>{% if u.name %}<strong>{{ u.name }}</strong>{{ new_mark(u) }}<br>{% endif %}{{ u.text }}{% for href, label in u.links %} <a href="{{ href }}">{{ label }}</a>{% if not loop.last %},{% endif %}{% endfor %}</span></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if a.pending %}
+{% set fresh = a.pending | selectattr("new") | list | length %}
+<h3>Not in the database yet</h3>
+<p>{{ a.pending | length }} paper{{ " isn't" if a.pending | length == 1 else "s aren't" }} in the database yet, so an allergy named there may not show here.{% if fresh %} {{ fresh }} {{ "is" if fresh == 1 else "are" }} new since your answer.{% endif %} <a href="/setup/run/extract">Read new papers</a></p>
+<details class="sub">
+  <summary>Show which</summary>
+  <ul class="dash-list">
+    {% for p in a.pending | sort(attribute="new", reverse=true) %}<li><span>{% if p.waiting %}<a href="/review/{{ profile }}/{{ p.doc_id }}">{{ p.name }}</a> <span class="muted">&middot; waits in Review</span>{% else %}{{ p.name }} <span class="muted">&middot; not read</span>{% endif %}{{ new_mark(p) }}</span></li>{% endfor %}
+  </ul>
+</details>
+{% endif %}
+{% endmacro %}
+{% macro undo_none(a) %}
+<div class="setup-btn-row">
+  <span>You said on {{ a.said_on }}: no known allergies.</span>
+  <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
+    <input type="hidden" name="action" value="undo_none">
+    <input type="hidden" name="answer" value="{{ a.none.id }}">
+    <button type="submit" class="secondary">Undo</button>
+  </form>
+</div>
+{% endmacro %}
 <section id="allergies">
   <h2>Allergies</h2>
-  {% if not allergy.on %}<p class="muted">The brief lists the allergies in your papers and the ones you add here. With none, it says "Allergies: not recorded", or "Allergies: not confirmed. Please ask the patient." while a paper or something you wrote may name one.</p>{% endif %}
-  {% if allergy.asks %}
-  <p><strong>Any allergies?</strong> To a medicine, a food or anything else. Until you answer, the brief says "Allergies: not recorded".</p>
+  {% if allergy.none %}{{ undo_none(allergy) }}{% endif %}
+  {% if allergy.nka %}
+  <p>The brief prints "Allergies: {{ allergy.words }}". Adding an allergy ends this answer. If something new turns up that may name one, the brief stops printing it and you are asked again.</p>
+  {% if allergy.shown %}
+  <details>
+    <summary>What you were shown ({{ allergy.shown | length }})</summary>
+    {{ reminder(allergy) }}
+  </details>
+  {% endif %}
+  {% elif allergy.asks %}
+  {% if allergy.new %}
+  <p class="banner warn">Something that you weren't shown then may name an allergy. It is marked New below. Until you answer again, the brief says "Allergies: {{ instead }}"</p>
+  {% endif %}
+  <p><strong>Any allergies?</strong> To a medicine, a food or anything else. {% if not allergy.new %}{{ "Until you answer, the" if not allergy.held else "The" }} brief says "Allergies: {{ instead }}"{% endif %}</p>
+  <p>{% if allergy.shown %}Below is what Diagnoser found in your records, as a reminder.{% else %}Diagnoser found nothing in your records that names one.{% endif %} The search can miss some, so go by what you know. If you have an allergy, add it instead.</p>
+  {{ reminder(allergy) }}
+  {% if allergy.held %}
+  <p class="banner warn">You can't answer "No known allergies" now, because a file that may hold a recorded allergy can't be read. "Couldn't be read", above, says what to do.</p>
+  {% else %}
   <form method="post" action="/briefs/{{ profile }}/allergies">
     <input type="hidden" name="action" value="none">
+    <input type="hidden" name="seen" value="{{ allergy.seen }}">
+    <p class="muted">The brief then prints it as your own answer, with today's date.</p>
     <div class="setup-btn-row"><button type="submit" class="secondary">No known allergies</button></div>
   </form>
-  {% elif allergy.none %}
-  <div class="setup-btn-row">
-    <span>You said on {{ allergy.none.date }}: no known allergies.</span>
-    <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
-      <input type="hidden" name="action" value="undo_none">
-      <input type="hidden" name="answer" value="{{ allergy.none.id }}">
-      <button type="submit" class="secondary">Undo</button>
-    </form>
-  </div>
-  {% if allergy.nka %}<p class="muted">The brief prints it as NKA, short for "no known allergies". An allergy you add, or one on a paper you verify, ends this answer.</p>{% endif %}
   {% endif %}
-  {% if (allergy.asks or allergy.none) and not_read != 0 %}<p class="muted">{{ papers_not_read(not_read) }}</p>{% endif %}
+  {% endif %}
   {% if allergy.waiting %}
   <p class="banner warn">{{ "A paper that waits in Review names an allergy. Check that paper: until then the brief doesn't say that there are none." | linked }}</p>
   {% endif %}
@@ -115,54 +164,6 @@
   <ul class="dash-list">
     {% for p in allergy.papers %}<li><a href="/review/{{ profile }}/{{ p.doc_id }}{{ '' if p.waiting else '/rows' }}">{{ p.label }}</a></li>{% endfor %}
   </ul>
-  {% endif %}
-  {% if allergy.unread %}
-  <h3>Couldn't be read</h3>
-  <p class="muted">The brief can't print NKA until each of these is settled, because it may name an allergy.</p>
-  <ul class="dash-list">
-    {% for u in allergy.unread %}
-    <li><span>{% if u.name %}<strong>{{ u.name }}</strong><br>{% endif %}{{ u.text }}{% for href, label in u.links %} <a href="{{ href }}">{{ label }}</a>{% if not loop.last %},{% endif %}{% endfor %}</span>
-      {% if u.key %}
-      <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
-        <input type="hidden" name="action" value="not_mine">
-        <input type="hidden" name="sentence" value="{{ u.key }}">
-        <button type="submit" class="secondary" aria-label="I read it, and it names no allergy of mine: {{ u.name or 'a paper' }}">I read it: no allergy of mine</button>
-      </form>
-      {% endif %}</li>
-    {% endfor %}
-  </ul>
-  {% endif %}
-  {% if allergy.mentions %}
-  <h3>Does {{ "this name" if allergy.mentions | length == 1 else "one of these name" }} an allergy of yours?</h3>
-  <p class="muted">Each text uses a word of an allergy or a reaction, whatever it says of it. The brief can't print NKA until you have answered {{ "it" if allergy.mentions | length == 1 else "all " ~ allergy.mentions | length }}. If one names an allergy of yours, add it below.</p>
-  {% for p in allergy.papers_with %}
-  <h4>{% if p.doc_id %}<a href="/review/{{ profile }}/{{ p.doc_id }}{{ '' if p.waiting else '/rows' }}">{{ p.label }}</a>{% else %}{{ p.label }}{% endif %}</h4>
-  <ul class="dash-list">
-    {% for m in p.mentions %}
-    <li><div>{{ mention(m) }}</div>
-      <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
-        <input type="hidden" name="action" value="not_mine">
-        <input type="hidden" name="sentence" value="{{ m.key }}">
-        <button type="submit" class="secondary" aria-label="This isn't an allergy of mine: {{ m.text | truncate(120) }}">This isn't an allergy of mine</button>
-      </form></li>
-    {% endfor %}
-  </ul>
-  {% endfor %}
-  {% endif %}
-  {% if allergy.not_mine %}
-  <details>
-    <summary>Not an allergy of yours ({{ allergy.not_mine | length }})</summary>
-    <ul class="dash-list">
-      {% for m in allergy.not_mine %}
-      <li><div><span class="muted">{{ m.paper }}</span><br>{{ mention(m) }}</div>
-        <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
-          <input type="hidden" name="action" value="undo_not_mine">
-          <input type="hidden" name="sentence" value="{{ m.key }}">
-          <button type="submit" class="secondary" aria-label="Undo: {{ m.text | truncate(120) }}">Undo</button>
-        </form></li>
-      {% endfor %}
-    </ul>
-  </details>
   {% endif %}
   {% if paper_allergies %}<p>From your papers: {{ paper_allergies | join(", ") }}.</p>{% endif %}
   {% if allergy.added %}

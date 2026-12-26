@@ -20,7 +20,8 @@ Three steps, each its own function so tests can run them apart:
    - the medication and supplement list: the medication log's open periods
      (`regimen_periods`), with how many reconciliation rows are still open; apart from them, the ones stopped in the
      last `STOPPED_MONTHS` months (`_stopped`);
-   - allergies, or, with none recorded, NKA when the person said they have none (off now: `allergy_log.NKA_PRINTS`) and "not recorded"
+   - allergies, or, with none recorded, the person's own "no known allergies" with its date
+     (`allergy_log.nka_words`), "not confirmed" while something may name one, and "not recorded"
      otherwise; and test-confirmed negatives (profile-wide `exclusions` with
      `basis=test_result`, once that table exists);
    - open possibilities: the hypotheses whose status is "considering" (PLAN M4), newest run first, each with its
@@ -708,13 +709,14 @@ def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: di
     """Every recorded allergy: the stated ones, then those only suspected (`_recorded`), one row for each allergen (`_merged`).
 
     `said` is what the person says on the page, from the event files, which stands in for the cache's copy of it.
-    `none_known` is the day they said there are none, and only while nothing at all is recorded (`Standing.nka`)."""
+    `none_known` is the day they said there are none, and only while nothing at all is recorded (`Standing.nka`).
+    `instead` is what every version prints after "Allergies: " when no row is listed."""
     rows = _recorded(conn, profile, said is None)
     if said is not None:
         rows += _listed([{"substance": a["substance"], "reaction": a["reaction"], "basis": "self"} for a in said.added])
     out = _section(_merged(rows, cites), None)
     out["none_known"] = said.none["date"] if said is not None and said.nka and not rows else None
-    out["instead"] = MAY_BE_ONE if said is not None and said.maybe else NOT_RECORDED
+    out["instead"] = allergy_log.nka_words(out["none_known"]) if out["none_known"] else MAY_BE_ONE if said is not None and said.maybe else NOT_RECORDED
     negatives = []
     if _has_table(conn, "exclusions"):
         negatives = _rows(
