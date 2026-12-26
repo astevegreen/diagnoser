@@ -63,11 +63,11 @@
 <section class="tour-offer" aria-labelledby="tour-offer-title">
   <div class="tour-offer-text">
     <h2 id="tour-offer-title">New here? Take the tour</h2>
-    <p class="muted">A guided walk on made-up records: a quick look at Setup, then one problem followed from a check-in to the brief for a doctor. You do each step yourself; nothing touches real records.</p>
+    <p class="muted">A guided walk on made-up records: a quick look at Setup, then one problem followed from a check-in to the brief for a doctor. You do each step yourself; nothing touches real records. Hidden or not, <strong>Take the tour</strong> stays at the top of this page.</p>
   </div>
   <div class="setup-btn-row">
     <form method="post" action="{{ '/tour/start' if mode == 'fixtures' else '/tour/launch' }}" class="inline"><button type="submit">Take the tour</button></form>
-    <form method="post" action="/tour/not-now" class="inline"><button type="submit" class="ghost">Not now</button></form>
+    <form method="post" action="/tour/not-now" class="inline"><button type="submit" class="ghost">Hide this</button></form>
   </div>
 </section>
 {% endif %}
