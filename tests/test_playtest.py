@@ -178,12 +178,10 @@ def test_a_note_is_followed_into_the_medication_list_the_issues_and_the_follow_u
 
     assert len(facts()) == 5 and all(f["in_record"] is None and not f["reached"] for f in facts().values())
     _read_all(world)
-
-    def verify(key):
+    for key in ("linda_pressure", "linda_cough"):
         doc = world.notes()["papers"][key]["sha"][:16]
         model = review.screen(world.data_root, token, doc)
         review.verify(world.data_root, token, doc, {f: model["doc"][f] for f in review.DOC_FIELDS}, "desktop")
-        rebuild.run_rebuild(world.context(), world.context().require())
 
     def log(kind, **given):
         events.append(world.data_root, token, "desktop", events.new(kind, **given))
@@ -191,17 +189,13 @@ def test_a_note_is_followed_into_the_medication_list_the_issues_and_the_follow_u
     item = "it-0000000000000001"
     log(regimen.ADDED, item_id=item, name="lisinopril", item_kind="rx")
     log(regimen.STARTED, item_id=item, date=FIRST.isoformat(), precision="day", dose_amount=10, dose_unit="mg")
-    verify("linda_pressure")
-    raised = facts()["blood pressure.pdf", "disagrees"]
-    assert raised["reached"] and raised["log_holds"] == [10]
-    verify("linda_cough")
+    rebuild.run_rebuild(world.context(), world.context().require())
     seen = facts()
     assert all(f["in_record"] for f in seen.values()), seen
     assert seen["blood pressure.pdf", "follow-up"]["reached"] and seen["cough.pdf", "follow-up"]["reached"]
     assert not seen["blood pressure.pdf", "diagnosis"]["reached"]
     assert not seen["cough.pdf", "stop"]["reached"]
-    # The later note says the medicine was stopped, so the app asks about that and no longer about the older dose.
-    assert not seen["blood pressure.pdf", "disagrees"]["reached"]
+    assert seen["blood pressure.pdf", "disagrees"]["reached"] and seen["blood pressure.pdf", "disagrees"]["log_holds"] == [10]
 
     # Settling it on the day of the note removes the app's row; it still counts.
     log(regimen.CHANGED, item_id=item, date=FIRST.isoformat(), precision="day", dose_amount=5, dose_unit="mg")

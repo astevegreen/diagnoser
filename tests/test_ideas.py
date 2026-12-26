@@ -239,14 +239,8 @@ def test_who_ruled_it_out_decides_the_button(shelf, by, offers):
     assert ("Add to Ruled out" in html) is offers
 
 
-@pytest.mark.parametrize("medicines", [("later",), ("keep",), ("yes",), ("yes", "undo", "later"), ("keep", "yes"), ("later", "later")])
-def test_verifying_points_at_what_was_ruled_out_and_the_form_puts_it_on_the_list(shelf, medicines):
-    """`medicines`: what the person does at each question about a medicine that comes between Verify and where they end up."""
-    text, reply, _ = DOCS["chat"]  # it names a medicine that isn't on the list
-    if len(medicines) == 2:  # and here a second one
-        text = text.rstrip("\n") + "\nFamotidine 20 mg\n"
-        reply = reply | {"med_mentions": [*reply["med_mentions"], {"line": len(text.splitlines()), "name_raw": "Famotidine", "dose_raw": "20 mg", "context": "med_list"}]}
-    doc = shelf.put("chat", text=text, reply=reply)
+def test_verifying_points_at_what_was_ruled_out_and_the_form_puts_it_on_the_list(shelf):
+    doc = shelf.put("chat")
     c = _client(shelf.fx)
     model = shelf.screen(doc)
     form = {"drawn_from": model["drawn_from"], "action": "verify", "authored_by": "ai", "doc_type": "other", "doc_date": "2025-03-14"}
@@ -257,24 +251,8 @@ def test_verifying_points_at_what_was_ruled_out_and_the_form_puts_it_on_the_list
     assert r.status_code == 303 and f"ruled=pa/{doc}" in r.headers["location"].replace("%2F", "/"), r.text[:400]
     where = r.headers["location"]
     page = c.get(where)
-    pointer = f'<a href="/review/pa/{doc}/rows">Add it to your Ruled out list</a>'
-    for does in medicines:
-        while does == "undo" and page.status_code == 303:  # offered where the last answer led
-            page = c.get(page.headers["location"])
-        assert pointer in page.text and (does == "undo" or '<section id="medicine-question">' in page.text)
-        if does == "later":
-            page = c.get(unescape(re.search(r'<a [^>]*href="([^"]*)"[^>]*>Decide later</a>', page.text)[1]))
-        else:
-            action = {"yes": "reconcile_add", "keep": "reconcile_dismiss", "undo": "reconcile_undo"}[does]
-            form = next(f for f in re.findall(r"<form.*?</form>", page.text, re.S) if f'value="{action}"' in f)
-            inputs = "".join(t for t in re.findall(r"<input[^>]*>", form) if "checkbox" not in t)
-            typed = dict(re.findall(r'<input[^>]*? name="([^"]*)"[^>]*? value="([^"]*)"', inputs)) | {"taking_now": "yes", "item_kind": "otc"}
-            page = c.post(unescape(re.search(r'action="([^"]*)"', form)[1]), data={k: unescape(v) for k, v in typed.items()}, headers=POST)
-            assert page.status_code == 303, re.findall(r"Not saved: [^<]*", page.text)
-            page = c.get(page.headers["location"])
     while page.status_code == 303:
         page = c.get(page.headers["location"])
-    assert "medicine-question" not in page.text
     assert f'<a href="/review/pa/{doc}/rows">Add it to your Ruled out list</a>' in page.text
     shelf.rebuild()
     rows = c.get(f"/review/pa/{doc}/rows").text

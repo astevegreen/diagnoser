@@ -100,8 +100,7 @@ def test_a_record_dated_outside_every_period_conflicts(fx):
 @pytest.mark.parametrize(
     "start, stop, day, context, kind",
     [
-        ("2026", None, "2026-06-01", "stopped", "date_conflict"),  # may have been running: the paper and the list disagree, so ask
-        ("2027", None, "2026-06-01", "stopped", None),  # not running yet on that day
+        ("2026", None, "2026-06-01", "stopped", None),  # started some time in 2026: maybe not yet running on that day
         ("2025-01-05", "2026-03", "2026-03-20", "med_list", None),  # stopped some time in March: maybe still running
         ("2026-03", None, "2026-02-27", "med_list", "date_conflict"),  # before the earliest day "March" can mean
         ("2025", "2026", "2027-01-02", "med_list", "date_conflict"),  # after the latest day "2026" can mean
@@ -366,7 +365,7 @@ def pfx(fx, run):
 
 def test_the_page_lists_the_open_questions(pfx):
     page = _client(pfx).get("/medications").text
-    assert 'id="reconcile"' in page and "lists Omeprazole, 20 mg. It isn’t on your list." in page and "says Examplestatin is 40 mg. Your list says 20 mg." in page
+    assert 'id="reconcile"' in page and "Omeprazole 20 mg" in page and "dose differs" in page
     scripts = re.findall(r"<script\b[^>]*>.*?</script>", page, re.I | re.S)
     assert len(scripts) == 1 and 'src="/static/enhance.js"' in scripts[0] and 'integrity="sha256-' in scripts[0]
     assert 'value="reconcile_link"' in page and 'value="reconcile_add"' in page
@@ -378,17 +377,17 @@ def _dose_row(fx):
     return {"key": row["key"], "row_key": row["row_key"]}
 
 
-def test_keeping_the_list_needs_no_reason_then_leaves_the_page(pfx):
+def test_dismiss_needs_a_reason_then_leaves_the_page(pfx):
     c = _client(pfx)
     key = "dose_mismatch:a000000000000001:1:it-00000000000000a1"
     form = {"action": "reconcile_dismiss"} | _dose_row(pfx)
-    before = events.read(pfx.data_root, regimen.EVENT_KINDS)
     r = _post(c, form)
+    assert r.status_code == 422 and "give a reason" in r.text
+    r = _post(c, form | {"reason": "the letter is wrong"})
     assert r.status_code == 303 and "msg=rec_dismissed" in r.headers["location"]
-    assert "is 40 mg" not in c.get("/medications").text
-    assert events.read(pfx.data_root, regimen.EVENT_KINDS) == before
+    assert "dose differs" not in c.get("/medications").text
     (ev,) = [e for _, e in events.read(pfx.data_root, (reconcile.ANSWERED,), "pa")]
-    assert (ev["key"], ev["action"], ev.get("reason")) == (key, "dismiss", None)
+    assert (ev["key"], ev["action"], ev["reason"]) == (key, "dismiss", "the letter is wrong")
 
 
 def test_add_from_a_mention_writes_the_item_and_the_answer(pfx):

@@ -13,9 +13,6 @@ A phone answer imported on both machines before Drive syncs is in both machines'
 `once_per_answer` keeps one copy per (profile, `response_id`, kind, item), the first in rebuild's order, so
 `rebuild` and `read` (the page) count it once and keep the same copy. An event that names the dropped copy (an
 edit made on that machine before the sync) is read as naming the kept one.
-
-`standing` leaves out two more kinds of event, in `rebuild` and in `read` alike, so no reader needs to know of them: what
-the person took back (`UNDONE`), and the second copy of an answer that two machines wrote alike. The files keep them all.
 """
 
 from __future__ import annotations
@@ -155,77 +152,6 @@ def once_per_answer(keyed: Iterable[tuple[tuple, str, dict]]) -> tuple[list[tupl
     return kept, dropped
 
 
-UNDONE = "reconciliation_undone"  # an answer to a question about a medicine, taken back: `{answer, log}`
-_ANSWERED = "reconciliation_answered"
-
-
-def _may_undo(ev: dict) -> bool:
-    return str(ev.get("kind")).startswith("regimen_") or ev.get("kind") == _ANSWERED
-
-
-def weighed(ev: dict) -> bool:
-    """Whether `standing` needs to see an event."""
-    return ev.get("kind") == UNDONE or _may_undo(ev) or bool(ev.get("item_id"))
-
-
-def _names_item(ev: dict) -> set[str]:
-    items = ev.get("items") if isinstance(ev.get("items"), list) else []
-    return {str(i) for i in (ev.get("item_id"), *items) if i}
-
-
-def standing(keyed: list[tuple[tuple, str, dict]]) -> set[tuple[str, str]]:
-    """(profile, id) of each event that doesn't count, from every event of the profile that names a medicine or answers a
-    question about one, in rebuild's order:
-
-    - what an `UNDONE` event names: `answer`, the id of an answer, with any other answer to the same question made before
-      it, and `log`, the ids of the medicine entries that answer wrote. The log and the red flags are then as if the answer
-      had never been given. The same answer given on another machine that hadn't seen the undo goes with it, whichever clock
-      was ahead and however many there are; one given since, by a machine that had, says so (`again`, the ids of the answers
-      taken back before it) and counts. An undo that would take away an item that another entry still names (made on another
-      machine before the undo reached it) is void as a whole: nothing the person logged is lost to it;
-    - the same change written twice for one question, by two machines that hadn't seen each other's: the first stands."""
-    out: set[tuple[str, str]] = set()
-    if not any(ev.get("kind") == UNDONE or ev.get("reconciles") for _k, _who, ev in keyed):
-        return out
-    may = [(n, who, ev) for n, (_key, who, ev) in enumerate(keyed) if ev.get("id") and _may_undo(ev)]
-    new = {(who, ev.get("item_id")) for _n, who, ev in may if ev["kind"] == "regimen_item_added" and ev.get("reconciles")}
-
-    def said(who: str, ev: dict, item: bool = True) -> tuple | None:
-        """What an event answers a question with; None for one that answers none. Two machines give one new medicine two ids."""
-        its = ev.get("item_id") if item or (who, ev.get("item_id")) not in new else "new"
-        if ev["kind"] == _ANSWERED:
-            return who, json.dumps([ev.get("key"), ev.get("row_key"), ev.get("action"), its])
-        fields = ("reconciles", "kind", "name", "date", "precision", "dose_amount", "dose_unit", "frequency")
-        return (who, json.dumps([its, *(ev.get(f) for f in fields)], sort_keys=True)) if ev.get("reconciles") else None
-
-    for at, (_key, who, undo) in enumerate(keyed):
-        if undo.get("kind") != UNDONE:
-            continue
-        ids = {str(i) for i in (undo.get("answer"), *(undo["log"] if isinstance(undo.get("log"), list) else ())) if i}
-        mine = [(n, ev) for n, w, ev in may if w == who]
-        named = [ev for _n, ev in mine if str(ev["id"]) in ids]
-        asked = {(ev.get("key"), ev.get("row_key")) for ev in named if ev["kind"] == _ANSWERED}
-        alike = {said(who, ev, item=False) for ev in named} - {None}
-        since = [ev for _n, ev in mine if undo.get("answer") in (ev.get("again") or ())]
-        gone = {str(ev["id"]) for n, ev in mine if str(ev["id"]) in ids or not any(ev is s for s in since) and (
-            said(who, ev, item=False) in alike or n < at and ev["kind"] == _ANSWERED and (ev.get("key"), ev.get("row_key")) in asked)}
-        added = {str(ev.get("item_id")) for _n, ev in mine if str(ev["id"]) in gone and ev["kind"] == "regimen_item_added"}
-        held = {i for _k, w, ev in keyed if w == who and str(ev.get("id")) not in gone and (w, str(ev.get("id"))) not in out for i in added & _names_item(ev)}
-        if held & {str(ev.get("item_id")) for ev in named}:
-            continue
-        # a copy of the item that something else names stays, with what was written of it
-        out |= {(who, str(ev["id"])) for _n, ev in mine if str(ev["id"]) in gone and str(ev.get("item_id")) not in held}
-    live = set()
-    for _n, who, ev in may:
-        what = said(who, ev)
-        if (who, str(ev["id"])) in out or what is None or ev["kind"] in ("regimen_item_added", _ANSWERED):
-            continue
-        if what in live:
-            out.add((who, str(ev["id"])))
-        live.add(what)
-    return out
-
-
 def _issue_of(ev: dict) -> str:
     """The id of the issue a report makes: its own, or (a phone report has none) its event's."""
     return str(ev.get("issue_id") or "is-" + str(ev.get("id", "")).removeprefix("ev-"))
@@ -267,8 +193,7 @@ def problem(root: Path, profile: str | None = None) -> str:
 
 
 def read(root: Path, kinds: tuple[str, ...] | None, profile: str | None = None) -> list[tuple[str, dict]]:
-    """(profile, event) for each event of these kinds (None: of every kind, answers taken back included, as a search
-    for what the person ever wrote needs) in the files, in rebuild's order. Unreadable lines are skipped, as in `scan`.
+    """(profile, event) for each event of these kinds (None: of every kind) in the files, in rebuild's order. Unreadable lines are skipped, as in `scan`.
 
     The order is the cache's `ORDER BY ts, day, machine, seq` (the file's day and machine, the line number),
     so the page and the cache agree on which of two same-second events came last.
@@ -294,15 +219,9 @@ def read_keyed(root: Path, kinds: tuple[str, ...] | None, profile: str | None = 
     return _read(root, kinds, profile)[0]
 
 
-def read_about(root: Path, profile: str) -> list[tuple[str, dict]]:
-    """Every event of a profile that names a medicine or answers a question about one, whatever its kind, less what `standing` leaves out."""
-    return [(who, ev) for _key, who, ev in _read(root, (), profile, about_medicines=True)[0]]
-
-
-def _read(root: Path, kinds: tuple[str, ...] | None, profile: str | None, about_medicines: bool = False) -> tuple[list[tuple[tuple, str, dict]], int]:
+def _read(root: Path, kinds: tuple[str, ...] | None, profile: str | None) -> tuple[list[tuple[tuple, str, dict]], int]:
     """(`read_keyed`'s events, how many files or folders couldn't be opened)."""
     out = []
-    about = []  # what `standing` weighs, whatever kinds were asked for
     skipped = 0
     base = root / "events" / profile if profile else root / "events"
 
@@ -326,20 +245,8 @@ def _read(root: Path, kinds: tuple[str, ...] | None, profile: str | None, about_
             continue
         for seq, _status, ev in scan(data):  # as rebuild reads them; a line it refuses is skipped here
             # phone answers of every kind: an event read here may name one of their dropped copies
-            if not isinstance(ev, dict):
-                continue
-            place = ((str(ev.get("ts") or ""), day, machine, seq, who), who, ev)
-            if kinds is None or ev.get("kind") in kinds or ev.get("via") == "phone":
-                out.append(place)
-            if weighed(ev):
-                about.append(place)
-    if about_medicines:
-        about.sort(key=lambda o: o[0])
-        gone = standing(about)
-        return [o for o in once_per_answer(about)[0] if (o[1], str(o[2].get("id"))) not in gone], skipped
+            if isinstance(ev, dict) and (kinds is None or ev.get("kind") in kinds or ev.get("via") == "phone"):
+                out.append(((str(ev.get("ts") or ""), day, machine, seq, who), who, ev))
     out.sort(key=lambda o: o[0])
-    if wanted := {k for k in kinds or () if _may_undo({"kind": k})}:
-        gone = standing(sorted(about, key=lambda o: o[0]))
-        out = [o for o in out if o[2].get("kind") not in wanted or (o[1], str(o[2].get("id"))) not in gone]
     kept = once_per_answer(out)[0]  # each key holds its kind and profile, so reading fewer of either keeps the same copy
     return [o for o in kept if kinds is None or o[2].get("kind") in kinds], skipped
