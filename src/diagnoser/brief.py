@@ -612,12 +612,12 @@ def ranges_line(brief: dict) -> str:
 
 def _dose(p: dict) -> str:
     """A period's dose and how often, whole: the log takes any number of times a day or of days between."""
-    from diagnoser.regimen import FREQUENCIES
+    from diagnoser import regimen
 
     number = regimen.number_text
     freq = json.loads(p["frequency"] or "{}")
     text = freq.pop("text", None)
-    often = next((label for label, choice in FREQUENCIES.items() if choice == freq), None)
+    often = next((label for label, choice in regimen.FREQUENCIES.items() if choice == freq), None)
     if not often and freq:
         often = f"{number(freq['per_day'])} times a day" if "per_day" in freq else f"every {number(freq['every_days'])} days"
     amount = None if p["dose_amount"] is None else number(p["dose_amount"])
