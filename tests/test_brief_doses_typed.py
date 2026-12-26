@@ -65,7 +65,7 @@ def test_a_stopped_medicine_gives_the_dose_that_was_taken(afx):  # noqa: F811
 
 def test_a_new_dose_with_no_date_never_gets_the_plan_s_first_day(afx):  # noqa: F811
     one = _add(afx, 1, "Planmed", "2026-11-01", **_mg(5))
-    _change(afx, 1, one, None, "unknown", 20)
+    _change(afx, 1, one, None, "unknown", 20, saved=DAY)
     _plan(afx, 1, one, ("2026-11-01", "2026-12-25"))
     two = _add(afx, 2, "Tworanges", "2026-10-01", **_mg(5))
     _change(afx, 2, two, None, "unknown", 20)

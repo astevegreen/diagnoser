@@ -11,7 +11,8 @@ from datetime import timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import brief, dates, events, medications, regimen, safety_rules
+from diagnoser import brief, dates, events, medications, rebuild, regimen, safety_rules, versioning
+from diagnoser.errors import UserError
 from diagnoser.rebuild import build, run_rebuild
 from diagnoser.serve.app import ServeState, create_app
 
@@ -264,5 +265,48 @@ def test_a_stop_taken_back_leaves_nothing_of_its_day(fx):
     after = medications.load(fx.data_root, "pa")
     assert json.dumps(after.periods) == json.dumps(before.periods) and not after.skipped
     assert _on_brief(fx)["now"] == ["5 mg"]
-    _stop(fx, "2026-11", saved="2026-12-03")  # stopped for good, once it had been taken
-    assert _is_taken_and_stopped(fx)
+
+
+@pytest.mark.parametrize("value", COARSE)
+@pytest.mark.parametrize(("again", "never"), [("2026-11-22", True), ("2026-12-03", False)])
+def test_a_stop_taken_back_and_entered_again_counts_from_its_new_day(fx, value, again, never):
+    _planned(fx)
+    _put(fx, regimen.STOP_UNDONE, "2026-11-21", stop_id=_stop(fx, value))
+    _stop(fx, value, saved=again)
+    assert not medications.load(fx.data_root, "pa").skipped
+    assert _is_never_taken(fx) if never else _is_taken_and_stopped(fx)
+
+
+@pytest.mark.parametrize("value", COARSE)
+def test_a_dose_change_taken_back_gives_the_dose_before_its_days_again(fx, value):
+    _planned(fx)
+    before = medications.load(fx.data_root, "pa")
+    change = _put(fx, regimen.CHANGED, CANCELLED, **_of(value), **_mg(50))
+    assert [h[0] for h in _history(fx)] == ["50 mg"]
+    _put(fx, regimen.ENTRY_UNDONE, "2026-11-21", entry_id=change)
+    after = medications.load(fx.data_root, "pa")
+    assert json.dumps(after.periods) == json.dumps(before.periods) and not after.skipped
+    assert _on_brief(fx)["now"] == ["5 mg"] and [h[0] for h in _history(fx)] == ["5 mg"]
+    _stop(fx, value, saved="2026-12-03")
+    assert _is_taken_and_stopped(fx) and _on_brief(fx)["stopped"] == ["5 mg"]
+
+
+# ---- a database from before ---------------------------------------------------------------------------------------------------
+
+
+def test_a_database_that_lists_it_as_taken_isnt_used(fx, monkeypatch):
+    _planned(fx)
+    _stop(fx, "2026-11")
+    with monkeypatch.context() as m:
+        m.setattr(regimen, "no_later", lambda ev: None)
+        m.setattr(rebuild, "SCHEMA_VERSION", "m1.17-taken-back")
+        run_rebuild(fx.ctx, fx.cfg)
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM regimen_periods WHERE item_id = ?", (ITEM,)).fetchone() == (1,)
+    finally:
+        conn.close()
+    assert versioning.cache_skew(fx.ctx.cache_db, rebuild.SCHEMA_VERSION) == "older"  # what the page's notice goes by
+    with pytest.raises(UserError, match="rebuild"):
+        brief.current(fx.data_root, fx.ctx.cache_db, "pa", LATER)
+    assert _is_never_taken(fx)

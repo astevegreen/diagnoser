@@ -30,8 +30,8 @@ def _mg(amount):
     return {"dose_amount": amount, "dose_unit": "mg", "frequency": {"per_day": 1}}
 
 
-def _change(fx, n, item, date, precision, amount, minute=1):
-    _ev(fx, regimen.CHANGED, f"2026-01-06T{n:02}:{minute:02}:00Z", item_id=item, date=date, precision=precision, **_mg(amount))
+def _change(fx, n, item, date, precision, amount, minute=1, saved="2026-01-06"):
+    _ev(fx, regimen.CHANGED, f"{saved}T{n:02}:{minute:02}:00Z", item_id=item, date=date, precision=precision, **_mg(amount))
 
 
 def _plan(fx, n, item, *ranges):

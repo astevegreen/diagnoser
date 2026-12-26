@@ -344,7 +344,7 @@ def taken_near(log: regimen.Log, profile: object, drugs: Iterable[str], day: str
     """Whether the log may have one of `drugs` taken on `day`, or ended no longer before it than `window`. A date known
     only to the month or year, or not at all, counts as the day that keeps the rule on."""
     mine = {i for i, item in log.items.items() if item["profile"] == profile and item_matches(item, drugs)}
-    for p in log.effective():
+    for p in log.effective(by_saved=False):
         if p["item_id"] not in mine or regimen.bounds(p["start_date"], p["start_precision"])[0] > day:
             continue
         if not p["stop_precision"]:
