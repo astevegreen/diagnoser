@@ -619,7 +619,7 @@ def test_the_next_backup_removes_only_its_own_unfinished_files(fx, tmp_path):
     dest.mkdir()
     cfg.backup_recipients = [backup.make_key()[1]]
     mine = f"diagnoser-backup-2026-01-02-{cfg.machine_id}"
-    ours = [f"{mine}.tar.age.0123abcd.tmp", f"{mine}-2.tar.age.0123abcd.tmp"]
+    ours = [f"{mine}.tar.age.0123abcd.tmp", f"{mine}.tar.age.{cfg.machine_id}.0123abcd.tmp", f"{mine}-2.tar.age.{cfg.machine_id}.0123abcd.tmp"]
     others = [f"{mine}.tar.age", f"{mine}.tar.age.tmp", f"{mine}.tar.age.0123ABCE.tmp", f"{mine}.tar.age.0123abcd.tmp.txt", f"x{mine}.tar.age.0123abcd.tmp",
               "diagnoser-backup-2026-01-02-otherpc.tar.age.0123abcd.tmp", "notes.0123abcd.tmp"]
     fresh = f"{mine}.tar.age.89abcdef.tmp"  # another backup may be giving it its real name just now
@@ -630,10 +630,37 @@ def test_the_next_backup_removes_only_its_own_unfinished_files(fx, tmp_path):
     (dest / "deeper").mkdir()
     (dest / "deeper" / ours[0]).write_bytes(b"x")
     msg = backup.run_backup(fx.ctx, cfg, dest)
-    assert "Removed 2 unfinished file(s)" in msg
+    assert "Removed 3 unfinished file(s)" in msg
     left = {p.name for p in dest.iterdir()}
     assert not left & set(ours) and left >= {*others, fresh, "deeper"} and (dest / "deeper" / ours[0]).exists()
     assert "unfinished" not in backup.run_backup(fx.ctx, cfg, dest)
+
+
+@pytest.mark.parametrize("version", ["now", "before"])
+def test_a_computer_leaves_the_unfinished_file_of_one_named_like_its_second_backup(tmp_path, version):
+    names = {}
+    for machine, second in (("pc", False), ("pc", True), ("pc-2", False)):
+        target = tmp_path / f"diagnoser-backup-2026-01-02-{machine}{'-2' if second else ''}.tar.age"
+        path = target.with_name(f"{target.name}.{machine}.0123abcd.tmp" if version == "now" else f"{target.name}.{'0' if second else '1'}123abcd.tmp")
+        path.write_bytes(b"x")
+        os.utime(path, (1_700_000_000, 1_700_000_000))
+        names[machine, second] = path
+    assert backup.clear_leftovers(tmp_path, "pc") == (2 if version == "now" else 1)
+    assert not names["pc", False].exists() and names["pc-2", False].exists()
+    assert backup.clear_leftovers(tmp_path, "pc-2") == (1 if version == "now" else 0)  # from before: nobody can tell whose it is
+
+
+def test_the_unfinished_file_of_a_backup_names_its_computer(fx, tmp_path, monkeypatch):
+    dest, cfg, seen = tmp_path / "usb", fx.ctx.load(), []
+    dest.mkdir()
+    cfg.backup_recipients = [backup.make_key()[1]]
+    real = backup.write_tar
+    monkeypatch.setattr(backup, "write_tar", lambda *a, **k: (seen.extend(p for p in dest.iterdir()), real(*a, **k))[1])
+    backup.run_backup(fx.ctx, cfg, dest)
+    (tmp,) = seen
+    tmp.write_bytes(b"x")  # as if it had been cut short
+    os.utime(tmp, (1_700_000_000, 1_700_000_000))
+    assert f".tar.age.{cfg.machine_id}." in tmp.name and backup.clear_leftovers(dest, cfg.machine_id) == 1
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows keeps a file that another program holds open")
