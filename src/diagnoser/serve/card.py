@@ -1,9 +1,13 @@
-"""The large-print card (owner, 26 Dec 2026): the medicines taken now, the open issues as "Conditions" and the
-allergies of one person, to print and carry.
+"""The large-print card (owner, 26 Dec 2026): the medicines taken now, the active issues and the allergies of one
+person, to print and carry.
 
 It takes its content from the brief (`brief.current`), so the two can't disagree: the same medicines and doses
 (`regimen.standings`), issues and allergies, and the brief's own sentences where something is unconfirmed, waiting
-or not on file. Unlike the brief it lists every open issue. It writes nothing. Its Print button is the brief
+or not on file. Unlike the brief it lists every open issue.
+
+Of those three sections it leaves out what the brief prints: the stopped medicines, the test-confirmed negatives,
+each medicine's kind, and each issue's history and severities (and the cited page of an allergy, as the card has no
+pages after it). It writes nothing. Its Print button is the brief
 preview's script (`brief-preview.js`), so the page asks for `SCRIPT_CSP`.
 """
 
@@ -43,10 +47,11 @@ def card_router(state, render, load) -> APIRouter:
             422 if error else 200,
             headers={"Content-Security-Policy": SCRIPT_CSP},
             mode=state.mode,
+            configured=root is not None,
             profile=active,
             brief=made,
             s=made["sections"] if made else None,
-            who=brief.identity(root, active) if made else {},
+            identity=brief.identity(root, active) if made else {},
             allergy=now,
             may_be_one=brief.MAY_BE_ONE,
             papers_said=papers_left.lines(made.get("papers")) if made else [],

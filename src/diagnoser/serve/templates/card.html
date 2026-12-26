@@ -4,7 +4,7 @@
 {% block body %}
 <p class="upkeep-back no-print"><a href="/">← Home</a></p>
 <header class="page-head">
-  <h1>Medicines, conditions and allergies</h1>
+  <h1>Medicines, active issues and allergies</h1>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
@@ -12,6 +12,9 @@
 
 {% if error %}
 <p class="banner fail" role="alert">{{ error | linked }}.</p>
+<p><a href="/setup" class="btn-link big">Open Setup</a></p>
+{% elif not configured %}
+<p class="banner warn">This computer isn't set up yet. Ask the person who set this up to finish it.</p>
 <p><a href="/setup" class="btn-link big">Open Setup</a></p>
 {% elif not brief %}
 <p class="banner warn">No person has been added yet.</p>
@@ -29,9 +32,9 @@
 {% endif %}
 
 <div class="large-card">
-  <p class="card-who">Name: <strong>{{ who.name or "______________" }}</strong><br>
-    Date of birth: <strong>{{ who.birth_date | day_words if who.birth_date else "______________" }}</strong></p>
-  <p>Prepared by the patient &middot; not medical advice &middot; {{ brief.generated | day_words }}{% if not who.name %} &middot; profile {{ brief.profile }}{% endif %}</p>
+  <p class="card-who">Name: <strong>{{ identity.name or "______________" }}</strong><br>
+    Date of birth: <strong>{{ identity.birth_date | day_words if identity.birth_date else "______________" }}</strong></p>
+  <p>Prepared by the patient &middot; not medical advice &middot; {{ brief.generated | day_words }}{% if not identity.name %} &middot; profile {{ brief.profile }}{% endif %}</p>
   {% for line in papers_said %}<p class="card-warn">{{ line }}</p>{% endfor %}
 
   {% set sec = s.medications %}
@@ -66,8 +69,8 @@
     {% endif %}
   </section>
 
-  <section aria-labelledby="card-conditions">
-    <h2 id="card-conditions">Conditions</h2>
+  <section aria-labelledby="card-issues">
+    <h2 id="card-issues">Active issues</h2>
     {% if s.issues.rows %}
     <ul class="card-list">
       {% for r in s.issues.rows %}
@@ -103,7 +106,8 @@
       <li><strong>{{ r.substance }}{% if r.certainty %} (not confirmed){% endif %}</strong>
         {% if r.reaction %}<div>Reaction: {{ r.reaction }}</div>{% endif %}
         {% if r.severity %}<div>Severity: {{ r.severity }}</div>{% endif %}
-        {% if r.basis %}<div>Basis: {{ r.basis }}{% if r.papers and r.papers > 1 %}, {{ r.papers }} papers{% endif %}</div>{% endif %}
+        {% set basis = [r.basis, r.papers ~ " papers" if r.papers and r.papers > 1] | select | join(", ") %}
+        {% if basis %}<div>Basis: {{ basis }}</div>{% endif %}
       </li>
       {% endfor %}
     </ul>

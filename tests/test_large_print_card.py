@@ -3,14 +3,17 @@
 import re
 from datetime import date, timedelta
 from html import unescape
+from html.parser import HTMLParser
 
 import pytest
 from fastapi.testclient import TestClient
 from markupsafe import escape
 from test_brief import _ev, _verified
+from test_brief_allergies import PEANUT, _staged
 from test_brief_whole_list import _add, _mg, _plan
 
-from diagnoser import allergy_log, brief, issues, medications, regimen
+from diagnoser import allergy_log, brief, issues, medications, papers_left, regimen
+from diagnoser.fixtures import OWNER, SPOUSE
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve import app as app_module
 from diagnoser.serve.app import CSP, SCRIPT_CSP, ServeState, create_app
@@ -48,6 +51,34 @@ def _section(html: str, name: str) -> str:
     return html.split(f'aria-labelledby="card-{name}">')[1].split("</section>")[0]
 
 
+class _Printed(HTMLParser):
+    """The page's words that print: everything outside a `.no-print` element."""
+
+    VOID = {"br", "img", "input", "meta", "link", "hr", "source", "col"}
+
+    def __init__(self, html: str) -> None:
+        super().__init__()
+        self.open: list[bool] = []
+        self.words: list[str] = []
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in self.VOID:
+            self.open.append("no-print" in (dict(attrs).get("class") or "").split())
+
+    def handle_endtag(self, tag):
+        if tag not in self.VOID and self.open:
+            self.open.pop()
+
+    def handle_data(self, data):
+        if not any(self.open):
+            self.words.append(data)
+
+
+def _printed(html: str) -> str:
+    return " ".join(" ".join(_Printed(html).words).split())
+
+
 def _brief(fx) -> dict:
     return brief.current(fx.data_root, fx.ctx.cache_db, "pa", limits={"issues": None})["sections"]
 
@@ -56,7 +87,7 @@ def _issue(fx, title, **more):
     issues.act(fx.data_root, "pa", {"action": "create", "title": title, **more}, "desktop")
 
 
-def test_medicines_conditions_and_allergies_are_the_briefs(fx):
+def test_medicines_issues_and_allergies_are_the_briefs(fx):
     medications.act(fx.data_root, "pa", {"action": "add", "name": "Examplepril", "item_kind": "rx", "date": "2026-02-01",
                                           "dose_amount": "5", "dose_unit": "mg", "frequency": "once a day"}, "desktop")
     for n in range(brief.LIMITS["issues"] + 2):  # more than one page of the brief lists
@@ -70,7 +101,7 @@ def test_medicines_conditions_and_allergies_are_the_briefs(fx):
     assert f"{med['name']} {med['dose']} Since: 1 Feb 2026" in said
     titles = [r["title"] for r in s["issues"]["rows"]]
     assert len(titles) == brief.LIMITS["issues"] + 2  # none is cut
-    assert all(t in _section(html, "conditions") for t in titles)
+    assert all(t in _section(html, "issues") for t in titles)
     (allergy,) = s["allergies"]["rows"]
     said = _text(_section(html, "allergies"))
     assert f"{allergy['substance']} Reaction: rash" in said and "not recorded" not in said
@@ -97,7 +128,7 @@ def test_an_empty_card_never_reads_as_no_allergies(fx):
     html, s = _card(_client(fx)), _brief(fx)
     assert "Allergies: not recorded" in _text(_section(html, "allergies"))
     assert s["medications"]["nothing"] in _text(_section(html, "medicines"))
-    assert "No active issues recorded for this profile." in _section(html, "conditions")
+    assert "No active issues recorded for this profile." in _section(html, "issues")
     assert "NKA" not in html
 
 
@@ -171,3 +202,76 @@ def test_home_with_no_person_offers_the_first_one_instead(fx):
     (fx.data_root / "private" / "profiles.toml").write_text("", encoding="utf-8")
     html = _client(fx).get("/").text
     assert "Add the first person" in html and "Paper for the doctor" not in html
+
+
+def test_papers_still_waiting_are_said_on_paper(fx, monkeypatch):
+    waiting = {"known": True, "unread": 2, "unchecked": 1, "unsorted": 0, "new_files": 0, "unreachable": False}
+    monkeypatch.setattr(papers_left, "waiting", lambda cfg, profile: dict(waiting))
+    run_rebuild(fx.ctx, fx.cfg)
+    said = _printed(_card(_client(fx)))
+    assert "2 papers in the folder haven't been read yet, so any results in them aren't on this page." in said
+    assert "1 paper was read but not checked yet, so results in it may be missing from this page." in said
+
+
+def test_unchecked_differences_are_said_on_paper(fx):
+    for name in ("Examplepril", "Demostatin"):
+        medications.act(fx.data_root, "pa", {"action": "add", "name": name, "item_kind": "rx", "date": "2026-02-01"}, "desktop")
+    _verified(fx, "e000000000000004", med_mentions=[{"name_raw": "Sampleformin", "context": "med_list", "page": 1}])
+    run_rebuild(fx.ctx, fx.cfg)
+    n = _brief(fx)["medications"]["open_reconciliation"]
+    assert n > 1
+    assert f"{n} differences between this list and the patient's papers are not checked yet" in _printed(_card(_client(fx)))
+
+
+def test_an_imported_file_that_is_gone_is_said_on_paper_above_the_allergies(fx, monkeypatch):
+    monkeypatch.setattr(allergy_log.Standing, "unchecked", property(lambda self: True))
+    allergy_log.act(fx.data_root, "pa", {"action": "add", "substance": "Synthetic peanut"}, "desktop", "2026-11-30")
+    run_rebuild(fx.ctx, fx.cfg)
+    said = _printed(_section(_card(_client(fx)), "allergies"))
+    assert said.index(f"Allergies: {brief.MAY_BE_ONE}") < said.index("Synthetic peanut")
+
+
+def test_no_listed_allergy_but_a_paper_that_may_name_one_is_said_on_paper(fx):
+    run_rebuild(fx.ctx, fx.cfg)
+    _staged(fx, allergies=[PEANUT])
+    assert f"Allergies: {brief.MAY_BE_ONE}" in _printed(_section(_card(_client(fx)), "allergies"))
+
+
+def test_the_number_of_papers_prints_without_a_basis(fx):
+    for doc in ("e000000000000005", "e000000000000006"):
+        _verified(fx, doc, allergies=[{"substance": "Synthetic peanut", "page": 1}])
+    run_rebuild(fx.ctx, fx.cfg)
+    (row,) = _brief(fx)["allergies"]["rows"]
+    assert row["papers"] == 2 and not row["basis"]
+    assert "Basis: 2 papers" in _printed(_section(_card(_client(fx)), "allergies"))
+
+
+def _own(fx, profile: str, word: str) -> None:
+    medications.act(fx.data_root, profile, {"action": "add", "name": f"{word}med", "item_kind": "rx", "date": "2026-02-01"}, "desktop")
+    issues.act(fx.data_root, profile, {"action": "create", "title": f"{word} issue"}, "desktop")
+    allergy_log.act(fx.data_root, profile, {"action": "add", "substance": f"{word} nut"}, "desktop", "2026-11-30")
+
+
+def test_one_persons_card_never_holds_anothers(fx):
+    _own(fx, "pa", "Alphaword")
+    _own(fx, "pb", "Betaword")
+    run_rebuild(fx.ctx, fx.cfg)
+    c = _client(fx)
+    for html in (_card(c, profile="pb"), _card(c, profile="")):  # then the choice stays, without an address that names it
+        card = html.split('<div class="large-card">')[1].split("</main>")[0]
+        assert f"Name: {SPOUSE}" in _text(card) and OWNER not in card
+        assert all(f"Betaword{end}" in card for end in ("med", " issue", " nut")) and "Alphaword" not in card
+
+
+def test_an_unknown_person_changes_no_choice(fx):
+    run_rebuild(fx.ctx, fx.cfg)
+    c = _client(fx)
+    assert c.get("/card", params={"profile": "pb"}).headers.get("set-cookie")
+    assert not c.get("/card", params={"profile": "zz"}).headers.get("set-cookie")
+
+
+def test_a_broken_machine_config_is_not_said_to_be_nobody_added(fx, monkeypatch):
+    monkeypatch.setattr(app_module, "_load", lambda state: None)
+    html = _card(_client(fx))
+    assert "This computer isn't set up yet." in unescape(html) and 'href="/setup"' in html
+    assert "No person has been added" not in html
