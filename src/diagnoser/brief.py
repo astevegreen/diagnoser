@@ -749,11 +749,19 @@ def _same(text: str | None) -> str:
     return " ".join((text or "").split()).casefold()
 
 
+def _rated(reaction: str | None, severity: str | None) -> str | None:
+    """A reaction with its severity beside it; one severity for several reactions is said of all of them."""
+    if not severity or not _same(reaction):
+        return f"severity: {severity.strip()}" if severity else reaction
+    return f"{reaction.strip()} ({'all ' if ';' in reaction else ''}{severity.strip()})"
+
+
 def _merged(rows: list[dict], cites: _Cites | None = None) -> list[dict]:
     """One row for each allergen, the stated ones first. Two rows are one allergen only when their names are the same but
     for case and spaces, or their RxCUIs are. A merged row keeps every different name, reaction and severity, the strongest
     basis and the number of papers, and cites the papers that those came from. What only a suspected row says of an
-    allergen that another states is marked as not confirmed."""
+    allergen that another states is marked as not confirmed. Where the rows differ in severity, each stands beside its own
+    reaction ("hives (mild); wheeze (severe)", "severity: severe" with no reaction) and none on its own."""
     groups: list[tuple[set[str], list[dict]]] = []
     for r in rows:
         name = _same(r["substance"])
@@ -764,10 +772,13 @@ def _merged(rows: list[dict], cites: _Cites | None = None) -> list[dict]:
     for _keys, group in groups:
         group.sort(key=lambda r: (r["certainty"] is not None, _same(r["substance"])))  # stable: else in the order they were read
         lead, told = group[0], []  # `told`: the rows that add something
-        row = {k: lead[k] for k in _ALLERGY_ROW}
+        row, said = {k: lead[k] for k in _ALLERGY_ROW}, group
+        rated = {_same(r["reaction"]) for r in group if r["severity"] and r["certainty"] == lead["certainty"]}  # said again without one: nothing new
+        if len({_same(r["severity"]) for r in group if r["severity"] or _same(r["reaction"]) and _same(r["reaction"]) not in rated}) > 1:
+            said = [r | {"reaction": _rated(r["reaction"], r["severity"]), "severity": None} for r in group if r["severity"] or _same(r["reaction"]) not in rated]
         for key in ("substance", "reaction", "severity"):
             parts: dict[str, str] = {}
-            for r in group:
+            for r in said:
                 if (same := _same(r[key])) and same not in parts:
                     parts[same] = r[key].strip() + (" (not confirmed)" if key != "substance" and r["certainty"] and not lead["certainty"] else "")
                     if not any(r is t for t in told):
