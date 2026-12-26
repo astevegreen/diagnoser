@@ -106,6 +106,14 @@ def test_one_and_many(n, words):
     assert papers_left.lines(papers_left.UNKNOWN | {"known": True}) == []
 
 
+@pytest.mark.parametrize(("left", "line"), [
+    ({"known": False}, "Whether other papers still wait to be read isn't known here, so anything in them, such as a result, a medicine or an allergy, may be missing from this page."),
+    ({"unsorted": 1}, "1 file in the folder waits for an answer (whose it is, or whether a picture is a paper), so anything in it, such as a result, a medicine or an allergy, isn't on this page."),
+    ({"new_files": 2}, "2 files were added or changed since the folder was last looked through, so anything in them, such as a result, a medicine or an allergy, may be missing from this page.")])
+def test_the_other_lines_name_what_may_be_missing_too(left, line):
+    assert papers_left.lines(papers_left.UNKNOWN | {"known": True} | left) == [line]
+
+
 def test_checked_results_inside_their_range_say_what_they_cover(fx):
     _verified(fx, "e0000000000000a1", lab_results=[_lab("Sodium", 140, 135, 145, day="2026-03-02")])
     said = _box(_brief(fx))

@@ -287,17 +287,24 @@ def _choice(form: dict, key: str, choices: tuple[str, ...], label: str) -> str |
 
 IN_PREGNANCY = "Diagnoser doesn't judge blood pressure in pregnancy. Ask your doctor or midwife about this reading."  # the owner's words, 26 Dec 2026
 _PREGNANT = re.compile(r"\bpregnan(?:t|cy)\b", re.IGNORECASE)
-# A title that speaks of a pregnancy that isn't now: hoped for, over, or ruled out.
-_NOT_NOW = re.compile(r"\b(?:not|no|non|never|isn't|trying|try|tries|want\w*|wish\w*|hop(?:e|es|ing)|plan\w*|get|getting|become|becoming|before|"
-                      r"after|since|past|previous\w*|prior|former|last|history|lost|loss|ended|post|prevent\w*|avoid\w*|test\w*)\b", re.IGNORECASE)
+# The parts of a title that name a pregnancy hoped for, over, ruled out or somebody else's. They are taken out before the title is
+# read, so "Pregnant after a lost pregnancy" still counts, and so does any title this doesn't know: the sentence judges nothing.
+_NOT_NOW = re.compile(
+    r"\b(?:not|non|never|no|isn't|wasn't)[\s-]+(?:(?:yet|longer|current)\s+)?pregnan\w*"
+    r"|\bto\s+(?:get|be|become|fall)\s+pregnant|(?<!since )(?<!after )\b(?:get|getting|becoming)\s+pregnant"
+    r"|\b(?:hop(?:e|es|ing)|plan|plans|planning|try|trying|wish|wishes|wishing)\s+(?:for\s+)?(?:an?\s+)?pregnancy"
+    r"|\b(?:history\s+of|past|previous|prior|former|last|lost|ended|terminated|failed|ectopic|before|after|since|post|miscarriage\s+of|termination\s+of)"
+    r"[\s-]+(?:(?:an?|the|my|ectopic|lost|last|previous|first|second|third)\s+)*pregnanc(?:y|ies)"
+    r"|(?<!positive )\bpregnancy\s+test(?!.*positive)|\bpregnancy\s+(?:loss|lost|ended|terminated|prevention|planning)"
+    r"|\b(?:wife|partner|girlfriend|daughter|sister|mother|friend)(?:'s|\s+is|\s+was)?\s+pregnan\w*", re.IGNORECASE)
 
 
 def in_pregnancy(root: Path, profile: str, reading: Reading) -> bool:
-    """Whether the reading is a blood pressure taken during a pregnancy the person has as an active issue."""
+    """Whether the reading is a blood pressure of someone with an active issue that says they are pregnant. Its onset isn't looked
+    at: it can be the day a sickness in the pregnancy began."""
     if reading.sign.key != "blood-pressure":
         return False
-    return any(i["status"] == "active" and _PREGNANT.search(i["title"]) and not _NOT_NOW.search(i["title"].replace("\u2019", "'"))
-               and reading.taken_at[:len(i["onset"] or "")] >= (i["onset"] or "")
+    return any(i["status"] == "active" and _PREGNANT.search(_NOT_NOW.sub(" ", i["title"].replace("\u2019", "'")))
                for i in issues.load(root, profile).issues.values())
 
 

@@ -303,7 +303,14 @@ def test_the_pregnancy_sentence_belongs_to_that_reading_and_person(fx):
 
 @pytest.mark.parametrize("title, onset, closed, said", [
     ("Second pregnancy", None, False, True), ("Nausea in pregnancy", "2024", False, True), ("PREGNANCY", "2024-05-02", False, True),
-    ("Pregnancy", "2024-05-03", False, False), ("Pregnancy", "2024-06", False, False), ("Pregnancy", None, True, False),
+    ("Nausea in pregnancy", "2024-05-03", False, True), ("Pregnancy", None, True, False),
+    *((t, None, False, True) for t in (
+        "Pregnant after IVF", "Pregnant again after miscarriage", "Pregnant, planned c-section", "Second pregnancy, previous c-section", "Pregnancy, last trimester",
+        "Pregnancy (last period 1 May)", "Pregnant, not sleeping", "Pregnancy with a history of high blood pressure", "High blood pressure since getting pregnant",
+        "Pregnant after a lost pregnancy", "Positive pregnancy test", "Pregnancy test positive")),
+    *((t, None, False, False) for t in (
+        "Not pregnant", "Not yet pregnant", "Wants to get pregnant", "Trouble getting pregnant", "Planning a pregnancy", "Pregnancy test negative", "Pregnancy loss",
+        "Terminated pregnancy", "Miscarriage of pregnancy", "Wife pregnant", "Tired after my second pregnancy")),
     ("Trying to get pregnant", None, False, False), ("Hoping to be pregnant", None, False, False), ("History of ectopic pregnancy", None, False, False),
     ("Lost pregnancy", None, False, False), ("Back pain since pregnancy", None, False, False), ("Isn\u2019t pregnant", None, False, False), ("High blood pressure", None, False, False),
 ])

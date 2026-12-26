@@ -79,8 +79,9 @@ def test_only_a_printed_mark_with_a_direction_counts_as_high_or_low(flag, way):
 
 
 @pytest.mark.parametrize("flag, counts", [
-    *((f, True) for f in ("A", "AA", "abnormal", "ABNORMAL", "Critical", "C", "*", "!", "Positive", "Detected", "High risk", "Out of range", "H/L", "(A)")),
-    *((f, False) for f in ("", None, 5, ".", " (.) ", "N", "Normal", "Negative", "NEG", "WNL", "within range", "H", "Low", "↑")),
+    *((f, True) for f in ("A", "AA", "abnormal", "ABNORMAL", "Critical", "C", "*", "!", "Positive", "Detected", "High risk", "Out of range", "H/L", "(A)", "See note")),
+    *((f, False) for f in ("", None, 5, ".", " (.) ", "N", "Normal", "Negative", "NEG", "WNL", "within range", "H", "Low", "↑",
+                           "Normal range", "Not abnormal", "None detected", "Unremarkable", "N/A", "None", "-", "\u2013", "Final")),
 ])
 def test_any_other_mark_counts_unless_it_plainly_means_normal(flag, counts):
     assert lab_marks.other(flag) is counts

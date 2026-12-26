@@ -5,7 +5,7 @@ sends the person to their doctor's office, in the owner's words (`sentence`, `ot
 
 **What counts** is a mark that was printed. One that says a direction (H, L, HH, LL, an arrow, and the same in words: `way`) is counted
 as high or low. Any other ("A", "Abnormal", "*", "Critical", "Positive") is counted apart, in a sentence of its own (`other`), unless it
-plainly means a normal result ("N", "Negative") or is only a dot or a bracket, as the brief reads marks too. Nothing is ever
+plainly means a normal result ("N", "Negative") or nothing ("Final", a dot, a dash). Nothing is ever
 worked out from a range, so a result printed outside its range without a mark isn't counted. Only `lab_results` rows are
 looked at, not `measurements` (gut bacteria, breath tests, lung function, bone density). The page says so under its list.
 
@@ -49,6 +49,10 @@ _STRONGER = frozenset({"critical", "critically", "crit", "c", "very", "extremely
 # "Above high normal", "Below lower panic limits": past the bound it names. "Above low normal" is past neither, so it says nothing.
 _PAST = re.compile(r"(?:above (?:high |upper )?|below (?:low |lower )?)(?:normal|(?:(?:normal|panic|reference) )?(?:range|limits?))")
 
+# More marks that mean a normal result or nothing, beside the brief's own list, which also decides what the brief prints.
+_PLAIN = NORMAL_FLAGS | {"normal range", "not abnormal", "no abnormality", "no abnormalities", "none detected", "not detected", "unremarkable", "not flagged",
+                         "no flag", "none", "n/a", "na", "f", "final"}
+
 MESSAGES = {
     "marks_seen": ("ok", "Taken off Home. The paper and its results are unchanged."),
     "marks_back": ("ok", "Back on Home."),
@@ -68,7 +72,7 @@ def way(flag) -> str | None:
 def other(flag) -> bool:
     """Whether the lab printed a mark that says neither high nor low, and that doesn't plainly mean a normal result."""
     said = " ".join(flag.casefold().split()).strip(_NO_FLAG) if isinstance(flag, str) else ""
-    return bool(said) and said not in NORMAL_FLAGS and way(flag) is None
+    return bool(said.strip("-\u2013\u2014 ")) and said not in _PLAIN and way(flag) is None
 
 
 def sentence(n: int) -> str:

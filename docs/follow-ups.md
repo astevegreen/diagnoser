@@ -993,8 +993,8 @@ For the owner. A medical question carries no recommendation.
 
 Technical, no owner decision needed:
 
-- [ ] **Someone pregnant with no issue that says so gets no sentence after a blood pressure** (small). Diagnoser has no other sign of a pregnancy until the pregnancy vocabulary of the set ranges is filled in. Once it is, `home_readings.in_pregnancy` should also read those periods.
-- [ ] **Rarer marks that do say a direction aren't counted** (small): `HHH`, `LLL`, "Out of range high", "Below reference", "Elevated" and full-width letters. The number in the sentence is then too low, and the page of marked results doesn't list the paper if it has no other mark (`lab_marks.way`).
+- [ ] **Someone pregnant with no issue that says so gets no sentence after a blood pressure** (small). Titles such as "Preeclampsia", "Gestational hypertension" and "Expecting a baby" don't count: the word pregnant or pregnancy has to be there. Diagnoser has no other sign of a pregnancy until the pregnancy vocabulary of the set ranges is filled in. Once it is, `home_readings.in_pregnancy` should also read those periods.
+- [ ] **Rarer marks that do say a direction get the sentence for other marks** (small): `HHH`, `LLL`, "Out of range high", "Below reference", "Elevated" and full-width letters. The paper is listed, but the number called high or low is too low (`lab_marks.way`).
 - [ ] **Marks in `measurements` rows aren't repeated**: gut bacteria, breath tests, lung function and bone density. The page of marked results says so.
 - [ ] **One report filed twice, or a long text in parts, gives one line on Home per file**, each with its own count.
 - [ ] **The brief and `lab_marks.py` each keep their own list of mark words** (`brief._WAYS`, `lab_marks._WAYS`). One list would keep them the same.
