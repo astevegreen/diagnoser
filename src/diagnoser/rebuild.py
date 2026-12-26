@@ -26,7 +26,7 @@ from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records, load_withheld
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m1.16-older-import-allergies"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
+SCHEMA_VERSION = "m1.17-taken-back"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -99,6 +99,9 @@ def _canon_json(obj) -> str:
 NOBODYS = "nobodys"  # a paper taken out of the records of whoever had it (not_mine.py): its row names nobody
 
 
+UNFINISHED = "unfinished"  # the copy that a move to another person began with, while the paper is still with the first
+
+
 def _read_staging(item: tuple[str, Path]) -> tuple[str, str | None]:
     rel, path = item
     raw = path.read_bytes()
@@ -112,6 +115,12 @@ def _read_staging(item: tuple[str, Path]) -> tuple[str, str | None]:
         return rel, None
     if data.get("status") == "skipped":
         return rel, NOBODYS if data.get("not_mine") else "skipped"
+    if data.get("moved_from"):
+        from diagnoser import not_mine
+
+        profile, name = rel.split("/")
+        if not_mine.unfinished(path.parents[2], profile, name[:-5], data):
+            return rel, UNFINISHED
     return rel, "staged"
 
 
@@ -195,8 +204,9 @@ def build(conn: sqlite3.Connection, root: Path, *, auto_read: bool = False) -> d
     staging_files = [(rel, p) for rel, p in iter_files(root / "staging") if rel.endswith(".json") and rel.count("/") == 1]
     verified_files = [(rel, p) for rel, p in iter_files(root / "verified") if rel.endswith(".json") and rel.count("/") == 1]
     with ThreadPoolExecutor(max_workers=8) as pool:
-        for rel, status in pool.map(_read_staging, staging_files):
-            if status:
+        # Of a paper with files in two folders, the one that waits on Review says whose it is.
+        for rel, status in sorted(pool.map(_read_staging, staging_files), key=lambda o: (o[1] == "staged", o[0])):
+            if status and status != UNFINISHED:
                 profile, name = rel.split("/")
                 said = {"profile": None, "status": "skipped"} if status == NOBODYS else {"profile": profile, "status": status}
                 docs.setdefault(name[:-5], {}).update(said)
@@ -206,7 +216,8 @@ def build(conn: sqlite3.Connection, root: Path, *, auto_read: bool = False) -> d
             doc_id = name[:-5]
             check_document(doc_id, v, docs.get(doc_id))
             if doc_id in records:
-                raise UserError(f"verified document {doc_id} is in more than one profile folder")
+                raise UserError(f"verified document {doc_id} is in more than one profile folder: it was checked for two people. On Inventory, "
+                                "under Every file, tick it, pick whose it is, and press Move them")
             records[doc_id] = v
             d = docs.setdefault(doc_id, {})
             d.update({k: v[k] for k in DOC_FIELDS if k in v})

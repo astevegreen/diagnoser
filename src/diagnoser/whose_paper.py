@@ -34,6 +34,7 @@ OTHER_NAME = "other_name"  # another name altogether
 BIRTH_DATE = "birth_date"  # another birth date
 REASONS = (FIRST_NAME, OTHER_NAME, BIRTH_DATE)
 FIELD = "paper_name"  # in the staging file
+CHECKED = "name_looked_at"  # there too: the page was compared with the person, whatever came of it
 TOP_LINES = 14  # where a line that is only a name is taken for the patient's
 
 _TITLES = frozenset("mr mrs ms miss mx master sir madam herr frau hr fr mme mlle monsieur madame sr sra srta sig signora signor dhr mevr mw jr sen iii ii".split())

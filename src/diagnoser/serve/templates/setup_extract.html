@@ -205,6 +205,10 @@
   <p id="whose-doubts" class="banner warn"><strong>{{ doubts | length }} paper(s) may be somebody else's.</strong> Look at the name on {{ "it" if doubts | length == 1 else "them" }} before you send {{ "it" if doubts | length == 1 else "them" }}: what was sent can't be taken back. If a paper isn't {% if names | length > 1 %}theirs, press "Not theirs?" beside it{% else %}yours, take the file out of your papers folder, then press Add new papers again{% endif %}. If it is, go on: this is only a reminder, and Review asks once more.</p>
   {% endif %}
 
+  {% if doubts.left %}
+  <p id="whose-left" class="banner warn"><strong>{{ doubts.left | length }} paper(s) haven't been looked at yet</strong> for the name printed on them. Open this page again to go on. If you start now, they are looked at first, on this computer: if one may be somebody else's, nothing is sent, and this page says which.</p>
+  {% endif %}
+
   {% if preview.uses_gemini_count %}
   <p class="banner {% if not has_gemini_key and not need_key %}warn{% else %}calm{% endif %}">
     <strong>Where they go:</strong> PDFs and pictures go to Google's Gemini AI reader as they are, with any name printed on the page. A file you or an AI chat wrote goes as you checked it. Text notes, Word files and web pages go there with the details on your privacy list masked first. What was sent can't be taken back.
@@ -304,6 +308,7 @@
     <input type="hidden" name="shown_pages" value="{{ plan.pages if one_batch else preview.pages }}">
     <input type="hidden" name="shown_files" value="{{ held.shown_files }}">
     <input type="hidden" name="shown_second_model" value="{% if held.second_pages %}{{ held.second_model }}{% endif %}">
+    <input type="hidden" name="shown_doubts" value="{{ doubts | join(' ') }}">
     {% if one_batch %}<input type="hidden" name="shown_batch" value="{{ chosen_type }}:{{ chosen_limit or '' }}">{% endif %}
     <details class="more-fields"{% if chosen_limit or chosen_type != "all" %} open{% endif %}>
     <summary>Read only some of them</summary>

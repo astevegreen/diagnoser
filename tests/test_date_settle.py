@@ -157,6 +157,23 @@ def _no_range(r):
     _rewrite(r, r.doc, record=record | {"lab_results": rows})
 
 
+def _name_never_compared(r):
+    """Read by a version that didn't look at the name printed on it: nobody would be told if it were somebody else's."""
+    staging = r.staged(r.doc)
+    del staging["name_looked_at"]
+    review.staging_path(r.root, "pa", r.doc).write_text(json.dumps(staging), encoding="utf-8")
+
+
+def _moved_here_by_hand(r):
+    _rewrite(r, r.doc, filed_by_hand=True)
+
+
+def _checked_for_another(r):
+    path = r.root / "verified" / "pb" / f"{r.doc}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{}", encoding="utf-8")
+
+
 def _name_listed_since(r):
     path = r.root / "private" / "identities.json"
     people = json.loads(path.read_text(encoding="utf-8"))
@@ -170,7 +187,7 @@ def _never_said(r):
     review.staging_path(r.root, "pa", r.doc).write_text(json.dumps(staging), encoding="utf-8")
 
 
-@pytest.mark.parametrize("gate", [_name_listed_since, _never_said, _off, _draft, _unqualified, _new_checks, _old_prompt, _checked_row, _unread, _wrong, _several_dates,
+@pytest.mark.parametrize("gate", [_name_never_compared, _moved_here_by_hand, _checked_for_another, _name_listed_since, _never_said, _off, _draft, _unqualified, _new_checks, _old_prompt, _checked_row, _unread, _wrong, _several_dates,
                                   _read_from_a_note, _a_verified_file_held, _a_waiting_file_held, _an_event_file_held, _another_author, _dismissed, _new_lab, _no_range])
 def test_every_other_gate_still_holds_it(held, gate):
     gate(held)

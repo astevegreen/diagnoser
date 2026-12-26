@@ -7,7 +7,8 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, issues, medications, regimen
+from diagnoser import brief, events, issues, medications, rebuild, regimen, versioning
+from diagnoser.errors import UserError
 from diagnoser.rebuild import build
 from diagnoser.serve.app import ServeState, create_app
 
@@ -132,3 +133,28 @@ def test_an_undo_that_names_a_doubled_answer_follows_the_copy_that_is_kept():
     assert events._renamed(ev, "pa", {("pa", "ev-b"): "ev-a"})["entry_id"] == "ev-a"
     ev = events.new(regimen.STOP_UNDONE, item_id=ITEM, stop_id="ev-b")
     assert events._renamed(ev, "pa", {("pa", "ev-b"): "ev-a"})["stop_id"] == "ev-a"
+
+
+def test_a_database_of_an_older_version_that_ignored_a_taken_back_dose_isnt_used(fx, monkeypatch):
+    root, item = fx.data_root, "it-00000000000000e1"
+    change = events.new(regimen.CHANGED, item_id=item, date="2024-06-01", precision="day", dose_amount=40, dose_unit="mg")
+    for n, e in enumerate((
+            events.new(regimen.ADDED, item_id=item, name="Examplestatin", item_kind="rx", ingredients=["Examplestatin"]),
+            events.new(regimen.STARTED, item_id=item, date="2024-01-05", precision="day", dose_amount=20, dose_unit="mg"),
+            change, events.new(regimen.ENTRY_UNDONE, item_id=item, entry_id=change["id"]))):
+        events.append(root, "pa", "desktop", e | {"ts": f"2025-02-05T09:0{n}:00Z"})
+    with monkeypatch.context() as m:
+        real = regimen.Log.apply
+        m.setattr(regimen.Log, "apply", lambda self, p, e: None if e.get("kind") == regimen.ENTRY_UNDONE else real(self, p, e))
+        m.setattr(rebuild, "SCHEMA_VERSION", "m1.16-older-import-allergies")
+        rebuild.run_rebuild(fx.ctx, fx.cfg)
+    assert versioning.cache_skew(fx.ctx.cache_db, rebuild.SCHEMA_VERSION) == "older"  # what the page's notice goes by
+    with pytest.raises(UserError, match="rebuild"):
+        brief.current(root, fx.ctx.cache_db, "pa")
+    rebuild.run_rebuild(fx.ctx, fx.cfg)
+    brief.current(root, fx.ctx.cache_db, "pa")
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    try:
+        assert conn.execute("SELECT dose_amount FROM regimen_periods WHERE item_id = ?", (item,)).fetchall() == [(20,)]
+    finally:
+        conn.close()

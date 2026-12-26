@@ -129,6 +129,7 @@ _env.filters["tour_rich"] = _tour.rich
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 SCRIPT_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
+_LISTS_STAY = "A medicine or an issue that you entered from a paper stays on the first person's lists: if it isn't theirs, take it off there."
 MESSAGES = {
     "confirmed": ("ok", "Confirmed. AI tools you use on this computer can now read your records through Diagnoser, with what is on your privacy lists hidden."),
     "agent_not_used": ("ok", "Saved: you don't use Claude or Antigravity on this computer. AI tools can't read your records through Diagnoser until you confirm the two settings."),
@@ -138,8 +139,11 @@ MESSAGES = {
     "noconfig": ("warn", "This computer isn't set up yet. Run `uv run diagnoser init <data root>` first."),
     "reextracted": ("ok", "Re-extracted under the current mapping; check the rows below."),
     "assigned": ("ok", "Saved. Your answers are kept when Diagnoser looks in your folders again."),
-    "papers_moved": ("ok", "Saved. A paper that was read already has left the lists, charts and briefs it was in, and waits on Review to be checked under the other person. To undo that, move it back here: it is then as it was."),
-    "papers_stay": ("warn", "Not every paper could be moved. One that came with a health-record file, has results waiting to be checked, or is in the other person's records already stays where it is. Open it on Review to see why."),
+    "papers_moved": ("ok", "Saved. A paper that was read already has left the lists, charts and briefs it was in, and waits on Review to be checked under the other person. " + _LISTS_STAY + " To undo the move, pick the first person here again. Until the other person has checked the paper, it goes back as it was; after that, it waits to be checked again."),
+    "papers_back": ("ok", "Saved. The papers are back with the person who had them before, as they were."),
+    "papers_mixed": ("ok", "Saved. A paper that came from the person you picked is back with them as it was. Any other that was read already waits on Review to be checked under them. " + _LISTS_STAY),
+    "papers_some": ("warn", "Some papers were moved, but not all. One that came with a health-record file, has results waiting to be checked, or is in the other person's records already stays where it is, and so does one whose file couldn't be written just now. Look at the list below. A paper that was moved after it was read waits on Review to be checked under the other person. " + _LISTS_STAY),
+    "papers_stay": ("warn", "No paper could be moved. One that came with a health-record file, has results waiting to be checked, or is in the other person's records already stays where it is, and so does one whose file couldn't be written just now. Open it on Review to see why, or try again."),
     "papers_unpicked": ("warn", "Nothing changed: tick the papers first, then pick whose they are."),
     "papers_failed": ("fail", "A file couldn't be written, so not every paper was moved. Look at the list below, then try again."),
     "folder_saved": ("ok", "Saved. Papers in that folder now belong to who you said."),
@@ -161,8 +165,8 @@ MESSAGES = {
     "verified": ("ok", "Verified and saved. Here is the next one."),
     "dismissed": ("ok", "Dismissed from the review queue. The original file was left untouched."),
     "reading_set_aside": ("ok", "The reading is set aside: the note is as it was. Reading it again is free."),
-    "not_mine": ("ok", "Taken out of these records, with everything read from it. The original file is untouched."),
-    "filed_under": ("ok", "Taken out of these records and filed under the other person, where it waits on Review to be checked."),
+    "not_mine": ("ok", "Taken out of these records, with everything read from it. The original file is untouched. A medicine or an issue that you entered from it yourself stays on their lists."),
+    "filed_under": ("ok", "Taken out of these records and filed under the other person, where it waits on Review to be checked. " + _LISTS_STAY + " To undo that later, open the paper under the other person and choose This paper isn't mine."),
     "put_back": ("ok", "Put back: the paper, and everything read from it, is in these records again."),
     "restored": ("ok", "Restored: the document is back in the review queue, with any draft you had."),
     "checkin_removed": ("ok", "Check-in removed. Its entry stays in the saved entries, marked removed."),
@@ -1276,17 +1280,21 @@ def create_app(state: ServeState) -> FastAPI:
             inv = model["inv"] = inventory_model(cfg)
             if not inv.get("error"):
                 model["printed"] = whose_peek.look(cfg, [r["e"] for r in inv["mixed"] if r["profile"] is None])
-        return _render("inventory.html", message=MESSAGES.get(msg), next_step=next_for_papers(cfg) if msg in ("assigned", "papers_moved", "pictures_saved", "folder_saved") else None, nav=build_nav_context(state, request, cfg), **model)
+        return _render("inventory.html", message=MESSAGES.get(msg), next_step=next_for_papers(cfg) if msg in ("assigned", "papers_moved", "papers_back", "papers_mixed", "papers_some", "pictures_saved", "folder_saved") else None, nav=build_nav_context(state, request, cfg), **model)
 
-    def give_papers(cfg, choices: dict[str, str]) -> str:
+    def give_papers(cfg, choices: dict[str, str], picked: bool = False) -> str:
         """Whose papers are, as the person said it on Inventory. Returns the message to show."""
         from diagnoser import not_mine, verifylock
 
-        changed, moved, refused = not_mine.give(cfg.data_root, choices, cfg.machine_id)
-        if moved:
+        done = not_mine.give(cfg.data_root, choices, cfg.machine_id, picked=picked, failed=state.log)
+        if done.moved or done.back:  # whatever happened to the others
             verifylock.hold(cfg.data_root, cfg.machine_id)
             _auto_rebuild(state, cfg)
-        return "papers_stay" if refused else "papers_moved" if moved else "assigned" if changed else "unchanged"
+        if done.refused:
+            return "papers_some" if done.changed else "papers_stay"
+        if done.moved:
+            return "papers_moved" if not done.back else "papers_mixed"
+        return "papers_back" if done.back else "assigned" if done.changed else "unchanged"
 
     @app.post("/inventory/move")
     async def move_papers(request: Request):
@@ -1300,7 +1308,7 @@ def create_app(state: ServeState) -> FastAPI:
         if not picked or not to:
             return RedirectResponse("/inventory?msg=papers_unpicked#files", status_code=303)
         try:
-            msg = await run_in_threadpool(give_papers, cfg, dict.fromkeys(picked, to))
+            msg = await run_in_threadpool(give_papers, cfg, dict.fromkeys(picked, to), True)
         except (UserError, OSError) as exc:
             state.log(exc)
             msg = "papers_failed"

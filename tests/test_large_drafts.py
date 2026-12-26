@@ -59,7 +59,7 @@ def test_a_report_of_200_rows_can_be_saved_and_verified(fx, client, doc):
 
 def test_over_1000_profile_choices_can_be_saved(fx, client, monkeypatch):
     got = {}
-    monkeypatch.setattr(not_mine, "give", lambda root, choices, machine: (got.update(choices) or len(choices), 0, []))
+    monkeypatch.setattr(not_mine, "give", lambda root, choices, machine, **how: got.update(choices) or not_mine.Given(len(choices)))
     form = {f"doc-{i:016x}": "pa" for i in range(1100)}
     r = client.post("/inventory/assign", data=form, headers=POST)
     assert (r.status_code, r.headers.get("location")) == (303, "/inventory?msg=assigned")

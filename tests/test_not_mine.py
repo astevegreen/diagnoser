@@ -1,11 +1,12 @@
 """ "This paper isn't mine": out of every list with all that was read from it, and back as it was. Synthetic papers only."""
 
 import json
+import pathlib
 import sqlite3
 
 import pytest
 
-from diagnoser import inventory, not_mine, review
+from diagnoser import brief, date_order, date_settle, evidence, inventory, not_mine, rebuild, review
 from diagnoser.errors import UserError
 from diagnoser.rebuild import build
 from test_review import POST, _client, _form, _id, rfx  # noqa: F401 - the fixture
@@ -94,3 +95,155 @@ def test_what_cant_be_taken_out_says_why(paper):
 def test_the_page_is_reached_from_a_checked_paper(paper):
     rows = _client(paper).get(f"/review/pa/{paper.doc}/rows")
     assert rows.status_code == 200 and f"/review/pa/{paper.doc}/not-mine" in rows.text
+
+
+def _bytes(fx):
+    return {p: p.read_bytes() for d in ("verified", "staging") for p in (fx.data_root / d).rglob(f"{fx.doc}.json")}
+
+
+def test_another_computers_older_database_is_refused_until_its_update(paper):
+    """The paper was taken out on the other computer, and the files came here: this database still counts it."""
+    root = paper.data_root
+    rebuild.run_rebuild(paper.ctx, paper.cfg)
+
+    def current(profile="pa"):
+        conn = sqlite3.connect(paper.ctx.cache_db)
+        try:
+            pid = conn.execute("SELECT profile_id FROM profiles WHERE token = ?", (profile,)).fetchone()[0]
+            evidence.check_current(conn, root, pid, profile)
+        finally:
+            conn.close()
+
+    for change in (lambda: not_mine.take_out(root, "pa", paper.doc, "laptop"), lambda: not_mine.put_back(root, "pa", paper.doc, "laptop")):
+        current()
+        change()
+        with pytest.raises(UserError, match="latest entries"):
+            current()
+        with pytest.raises(UserError, match="rebuild"):
+            brief.current(root, paper.ctx.cache_db, "pa")
+        rebuild.run_rebuild(paper.ctx, paper.cfg)
+    current()
+
+
+class Crash(BaseException):
+    """The computer went off: nothing after it runs, no clearing up either."""
+
+
+def test_a_move_cut_short_leaves_the_paper_with_one_person_and_can_be_finished(paper, monkeypatch):
+    root, doc = paper.data_root, paper.doc
+    files, real = _bytes(paper), pathlib.Path.unlink
+
+    def off(self, *a, **k):
+        if self.name == f"{doc}.json":
+            raise Crash
+        return real(self, *a, **k)
+
+    with monkeypatch.context() as m:
+        m.setattr(pathlib.Path, "unlink", off)
+        with pytest.raises(Crash):
+            not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+    assert review.staging_path(root, "pb", doc).exists() and review.verified_path(root, "pa", doc).exists()
+    assert not_mine.holder(root, doc) == "pa" and ("pb", doc) not in review.queue(root)
+    assert _rows(paper)["lab_results"] > 0 and _rows(paper, "pb") == {"documents": 0, "lab_results": 0}
+    with pytest.raises(UserError, match="still in .*'s records.*This paper isn't mine"):
+        review.verify(root, "pb", doc, _form(review.screen(root, "pb", doc)), "desktop")
+    not_mine.take_out(root, "pa", doc, "desktop", to="pb")  # the same press again
+    assert not_mine.holder(root, doc) == "pb" and not (review.verified_path(root, "pa", doc).exists() or review.staging_path(root, "pa", doc).exists())
+    not_mine.put_back(root, "pa", doc, "desktop")
+    assert _bytes(paper) == files
+
+
+def test_a_paper_dismissed_after_a_move_that_was_cut_short_turns_up_nowhere(paper, monkeypatch):
+    root, doc = paper.data_root, paper.doc
+    review.verified_path(root, "pa", doc).unlink()  # it waits on Review
+    with monkeypatch.context() as m:
+        m.setattr(not_mine._Steps, "event", lambda *a: (_ for _ in ()).throw(Crash))
+        with pytest.raises(Crash):
+            not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+    assert review.staging_path(root, "pb", doc).exists() and not_mine.holder(root, doc) == "pa"
+    data = json.loads(review.staging_path(root, "pa", doc).read_text(encoding="utf-8")) | {"status": "staged"}
+    review.staging_path(root, "pa", doc).write_text(json.dumps(data), encoding="utf-8")
+    review.dismiss(root, "pa", doc, "desktop")
+    assert not_mine.holder(root, doc) == "" and doc not in [d for _, d in review.queue(root)]
+
+
+def test_a_paper_checked_for_two_people_on_two_computers_is_settled_on_inventory(paper):
+    root, doc = paper.data_root, paper.doc
+    path = review.verified_path(root, "pb", doc)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(review.verified_path(root, "pa", doc).read_bytes())
+    with pytest.raises(UserError, match="checked for two people. On Inventory"):
+        _rows(paper)
+    r = _client(paper).post("/inventory/move", data={"pick": [doc], "to": "pb"}, headers=POST)
+    assert "msg=papers_" in r.headers["location"]
+    assert not_mine.holder(root, doc) == "pb" and _rows(paper)["lab_results"] == 0 and _rows(paper, "pb")["lab_results"] > 0
+
+
+def test_an_open_correction_comes_back_with_what_was_typed(paper):
+    root, doc = paper.data_root, paper.doc
+    review.reopen(root, "pa", doc, "desktop")
+    review.save_draft(root, "pa", doc, _form(review.screen(root, "pa", doc), **{"lab-0-value_raw": "31"}))
+    files = _bytes(paper)
+    for to in ("", "pb"):
+        not_mine.take_out(root, "pa", doc, "desktop", to=to)
+        not_mine.put_back(root, "pa", doc, "desktop")
+        assert _bytes(paper) == files
+    assert review.screen(root, "pa", doc)["labs"][0]["values"]["value_raw"] == "31"
+
+
+def test_dates_turned_for_the_other_person_never_get_into_the_checked_version(paper):
+    root, doc = paper.data_root, paper.doc
+    vp, sp = review.verified_path(root, "pa", doc), review.staging_path(root, "pa", doc)
+    v, s = (json.loads(p.read_text(encoding="utf-8")) for p in (vp, sp))
+    for rec in (v, s["record"]):  # printed 05/03/2025, month first by the setting of the first person
+        rec["doc_date"] = "2025-05-03"
+        for row in rec["lab_results"]:
+            row["collected_at"] = "2025-05-03"
+    v |= {"date_order": date_order.MONTH_FIRST, "date_order_basis": date_order.SETTING}
+    s |= {"date_order": {"proof": [], "ruled_out": [], "numeric": True, "either": True, "order": date_order.MONTH_FIRST, "basis": date_order.SETTING, "hold": False},
+          "date_reads": [{"table": "record", "i": None, "field": "doc_date", "printed": "05/03/2025", "iso": "2025-05-03"}] + [
+              {"table": "lab_results", "i": i, "field": "collected_at", "printed": "05/03/2025", "iso": "2025-05-03"} for i in range(len(v["lab_results"]))]}
+    vp.write_text(not_mine._dump(v), encoding="utf-8", newline="\n")
+    sp.write_text(not_mine._dump(s), encoding="utf-8", newline="\n")
+    files = _bytes(paper)
+    not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+    people = root / "private" / "profiles.toml"
+    text = people.read_text(encoding="utf-8")
+    people.write_text(text.replace("[profiles.pb]", f'[profiles.pb]\ndate_order = "{date_order.DAY_FIRST}"'), encoding="utf-8")
+    date_settle.rework(root, "pb", None)
+    assert json.loads(review.staging_path(root, "pb", doc).read_text(encoding="utf-8"))["record"]["doc_date"] == "2025-03-05"
+    not_mine.put_back(root, "pa", doc, "desktop")
+    assert _bytes(paper) == files
+
+
+def test_a_paper_goes_back_through_a_second_person_who_never_checked_it(paper):
+    root, doc = paper.data_root, paper.doc
+    files = _bytes(paper)
+    not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+    not_mine.take_out(root, "pb", doc, "desktop")  # it isn't theirs either
+    assert not_mine.holder(root, doc) == "" and not_mine.about(root, "pb", doc)["came_from"] == ["pa"]
+    assert not_mine.take_out(root, "pb", doc, "desktop", to="pa") == []
+    assert _bytes(paper) == files
+
+
+def test_a_name_listed_while_the_paper_was_away_is_masked_when_it_comes_back(paper):
+    root, doc = paper.data_root, paper.doc
+    vp = review.verified_path(root, "pa", doc)
+    rec = json.loads(vp.read_text(encoding="utf-8")) | {"clinician": "Dr Quennell Osterby"}
+    vp.write_text(not_mine._dump(rec), encoding="utf-8")
+    not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+    review.mask_and_rescrub(root, "pa", "Quennell Osterby", "names", "desktop")
+    not_mine.put_back(root, "pa", doc, "desktop")
+    assert not any(b"Quennell" in raw for raw in _bytes(paper).values())
+    assert not vp.exists() and ("pa", doc) in review.queue(root)  # nobody has checked it as it is now
+
+
+def test_the_pages_say_what_stays_and_how_to_undo_a_move(paper):
+    page = _client(paper)
+    text = page.get(f"/review/pa/{paper.doc}/not-mine").text
+    assert "To undo that later, open the paper under the other person and choose This paper isn't mine." in text
+    r = page.post(f"/review/pa/{paper.doc}/not-mine", data={"to": "pb"}, headers=POST)
+    assert "stays on the first person" in page.get(r.headers["location"]).text
+    assert "Put it back there, as it was before." in page.get(f"/review/pb/{paper.doc}/not-mine").text
+    review.verify(paper.data_root, "pb", paper.doc, _form(review.screen(paper.data_root, "pb", paper.doc)), "desktop")
+    assert "as it was before" not in page.get(f"/review/pb/{paper.doc}/not-mine").text  # it would have to be checked again

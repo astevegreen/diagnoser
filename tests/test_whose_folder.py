@@ -2,12 +2,16 @@
 printed name beside the question; and a paper goes to the other person at any time, read or not."""
 
 import json
+import re
+import sqlite3
 
 import pymupdf
 import pytest
 
-from diagnoser import extract, fixtures, inventory, not_mine, review, setup_page, whose_peek
+from diagnoser import extract, fixtures, inventory, not_mine, rebuild, review, sending, setup_page, whose_peek
+from diagnoser.errors import UserError
 from test_add_new_papers import POST, _client, _scan
+from test_review import _form
 
 DAD, HER = "Aldous Fennimore", "Petra Fennimore"
 LAB = "Glucose 95 mg/dL 70-99\nSodium 140 mmol/L 135-145\n"
@@ -110,7 +114,6 @@ def test_a_paper_already_read_stays_where_it_is_when_a_person_is_added(shared):
 
 def test_the_new_papers_page_warns_before_a_paper_is_sent(shared):
     shared.page.post("/inventory/assign", data={f"doc-{d}": "pb" for d in shared.ids.values()}, headers=POST)
-    from diagnoser import sending
     sending.set_authors(shared.data_root, dict.fromkeys(shared.ids.values(), "provider"))
     page = shared.page.get("/setup/run/extract").text
     assert "3 paper(s) may be somebody else's." in page and "before you send them" in page
@@ -146,10 +149,122 @@ def test_papers_move_before_and_after_they_were_read_and_back(shared):
 
 
 def test_nobody_outside_the_household_gets_a_paper(shared):
-    assert not_mine.give(shared.data_root, {shared.ids["one"]: "zz", "0" * 16: "pa"}, "desktop") == (0, 0, [])
+    assert not_mine.give(shared.data_root, {shared.ids["one"]: "zz", "0" * 16: "pa"}, "desktop") == not_mine.Given()
     assert _whose(shared)["one"] is None
 
 
 def test_the_practice_household_isnt_asked_again(fx):
     owners = inventory.root_owners(fx.data_root)
     assert owners == {"pa1": ["pa"], "pb1": ["pb"], "hh1": ["pa", "pb"]} and owners.nobody_said == {} and fixtures.OWNER
+
+
+def _all_hers(fx):
+    fx.page.post("/inventory/assign", data={f"doc-{d}": "pb" for d in fx.ids.values()}, headers=POST)
+
+
+def _check(fx, name, profile="pb", **more):
+    root, doc = fx.data_root, fx.ids[name]
+    form = _form(review.screen(root, profile, doc)) | {"authored_by": "provider", "whose": "mine", "doc_type": "letter"} | more
+    review.verify(root, profile, doc, form, "desktop")
+    return review.verified_path(root, profile, doc).read_bytes()
+
+
+def test_a_moved_paper_that_is_read_again_still_goes_back_as_it_was(shared):
+    root, doc = shared.data_root, shared.ids["one"]
+    _all_hers(shared)
+    _note(shared, "one")
+    checked = _check(shared, "one", doc_date="2025-03-09")
+    shared.page.post("/inventory/move", data={"pick": [doc], "to": "pa"}, headers=POST)
+    r = shared.page.post(f"/review/pa/{doc}/reextract", headers=POST)
+    assert r.headers["location"].endswith("msg=reextracted")
+    r = shared.page.post("/inventory/move", data={"pick": [doc], "to": "pb"}, headers=POST)
+    assert r.headers["location"] == "/inventory?msg=papers_back" and "as they were" in shared.page.get(r.headers["location"]).text
+    assert review.verified_path(root, "pb", doc).read_bytes() == checked and not review.staging_path(root, "pa", doc).exists()
+
+
+def test_a_paper_taken_out_isnt_read_again_over_what_was_checked(shared):
+    root, doc = shared.data_root, shared.ids["one"]
+    _all_hers(shared)
+    _note(shared, "one")
+    checked = _check(shared, "one")
+    not_mine.take_out(root, "pb", doc, "desktop")
+    rep = _note(shared, "one")
+    assert rep.staged == 0 and "taken out of pb's records" in next(iter(rep.skipped))
+    r = shared.page.post("/inventory/assign", data={f"doc-{d}": "pb" for d in shared.ids.values()}, headers=POST)
+    assert r.headers["location"] == "/inventory?msg=unchanged" and not_mine.holder(root, doc) == ""  # an answer sent along isn't one
+    r = shared.page.post("/inventory/move", data={"pick": [doc], "to": "pb"}, headers=POST)  # ticked for it: it goes back in
+    assert r.headers["location"] == "/inventory?msg=papers_back"
+    assert review.verified_path(root, "pb", doc).read_bytes() == checked
+
+
+def test_a_file_error_at_one_paper_leaves_no_old_database_for_the_others(shared, monkeypatch):
+    root, ids = shared.data_root, shared.ids
+    _all_hers(shared)
+    _note(shared, "one", "two")
+    _check(shared, "one"), _check(shared, "two")
+    rebuild.run_rebuild(shared.ctx, shared.cfg)
+    real = not_mine._Steps.remove
+    monkeypatch.setattr(not_mine._Steps, "remove", lambda self, path: (_ for _ in ()).throw(PermissionError(13, "held")) if path.stem == ids["two"] else real(self, path))
+    r = shared.page.post("/inventory/move", data={"pick": [ids["one"], ids["two"]], "to": "pa"}, headers=POST)
+    assert r.headers["location"] == "/inventory?msg=papers_some"
+    page = shared.page.get(r.headers["location"]).text
+    assert "couldn&#39;t be written just now" in page or "couldn't be written just now" in page
+    conn = sqlite3.connect(shared.ctx.cache_db)
+    try:
+        held = dict(conn.execute("SELECT doc_id, token || ' ' || status FROM documents JOIN profiles USING (profile_id)"))
+    finally:
+        conn.close()
+    assert held[ids["one"]] == "pa staged" and held[ids["two"]] == "pb verified"
+    assert not_mine.holder(root, ids["one"]) == "pa" and not_mine.holder(root, ids["two"]) == "pb"
+
+
+def test_a_person_added_to_someone_who_lived_alone_here_has_the_question_put(fx):
+    path = fx.data_root / "private" / "profiles.toml"
+    path.write_text('[profiles.pa]\ndisplay_name = "A"\nraw_roots = []\n', encoding="utf-8")
+    setup_page.give_folder(fx.data_root, fx.cfg, "hh1", ["pa"])
+    assert "own_folders" not in path.read_text(encoding="utf-8")  # nobody else was there to be left unticked
+    setup_page.add_profile(fx.data_root, fx.cfg, {"display_name": "Dad"})
+    assert inventory.root_owners(fx.data_root).nobody_said == {"hh1": "pa"}
+
+
+def _slow(monkeypatch):
+    """Two seconds go by between any two looks at the clock."""
+    now = [0.0]
+
+    def clock():
+        now[0] += 2
+        return now[0]
+
+    whose_peek._seen.clear()
+    monkeypatch.setattr(whose_peek.time, "monotonic", clock)
+
+
+def test_papers_there_was_no_time_to_look_at_are_named_and_looked_at_before_any_is_sent(shared, monkeypatch):
+    _all_hers(shared)
+    sending.set_authors(shared.data_root, dict.fromkeys(shared.ids.values(), "provider"))
+    _slow(monkeypatch)
+    page = shared.page.get("/setup/run/extract").text
+    left = int(re.search(r'id="whose-left"[^>]*><strong>(\d+) paper', page).group(1))
+    told = page.count("<strong>Look first:</strong>")
+    assert left > 0 and told < 3 and "are looked at first, on this computer" in page
+
+    def fields(page):
+        return {n: re.search(rf'name="{n}" value="([^"]*)"', page).group(1) for n in ("shown_pages", "shown_files", "shown_second_model", "shown_doubts")}
+
+    def press(page):
+        f = fields(page)
+        shown = setup_page.parse_shown(f["shown_pages"], f["shown_second_model"], f["shown_files"], None, f["shown_doubts"])
+        monkeypatch.setattr(extract, "run_extract", lambda *a, **k: pytest.fail("papers were sent"))
+        setup_page.run_extract_action(shared.state, shared.cfg, object(), shown=shown)
+
+    with pytest.raises(UserError, match="may be somebody else's, and the page you started from didn't say so yet"):
+        press(page)
+    page = shared.page.get("/setup/run/extract").text  # it looked at all of them
+    assert "haven't been looked at yet" not in page and page.count("<strong>Look first:</strong>") == 3
+    with pytest.raises(pytest.fail.Exception, match="papers were sent"):  # the person saw the reminder and goes on
+        press(page)
+
+
+def test_inventory_says_how_many_names_it_had_no_time_to_look_at(shared, monkeypatch):
+    _slow(monkeypatch)
+    assert "haven't been looked at yet for the name printed on them" in shared.page.get("/inventory").text

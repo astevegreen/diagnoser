@@ -829,10 +829,12 @@ Invented people again, so each finding was checked in the code or the app first.
 
 ## From wrong papers and mistakes (`fix/wrong-person-and-undo`, 26 Dec 2026)
 
-- [ ] **Papers read before the name check have none** (technical, small). Only those read from now on are compared with the name and birth date; an older paper with a relative's name says nothing. Papers with text of their own could be looked at again on this computer, at no cost, and listed once.
+- [ ] **Papers read before the name check have none** (technical, small). Only those read from now on are compared with the name and birth date; an older paper with a relative's name says nothing, but is no longer read automatically once its date order is known. Papers with text of their own could be looked at again on this computer, at no cost, and listed once.
 - [ ] **A scan is looked at only after it was sent** (technical). Reading its first page on this computer beforehand would name it in time, at some seconds a paper.
 - [ ] **The name check needs a full name on the privacy list** (technical, small). With only a first name there, the birth date alone is compared. Setup could ask for the full name when a person is added.
 - [ ] **A brief saved before a paper or a medicine entry was taken back keeps what it printed** (technical, small). It was true when it was made. Its page could say that something in it has been taken back since.
+- [ ] **Medicines and issues entered from a paper that is moved stay where they are** (technical). The page says so; it doesn't list which ones. It could, from the document each entry names.
+- [ ] **A power cut between the two last writes of an undo** (technical, very small window) leaves the paper back in place without its event. The next move or undo writes one.
 - [ ] **A paper that came in a health-record (FHIR) file can't be taken out on its own** (technical). The file is one person's as a whole; its rows can be dropped.
 - [ ] **A medicine's planned dates and a corrected start date can't be taken back with "That was a mistake"** (technical, small). Each has its own form that sets them again.
 - [ ] **A typed value isn't questioned on a scan whose reading was in doubt, or in a correction of one** (technical, known limit). There is no text to hold it against.

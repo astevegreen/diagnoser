@@ -21,7 +21,7 @@
   <ul>
     <li>The paper and everything read from it leave {{ me }}'s lists, charts, briefs and what an AI helper can see.</li>
     <li>The original file stays where it is, unchanged.</li>
-    <li>You can undo this: on the Review page, under Recently dismissed. A paper filed under someone else is filed back the same way.</li>
+    <li>You can undo this. If you just take it out, it is on the Review page, under Recently dismissed.{% if others %} If you file it under someone else, it waits there to be checked. To undo that later, open the paper under the other person and choose This paper isn't mine.{% endif %}</li>
   </ul>
   {% if saved %}<p class="muted">What you added to a list yourself, such as a medicine or an issue, stays there. For a medicine, use "That was a mistake" on the <a href="/medications?profile={{ profile }}">Medications page</a>. A brief you already saved or handed over still shows what it showed.</p>{% endif %}
   {% endif %}
@@ -31,7 +31,7 @@
       <legend>Whose is it?</legend>
       {% if not away %}<p><label class="checkbox-row"><input type="radio" name="to" value=""{% if not (picked if picked is not none else likely) %} checked{% endif %}> Nobody's here. Just take it out.</label></p>{% endif %}
       {% for token, name in others %}
-      <p><label class="checkbox-row"><input type="radio" name="to" value="{{ token }}" required{% if (picked if picked is not none else likely) == token %} checked{% endif %}> It's {{ name }}'s. {% if came_from == token %}Put it back there, as it was.{% else %}File it there; it waits on Review to be checked again.{% endif %}</label></p>
+      <p><label class="checkbox-row"><input type="radio" name="to" value="{{ token }}" required{% if (picked if picked is not none else likely) == token %} checked{% endif %}> It's {{ name }}'s. {% if token in came_from %}Put it back there, as it was before.{% else %}File it there; it waits on Review to be checked again.{% endif %}</label></p>
       {% endfor %}
     </fieldset>
     {% elif away %}

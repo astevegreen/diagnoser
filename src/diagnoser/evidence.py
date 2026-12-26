@@ -93,7 +93,8 @@ model worked from the records as they are. Everything comes from the cache.
 
 The check in step 1 covers the issue, check-in, medication, red-flag and ruling
 events, the ones that change which document rows count (a document verified or
-corrected, a row dropped or restored, a de-dup decision), and the set-range
+corrected, one dismissed, taken out as somebody else's or put back, a row dropped
+or restored, a de-dup decision), and the set-range
 decisions that change how a lab result is judged (`set_ranges.EVENT_KINDS`: a
 range accepted, changed or withdrawn, a test kept on its printed range, a
 pregnancy or menopause period, a fasting mark), and the home readings typed,
@@ -126,7 +127,7 @@ from diagnoser.measurements import VITAL
 from diagnoser.scrub import MASK, Scrubber
 
 VERSION = 18  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`; 12: `questionnaires`, `cultures`, `susceptibilities`; 13: EEG, allergy skin, bladder, gut and balance tests in `measurements`; 14: `symptoms`, and an allergy's `certainty`; 15: `other_issues`, `other_symptoms`, an issue's `ended`, and in `symptoms` only this issue's; 16: `reading_trust` and row-level `trust`; 17: a row's `trust` may be `not_checked`, and a mapped table's rows are `imported`; 18: `allergies_unchecked`
-SCHEMA_VERSION = "m1.16-older-import-allergies"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+SCHEMA_VERSION = "m1.17-taken-back"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 MEASURED_PER_SERIES = 5  # the newest readings of one measure at one site by one method
 MEASURED_PER_DOC = 60  # of one kind from one document: a microbiome report can print hundreds of rows
 HOME_PER_SERIES = 30  # the newest typed readings of one sign, arm, position and device: about two weeks, morning and evening
@@ -238,7 +239,7 @@ WEARABLE_NOTE = ("Flares aren't marked in this bundle. "
                  "A weekly metric's `differs` lists each day another source's `other_value` was outside its usual agreement "
                  "with the preferred source's `value` (robust limits of agreement on their percentage difference, over every day "
                  f"both reported); a metric with fewer than {biometrics.MIN_PAIRED_DAYS} such days isn't compared, so has no `differs`.")
-DOCUMENT_KINDS = ("document_verified", rowkey.REVISED, rowdrop.KIND, "dedup_override")  # each changes which rows the cache holds
+DOCUMENT_KINDS = ("document_verified", rowkey.REVISED, "document_dismissed", "document_restored", rowdrop.KIND, "dedup_override")  # each changes which rows the cache holds
 WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS, *DOCUMENT_KINDS, *set_ranges.EVENT_KINDS, *home_readings.KINDS, *trust.EVENT_KINDS, *allergy_log.KINDS)))
 
 

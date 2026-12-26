@@ -1502,7 +1502,9 @@ def give_folder(root: Path, cfg: MachineConfig, folder: str, people: list[str]) 
         want[p] = [*(r for r in (now if isinstance(now, list) else []) if isinstance(r, str)), folder]
         _set_list(lines, p, "raw_roots", want[p], "\n")
     added = {p: {"raw_roots": want[p]} for p in people}
-    if len(people) == 1:  # one person was ticked and nobody else: that is the word that only their papers go in there
+    # One person was ticked and nobody else: that is the word that only their papers go in there. Somebody who is the only
+    # person here was never asked, so whoever is added later has the question put (`inventory.Owners.nobody_said`).
+    if len(people) == 1 and len(profiles) > 1:
         now = profiles[people[0]].get(inventory.ONE_PERSONS, [])
         own = [*(r for r in (now if isinstance(now, list) else []) if isinstance(r, str)), folder]
         _set_list(lines, people[0], inventory.ONE_PERSONS, own, "\n")
@@ -2040,17 +2042,24 @@ def select_extract_candidates(
     return [item[0] for item in filtered], batch_preview
 
 
-def whose_doubts(cfg: MachineConfig, preview: ExtractPreview) -> dict[str, list[str]]:
+class Doubts(dict):
+    """doc_id -> why the paper may be somebody else's. `left`: the papers nobody had time to look at yet."""
+
+    left: tuple[str, ...] = ()
+
+
+def whose_doubts(cfg: MachineConfig, files: list[ReadyFile], *, seconds: float | None = whose_peek.SECONDS) -> Doubts:
     """doc_id -> why a paper that is ready to read may not be the person's it is down as, in plain words. Looked up on this
     computer, before anything is sent, for the papers with text of their own (whose_peek.py)."""
-    if cfg.data_root is None or not preview.files:
-        return {}
+    if cfg.data_root is None or not files:
+        return Doubts()
     known = whose_paper.people(cfg.data_root)
     inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
     names = not_mine.household(cfg.data_root)
-    found = whose_peek.look(cfg, [inv.entries[f.doc_id] for f in preview.files if f.doc_id in inv.entries], known)
-    out = {}
-    for f in preview.files:
+    found = whose_peek.look(cfg, [inv.entries[f.doc_id] for f in files if f.doc_id in inv.entries], known, seconds=seconds)
+    out = Doubts()
+    out.left = found.left
+    for f in files:
         peek = found.get(f.doc_id)
         if peek is not None and (block := (peek.doubt or {}).get(f.profile)) is not None:
             if not block["like"] and whose_paper.known(cfg.data_root, f.profile, block["key"]):
@@ -2441,14 +2450,15 @@ class ShownPages:
     pages: int
     second_model: str = ""
     files: dict[str, str] | None = None  # doc_id -> how it goes (sending.way), for each file it named; None for a form without them
+    doubts: frozenset[str] = frozenset()  # the papers it said may be somebody else's
     batch: bool = False  # it named one batch ("This batch: ..."), so any other file is outside it, one that stays here too
 
 
-def parse_shown(pages: str | None, second_model: str | None, files: str | None = None, batch: str | None = None) -> ShownPages:
+def parse_shown(pages: str | None, second_model: str | None, files: str | None = None, batch: str | None = None, doubts: str | None = None) -> ShownPages:
     """The page's own counts from its hidden fields. A missing or garbled count is none shown, and without its files the
     batch is refused (`check_extract_pages`)."""
     named = None if files is None else {doc_id: how for doc_id, _, how in (f.partition(":") for f in files.split())}
-    return ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""), named if pages is not None else None, bool(batch))
+    return ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""), named if pages is not None else None, frozenset((doubts or "").split()), bool(batch))
 
 
 def model_of(transcriber) -> str:
@@ -2538,6 +2548,16 @@ def check_extract_pages(
     )
 
 
+def check_whose(cfg: MachineConfig, files: list[ReadyFile], shown: ShownPages, href: str) -> None:
+    """Finish the look at the names on the papers that are about to be sent, however long it takes, and refuse when one may
+    be somebody else's and the page didn't say so: it had no time to look at all of them, or something changed since."""
+    found = whose_doubts(cfg, [f for f in files if f.pages], seconds=None)
+    if new := len(found.keys() - shown.doubts):
+        raise PagesChanged(
+            f"Nothing was sent: {new} paper(s) may be somebody else's, and the page you started from didn't say so yet. "
+            "Look for the words Look first in the list here, then start it.", href)
+
+
 def run_extract_action(
     state: Any,
     cfg: MachineConfig,
@@ -2576,6 +2596,8 @@ def run_extract_action(
         tr = transcriber
     check_extract_pages(cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages, model=model,
                         file_type=file_type, batch_limit=batch_limit, shown=shown, files=preview.files)
+    if shown is not None:
+        check_whose(cfg, preview.files, shown, extract_batch_href(file_type, batch_limit, text_as_note))
     # Held to what was checked just now, whatever the pages change while the run goes on.
     extra: dict[str, Any] = {"promised": preview.ways}
     if text_as_note:

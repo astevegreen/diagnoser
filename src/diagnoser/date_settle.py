@@ -80,8 +80,8 @@ def decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None = No
         return False
     if review.open_reading(now):  # results read from a local note: the owner always checks those (note_reading.py)
         return False
-    if whose_paper.question(now) or now.get("filed_by_hand"):  # it may be somebody else's, or a person moved it here: a person looks
-        return False
+    if whose_paper.question(now) or now.get("filed_by_hand") or not now.get(whose_paper.CHECKED):
+        return False  # it may be somebody else's, a person moved it here, or it was read before names were compared: a person looks
     staging = now if staging is None else staging
     fact, record = staging.get("date_order"), staging["record"]
     version, _, model = str(record.get("extractor_version") or "").partition("+")

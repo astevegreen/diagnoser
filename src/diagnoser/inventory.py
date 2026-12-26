@@ -344,10 +344,19 @@ class Owners(dict):
         if self._data_root is None:
             return None
         if self._files is None:
-            self._files = [(kind, {p.stem: p for p in sorted((self._data_root / kind).glob("*/*.json"))}) for kind in ("verified", "staging")]
+            self._files = {}
+            for kind in ("staging", "verified"):
+                for p in sorted((self._data_root / kind).glob("*/*.json")):
+                    self._files.setdefault(p.stem, []).append((kind, p))
         if doc_id not in self._held:
-            at = next(((kind, files[doc_id]) for kind, files in self._files if doc_id in files), None)
-            self._held[doc_id] = at[1].parent.name if at and (at[0] == "verified" or _has_record(at[1])) else None
+            self._held[doc_id] = None
+            if at := self._files.get(doc_id):
+                kind, path = at[-1]
+                if len({p.parent.name for _, p in at}) > 1:  # a move between two people that was cut short, or two computers' work
+                    from diagnoser import not_mine
+
+                    path = next((p for _, p in at if p.parent.name == not_mine.holder(self._data_root, doc_id)), path)
+                self._held[doc_id] = path.parent.name if kind == "verified" or _has_record(path) else None
         return self._held[doc_id]
 
 

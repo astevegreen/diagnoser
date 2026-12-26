@@ -22,7 +22,7 @@ from diagnoser.checks import printed_lines
 
 PAGES = 2  # a name stands on the first page, or behind a cover sheet
 LINES = 400
-SECONDS = 3.0  # for one look at a page of papers; what is left is looked at the next time
+SECONDS = 3.0  # for one look at a page of papers; the page says how many are left for the next time (`Looks.left`)
 KEEP = 2000
 _seen: OrderedDict[tuple[str, str], tuple] = OrderedDict()
 
@@ -32,6 +32,12 @@ class Peek:
     printed: str = ""  # the patient's name as the paper prints it, or ""
     like: tuple[str, ...] = ()  # the profile tokens that name fits
     doubt: dict[str, dict] | None = None  # profile -> why the paper may not be theirs (`whose_paper.Found.staged`)
+
+
+class Looks(dict):
+    """doc_id -> its Peek. `left`: the papers there was no time for, so that a page can say so."""
+
+    left: tuple[str, ...] = ()
 
 
 def _own_text(e: inventory.Entry) -> bool:
@@ -61,16 +67,17 @@ def _look(lines: list[str], known: dict[str, whose_paper.Person]) -> Peek:
     return Peek(printed, like, doubt)
 
 
-def look(cfg, entries: list[inventory.Entry], known: dict[str, whose_paper.Person] | None = None) -> dict[str, Peek]:
-    """doc_id -> what each paper prints, for those with text of their own. A file that can't be opened is left out."""
+def look(cfg, entries: list[inventory.Entry], known: dict[str, whose_paper.Person] | None = None, *, seconds: float | None = SECONDS) -> Looks:
+    """doc_id -> what each paper prints, for those with text of their own. A file that can't be opened is left out.
+    With `seconds` None it goes on until every paper was looked at."""
     from diagnoser.extract import locate
 
     known = whose_paper.people(cfg.data_root) if known is None else known
     if not known:
-        return {}
+        return Looks()
     who = hashlib.sha256(repr(sorted(known.items())).encode()).hexdigest() + json.dumps(sorted(known))
-    out: dict[str, Peek] = {}
-    until = time.monotonic() + SECONDS
+    out, left = Looks(), []
+    until = time.monotonic() + seconds if seconds is not None else None
     for e in entries:
         if not _own_text(e):
             continue
@@ -79,7 +86,8 @@ def look(cfg, entries: list[inventory.Entry], known: dict[str, whose_paper.Perso
             _seen.move_to_end(key)
             out[e.doc_id] = _seen[key][0]
             continue
-        if time.monotonic() > until:
+        if until is not None and time.monotonic() > until:
+            left.append(e.doc_id)
             continue
         base = cfg.raw_roots.get(e.root)
         path = locate(base, e.path) if base else None
@@ -93,4 +101,5 @@ def look(cfg, entries: list[inventory.Entry], known: dict[str, whose_paper.Perso
         while len(_seen) > KEEP:
             _seen.popitem(last=False)
         out[e.doc_id] = found
+    out.left = tuple(left)
     return out

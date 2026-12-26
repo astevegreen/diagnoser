@@ -523,7 +523,7 @@ def stage(
     blanked = blank_identity_rows(full_record, scrub)
     checks = [*checks, *blanked]
     # Of the reading before this one, with where it was put then.
-    for k in ("date_reads", "date_order", "unread_rows", "unread_lines", "wrong_person", whose_paper.FIELD, "not_mine", "moved_from"):
+    for k in ("date_reads", "date_order", "unread_rows", "unread_lines", "wrong_person", whose_paper.FIELD, whose_paper.CHECKED, "not_mine"):
         staging.pop(k, None)
     if extra.get("date_order") is None:
         extra.pop("date_order", None)
@@ -540,7 +540,7 @@ def stage(
     staging.pop("dismissed_at", None)
     staging.pop("dismissed_machine", None)
     staging.pop("dismissed_review", None)
-    kept = {"transcripts"}  # local only, never shown: not checked
+    kept = {"transcripts", "moved_from"}  # local only, never shown: not checked. The second holds the files of whoever had the paper before
     if reading is not None:
         staging = reading.onto(full_record, [c.as_dict() for c in checks], extra | {"date_reads": reads}) | {"sha256": sha256}
         kept.add("revisions")  # what the note was before stays as it was, here and under `before`
@@ -587,11 +587,13 @@ def _maybe_auto_read(
     from diagnoser import records, trust
 
     target = root / "verified" / profile / f"{doc_id}.json"
-    if target.exists():
+    if target.exists() or any((root / "verified").glob(f"*/{doc_id}.json")):
         return False
     staging = json.loads(staging_path.read_text(encoding="utf-8")) if staging is None else staging
     rec = dict(staging.get("record") or {})
     if rec.get("source_kind") != DIGITAL or rec.get("authored_by") != "provider" or rec.get("doc_type") not in trust.LAB_TYPES:
+        return False
+    if staging.get("filed_by_hand") or not staging.get(whose_paper.CHECKED):  # a person moved it here, or its name was never compared
         return False
     if staging.get("unread_lines"):  # a result may be missing: the whole report waits for a person to look (left_out.py)
         return False
@@ -980,7 +982,9 @@ def _wrong_person(root: Path, profile: str, text: str) -> list[str]:
 
 def _whose(root: Path, profile: str, lines: list[str], extra: dict, rep: ExtractReport, *, scan: bool = False) -> list[str]:
     """Put into `extra` what the page says about whose it is (whose_paper.py), and count it. Returns something when it
-    may be somebody else's, so that nothing of it is read automatically."""
+    may be somebody else's, so that nothing of it is read automatically. That it was looked at is kept too: a paper read
+    before there was such a look is never read automatically without it."""
+    extra[whose_paper.CHECKED] = True
     found = whose_paper.look(lines, profile, whose_paper.people(root), scan=scan)
     wrong = [] if found.own else _wrong_person(root, profile, "\n".join(lines))
     if block := found.staged():
@@ -1195,6 +1199,19 @@ def is_staged(root: Path, doc_id: str) -> bool:
         except (OSError, ValueError):
             continue
     return False
+
+
+def taken_out(root: Path, doc_id: str) -> str:
+    """The profile a paper was taken out of (not_mine.py) while it is in nobody's records, or "". Its staging file holds the
+    version that was checked, which another reading would replace."""
+    for path in (root / "staging").glob(f"*/{doc_id}.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("status") == "skipped" and data.get("not_mine"):
+            return path.parent.name
+    return ""
 
 
 def has_open_reading(root: Path, doc_id: str) -> bool:
@@ -1440,6 +1457,8 @@ class Batch:
         if self.reading is None:
             if any((root / "verified").glob(f"*/{doc_id}.json")):
                 return "already verified"
+            if self.named and (who := taken_out(root, doc_id)):
+                return f"taken out of {who}'s records as somebody else's; put it back or file it under its owner on Review first"
             if self.named and has_open_reading(root, doc_id):
                 return "results read from its note wait on Review; verify them or set the reading aside there"
         if not self.named and is_staged(root, doc_id):

@@ -398,7 +398,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         doubts: dict[str, list[str]] = {}
         try:
             preview = setup_page.preview_extract(cfg)
-            doubts = setup_page.whose_doubts(cfg, preview)
+            doubts = setup_page.whose_doubts(cfg, preview.files)
             copies = setup_page.new_copy_rows(cfg)
             authors = _authors(cfg)
             doc_ids, batch = setup_page.select_extract_candidates(
@@ -467,6 +467,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         shown_second_model: str = Form(""),
         shown_files: str | None = Form(None),
         shown_batch: str = Form(""),
+        shown_doubts: str = Form(""),
     ):
         local_note = text_as_note == "1"
 
@@ -475,7 +476,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             return setup_page.run_extract_action(
                 s, c, text_as_note=local_note, file_type=file_type, batch_limit=limit,
                 confirm_pages=setup_page.parse_confirm_pages(confirm_pages),
-                shown=setup_page.parse_shown(shown_pages, shown_second_model, shown_files, shown_batch),
+                shown=setup_page.parse_shown(shown_pages, shown_second_model, shown_files, shown_batch, shown_doubts),
             )
 
         return _run_action(request, _do, action="extract")
@@ -803,7 +804,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         batch_limit_raw = str(form.get("batch_limit") or "")
         text_as_note = str(form.get("text_as_note") or "") == "1"
         confirm_pages = setup_page.parse_confirm_pages(str(form.get("confirm_pages") or ""))
-        shown = setup_page.parse_shown(form.get("shown_pages"), form.get("shown_second_model"), form.get("shown_files"), form.get("shown_batch"))
+        shown = setup_page.parse_shown(form.get("shown_pages"), form.get("shown_second_model"), form.get("shown_files"), form.get("shown_batch"), form.get("shown_doubts"))
         backup_dest = str(form.get("backup_dest") or "")
 
         cfg = load(state)
