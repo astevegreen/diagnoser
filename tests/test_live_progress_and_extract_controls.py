@@ -473,10 +473,10 @@ def test_extract_batch_limit_and_file_type_filter_without_gemini_key(fx, fake_ke
     assert r_preview.status_code == 200
     assert r_preview.headers["content-security-policy"] == SCRIPT_CSP
     assert f'src="/static/enhance.js" integrity="{_enhance_integrity()}"' in r_preview.text
+    # Without a key, neither the PDFs nor everything at once is offered while a PDF waits
+    assert "All ready files" not in r_preview.text and "PDFs &amp; scanned images only" not in r_preview.text
     for label in (
-        "All ready files",
         "Text, Word &amp; web pages only",
-        "PDFs &amp; scanned images only",
         "Mapped spreadsheets only",
         "All matching files",
         "3 files (test batch)",

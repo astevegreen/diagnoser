@@ -387,7 +387,7 @@
     {% elif gemini_key_error %}
     <p class="banner warn">{{ gemini_key_error | linked }}</p>
     {% endif %}
-    <p class="muted"><strong>Required vs. optional:</strong> Required only when extracting <strong>PDFs, photos and scans, Word files, web pages, or AI-structured text notes</strong>. Optional if you only import CSV/TSV lab spreadsheets, FHIR/Garmin/Genome exports, or save Markdown and plain-text files locally as scrubbed notes.</p>
+    <p class="muted"><strong>Needed to read PDFs and photos. Not needed for spreadsheets and notes.</strong> Without it, a Word file, a web page or a text note is kept on this computer as a note, and the results in it aren't picked out. Records exports and files from Garmin or a genome test don't need it either.</p>
     {% if mode == "fixtures" %}
     <p class="banner fixtures">Demo mode: submitting a key here stores it only in memory for this demo session and never writes to Windows Credential Manager.</p>
     {% endif %}

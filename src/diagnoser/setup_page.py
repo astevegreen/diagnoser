@@ -282,6 +282,10 @@ def _load_identities_raw(root: Path) -> tuple[dict[str, dict[str, list[str]]], s
     return data.get("profiles", {}), None
 
 
+KEY_NEEDED = ("Needed to read PDFs and photos. Not needed for spreadsheets and notes: without it a note is kept on this computer, "
+              "and the results in it aren't picked out.")
+
+
 def _has_gemini_key(state: Any) -> tuple[bool, str | None]:
     if getattr(state, "mode", "real") == "fixtures":
         return bool(getattr(state, "demo_gemini_key_set", False)), None
@@ -524,7 +528,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         key_done = False
         key_optional = False
         key_status = key_err or (
-            "Optional for spreadsheets and local scrubbed notes; add your Gemini API key if you want AI to read PDFs, scans, or structure text notes."
+            KEY_NEEDED
         )
     steps.append(SetupStep(
         id="gemini_key",
@@ -1048,7 +1052,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
             else _badge("warn", "Vault unavailable") if key_err
             else _badge("calm", "Optional — local mode ready") if gemini_step_optional
             else _badge("warn", "Next step") if next_id == "gemini_key"
-            else _badge("calm", "Optional for local CSVs/notes")
+            else _badge("calm", "Needed for PDFs and photos")
         ),
         "excludes": (
             _badge("ok", f"{excl_count} exclusion(s) active") if excl_count
