@@ -75,7 +75,7 @@ def test_one_current_under_another_name_is_matched_by_its_ingredients_codes(fx):
     item(6, "Ccc", ["104"], start="2026-10-01")
     with sqlite3.connect(fx.ctx.cache_db) as conn:
         for ident, coded in codes.items():
-            conn.execute("UPDATE regimen_items SET rxcui_ingredients = ? WHERE item_id = ?", (coded, ident))
+            conn.execute("UPDATE regimen_items SET rxcui_ingredients = ?, form_route = ? WHERE item_id = ?", (coded, "oral", ident))
     conn.close()
     stopped = _assemble(fx)["sections"]["medications"]["stopped"]["rows"]
     assert sorted(r["name"] for r in stopped) == ["Bbb combined", "Ccc 10 mg tablet"]
@@ -132,3 +132,15 @@ def test_a_full_brief_with_stopped_medicines_stays_one_page_with_edge(fx):
     _later_tables(fx, n=8)
     _path, n = brief.render(fx.cfg, fx.ctx.cache_db, "pa", TODAY)
     assert n["brief_pages"] == 1 and n["stopped"] == 8
+
+
+@pytest.mark.parametrize(("stopped", "current", "listed"), [
+    ("cream", "Cream", False), ("cream", "oral", True), ("cream", None, True), (None, "cream", True), (None, None, True)])
+def test_a_form_nobody_gave_leaves_it_unsure_so_the_stop_is_listed(fx, stopped, current, listed):
+    items = {_item(fx, 1, "Aaa cream", stop="2026-10-01"): stopped, _item(fx, 2, "Aaa", start="2026-01-01"): current}
+    run_rebuild(fx.ctx, fx.cfg)
+    with sqlite3.connect(fx.ctx.cache_db) as conn:
+        for ident, form in items.items():
+            conn.execute("UPDATE regimen_items SET rxcui_ingredients = ?, form_route = ? WHERE item_id = ?", (json.dumps([{"name": "aaa", "rxcui": "101"}]), form, ident))
+    conn.close()
+    assert bool(_assemble(fx)["sections"]["medications"]["stopped"]["rows"]) is listed
