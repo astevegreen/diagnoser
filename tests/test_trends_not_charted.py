@@ -73,6 +73,9 @@ def test_the_page_names_them_and_one_press_puts_the_suggested_ones_on_charts(nfx
     c = _client(nfx)
     html = unescape(c.get("/trends?profile=pb").text)
     banner = html[html.index('id="trends-not-charted"'):].split("</p>")[0]
+    assert 'href="#not-charted-confirm" class="btn-link">Sort it out</a>' in banner
+    listed = html[html.index('id="not-charted"'):].split("</section>")[0]
+    assert "LOINC" not in listed and "Update database" not in listed
     assert "Hemoglobin, Nodate sodium, Quorble count, Zindle factor" in banner and "Zindle antibody" not in banner
     box = html[html.index('id="not-charted"'):].split("</section>")[0]
     assert "12.9 g/dL" in box and "<td>L</td>" in box and "waits for your yes" in box and "Results that aren't numbers (1)" in box
@@ -99,4 +102,4 @@ def test_a_saved_code_waits_for_the_update_and_says_so(nfx):
     key = next(s["key"] for s in mappings.page_model(nfx.data_root, trends.open_cache(nfx.ctx.cache_db))["suggested"] if s["loinc"] == "718-7")
     mappings.confirm(nfx.data_root, key, "718-7", {key})
     assert _rows(nfx)["Hemoglobin"]["why"] == ["saved"]
-    assert "Update database on Setup" in _client(nfx).get("/trends?profile=pb").text
+    assert "Refresh them on Setup" in _client(nfx).get("/trends?profile=pb").text

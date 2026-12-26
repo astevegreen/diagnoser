@@ -2,7 +2,7 @@
 {% from "_doc.html" import doc_ref %}
 {% set reasons = {
   "confirm": "Diagnoser thinks it knows which test this is, and waits for your yes.",
-  "saved": "Which test this is has been saved, but the database hasn't been updated since.",
+  "saved": "Which test this is has been saved, but your records haven't been refreshed since.",
   "no_code": "Diagnoser doesn't know which standard test this name means.",
   "no_test_unit": "Diagnoser has no charts for this test yet.",
   "no_conversion": "Diagnoser can't convert the unit printed here for this test.",
@@ -14,7 +14,7 @@
         <td>{{ r.name }}{% if r.specimen %} <span class="muted">{{ r.specimen }}</span>{% endif %}</td>
         <td>{{ r.result }}{% if r.unit %} {{ r.unit }}{% endif %}{{ unchecked(r.mark) }}{% if r.count > 1 %} <span class="muted">(latest of {{ r.count }})</span>{% endif %}</td>
         <td>{{ r.flag or "" }}</td><td class="nowrap">{% if r.day %}{{ r.day }}{% else %}<span class="muted">none</span>{% endif %}</td>
-        <td>{% for w in r.why %}{{ reasons[w] }}{% if w == "confirm" %} <a href="#not-charted-confirm">Say yes below</a>.{% elif w == "saved" %} <a href="/setup#update-database">Update database on Setup</a>.{% elif w == "no_code" %} <a href="/mappings">Choose the test on LOINC map</a>.{% elif w == "no_date" or w == "no_conversion" %} If it was read wrong, press Correct for this paper on the <a href="#timeline">timeline</a>.{% endif %}{% if not loop.last %} {% endif %}{% endfor %}</td>
+        <td>{% for w in r.why %}{{ reasons[w] }}{% if w == "confirm" %} <a href="#not-charted-confirm">Say yes below</a>.{% elif w == "saved" %} <a href="/setup#update-database">Refresh them on Setup</a>.{% elif w == "no_code" %} <a href="/mappings">Choose the test</a>.{% elif w == "no_date" or w == "no_conversion" %} If it was read wrong, press Correct for this paper on the <a href="#timeline">timeline</a>.{% endif %}{% if not loop.last %} {% endif %}{% endfor %}</td>
         <td>{{ doc_ref(r.doc_id, r.doc_type, r.doc_date, "/review/" ~ profile ~ "/" ~ r.doc_id ~ "/rows") }}</td>
       </tr>
 {% endmacro %}
@@ -32,7 +32,7 @@
     {% if offers %}
     <form method="post" action="/mappings" id="not-charted-confirm">
       <input type="hidden" name="back" value="{{ profile }}"><input type="hidden" name="view" value="{{ view }}">
-      <p><strong>Are these the right tests?</strong> Untick any that isn't, then save. It counts for everyone whose papers are here, and you can change it later on <a href="/mappings">LOINC map</a>.</p>
+      <p><strong>Are these the right tests?</strong> Untick any that isn't, then save. It counts for everyone whose papers are here, and you can <a href="/mappings">change it later</a>.</p>
       {% for s in offers %}
       <label class="checkbox-row"><input type="checkbox" name="pick" value="{{ s.loinc }} {{ s.key }}" checked> <span><strong>{{ s.name }}</strong>{% if s.label %}, specimen: {{ s.label }}{% endif %} is {{ s.long_name }} <span class="muted">({{ s.loinc }}).{% if s.note %} {{ s.note }}{% endif %}</span>{% if s.mix %} <span class="tag">One code for different specimens: {{ s.mix | join(", ") }}</span>{% endif %}</span></label>
       {% endfor %}
