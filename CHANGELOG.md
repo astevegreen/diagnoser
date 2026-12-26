@@ -11,13 +11,13 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 - **A report read automatically whose dates later come into doubt goes back to Review,** and its unchecked results stay out of Trends and briefs until someone checks the dates.
 - **Doctor briefs say more about medicines and allergies:**
   - The brief lists every allergy in your records and every one you add under Allergies on **Briefs**, with its whole name and reaction, or says they aren't recorded. With many, it runs to another page. Each one is printed as its paper has it. Only entries that say exactly the same are one line, which says how many papers. A medicine or a condition that a paper records as an allergy is listed too, marked "(not confirmed)".
-  - **Check the allergies if you imported a FHIR file before this version.** Importing the same file again doesn't correct them. An older version could:
-    - leave out an allergy that the file gives only by a code, or beside "No known allergies";
-    - leave out the substance, so that only "Drug allergy" shows where the file also names penicillin;
-    - show one severity for several reactions, so that a severe one shows as mild, or leave out a reaction that the file only describes;
-    - leave out the notes beside an allergy or a reaction, such as "then went into shock".
-
-    Compare the names, reactions and severities under Allergies on the brief with the list your clinic or its portal shows, and add what is missing under Allergies on **Briefs**. Type the severity together with the reaction, such as "hives, severe": the form has no box for it, and the old entry stays on a line of its own.
+  - **Check the allergies if you imported a health-record (FHIR) file before this version.** After you update and press Update database, open **Briefs** and look under Allergies. An older version could leave out an allergy, a substance, a reaction or a note, and show one severity for several reactions, so that a severe one looked mild.
+    - The page shows each allergy that differs, with the line recorded then beside what the file says. Press which one is right. Undo takes it back.
+    - Until you choose, the brief prints what the file says, marked "(not confirmed)", and never the old severity as if it were certain. A line you corrected keeps your words, and one you dropped stays dropped.
+    - When the file isn't there any more, the page says that its allergies couldn't be checked, and the brief says "Allergies: not confirmed. Please ask the patient." above the list until you have checked them yourself.
+    - When Diagnoser can't tell whether an allergy in the file is one you changed or dropped, it asks, and doesn't print that allergy until you choose. The brief says "Allergies: not confirmed. Please ask the patient." above the list.
+    - Briefs you saved earlier keep what they printed, and their page says so. Save a new one.
+  - Importing a health-record file that is already in now says so, and where to look if its allergies need checking.
   - **Every medicine you take now is on the brief**, with its whole name, dose and how often. It used to stop at 10, and at 4 on a full page. The other sections give way first, and each says how many it leaves out; a brief that needs a second page anyway keeps them at their normal length.
   - **A medicine with planned dates still to come** has its own list, "Planned, not taken today", with its dose and next date. When its dose changed on a date you know only to the month, the brief shows the new dose alone.
   - **Some normal results print too:** those that go with an abnormal one, such as free T4 beside an abnormal TSH, and a B12 of 200 to 350 pg/mL or an A1c of 5.7 to 6.4%. Each says why it is there ("shown with TSH", "near a limit") and nothing about what it means.
@@ -30,7 +30,8 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
   - After an import, the preview says it is out of date and Save as PDF is refused, until you run Update database.
   - **Medicines you stopped in the last 6 months** are listed with the day you stopped.
   - **Questions kept from an earlier visit** come with "Still want to ask these?", so an old question isn't printed without your say.
-  - Update every computer: an older version doesn't know the allergies you add there.
+  - Update every computer: an older version doesn't know the allergies you add there, nor what you chose for an imported file.
+  - When the database is from another version of Diagnoser, the message says which one is older, and what to do.
 - **Medications page:**
   - **Correct the name** of an entry. Its history, dates and links stay, and safety rules still know it by the earlier name. Update every computer before you correct a name: an older version doesn't know the correction.
   - **Two entries with one name:** a stop, dose change or list from the phone goes to the one that was on your list on that date. If that fits both, or it is a start, it waits on the Phone queue page, which shows what was sent and the entries it fits. You make the change on Medications and then remove it there. Before, it went to the entry added last. The phone Form shows such a name once.
@@ -42,7 +43,9 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 - **Make your backup key and restore a backup on the page,** under Encrypted backup on Setup. Neither needs a typed command any more.
   - The key is shown once and used only after you paste it back and say you kept it. Diagnoser doesn't keep it: if you lose it, nobody can open your backups.
   - Restoring first checks the whole backup and shows what is on this computer beside what would come in, as counts and dates. Records already here are never deleted or mixed in: they are set aside in their own folder, and only when you say so.
-  - If a restore fails, is cancelled or the computer turns off in the middle, your records stay as they were. A wrong key, a damaged file and a backup from a newer version are each said in plain words.
+  - If a restore fails, is cancelled or the computer turns off in the middle, your records stay as they were. A wrong key, a damaged file and a backup from a newer version are each said in plain words. Damage at the very start of the file looks the same as a wrong key, so then the page says that it can be either.
+  - After a restore, the page names the folders your papers are read from, and says what to do about papers that can't be opened.
+  - A backup that was cut short leaves no unfinished file behind for good: the next backup to that folder removes it.
   - The typed commands work as before.
 - **One setup file for Windows:** download [Setup-Diagnoser.cmd](https://github.com/astevegreen/diagnoser/releases/download/windows-setup/Setup-Diagnoser.cmd), double-click it, and it installs Diagnoser, asks where your medical papers are, and puts an icon on the desktop and in the Start menu. No typed commands and no settings files to edit.
   - Run it again to update. Your papers, records and settings stay. If the new version can't be installed, the one you had is put back.

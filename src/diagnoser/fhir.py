@@ -49,8 +49,9 @@ imported twice adds nothing. What it reads:
   "unnamed allergy". One that says "No known allergies" and still names what set off a reaction is kept as that allergy,
   `suspected`, and its own note is kept beside it. So is a condition with no words whose ICD-10 code is an allergy's; any
   other condition with no words is a note that says it wasn't read (`UNREAD_CONDITION`), since its code may be one.
-  Versions before 9 left some of these out; `left_out_allergies` finds them in the original of an older import. Versions
-  before 11 kept one severity for all of an allergy's reactions, no notes, and only the allergy's own name when it had one;
+  Versions before 9 left some of these out, and versions before 11 kept one severity for all of an allergy's reactions, no
+  notes, and only the allergy's own name when it had one. What such an import recorded stays as it is: `older_imports.py`
+  reads the original again and asks the person about each one that differs;
 - `MedicationStatement` and `MedicationRequest`: a `med_mentions` row (name,
   RxCUI when coded, dose, instructions). A statement is `med_list`, or
   `stopped` when its status says so; a request is `prescribed`.
@@ -87,7 +88,7 @@ import hashlib
 import json
 import re
 import shutil
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, tzinfo
 from functools import lru_cache
@@ -104,8 +105,11 @@ from diagnoser.scrub import MIN_PART, Scrubber, load_identities
 # 2: integer, ratio, range, boolean, date and component values; 3: vital signs, vaccinations and procedures; 4: family history;
 # 5: questionnaire scores and cultures; 6: an unconfirmed condition is an idea, and an unconfirmed allergy a suspected one;
 # 7: an allergy with no name in words is kept; 8 and 9: so is what stands beside a "No known allergies", and a condition with
-# no words; 10: a clinic's own code beside a "No known allergies" names no allergy
+# no words; 10: a clinic's own code beside a "No known allergies" names no allergy; 11: each severity stands with its reaction
 EXTRACTOR_VERSION = "fhir-import-11"
+# The first version that reads an allergy as this one does. An older import's are compared with its original
+# (older_imports.py), so raise this with any change to how `allergy` reads one.
+ALLERGIES_SINCE = 11
 LOINC = "http://loinc.org"
 ICD10 = ("http://hl7.org/fhir/sid/icd-10-cm", "http://hl7.org/fhir/sid/icd-10")
 RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm"
@@ -123,6 +127,7 @@ PROCEDURE_SYSTEMS = {
 class ImportReport:
     imported: int = 0
     already: int = 0
+    to_check: dict[str, int] = field(default_factory=dict)  # profile -> how many of those have allergies that wait on Briefs (older_imports.py)
     unmatched: int = 0
     not_fhir: int = 0
     refused: int = 0
@@ -983,10 +988,10 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
     return {k: v for k, v in doc.items() if v is not None}, skipped, unread
 
 
-def _nameless(bundle: dict) -> Iterator[str]:
-    """What a version before 9 may have left out of a bundle: an allergy with no name, one beside "No known allergies", and
+def _nameless(resources: Iterable[dict]) -> Iterator[str]:
+    """What a version before 9 may have left out of a file's allergies and conditions: an allergy with no name, one beside "No known allergies", and
     a condition with no words, each as this one tells it."""
-    for res in _resources(bundle):
+    for res in resources:
         kind = res.get("resourceType")
         if kind == "Condition" and not _not_held(res) and not _label(res.get("code")):
             yield _unnamed_condition(res) or _unread_condition(res)
@@ -998,30 +1003,81 @@ def _nameless(bundle: dict) -> Iterator[str]:
             yield ": ".join(beside)
 
 
-@lru_cache(maxsize=64)
-def _nameless_in(path: Path, _changed: int, sha_start: str) -> tuple[str, ...] | None:
+@lru_cache(maxsize=4096)  # as many as `older_imports` keeps documents: every page that lists allergies asks for them all
+def _may_be_allergies(path: Path, _changed: int, sha_start: str) -> tuple[tuple[int, dict], ...] | None:
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest()[:len(sha_start)] != sha_start:
         return None
-    return tuple(_nameless(json.loads(data.decode("utf-8-sig"))))
+    return tuple((n, res) for n, res in enumerate(_resources(json.loads(data.decode("utf-8-sig"))))
+                 if res.get("resourceType") in ("AllergyIntolerance", "Condition"))
+
+
+def original(root: Path, profile: str, doc_id: str) -> tuple[tuple[int, dict], ...] | None:
+    """The allergies and conditions in the file an import kept, each with its place among the file's resources; None when
+    that file is gone or can't be read."""
+    try:
+        for folder in sorted((root / "imports" / profile / "fhir").glob(f"*-{doc_id[:8]}")):
+            for path in sorted(p for p in folder.iterdir() if p.is_file()):
+                if (found := _may_be_allergies(path, path.stat().st_mtime_ns, doc_id)) is not None:
+                    return found
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    return None
+
+
+def importer_version(rec: dict) -> int:
+    """The importer's version that wrote a document; 0 when it isn't said."""
+    m = re.fullmatch(r"fhir-import-(\d+)", str(rec.get("extractor_version") or ""))
+    return int(m[1]) if m else 0
+
+
+def label_as_given(concept: dict | None) -> str | None:
+    """`_label` as the first versions had it: with the spaces around the words."""
+    concept = concept or {}
+    return concept.get("text") or next((c["display"] for c in concept.get("coding", []) if c.get("display")), None)
+
+
+def read_again(res: dict, scrub: Scrubber, version: int = 0) -> tuple[dict, list[dict]] | None:
+    """(an allergy as this version reads it, the rows an older version may have made of it, most likely first); None for a
+    resource that names none. A condition with no words is one when its code is an allergy's; no older version kept it as an
+    allergy, nor, before 7, an allergy with no name."""
+    if res.get("resourceType") == "Condition":
+        name = None if _not_held(res) or _label(res.get("code")) else _unnamed_condition(res)
+        return ({"substance": name, "basis": "clinician", "certainty": ideas.SUSPECTED}, []) if name else None
+    if (now := allergy(res, scrub)) is None:
+        return None
+    if 0 < version < 7 and not label_as_given(res.get("code")):
+        return now, []
+    reactions = res.get("reaction") or []
+    sure = now.get("certainty") if version >= 6 else None
+    was = []
+    for label in (label_as_given, _label):
+        row = {"reaction": "; ".join(t for r in reactions for m in r.get("manifestation", []) if (t := scrub(label(m)))) or None,
+               "severity": next((r.get("severity") for r in reactions if r.get("severity")), None) or res.get("criticality"), "basis": "clinician"}
+        names = dict.fromkeys(n for n in (scrub(label(res.get("code"))), now["substance"]) if n)
+        was += [{"substance": n, "rxcui": code, "certainty": c} | row for n in names for code in dict.fromkeys((_coding(res.get("code"), RXNORM), now.get("rxcui")))
+                for c in dict.fromkeys((sure, None, now.get("certainty")))]
+    return now, [*was, now]
+
+
+def told_once(res: dict) -> str | None:
+    """How `left_out_allergies` tells of one resource, or None."""
+    return next(_nameless([res]), None)
 
 
 def left_out_allergies(root: Path, profile: str, doc_id: str, rec: dict) -> list[str] | None:
     """The allergies an import by a version before 9 may have left out, from the original it kept; [] for a newer one's, and None
     when they can't be known because the original is gone or can't be read."""
-    m = re.fullmatch(r"fhir-import-(\d+)", str(rec.get("extractor_version") or ""))
-    if m and int(m[1]) >= 9:
+    if importer_version(rec) >= 9:
         return []
+    if (found := original(root, profile, doc_id)) is None:
+        return None
     try:
         kept = {": ".join(a[k] for k in ("substance", "reaction", "severity") if k in a) for a in rec.get("allergies") or []}
         kept |= {c.get("label") for c in rec.get("conditions") or []} | {n.get("text") for n in rec.get("notes") or []}
-        for folder in sorted((root / "imports" / profile / "fhir").glob(f"*-{doc_id[:8]}")):
-            for path in sorted(p for p in folder.iterdir() if p.is_file()):
-                if (names := _nameless_in(path, path.stat().st_mtime_ns, doc_id)) is not None:
-                    return [n for n in names if n not in kept]
-    except (OSError, ValueError, AttributeError, TypeError, KeyError):
-        pass
-    return None
+        return [n for n in _nameless(res for _n, res in found) if n not in kept]
+    except (ValueError, AttributeError, TypeError, KeyError):
+        return None
 
 
 def _sha256(path: Path) -> str:
@@ -1083,7 +1139,11 @@ def run_import(root: Path, machine: str, today: str | None = None, zones: dict[s
         existing = sorted((root / "verified").glob(f"*/{doc_id}.json"))
         if existing:  # archived under the profile that owns the verified document, whatever matches today
             rep.already += 1
-            _archive_or_report(rep, name, path, root, existing[0].parent.name, sha, today)
+            _archive_or_report(rep, name, path, root, owner := existing[0].parent.name, sha, today)
+            from diagnoser import older_imports
+
+            if older_imports.to_check(root, owner, doc_id):
+                rep.to_check[owner] = rep.to_check.get(owner, 0) + 1
             continue
         if scrub is None:
             identities, scrub = load_identities(ids_path), Scrubber.from_identities(ids_path)
@@ -1116,6 +1176,17 @@ def run_import(root: Path, machine: str, today: str | None = None, zones: dict[s
     return rep
 
 
+def said_again(rep: ImportReport) -> str:
+    """What to say of the files that were in already, or ""."""
+    if not rep.already:
+        return ""
+    text = f"{rep.already} health-record file(s) are already in, so nothing was added from them"
+    if rep.to_check:
+        text += (f". The allergies of {sum(rep.to_check.values())} of them need checking: open Briefs and look under Allergies "
+                 f"(profile {', '.join(sorted(rep.to_check))})")
+    return text
+
+
 def summary(rep: ImportReport) -> str:
     r = rep.rows
     unread = f", {rep.unread_values} observation(s) with a value we don't read" if rep.unread_values else ""
@@ -1126,4 +1197,5 @@ def summary(rep: ImportReport) -> str:
         f"{r['questionnaires']} questionnaire score(s), {r['cultures']} culture result(s), {r['susceptibilities']} antibiotic(s) tested, {r['ideas']} suspected condition(s) kept as ideas; {rep.skipped_resources} resource(s) skipped{unread}. "
         f"{rep.already} already imported, {rep.unmatched} not matched to a profile, "
         f"{rep.refused} refused, {rep.not_fhir} other file(s) left in inbox/."
+        + (f" {again}." if (again := said_again(rep)) else "")
     )

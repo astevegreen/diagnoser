@@ -31,7 +31,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import allergy_log, brief, brief_agent, gates
+from diagnoser import allergy_log, brief, brief_agent, gates, older_imports
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DATE, PROFILE
 
@@ -73,6 +73,14 @@ def days(root: Path, profile: str) -> list[str]:
 def pdf_path(root: Path, profile: str, day: str) -> Path | None:
     """A brief's PDF, for a token and a day that are in the list; nothing else reaches the disk."""
     return brief.export_dir(root, profile, day) / brief.PDF if day in days(root, profile) else None
+
+
+def _allergies_unchecked(root: Path, profile: str, day: str) -> bool:
+    """Whether a saved brief lists an older import's allergies as they were before they were compared with its file."""
+    try:
+        return older_imports.saved_before(root, profile, brief_agent.saved(root, profile, day))
+    except UserError:
+        return False
 
 
 def file_name(profile: str, day: str) -> str:
@@ -197,6 +205,7 @@ def router(state) -> APIRouter:
             days=days(base, profile) if base else [],
             sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
             offer_set=brief.set_view_ready(),
+            may_be_one=brief.MAY_BE_ONE,
             brief_confirm_rows=_brief_confirm_rows(base, profile, now["allergy"]),
             **{"allergy_typed": {}} | now | _questions(base, profile) | typed,
             message=message,
@@ -339,6 +348,7 @@ def router(state) -> APIRouter:
             pages=page_count(path),
             file_name=file_name(profile, day),
             saved=saved == "1",
+            allergies_unchecked=_allergies_unchecked(base, profile, day),
             nav=build_nav_context(state, request, cfg, profile),
         )
 

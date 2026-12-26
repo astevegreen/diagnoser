@@ -16,7 +16,7 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from diagnoser import (allergy_log, biometrics, date_order, differentials, events, followups, garmin, genome, genome_reports, home_readings, issues, measurements, normalize, reconcile,
+from diagnoser import (allergy_log, biometrics, date_order, differentials, events, followups, garmin, genome, genome_reports, home_readings, issues, measurements, normalize, older_imports, reconcile,
                        regimen, regimen_propose, rowdrop, rowkey, rxnorm, set_ranges, skipped, trust, untraced, wearables)
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
@@ -26,7 +26,7 @@ from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records, load_withheld
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m1.15-not-checked-rows"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
+SCHEMA_VERSION = "m1.16-older-import-allergies"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -280,6 +280,7 @@ def build(conn: sqlite3.Connection, root: Path, *, auto_read: bool = False) -> d
         pid = ids.get(docs[doc_id]["profile"])
         load_withheld(conn, doc_id, records[doc_id], withheld[doc_id], tiers=doc_tiers[doc_id], drop_indices=drops.get((pid, doc_id), {}))
     rowkey.store(conn, records, gone_rows)
+    older_imports.apply(conn, root)  # what stands now for the allergies an older version imported, each line under its own key
     n_records |= genome.load(conn, root, ids)
     n_records |= genome_reports.load(conn, root, ids)
     folders: list[str] = []  # the import folders left out, and why

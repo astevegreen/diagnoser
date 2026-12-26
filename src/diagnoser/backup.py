@@ -50,6 +50,7 @@ import re
 import sys
 import tarfile
 import threading
+import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -470,6 +471,36 @@ def require_key(cfg: MachineConfig) -> None:
     )
 
 
+LEFTOVER_AGE = 60  # seconds without a write
+
+
+def clear_leftovers(dest: Path, machine_id: str) -> int:
+    """Remove what a backup of this computer left in the backup folder when it was killed midway; returns how many files.
+
+    Only a file named exactly as `run_backup` names its unfinished one, for this computer: with its id between dots, which no
+    id holds. Before that name, "pc"'s second backup of a day and "pc-2"'s first were named the same, so such a file is
+    removed only when it can't be another computer's. One that another running backup
+    writes stays: Windows refuses to delete a file that is held open, and one written to within the last minute isn't tried
+    (it is closed for a moment before it gets its real name)."""
+    me = re.escape(machine_id)
+    before = "" if re.search(r"-\d+$", machine_id) else rf"|{me}\.tar\.age"
+    ours = re.compile(rf"diagnoser-backup-\d{{4}}-\d{{2}}-\d{{2}}-({me}(-\d+)?\.tar\.age\.{me}{before})\.[0-9a-f]{{8}}\.tmp")
+    gone = 0
+    try:
+        found = [p for p in dest.iterdir() if ours.fullmatch(p.name)]
+    except OSError:
+        return 0
+    for path in found:
+        try:
+            if path.is_symlink() or not path.is_file() or time.time() - path.stat().st_mtime < LEFTOVER_AGE:
+                continue
+            path.unlink()
+            gone += 1
+        except OSError:
+            continue
+    return gone
+
+
 def run_backup(
     ctx: Context,
     cfg: MachineConfig,
@@ -519,6 +550,7 @@ def run_backup(
     if on_progress is not None:
         on_progress(0, len(members))
 
+    swept = clear_leftovers(dest, cfg.machine_id)
     stem = f"diagnoser-backup-{date.today().isoformat()}-{cfg.machine_id}"
     target, n = dest / f"{stem}.tar.age", 2
     while target.exists():
@@ -528,6 +560,7 @@ def run_backup(
         lambda out: manifest_hash.append(write_tar(out, members, cfg.machine_id, on_progress=on_progress, cancel=cancel)),
         target,
         recipients,
+        cfg.machine_id,
     )
     status = record_backup_status(ctx, cfg, len(members), size, (manifest_hash or [""])[0] or "")
     shared_ok = publish_shared(cfg, status)
@@ -538,6 +571,8 @@ def run_backup(
             f" Not used: {_prints(waiting)}, listed only in the shared backup file, so it doesn't open this backup. "
             "If it is your key, confirm it on Setup under Encrypted backup."
         )
+    if swept:
+        msg += f" Removed {swept} unfinished file(s) that an earlier backup left there when it was cut short."
     if not shared_ok:
         msg += " Warning: the shared backup record in the data root couldn't be written, so the other machine won't see this backup."
     if stopped:
@@ -593,12 +628,13 @@ def write_tar(
     return hashlib.sha256(mbytes).hexdigest()
 
 
-def encrypt_stream(produce, target: Path, recipients) -> int:
+def encrypt_stream(produce, target: Path, recipients, owner: str = "") -> int:
     """Encrypt what `produce(out)` writes into `target`, with no plaintext on any disk.
 
     `produce` runs in a thread and writes into an OS pipe (kernel memory); age
     reads the other end in chunks and writes ciphertext to a temporary file
-    beside `target`, which is renamed into place only when both sides finish.
+    beside `target` (its name holds `owner`, the computer writing it), which is
+    renamed into place only when both sides finish.
     Memory stays at a few chunks whatever the archive's size. Returns the size.
     """
     import pyrage
@@ -612,7 +648,7 @@ def encrypt_stream(produce, target: Path, recipients) -> int:
         except BaseException as exc:  # handed to the main thread, which then keeps no file
             failure.append(exc)
 
-    tmp = tmp_name(target)
+    tmp = tmp_name(target.with_name(f"{target.name}.{owner}") if owner else target)
     try:
         with open(tmp, "wb") as fh:
             rfd, wfd = os.pipe()
@@ -656,7 +692,8 @@ _CHUNK = 1 << 20
 
 
 class ArchiveRefused(UserError):
-    """The archive can't be used. `why` is "key", "damaged", "newer" or "foreign", for the page's own words."""
+    """The archive can't be used. `why` is "key" (or a damaged header, which age reports the same way), "damaged", "newer" or
+    "foreign", for the page's own words."""
 
     def __init__(self, message: str, why: str):
         super().__init__(message)

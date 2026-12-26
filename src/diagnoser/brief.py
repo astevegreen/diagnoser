@@ -111,14 +111,14 @@ import sys
 import tempfile
 import time
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from diagnoser import allergy_log, allergy_words, history_form, ideas, issues, lab_partners
+from diagnoser import allergy_log, allergy_words, history_form, ideas, issues, lab_partners, older_imports
 from diagnoser.agent_scrub import birth_date
 from diagnoser.checks import outside
 from diagnoser.dates import local_day
@@ -717,16 +717,19 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
 
 def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int], said: allergy_log.Standing | None = None) -> dict:
     """Every recorded allergy, stated or only suspected (`_recorded`), each as recorded; only what says the same is one row (`_merged`).
+    One that an older version imported prints as it stands now against its file (`older_imports.py`); `unchecked` says that such
+    a file is gone, so an allergy in it may be missing here.
 
     `said` is what the person says on the page, from the event files, which stands in for the cache's copy of it.
     `none_known` is the day they said there are none, and only while nothing at all is recorded (`Standing.nka`).
     `instead` is what every version prints after "Allergies: " when no row is listed."""
-    rows = _recorded(conn, profile, said is None)
+    rows = _recorded(conn, profile, said is None, said.older if said is not None else ())
     if said is not None:
         rows += _listed([{"substance": a["substance"], "reaction": a["reaction"], "basis": "self"} for a in said.added])
     out = _section(_merged(rows, cites), None)
     out["none_known"] = said.none["date"] if said is not None and said.nka and not rows else None
     out["instead"] = allergy_log.nka_words(out["none_known"]) if out["none_known"] else MAY_BE_ONE if said is not None and said.maybe else NOT_RECORDED
+    out["unchecked"] = said is not None and said.unchecked
     negatives = []
     if _has_table(conn, "exclusions"):
         negatives = _rows(
@@ -748,14 +751,20 @@ _ALLERGY_ROW = ("substance", "certainty", "rxcui", "reaction", "severity", "basi
 _BASES = ("test", "clinician", "self")  # the strongest first
 
 
-def _recorded(conn: sqlite3.Connection, profile: str, own: bool = False) -> list[dict]:
+def _recorded(conn: sqlite3.Connection, profile: str, own: bool = False, older: Iterable[older_imports.Import] = ()) -> list[dict]:
     """Every allergy the documents in the cache record: their allergy lists, and, as suspected ones, a medicine marked as an
-    allergy and a condition that is one ("Allergy to penicillin"). With `own`, also the cache's copy of those the person added."""
+    allergy and a condition that is one ("Allergy to penicillin"). With `own`, also the cache's copy of those the person added.
+    An `older` import's list comes from its files, so an answer on Briefs counts at once."""
     certainty = "a.certainty" if _has_column(conn, "allergies", "certainty") else "NULL"  # a cache from before it
     at = "a.doc_id, a.page, a.line, a.line_end, d.authored_by"
     rows = _rows(conn, f"""SELECT a.substance, {certainty} AS certainty, a.rxcui, a.reaction, a.severity, a.basis, {at}
                            FROM allergies a LEFT JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
                            WHERE p.token = ?{"" if own else " AND a.doc_id IS NOT NULL"} ORDER BY a.id""", (profile,))
+    live = {i.doc_id: i for i in older}
+    rows = [r for r in rows if r["doc_id"] not in live]
+    for (doc_id,) in conn.execute("SELECT doc_id FROM documents ORDER BY doc_id").fetchall() if live else ():
+        if doc_id in live:
+            rows += [{k: v for k, v in line.items() if k in _ALLERGY_ROW} for line in live[doc_id].lines()]
     if _has_table(conn, "record_med_mentions"):
         rows += [r | {"certainty": ideas.SUSPECTED} for r in _rows(
             conn, f"""SELECT a.name_raw AS substance, a.rxcui, a.sig_raw AS reaction, {at} FROM record_med_mentions a
@@ -1002,7 +1011,7 @@ def _emptied(section: dict) -> dict:
     if "needs_confirmation" in out:
         out["needs_confirmation"] = []
     if "none_known" in out:  # leaving the allergies out never says there are none
-        out["none_known"], out["instead"] = None, NOT_RECORDED
+        out["none_known"], out["instead"], out["unchecked"] = None, NOT_RECORDED, False
     if "waiting" in out:
         out["waiting"] = 0
     return out
@@ -1071,7 +1080,7 @@ def render_html(brief: dict, who: dict[str, str] | None = None, size: float = FI
         raise ValueError(f"the brief was assembled in the {made} view, not the {view} view")
     return _env().get_template("brief.html").render(
         brief=brief, s=brief["sections"], who=who or {}, size=size, hidden=brief.get("hidden", []), preview=preview,
-        view=made, ranges=ranges_line(brief), dagger=DAGGER, offer_set=set_view_ready(),
+        view=made, ranges=ranges_line(brief), dagger=DAGGER, offer_set=set_view_ready(), may_be_one=MAY_BE_ONE,
     )
 
 
@@ -1339,10 +1348,10 @@ def export_dir(root: Path, profile: str, day: str) -> Path:
     return root / "exports" / check_profile(profile) / f"{day}-{KIND}"
 
 
-def paper_allergies(conn: sqlite3.Connection, profile: str) -> list[str]:
+def paper_allergies(conn: sqlite3.Connection, profile: str, older: Iterable[older_imports.Import] = ()) -> list[str]:
     """What the documents in the cache record an allergy to, as the brief lists it."""
     names: dict[str, str] = {}
-    for r in _merged(_recorded(conn, profile)):  # each name once, as confirmed where one row is
+    for r in _merged(_recorded(conn, profile, older=older)):  # each name once, as confirmed where one row is
         names.setdefault(_same(r["substance"]), r["substance"] + (" (not confirmed)" if r["certainty"] else ""))
     return list(names.values())
 
@@ -1363,12 +1372,13 @@ def allergies_now(root: Path, cache_db: Path, profile: str) -> tuple[allergy_log
     from diagnoser.trends import open_cache
 
     papers: list[str] = []
+    older = older_imports.load(root, profile)
     if (conn := open_cache(cache_db)) is not None:
         try:
-            papers = paper_allergies(conn, profile)
+            papers = paper_allergies(conn, profile, older)
         finally:
             conn.close()
-    return allergy_log.standing(root, profile, bool(papers)), papers
+    return allergy_log.standing(root, profile, bool(papers), older), papers
 
 
 def current(root: Path, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
@@ -1406,7 +1416,9 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
             raise UserError(PANELS_STALE)
         closed = followups.closed_in_files(root, profile, conn)
         open_rec = len(reconcile.open_rows_conn(conn, root, profile))
-        said = said or allergy_log.standing(root, profile, bool(paper_allergies(conn, profile)))
+        if said is None:
+            older = older_imports.load(root, profile)
+            said = allergy_log.standing(root, profile, bool(paper_allergies(conn, profile, older)), older)
         made = assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits,
                         open_rec, hidden, view, agents, said)
         if stale_ok:  # the preview's banner; never saved, as only `render` writes `brief.json` and it never passes this

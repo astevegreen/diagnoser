@@ -9,6 +9,7 @@
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
   {% if saved %}<p class="banner ok" role="status">Your brief is saved as a PDF. Diagnoser keeps it in the list of saved briefs on the Briefs page.</p>{% endif %}
+  {% if allergies_unchecked %}<p class="banner warn" role="status">This brief was saved before Diagnoser checked its allergies against an imported health-record file. One may be missing or have the wrong severity. Look under Allergies on <a href="/briefs?profile={{ profile }}#allergies">Briefs</a>, then save a new brief.</p>{% endif %}
   <p class="muted">Profile <code>{{ profile }}</code>{% if pages %} · {{ pages }} page(s), the cited pages last{% endif %}</p>
   <p class="setup-btn-row">
     <a class="btn-link" href="/briefs/{{ profile }}/{{ day }}/brief.pdf?download=1" download>Download</a>

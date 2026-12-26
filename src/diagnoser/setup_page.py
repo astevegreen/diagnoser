@@ -2290,6 +2290,8 @@ def run_import_action(state: Any, cfg: MachineConfig, *, on_progress=None, cance
         n = len(getattr(run.reports.get(key), "problems", []))
         if n:
             hints.append(f"{n} {what}")
+    if "fhir" in run.reports and (again := fhir.said_again(run.reports["fhir"])):
+        hints.append(again)
     folders = [run.reports[k] for k in ("garmin", "wearables") if k in run.reports]
     if n := sum(getattr(r, "repaired", 0) for r in folders):
         hints.append(f"{n} import folder(s) that couldn't be read were read again from the archived original; press Update database to use them")
