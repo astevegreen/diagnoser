@@ -1379,13 +1379,16 @@ def check_rows(page: Page, meds: list[tuple[int, dict]]) -> list[tuple[int, str,
         missing = [(sum(not _holds(have, f) for f in read) + _said_of_another(page, s, name, read), s) for s in places for have in (page.beside(s),)]
         least = min(n for n, _s in missing)
         nearest = [s for n, s in missing if n == least]
-        if least:
-            out.append((i, NUMBER, nearest))
         forms = _forms(_tokens(" ".join(str(row.get(k) or "") for k in ("name_raw", "dose_raw"))), name, anywhere=True)
-        if all(page.prints(w) for w in name) and not any(all(_has([_SAME_FORM.get(w, w) for w in s.words], f, page.loose) for f in forms) for s in nearest):  # tartrate, read as succinate
+        whole = [s for s in places if all(_has([_SAME_FORM.get(w, w) for w in s.words], f, page.loose) for f in forms)]
+        # "Bupropion SR 150 mg" over "Bupropion XL 300 mg", read as XL 150 mg: the name is printed, and the number isn't beside it
+        elsewhere = [] if any(s is w for s in nearest for w in whole) else whole
+        if least or elsewhere:
+            out.append((i, NUMBER, elsewhere or nearest))
+        if all(page.prints(w) for w in name) and not whole:  # tartrate, read as succinate
             out.append((i, NAME, nearest))
-        if row.get("context") != "allergy" and not any(_status_fits(row, page.said_of(s, name), s) for s in nearest):
-            out.append((i, STATUS, nearest))
+        if row.get("context") != "allergy" and not any(_status_fits(row, page.said_of(s, name), s) for s in [*nearest, *elsewhere]):
+            out.append((i, STATUS, elsewhere or nearest))
     return out
 
 

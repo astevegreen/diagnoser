@@ -789,6 +789,24 @@ def test_the_caution_stands_once_below_the_quoted_lines_and_comes_back_on_a_corr
     assert paper.shown().count(CAUTION) == 1
 
 
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("printed, read, absent", [
+    (["Bupropion SR 150 mg daily", "Bupropion XL 300 mg daily"], _med("Bupropion XL 150 mg", "daily"), "Bupropion ER 150 mg"),
+    (["Metoprolol succinate 25 mg", "Metoprolol tartrate 50 mg"], _med("Metoprolol succinate 50 mg"), "Metoprolol maleate 50 mg"),
+    (["Started: Metoprolol succinate 25 mg", "Stopped: Metoprolol tartrate 50 mg"], _med("Metoprolol succinate 50 mg", None, "started"), "Metoprolol maleate 50 mg"),
+])
+def test_the_strength_of_the_other_form_of_a_medicine_is_a_number_and_no_missing_name(printed, read, absent, turned):
+    lines = ["Medications", *(printed[::-1] if turned else printed)]
+
+    def kinds(med):
+        ex = {"doc_type": "visit_note", "med_mentions": [med], "allergies": []}
+        return [[c.kind for c in found.checks] for found in (medicine_lines.check_pages(ex, _page(*lines)), medicine_lines.check_text(ex, lines))]
+
+    assert kinds(read) == [[NUMBER], [NUMBER]]
+    for marks in kinds(read | {"name_raw": absent}):  # a form printed nowhere
+        assert NAME in marks
+
+
 def test_a_strength_read_wrong_is_not_called_a_missing_name_in_the_medicine_step(paper):
     paper.read(["Visit note", "Medications", "Examplopa 25/100 mg twice daily"], [_med("Examplopa 25/250 mg", "twice daily")])
     assert paper.verify().status_code == 303

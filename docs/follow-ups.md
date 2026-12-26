@@ -835,6 +835,7 @@ Measured on invented papers read right: 3 marks on the 71 playtest papers (61 me
   - a weekday that was dropped, as a paper may print "M/W/F" (a wrong weekday is marked), and a dropped "CD" or another kind of release it doesn't know;
   - a stop said as "DC'd", "taken off", "finished" or "avoid";
   - on a line with several medicines, a second one that is no usual medicine's name and has no strength of its own ("Tylenol and Advil as needed");
+  - two forms of one medicine on one line ("Metoprolol succinate 25 mg, metoprolol tartrate 50 mg"), one read with the other's strength: the line is quoted, but the row isn't marked;
   - in a table with a column for each time of day, two columns whose amounts were swapped, and a "twice daily" read where only two of three columns are filled is quoted as not saying which;
   - extra marks: a table with a column for each weekday (a warfarin plan), a "Last given" column, whose time is quoted, "1 AM, 1 PM" in a sentence (taken for the hours), and "Night" as a shift's heading over what was given;
   - "we chose doxycycline" where it was read as started, as "chose" isn't one of the words for it;
@@ -868,6 +869,8 @@ Measured on invented papers read right: 3 marks on the 71 playtest papers (61 me
   - in a laboratory's report, or a text the person or an AI wrote, only what stands under a printed heading is quoted.
 - [ ] **Lab reports staged before the check on medicines can still be read automatically without it** (technical, low): it runs when a paper is read, and nothing says on a staged report that it ran (`trust.py`, `CHECKS_VERSION`). Reading them again settles it.
 - [ ] **A poor scan's second reading doesn't compare medicines or allergies** (technical). `compare_passes` and its kin cover results, measurements, events, relatives and the scored tables.
+- [ ] **A quoted allergy line isn't among the texts beside "No known allergies"** (technical). `allergy_log._as_reviewed` offers the lines that weren't read (`unread_lines`) of a paper that waits in Review, but not those quoted for its medicines and allergies (`unread_medicines`). So Briefs doesn't list such a line as a mention, and an answer given earlier can keep printing until someone checks the paper.
+- [ ] **An older version that verifies a paper read by this one leaves the quoted lines in the staging file** (technical, low). This version drops their text on Verify (`review.verify`); an older one doesn't know `unread_medicines` and `allergy_lines`, and masking a text later skips a verified paper's staging file. It matters only while two computers run different versions.
 - [ ] **No box on Review for a medicine or an allergy nobody read** (technical). Review says to add it under Medications or Briefs. A button beside the quoted line, as a result has, would keep its source.
 - [ ] **Papers already waiting in Review get these marks only when they are read again** (technical, low). Checking them on opening needs the original file and, for a scan, the local OCR.
 - [ ] **A text kept as a local note is not checked** (technical, low): nothing was read from it, so nothing says that it names a medicine.
@@ -929,7 +932,6 @@ Wanted by several testers, for the owner to pick from (scope):
 
 Technical, no owner decision needed:
 
-- [ ] **Review has no box for adding a medicine or allergy that the reader missed.** The person has to go to Medications or Briefs.
 - [ ] **Review shows "Add a culture", "Add an antibiotic result" and the like under every paper.** Four testers would hide them.
 - [ ] **One collection date is offered for every row of a vaccine card.**
 - [ ] **A page on Review moved while rows were being opened, and a press landed on "Drop this row".** The tester noticed. Not reproduced yet.
