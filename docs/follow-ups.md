@@ -850,3 +850,41 @@ Invented people again, so each finding was checked in the code or the app first.
 - [ ] **A converted value can miss a set limit by a rounding error of the computer** (technical, small). 4.555 ukat/L is stored as 273.29999999999995 U/L, so a set range of "273.3 or more" judges it below. Trends then shows every digit, so the words and the number agree. The cure is to round `value_std` to about 12 digits when the database is made, which changes stored values.
 - [ ] **A reply that didn't come in time may be charged too** (owner, wording). After a broken connection the page now adds "A paper that was being read may be charged again." The message for a reader that is too busy or doesn't answer in time doesn't say so, though a paper that timed out may have been charged as well. Options: 1. say it there too, for a time-out only (recommended); 2. leave it.
 - [ ] **The biotin rule compares a dose on the day it is taken** (owner, medical). `safety_rules.daily_mcg` takes a weekly or monthly dose as it is, not spread over the days, so it leaves out fewer medicines than a daily average would. That was so for "once a week" and holds for the new choices. Options: 1. keep it, as the more careful reading (recommended); 2. spread the dose over its days.
+
+## From the overnight AI playtest rounds (26 Dec 2026)
+
+Invented people of many kinds, each asked what someone like them would need. What they found that is fixed is in `CHANGELOG.md`; these are left. A medical question carries no recommendation.
+
+Safety, for the owner:
+
+- [ ] **The lab's own high and low marks are not repeated after a paper is checked** (owner, medical). A potassium of 6.9 with the lab's "H" got only "Verified and saved", and nothing on Home. Options: 1. after Verify and on Home, a line that repeats the lab's marks and judges nothing, such as "The lab marked 3 results on this paper as high or low. Ask your doctor's office about them."; 2. only after Verify; 3. leave it. The same question holds for a high blood pressure typed in pregnancy.
+- [ ] **The emergency words are easy to miss** (owner, medical wording). They work: two testers rang at once after reading them. They asked for them at the top of the first page, in big letters, with the country's number. "No red-flag rules are in force" beside them worried or confused five testers and says nothing to do.
+- [ ] **The app doesn't check whether medicines go together, and doesn't say so** (owner, medical, scope). Four testers expected it. Options: 1. a plain sentence on Medications that the app doesn't check this, and to ask a pharmacist; 2. build such a check, which needs a source and a review; 3. leave it.
+
+The brief, for the owner:
+
+- [ ] **What stands first** (owner, wording and layout a doctor reads). Known illnesses are nowhere unless the person typed them, the person's own words stand near the bottom, and empty headings take up space. Options: 1. the person's own words first, known illnesses next, and empty headings hidden except where allergies or labs are missing (recommended); 2. leave it. More than five questions is part of the same choice.
+- [ ] **A diagnosis in a checked letter never reaches Issues or the brief** (owner). Every tester in every round met this. Options: 1. offer it after Verify, one by one, as the medicines are offered now (recommended); 2. leave it to be typed.
+- [ ] **No doctor has read a brief from these rounds.** The AI sessions meant to play the doctor were refused. Recommend that a real doctor looks at an invented person's brief for two minutes.
+
+Wanted by several testers, for the owner to pick from (scope):
+
+- [ ] **One large-print card** with tablets, conditions and allergies, and a big "Paper for the doctor" button on Home (recommended first: the oldest testers asked for both).
+- [ ] **A quicker way to check a pile of papers.** One tester had 14, checked one and gave up. 43 results are 43 blocks of boxes.
+- [ ] **Keep one paper from being sent to the AI reader** ("keep this one here"). A tester claimed to have written a letter so that it wouldn't be sent. Also asked for: a record of what was sent.
+- [ ] **Delete a paper and everything made from it.**
+- [ ] **A diary by the clock**, with meals, sleep, fever and how the tablets are working; clock times and half tablets that are more than typed words.
+- [ ] **Reminders** on the right day, and a due date worked out from "in six months".
+- [ ] **What a test means**, in plain words (medical).
+- [ ] **Before and after:** one page of every result of two papers side by side, normal ones too; history by date.
+- [ ] **For some people only:** a weekly pill list and who gave today's; daily weight with a warning (medical); an own target for a marker; many supplements at once, and cycles; waist, lifts and body scans in one view; week of pregnancy and pregnancy ranges (medical); the page in another language; PDFs with a password; when a pack runs out.
+
+Technical, no owner decision needed:
+
+- [ ] **Review has no box for adding a medicine or allergy that the reader missed.** The person has to go to Medications or Briefs.
+- [ ] **Review shows "Add a culture", "Add an antibiotic result" and the like under every paper.** Four testers would hide them.
+- [ ] **One collection date is offered for every row of a vaccine card.**
+- [ ] **A page on Review moved while rows were being opened, and a press landed on "Drop this row".** The tester noticed. Not reproduced yet.
+- [ ] **The tour card and the "needs you" counts are still there months later**, and the paragraph on drug lookups stands above the medicine list.
+- [ ] **The Extra large text size was back to Normal at a later visit.** It may be kept per browser; not checked.
+- [ ] **"Already read on another computer"** (`setup_page.py`) is also said when the command line on the same computer read the paper. "Already read in the meantime" is true in both cases.
