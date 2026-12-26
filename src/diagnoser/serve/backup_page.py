@@ -21,7 +21,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
 from diagnoser import backup, cli, page_restore, setup_page
-from diagnoser.config import ConfigError
+from diagnoser.config import ConfigError, Context
 from diagnoser.doctor import drive_mode
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.serve import tasks, upkeep
@@ -302,7 +302,7 @@ def backup_router(state, render, load) -> APIRouter:
             except UserError as exc:
                 raise UserError(f"{page_restore.plain(exc)} Open Restore a backup to look again.") from None
             held.pop("backup", None)
-            return f"{_told(done, opened.counts)} {_refresh()}"
+            return f"{_told(state.ctx, done, opened.counts, raw_to)} {_refresh()}"
 
         return _start(request, cfg, "Restoring the backup", ("/", "Open Home"), work, again)
 
@@ -354,7 +354,21 @@ def _new_folder(folder: Path) -> Path:
     return place
 
 
-def _told(done: page_restore.Outcome, counts: dict) -> str:
+def _named(ctx: Context, folders: list[Path]) -> str:
+    """Folders as the owner finds them in File Explorer."""
+    return ", ".join(f'"{setup_page.folder_words(ctx, p)}"' for p in folders)
+
+
+def _inside(counts: dict, tokens: list[str]) -> str:
+    """The folders among the backup's papers of these roots, a few of them, to know the papers by."""
+    parts = [n.split("/") for n in counts["names"] if n.startswith("raw/")]
+    names = sorted({p[2] for p in parts if p[1] in tokens and len(p) > 3})
+    more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+    return f", from the folder(s) {', '.join(f'"{n}"' for n in names[:5])}{more}" if names else ""
+
+
+def _told(ctx: Context, done: page_restore.Outcome, counts: dict, raw_to: Path | None) -> str:
+    folders = ctx.require().raw_roots
     made = f" made on {counts['created']}" if counts["created"] else ""
     parts = [f"Restored the backup{made}: {counts['data']} file(s) of records."]
     if done.kept:
@@ -362,18 +376,25 @@ def _told(done: page_restore.Outcome, counts: dict) -> str:
     if done.papers:
         parts.append(f"{done.papers} paper(s) are back, in the folder you chose.")
         if done.papers_left:
+            still = _named(ctx, [folders[t] for t in done.papers_left if t in folders])
+            back = _named(ctx, [raw_to / t for t in done.papers_left])
             parts.append(
-                f"Diagnoser goes on reading {', '.join(done.papers_left)} from the folder it already used here, because that folder holds papers."
+                f"Diagnoser still reads your papers from the folder it already used here, because that one holds papers: {still}. "
+                f"If a paper can't be opened, copy it there from {back}."
             )
         else:
             parts.append("Diagnoser reads your papers from there now, so put new papers in that folder too.")
     elif counts["raw"]:
         parts.append(f"The {counts['raw']} paper(s) in the backup were left out.")
         if done.papers_missing:
+            lost = sum(1 for n in counts["names"] if n.startswith("raw/") and n.split("/")[1] in done.papers_missing)
             parts.append(
-                f"This computer has no folder set for {', '.join(done.papers_missing)}, so new scans won't find those papers. "
-                "The setup guide, section 9, says how to set it."
+                f"{lost} of them can't be opened on this computer{_inside(counts, done.papers_missing)}. What was read from them is in your records. "
+                "To get the papers too, do it now, before you add anything new: open Restore a backup again, choose the same backup, "
+                "tick the box that sets aside the records already here, and choose to bring the papers back into a new folder."
             )
+        if there := [folders[t] for t in counts["raw_tokens"] if t in folders]:
+            parts.append(f"Diagnoser looks for {'the others' if done.papers_missing else 'them'} in {_named(ctx, there)}. If one can't be opened, put it there.")
     if done.key_added:
         parts.append("New backups on this computer use the same backup key.")
     elif done.key_unused:

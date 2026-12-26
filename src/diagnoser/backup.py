@@ -50,6 +50,7 @@ import re
 import sys
 import tarfile
 import threading
+import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -470,6 +471,32 @@ def require_key(cfg: MachineConfig) -> None:
     )
 
 
+LEFTOVER_AGE = 60  # seconds without a write
+
+
+def clear_leftovers(dest: Path, machine_id: str) -> int:
+    """Remove what a backup of this computer left in the backup folder when it was killed midway; returns how many files.
+
+    Only a file named exactly as `encrypt_stream` names its unfinished one, for this computer. One that another running backup
+    writes stays: Windows refuses to delete a file that is held open, and one written to within the last minute isn't tried
+    (it is closed for a moment before it gets its real name)."""
+    ours = re.compile(rf"diagnoser-backup-\d{{4}}-\d{{2}}-\d{{2}}-{re.escape(machine_id)}(-\d+)?\.tar\.age\.[0-9a-f]{{8}}\.tmp")
+    gone = 0
+    try:
+        found = [p for p in dest.iterdir() if ours.fullmatch(p.name)]
+    except OSError:
+        return 0
+    for path in found:
+        try:
+            if path.is_symlink() or not path.is_file() or time.time() - path.stat().st_mtime < LEFTOVER_AGE:
+                continue
+            path.unlink()
+            gone += 1
+        except OSError:
+            continue
+    return gone
+
+
 def run_backup(
     ctx: Context,
     cfg: MachineConfig,
@@ -519,6 +546,7 @@ def run_backup(
     if on_progress is not None:
         on_progress(0, len(members))
 
+    swept = clear_leftovers(dest, cfg.machine_id)
     stem = f"diagnoser-backup-{date.today().isoformat()}-{cfg.machine_id}"
     target, n = dest / f"{stem}.tar.age", 2
     while target.exists():
@@ -538,6 +566,8 @@ def run_backup(
             f" Not used: {_prints(waiting)}, listed only in the shared backup file, so it doesn't open this backup. "
             "If it is your key, confirm it on Setup under Encrypted backup."
         )
+    if swept:
+        msg += f" Removed {swept} unfinished file(s) that an earlier backup left there when it was cut short."
     if not shared_ok:
         msg += " Warning: the shared backup record in the data root couldn't be written, so the other machine won't see this backup."
     if stopped:
@@ -656,7 +686,8 @@ _CHUNK = 1 << 20
 
 
 class ArchiveRefused(UserError):
-    """The archive can't be used. `why` is "key", "damaged", "newer" or "foreign", for the page's own words."""
+    """The archive can't be used. `why` is "key" (or a damaged header, which age reports the same way), "damaged", "newer" or
+    "foreign", for the page's own words."""
 
     def __init__(self, message: str, why: str):
         super().__init__(message)

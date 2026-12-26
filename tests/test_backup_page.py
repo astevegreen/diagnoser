@@ -350,7 +350,21 @@ def test_a_folder_of_papers_in_use_keeps_its_place(made):
     task = _wait(m.state, m.run(page, papers="bring", papers_folder=str(m.home / "Back")))
     assert task.status == "completed", task.error
     assert m.ctx.load().raw_roots["pa1"] == m.mine and (m.mine / "scan.pdf").read_bytes() == b"mine"
-    assert "goes on reading pa1" in task.summary
+    assert "pa1 from" not in task.summary and 'already used here, because that one holds papers: "Medical papers"' in task.summary
+    assert "If a paper can't be opened, copy it there from" in task.summary and "Back" in task.summary.split("copy it there from")[1]
+
+
+def test_papers_left_out_with_no_folder_here_say_what_to_do(made):
+    m = made
+    cfg = m.ctx.load()
+    cfg.raw_roots = {}
+    m.ctx.save(cfg)
+    task = _wait(m.state, m.run(m.review(), papers="leave"))
+    assert task.status == "completed", task.error
+    counts = backup._read_archive(m.archive, backup.identity_from(m.secret))
+    assert f"{counts['raw']} of them can't be opened on this computer" in task.summary
+    assert "open Restore a backup again" in task.summary and "bring the papers back into a new folder" in task.summary
+    assert not any(f"for {t}" in task.summary for t in counts["raw_tokens"]) and "section 9" not in task.summary
 
 
 def _damage(m, how: str) -> tuple[Path, str]:
@@ -358,7 +372,10 @@ def _damage(m, how: str) -> tuple[Path, str]:
     whole = m.archive.read_bytes()
     if how == "key":
         return m.archive, backup.make_key()[0]
-    if how == "cut":
+    if how == "header":  # one letter of the part that says which key fits
+        head = whole.index(b"\n", whole.index(b"-> X25519")) + 5
+        bad.write_bytes(whole[:head] + (b"A" if whole[head : head + 1] != b"A" else b"B") + whole[head + 1 :])
+    elif how == "cut":
         bad.write_bytes(whole[: len(whole) // 2])
     elif how == "flipped":
         bad.write_bytes(whole[:4000] + bytes([whole[4000] ^ 1]) + whole[4001:])
@@ -367,7 +384,8 @@ def _damage(m, how: str) -> tuple[Path, str]:
     return bad, m.secret
 
 
-@pytest.mark.parametrize("how, says", [("key", "This key doesn't open that backup"), ("cut", "damaged or incomplete"),
+@pytest.mark.parametrize("how, says", [("key", "This key doesn't open that backup, or the start of the file is damaged"),
+                                       ("header", "This key doesn't open that backup, or the start of the file is damaged"), ("cut", "damaged or incomplete"),
                                        ("flipped", "damaged or incomplete"), ("empty", "damaged or incomplete")])
 def test_a_wrong_key_or_a_bad_file_is_said_plainly_and_changes_nothing(made, how, says):
     m = made

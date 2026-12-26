@@ -119,14 +119,14 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from diagnoser import (allergy_log, biometrics, differentials, events, genome_reports, history_form, home_readings, issues, labels, medications, regimen, rowdrop,
-                       rowkey, safety_rules, set_ranges, signals, trust)
+                       rowkey, safety_rules, set_ranges, signals, trust, versioning)
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.measurements import VITAL
 from diagnoser.scrub import MASK, Scrubber
 
 VERSION = 17  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`; 12: `questionnaires`, `cultures`, `susceptibilities`; 13: EEG, allergy skin, bladder, gut and balance tests in `measurements`; 14: `symptoms`, and an allergy's `certainty`; 15: `other_issues`, `other_symptoms`, an issue's `ended`, and in `symptoms` only this issue's; 16: `reading_trust` and row-level `trust`; 17: a row's `trust` may be `not_checked`, and a mapped table's rows are `imported`
-SCHEMA_VERSION = "m1.15-not-checked-rows"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+SCHEMA_VERSION = "m1.16-older-import-allergies"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 MEASURED_PER_SERIES = 5  # the newest readings of one measure at one site by one method
 MEASURED_PER_DOC = 60  # of one kind from one document: a microbiome report can print hundreds of rows
 HOME_PER_SERIES = 30  # the newest typed readings of one sign, arm, position and device: about two weeks, morning and evening
@@ -275,8 +275,8 @@ def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile
         layout = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
     except sqlite3.Error:
         layout = None
-    if not layout or layout[0] != SCHEMA_VERSION:
-        raise UserError("the cache was built by an older version of the app; run `uv run diagnoser rebuild` and try again")
+    if skew := versioning.schema_skew(layout[0] if layout else None, SCHEMA_VERSION):
+        raise UserError(versioning.cache_refusal(skew))
     marks = ", ".join("?" * len(kinds))
     cached = [json.loads(p) for (p,) in conn.execute(
         f"SELECT payload FROM events WHERE profile_id = ? AND kind IN ({marks})", (profile_id, *kinds))]

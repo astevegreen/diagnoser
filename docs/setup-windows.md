@@ -284,7 +284,7 @@ Now and then, and after making a new key, check that your secret key opens a bac
 uv run diagnoser backup --check "E:\Diagnoser backups\diagnoser-backup-2026-01-02-desktop.tar.age"
 ```
 
-Paste the secret key at the hidden prompt. Diagnoser decrypts the archive, checks every file against the list of sizes and fingerprints stored in it, and prints the counts and the key's fingerprint. It writes nothing. If it says the key doesn't open the archive, try your other backup keys; if none does, make a new backup.
+Paste the secret key at the hidden prompt. Diagnoser decrypts the archive, checks every file against the list of sizes and fingerprints stored in it, and prints the counts and the key's fingerprint. It writes nothing. If it says the archive couldn't be decrypted, try your other backup keys. If none opens it, the file may be damaged: copy it again, or make a new backup.
 
 ### Restore on the page
 

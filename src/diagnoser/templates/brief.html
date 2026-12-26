@@ -217,6 +217,10 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
       {% endif %}
       {% else %}
       <h3>Allergies</h3>
+      {% if sec.unchecked %}<p class="line"><b>Allergies: {{ may_be_one }}</b></p>{% endif %}{# an imported file is gone, so one may be missing #}
+      {% if preview and preview.allergy and (preview.allergy.to_settle or preview.allergy.unchecked) %}
+      <p class="empty no-print">Allergies from an imported file wait for you: <a href="/briefs?profile={{ brief.profile }}#older-allergies">check them on the Briefs page</a>.</p>
+      {% endif %}
       <table>{{ cols([33, 34, 11, 13, 9]) }}
         <thead><tr><th>Substance</th><th>Reaction</th><th>Severity</th><th>Basis</th><th>Page</th></tr></thead>
         {% for r in sec.rows %}

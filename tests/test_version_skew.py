@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import extracts, garmin, rebuild, records, versioning, wearables
+from diagnoser import brief, extracts, garmin, rebuild, records, versioning, wearables
 from diagnoser.doctor import run_doctor
 from diagnoser.errors import UserError
 from diagnoser.rebuild import run_rebuild
@@ -83,3 +83,16 @@ def test_the_page_banner_and_doctor_show_a_schema_mismatch(fx, value, text):
     assert {c.title: c for c in run_doctor(fx.ctx)[0]}["Database version"].status == "warn"
     _set_schema(fx, rebuild.SCHEMA_VERSION)
     assert text not in client.get("/").text
+
+
+@pytest.mark.parametrize("found, says, never", [("m99.0-later", "made by a newer version of Diagnoser", "diagnoser rebuild"),
+                                                ("m1.1-early", "Press Update database on Setup", "git pull"), (None, "Press Update database on Setup", "git pull")])
+def test_a_brief_from_a_database_of_another_version_says_which_side_is_behind(fx, found, says, never):
+    run_rebuild(fx.ctx, fx.cfg)
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    with conn:
+        conn.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (found,)) if found else conn.execute("DELETE FROM meta WHERE key = 'schema_version'")
+    conn.close()
+    with pytest.raises(UserError) as e:
+        brief.current(fx.data_root, fx.ctx.cache_db, "pa", "2026-12-01")
+    assert says in str(e.value) and never not in str(e.value)

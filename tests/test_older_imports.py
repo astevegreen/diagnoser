@@ -1,0 +1,345 @@
+"""The allergies an older version read otherwise from a health-record file: what the brief prints and what the person settles."""
+
+import copy
+import json
+import re
+import shutil
+import sqlite3
+from html import unescape
+
+import pytest
+from fastapi.testclient import TestClient
+from test_brief_allergies import DAY, NKA, NOT_CONFIRMED, ORIGIN, PORT, POST, _act, _printed
+from test_review import _full_form
+
+from diagnoser import allergy_log, brief, brief_agent, events, fhir, older_imports, review, rowdrop, rowkey
+from diagnoser.errors import UserError
+from diagnoser.fixtures import fhir_bundle
+from diagnoser.rebuild import run_rebuild
+from diagnoser.serve.app import ServeState, create_app
+
+RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm"
+SNOMED = "http://snomed.info/sct"
+PENICILLIN = {"code": {"text": "Penicillin"}, "note": [{"text": "synthetic note, childhood"}],
+              "reaction": [{"manifestation": [{"text": "Hives"}], "severity": "mild"}, {"manifestation": [{"text": "Anaphylaxis"}], "severity": "severe"}]}
+OLD_PENICILLIN = {"substance": "Penicillin", "reaction": "Hives; Anaphylaxis", "severity": "mild", "basis": "clinician"}
+RIGHT = "Hives (mild); Anaphylaxis (severe); synthetic note, childhood"
+CODED = {"code": {"coding": [{"system": RXNORM, "code": "7980"}]}}
+PEANUT = {"code": {"text": "Peanut"}, "reaction": [{"manifestation": [{"text": "Rash"}], "severity": "mild"}]}
+OLD_PEANUT = {"substance": "Peanut", "reaction": "Rash", "severity": "mild", "basis": "clinician"}
+MARK = " (not confirmed)"
+WARNING = "<b>Allergies: not confirmed. Please ask the patient.</b>"
+
+
+def _bundle(fx, *allergies, conditions=()):
+    bundle = copy.deepcopy(fhir_bundle())
+    kept = [e for e in bundle["entry"] if e["resource"]["resourceType"] not in ("AllergyIntolerance", "Condition")]
+    bundle["entry"] = kept + [{"resource": {"resourceType": "AllergyIntolerance"} | a} for a in allergies] + [{"resource": {"resourceType": "Condition"} | c} for c in conditions]
+    (fx.data_root / "inbox" / "health-records.json").write_text(json.dumps(bundle), encoding="utf-8")
+
+
+def _older(fx, rows, *allergies, version=10, **record):
+    """The bundle, imported as a version `version` importer left it."""
+    _bundle(fx, *allergies)
+    assert fhir.run_import(fx.data_root, "desktop", today="2026-11-30").imported == 1
+    (path,) = [p for p in (fx.data_root / "verified" / "pa").glob("[0-9a-f]*.json") if json.loads(p.read_text(encoding="utf-8")).get("source_kind") == "fhir"]
+    path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | {"extractor_version": f"fhir-import-{version}", "allergies": rows} | record), encoding="utf-8")
+    return path
+
+
+def _lose(fx):
+    shutil.rmtree(fx.data_root / "imports" / "pa" / "fhir")
+
+
+def _imp(fx):
+    (imp,) = older_imports.load(fx.data_root, "pa")
+    return imp
+
+
+def _settle(fx, choice, n=0):
+    items = _imp(fx).settled if choice == "undo" else _imp(fx).waiting
+    return _act(fx, "settle", doc_id=items[n].doc_id, seen=items[n].key, choice=choice)
+
+
+def _rows(html):
+    """Each allergy the brief prints: what it is, its reaction and its severity, in the alphabet's order."""
+    section = html.split('<section id="allergies">')[1].split("</section>")[0]
+    return sorted(tuple(unescape(c) for c in re.findall(r'<td class="full">(.*?)</td>', row)[:3]) for row in re.findall(r"<tr>(<td.*?)</tr>", section))
+
+
+def _db(fx, sql="SELECT substance, reaction, severity, certainty FROM allergies ORDER BY id"):
+    conn = sqlite3.connect(f"file:{fx.ctx.cache_db.as_posix()}?mode=ro", uri=True)
+    try:
+        return conn.execute(sql).fetchall()
+    finally:
+        conn.close()
+
+
+def _drop(fx, path, row=0):
+    rec = json.loads(path.read_text(encoding="utf-8"))
+    events.append(fx.data_root, "pa", "desktop", events.new(rowdrop.KIND, doc_id=path.stem, table="allergies", row=row, row_key=rowkey.keys(rec, "allergies")[row], status="dropped"))
+
+
+def _correct(fx, path, **changes):
+    review.reopen(fx.data_root, "pa", path.stem, "desktop")
+    review.verify(fx.data_root, "pa", path.stem, _full_form(review.screen(fx.data_root, "pa", path.stem), **changes), "desktop")
+
+
+def test_a_fresh_import_has_nothing_to_settle(fx):
+    _bundle(fx, PENICILLIN, CODED)
+    fhir.run_import(fx.data_root, "desktop", today="2026-11-30")
+    assert _rows(_printed(fx)) == [("Penicillin", RIGHT, ""), ("unnamed allergy (RxNorm 7980)", "", "")]
+    assert older_imports.load(fx.data_root, "pa") == [] and allergy_log.standing(fx.data_root, "pa").to_settle == 0
+
+
+@pytest.mark.parametrize("version", [1, 6, 10])
+def test_a_severity_an_older_version_attached_to_the_wrong_reaction_never_prints_as_known(fx, version):
+    _older(fx, [OLD_PENICILLIN], PENICILLIN, version=version)
+    for rebuild in (True, False):
+        assert _rows(_printed(fx, rebuild=rebuild)) == [("Penicillin" + MARK, RIGHT, "")]
+    assert _db(fx) == [("Penicillin", RIGHT, None, "suspected")]  # search, query and context read it so
+    with pytest.raises(UserError, match="waits for you"):
+        _act(fx, "none")
+
+
+def test_the_file_s_words_print_once_they_are_picked_and_undo_asks_again(fx):
+    _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    assert _settle(fx, "file") == "allergy_import_settled"
+    assert _rows(_printed(fx)) == [("Penicillin", RIGHT, "")] and not _imp(fx).waiting
+    _lose(fx)  # the words picked are in the event
+    assert ("Penicillin", RIGHT, "") in _rows(_printed(fx))
+    assert _settle(fx, "undo") == "allergy_import_undone"
+    assert _rows(_printed(fx)) == [("Penicillin" + MARK, "Hives; Anaphylaxis", "")]  # with no file, never the severity
+
+
+def test_the_recorded_line_prints_once_it_is_kept(fx):
+    _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    _settle(fx, "recorded")
+    assert _rows(_printed(fx)) == [("Penicillin", "Hives; Anaphylaxis", "mild")]
+    assert _db(fx) == [("Penicillin", "Hives; Anaphylaxis", "mild", None)]
+
+
+@pytest.mark.parametrize("version", [6, 8])
+def test_an_allergy_left_out_shows_beside_one_that_is_recorded(fx, version):
+    _older(fx, [OLD_PEANUT], PEANUT, CODED, version=version)
+    assert _rows(_printed(fx)) == [("Peanut", "Rash", "mild"), ("unnamed allergy (RxNorm 7980)" + MARK, "", "")]
+    assert _db(fx)[1] == ("unnamed allergy (RxNorm 7980)", None, None, "suspected")
+    (item,) = _imp(fx).waiting
+    assert item.recorded is None and item.entry is not None
+    _settle(fx, "leave_out")
+    assert _rows(_printed(fx)) == [("Peanut", "Rash", "mild")]
+    _settle(fx, "undo")
+    _settle(fx, "file")
+    assert _rows(_printed(fx)) == [("Peanut", "Rash", "mild"), ("unnamed allergy (RxNorm 7980)", "", "")]
+
+
+def test_leaving_out_the_only_one_lets_the_person_say_none(fx):
+    _older(fx, [], CODED, version=6)
+    _settle(fx, "leave_out")
+    _act(fx, "none")
+    assert NKA in _printed(fx)
+    _settle(fx, "undo")
+    assert "NKA" not in _printed(fx) and allergy_log.standing(fx.data_root, "pa").to_settle == 1
+
+
+def test_a_criticality_and_a_substance_beside_no_known_allergies_wait_too(fx):
+    danger = {"code": {"text": "Latex"}, "criticality": "high", "reaction": [{"manifestation": [{"text": "Hives"}], "severity": "mild"}]}
+    denied = {"code": {"coding": [{"system": SNOMED, "code": "716186003", "display": "No known allergy"}]}, "reaction": [{"substance": {"text": "Synthetic nut"}, "manifestation": [{"text": "Rash"}]}]}
+    _older(fx, [{"substance": "Latex", "reaction": "Hives", "severity": "mild", "basis": "clinician"},
+                {"substance": "No known allergy", "reaction": "Rash", "basis": "clinician"}], danger, denied)
+    rows = _rows(_printed(fx))
+    assert [r[0] for r in rows][0] == "Latex" + MARK and "criticality: high" in rows[0][1]
+    assert any("Synthetic nut" in r[0] and MARK in r[0] for r in rows) and len(_imp(fx).waiting) == 2
+
+
+def test_what_the_person_corrected_dropped_or_added_stays_theirs(fx):
+    path = _older(fx, [OLD_PENICILLIN, OLD_PEANUT], PENICILLIN, PEANUT)
+    _correct(fx, path, **{"allergy-0-reaction": "Hives and worse", "allergy-0-severity": "severe"})
+    assert json.loads(path.read_text(encoding="utf-8"))["allergies"][0]["severity"] == "severe"
+    assert _rows(_printed(fx)) == [("Peanut", "Rash", "mild"), ("Penicillin", "Hives and worse", "severe")]
+    (item,) = _imp(fx).waiting  # asked about, unchanged until they choose
+    assert item.theirs and item.recorded["reaction"] == "Hives and worse"
+    _act(fx, "add", substance="Synthetic wool")
+    _drop(fx, path)
+    assert _rows(_printed(fx)) == [("Peanut", "Rash", "mild"), ("Synthetic wool", "", "")] and not _imp(fx).waiting
+
+
+def test_a_corrected_line_with_the_old_severity_is_not_confirmed(fx):
+    path = _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    _correct(fx, path, **{"allergy-0-reaction": "Hives and worse"})
+    assert _rows(_printed(fx)) == [("Penicillin" + MARK, "Hives and worse", "mild")]
+    _lose(fx)
+    assert _rows(_printed(fx)) == [("Penicillin" + MARK, "Hives and worse", "mild")]
+
+
+def test_a_correction_elsewhere_leaves_the_question(fx):
+    path = _older(fx, [OLD_PENICILLIN, OLD_PEANUT], PENICILLIN, PEANUT)
+    _correct(fx, path, **{"allergy-1-reaction": "Rash on the arms"})
+    assert _rows(_printed(fx)) == [("Peanut", "Rash on the arms", "mild"), ("Penicillin" + MARK, RIGHT, "")]
+    assert [i.theirs for i in _imp(fx).waiting] == [False, True]
+
+
+def test_a_line_dropped_in_a_correction_or_before_the_update_does_not_come_back(fx):
+    path = _older(fx, [OLD_PENICILLIN, OLD_PEANUT], PENICILLIN, PEANUT)
+    _correct(fx, path, **{"allergy-0-drop": "on"})
+    assert _rows(_printed(fx)) == [("Peanut", "Rash", "mild")] and not _imp(fx).waiting
+
+
+def test_a_dropped_line_that_never_named_the_file_s_substance_is_asked_about(fx):
+    named = {"code": {"text": "Drug allergy", "coding": [{"system": RXNORM, "code": "7980", "display": "penicillin G"}]}}
+    path = _older(fx, [{"substance": "Drug allergy", "basis": "clinician", "rxcui": "7980"}], named)
+    _drop(fx, path)
+    assert _rows(_printed(fx)) == [("Drug allergy; penicillin G" + MARK, "", "")]
+    _settle(fx, "leave_out")
+    assert "penicillin" not in _printed(fx)
+
+
+def test_a_drop_or_a_correction_after_the_choice_wins(fx):
+    path = _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    _settle(fx, "file")
+    _correct(fx, path, **{"allergy-0-reaction": "Hives, I am sure"})
+    assert _rows(_printed(fx)) == [("Penicillin", "Hives, I am sure", "mild")]
+    _drop(fx, path)
+    assert "Penicillin" not in _printed(fx) and not _imp(fx).items
+
+
+def test_a_line_that_no_allergy_in_the_file_fits_waits_without_its_severity(fx):
+    _older(fx, [OLD_PEANUT, OLD_PENICILLIN | {"substance": "Synthetic other"}], PEANUT)
+    assert _rows(_printed(fx)) == [("Peanut", "Rash", "mild"), ("Synthetic other" + MARK, "Hives; Anaphylaxis", "")]
+    _settle(fx, "recorded")
+    assert _rows(_printed(fx))[1] == ("Synthetic other", "Hives; Anaphylaxis", "mild")
+
+
+def test_a_file_that_is_gone_is_said_to_be_unchecked(fx):
+    _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    _lose(fx)
+    html = _printed(fx)
+    assert WARNING in html and _rows(html) == [("Penicillin" + MARK, "Hives; Anaphylaxis", "")]
+    imp = _imp(fx)
+    assert imp.unchecked and not imp.waiting
+    form = {"doc_id": imp.doc_id, "seen": imp.key}
+    _act(fx, "settle", choice="recorded", **form)
+    html = _printed(fx)
+    assert WARNING not in html and _rows(html) == [("Penicillin", "Hives; Anaphylaxis", "mild")]
+    _act(fx, "settle", choice="undo", **form)
+    assert WARNING in _printed(fx)
+
+
+def test_a_file_that_is_gone_with_nothing_recorded_never_reads_as_not_recorded(fx):
+    _older(fx, [], CODED, version=6)
+    _lose(fx)
+    assert NOT_CONFIRMED in _printed(fx)
+    _act(fx, "add", substance="Synthetic latex")
+    assert WARNING in _printed(fx)
+
+
+def test_a_page_from_before_a_change_settles_nothing(fx):
+    path = _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    (item,) = _imp(fx).waiting
+    _correct(fx, path, **{"allergy-0-reaction": "Hives and worse"})
+    for form in ({"seen": item.key, "choice": "file"}, {"seen": "0" * 16, "choice": "file"}, {"choice": "file"}, {"seen": _imp(fx).waiting[0].key, "choice": "undo"}):
+        with pytest.raises(UserError, match="changed since it was loaded"):
+            _act(fx, "settle", doc_id=path.stem, **form)
+    with pytest.raises(UserError, match="choose one"):
+        _act(fx, "settle", doc_id=path.stem, seen=_imp(fx).waiting[0].key, choice="leave_out")
+    assert not list(events.read(fx.data_root, (older_imports.KIND,), "pa"))
+
+
+def test_an_event_that_is_not_whole_settles_nothing(fx):
+    path = _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    entry = _imp(fx).waiting[0].entry
+    for bad in ({"action": "file"}, {"action": "file", "read": {"substance": 3}}, {"action": "other"}, {"action": "file", "read": ["x"]}):
+        events.append(fx.data_root, "pa", "desktop", events.new(older_imports.KIND, doc_id=path.stem, entry=entry, **bad))
+    assert len(_imp(fx).waiting) == 1 and MARK in _printed(fx)
+
+
+def test_the_set_view_a_saved_brief_and_the_agents_view_say_the_same(fx, monkeypatch):
+    _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    run_rebuild(fx.ctx, fx.cfg)
+    monkeypatch.setattr(brief, "html_to_pdf", lambda html, out, *a, **k: out.write_bytes(b"%PDF-1.4 synthetic"))
+    for view in ("printed", "set"):
+        data = brief.current(fx.data_root, fx.ctx.cache_db, "pa", DAY, view=view)
+        assert _rows(brief.render_html(data)) == [("Penicillin" + MARK, RIGHT, "")]
+    live = json.loads(brief_agent.show(fx.data_root, fx.ctx.cache_db, "pa"))
+    (row,) = live["sections"]["allergies"]["rows"]
+    assert (row["reaction"], row.get("severity"), row["certainty"]) == (RIGHT, None, "suspected")
+
+
+def test_a_brief_saved_before_the_update_is_marked_for_agents(fx):
+    _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    listed = {"rows": [{"substance": "Penicillin", "reaction": "Hives; Anaphylaxis", "severity": "mild", "certainty": None}]}
+    brief_agent._saved_before_the_check(fx.data_root, "pa", listed)
+    assert listed == {"rows": [{"substance": "Penicillin", "reaction": "Hives; Anaphylaxis", "severity": None, "certainty": "suspected"}], "unchecked": True}
+
+
+def test_importing_the_file_again_says_that_it_is_in_and_where_to_look(fx):
+    _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    _bundle(fx, PENICILLIN)
+    rep = fhir.run_import(fx.data_root, "desktop", today="2026-12-01")
+    assert (rep.imported, rep.already) == (0, 1)
+    said = fhir.summary(rep)
+    assert "already in, so nothing was added" in said and "open Briefs and look under Allergies" in said and "health-records.json" not in said
+    _settle(fx, "file")
+    _bundle(fx, PENICILLIN)
+    said = fhir.summary(fhir.run_import(fx.data_root, "desktop", today="2026-12-02"))
+    assert "already in" in said and "open Briefs" not in said
+
+
+def test_a_file_that_comes_back_is_compared(fx):
+    _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    _lose(fx)
+    imp = _imp(fx)
+    _act(fx, "settle", doc_id=imp.doc_id, seen=imp.key, choice="recorded")
+    _bundle(fx, PENICILLIN)
+    assert fhir.run_import(fx.data_root, "desktop", today="2026-12-01").to_check == {"pa": 1}
+    assert _rows(_printed(fx)) == [("Penicillin", "Hives; Anaphylaxis", "mild")]  # they checked that line: it stands until they choose
+    assert _imp(fx).waiting and allergy_log.standing(fx.data_root, "pa").to_settle == 1
+
+
+# ---- the page ------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def client(fx):
+    state = ServeState(ctx=fx.ctx, port=PORT, mode="real")
+    c = TestClient(create_app(state), base_url=ORIGIN, follow_redirects=False)
+    assert c.get("/_auth", params={"t": state.new_token()}).status_code == 302
+    return c
+
+
+def _box(client, url="/briefs?profile=pa"):
+    return client.get(url).text.split('<section id="allergies">')[1].split("</section>")[0]
+
+
+def _press(client, label):
+    """The button on the page as it stands now."""
+    form = next(f for f in re.findall(r"<form.*?</form>", _box(client), re.S) if f">{label}</button>" in f)
+    data = dict(re.findall(r'name="(\w+)" value="([^"]*)"', form))
+    return client.post("/briefs/pa/allergies", data=data, headers=POST)
+
+
+def test_the_page_shows_both_lines_and_each_press_settles_one(fx, client):
+    _older(fx, [OLD_PENICILLIN, OLD_PEANUT], PENICILLIN, PEANUT, CODED, version=6)
+    run_rebuild(fx.ctx, fx.cfg)
+    box = unescape(_box(client))
+    assert "Check these against the imported file" in box and RIGHT in box and "Hives; Anaphylaxis" in box and "severity: mild" in box
+    assert "The older version left it out" in box and box.count("Recorded:") == 2  # peanut reads the same, so it isn't asked about
+    assert "check them on the Briefs page" in client.get("/briefs/pa/preview").text
+    r = _press(client, "Use what the file says")
+    assert r.headers["location"] == "/briefs?profile=pa&msg=allergy_import_settled#allergies"
+    assert "The brief prints what you chose" in client.get(r.headers["location"]).text
+    assert _press(client, "Add it").status_code == 303
+    box = _box(client)
+    assert "Check these against" not in box and "Checked against an imported file (2)" in box
+    assert _db(fx) == [("Penicillin", RIGHT, None, None), ("Peanut", "Rash", "mild", None), ("unnamed allergy (RxNorm 7980)", None, None, None)]
+    assert _press(client, "Undo").headers["location"].endswith("msg=allergy_import_undone#allergies")
+    assert "Check these against" in _box(client)
+
+
+def test_the_page_says_that_a_file_that_is_gone_could_not_be_checked(fx, client):
+    _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    _lose(fx)
+    run_rebuild(fx.ctx, fx.cfg)
+    assert "couldn't be checked" in _box(client) and WARNING in client.get("/briefs/pa/preview").text
+    assert _press(client, "I checked these allergies").status_code == 303
+    assert "couldn't be checked" not in _box(client) and WARNING not in client.get("/briefs/pa/preview").text

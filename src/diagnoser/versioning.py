@@ -58,6 +58,14 @@ def cache_skew(db: Path, current: str) -> str:
     return schema_skew(row[0] if row else None, current)
 
 
+def cache_refusal(skew: str) -> str:
+    """Why nothing can be read from a cache of another layout, and what to do."""
+    if skew == "newer":
+        return ("the database on this computer was made by a newer version of Diagnoser than the one that is running, so it can't be read. "
+                "Update Diagnoser on this computer (`git pull`, then `uv sync`), start it again, then try again")
+    return ("the database was made by an older version of Diagnoser. Press Update database on Setup (or run `uv run diagnoser rebuild`), then try again")
+
+
 def skew_notice(skew: str) -> str:
     if skew == "older":
         return "The local database is from an older version: click Update database on Setup."

@@ -4,9 +4,11 @@ import json
 import os
 import re
 import shutil
+import sys
 
 import pytest
 
+from diagnoser import backup
 from diagnoser.backup import _members, decrypt_listing, fingerprint, new_key, run_backup
 from diagnoser.errors import UserError
 from diagnoser.fixtures import EMAIL
@@ -610,3 +612,37 @@ def test_the_backup_message_carries_the_folder_warning(keyed, tmp_path, monkeypa
     monkeypatch.setattr(backup, "_system_drive", lambda: drive)
     monkeypatch.setattr(backup, "_drive_of", lambda p: drive if "usb" in str(p) else "Z:")
     assert "Warning:" in run_backup(fx.ctx, cfg, dest)
+
+
+def test_the_next_backup_removes_only_its_own_unfinished_files(fx, tmp_path):
+    dest, cfg = tmp_path / "usb", fx.ctx.load()
+    dest.mkdir()
+    cfg.backup_recipients = [backup.make_key()[1]]
+    mine = f"diagnoser-backup-2026-01-02-{cfg.machine_id}"
+    ours = [f"{mine}.tar.age.0123abcd.tmp", f"{mine}-2.tar.age.0123abcd.tmp"]
+    others = [f"{mine}.tar.age", f"{mine}.tar.age.tmp", f"{mine}.tar.age.0123ABCE.tmp", f"{mine}.tar.age.0123abcd.tmp.txt", f"x{mine}.tar.age.0123abcd.tmp",
+              "diagnoser-backup-2026-01-02-otherpc.tar.age.0123abcd.tmp", "notes.0123abcd.tmp"]
+    fresh = f"{mine}.tar.age.89abcdef.tmp"  # another backup may be giving it its real name just now
+    for name in (*ours, *others, fresh):
+        (dest / name).write_bytes(b"x")
+        if name != fresh:
+            os.utime(dest / name, (1_700_000_000, 1_700_000_000))
+    (dest / "deeper").mkdir()
+    (dest / "deeper" / ours[0]).write_bytes(b"x")
+    msg = backup.run_backup(fx.ctx, cfg, dest)
+    assert "Removed 2 unfinished file(s)" in msg
+    left = {p.name for p in dest.iterdir()}
+    assert not left & set(ours) and left >= {*others, fresh, "deeper"} and (dest / "deeper" / ours[0]).exists()
+    assert "unfinished" not in backup.run_backup(fx.ctx, cfg, dest)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows keeps a file that another program holds open")
+def test_a_file_that_another_backup_is_writing_stays(tmp_path):
+    path = tmp_path / "diagnoser-backup-2026-01-02-desktop.tar.age.0123abcd.tmp"
+    with open(path, "wb") as fh:
+        fh.write(b"x")
+        fh.flush()
+        os.utime(path, (1_700_000_000, 1_700_000_000))  # a long file is copied into it, slowly
+        assert backup.clear_leftovers(tmp_path, "desktop") == 0 and path.exists()
+    os.utime(path, (1_700_000_000, 1_700_000_000))
+    assert backup.clear_leftovers(tmp_path, "desktop") == 1 and not path.exists()

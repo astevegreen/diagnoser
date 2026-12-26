@@ -429,14 +429,17 @@ def test_an_imported_allergy_with_no_name_is_kept_and_holds_nka(fx, resource, ta
     # The same export, imported before such a row was kept: its original still tells.
     rec = json.loads(path.read_text(encoding="utf-8")) | {"extractor_version": f"fhir-import-{version}", table: []}
     path.write_text(json.dumps(rec), encoding="utf-8")
-    assert NOT_CONFIRMED in _printed(fx)  # with no row to drop there, it is shown on Briefs
-    (m,) = allergy_log.standing(fx.data_root, "pa").mentions
-    assert name in m["text"] and "left out when it was imported" in m["detail"]
+    assert f'<td class="full">{name} (not confirmed)</td>' in _printed(fx)  # with no row to drop there, it waits on Briefs
+    now = allergy_log.standing(fx.data_root, "pa")
+    assert now.to_settle == 1 and not now.mentions and now.older[0].waiting[0].file["substance"] == name
+    with pytest.raises(UserError, match="waits for you"):
+        _act(fx, "none")
     # Without the original nobody can know, so it counts as unread.
     for old in (fx.data_root / "imports" / "pa" / "fhir").rglob("*.json"):
         old.unlink()
     (u,) = allergy_log.standing(fx.data_root, "pa").unread
     assert "its original is gone" in u["text"] and u["key"]
+    assert NOT_CONFIRMED in _printed(fx, rebuild=False)
 
 
 def test_an_import_that_says_no_known_allergies_neither_holds_nka_nor_answers(fx):
@@ -484,11 +487,13 @@ def test_what_stands_beside_a_no_known_allergies_code_is_an_allergy_to_check(fx,
     if old:  # as versions before kept it: the "none" alone
         rec = json.loads(path.read_text(encoding="utf-8")) | {"extractor_version": f"fhir-import-{old}", "allergies": [{"substance": "No known allergies", "basis": "clinician"}]}
         path.write_text(json.dumps(rec), encoding="utf-8")
-        assert word in allergy_log.standing(fx.data_root, "pa").mentions[0]["text"]
+        (item,) = allergy_log.standing(fx.data_root, "pa").older[0].waiting
+        assert word in item.file["substance"] or word in item.file["reaction"]
     assert "NKA" not in _printed(fx)
     if not old:  # as version 8 kept it: what is on its list isn't asked about a second time
         path.write_text(path.read_text(encoding="utf-8").replace(fhir.EXTRACTOR_VERSION, "fhir-import-8"), encoding="utf-8")
-        assert not any("left out" in m["detail"] for m in allergy_log.standing(fx.data_root, "pa").mentions)
+        now = allergy_log.standing(fx.data_root, "pa")
+        assert not now.to_settle and not any("left out" in m["detail"] for m in now.mentions)
 
 
 def test_an_older_import_that_only_says_none_by_its_code_holds_nothing(fx):
@@ -507,7 +512,7 @@ def test_importing_the_same_file_again_settles_an_old_import_whose_original_was_
     (fx.data_root / "inbox" / "again.json").write_bytes(data)
     fhir.run_import(fx.data_root, "desktop", today=DAY)
     now = allergy_log.standing(fx.data_root, "pa")
-    assert not now.unread and "RxNorm 7980" in now.mentions[0]["text"]
+    assert not now.unread and "RxNorm 7980" in now.older[0].waiting[0].file["substance"]
 
 
 # ---- nothing said of an allergy is interpreted, and a mention is one place and one text ----------------------------

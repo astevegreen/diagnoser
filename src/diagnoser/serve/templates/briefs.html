@@ -125,8 +125,72 @@
   </form>
 </div>
 {% endmacro %}
+{% macro said(row) %}<strong>{{ row.substance }}</strong>{% if row.certainty %} (not confirmed){% endif %}{% if row.reaction %}: {{ row.reaction }}{% endif %}{% if row.severity %} &middot; severity: {{ row.severity }}{% endif %}{% endmacro %}
+{% macro settle(doc, seen, choice, label, about, secondary=true) %}
+<form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
+  <input type="hidden" name="action" value="settle">
+  <input type="hidden" name="doc_id" value="{{ doc }}">
+  <input type="hidden" name="seen" value="{{ seen }}">
+  <input type="hidden" name="choice" value="{{ choice }}">
+  <button type="submit"{% if secondary %} class="secondary"{% endif %} aria-label="{{ label }}: {{ about }}">{{ label }}</button>
+</form>
+{% endmacro %}
+{% macro older_allergies(older) %}
+{% set waiting = older | selectattr("waiting") | list %}
+{% set gone = older | selectattr("unchecked") | list %}
+{% set settled = older | selectattr("settled") | list %}
+{% set checked = older | selectattr("gone") | selectattr("checked") | rejectattr("by_none") | list %}
+{% if waiting or gone or settled or checked %}<div id="older-allergies">{% endif %}
+{% if waiting %}
+<h3>Check these against the imported file</h3>
+<p class="banner warn">An older version of Diagnoser imported a health-record file and may have read its allergies wrongly or left some out. Choose what is right for each one below. Until you do, the brief marks it "(not confirmed)".</p>
+<p class="muted">A brief that you saved before keeps what it printed then. When you are done here, save a new one.</p>
+{% for doc in waiting %}
+<h4>{{ doc.label | capitalize }}</h4>
+<ul class="dash-list">
+  {% for i in doc.waiting %}
+  <li><div>
+    <p>In the file: {% if i.file %}{{ said(i.file) }}{% else %}nothing there matches the line below.{% endif %}</p>
+    <p>Recorded: {% if i.recorded %}{{ said(i.recorded) }}{% if i.theirs %} <span class="muted">&middot; as you corrected it. The brief prints your words until you choose.</span>{% endif %}{% else %}nothing. The older version left it out.{% endif %}</p>
+    <div class="setup-btn-row">
+      {% if i.file %}{{ settle(doc.doc_id, i.key, "file", "Use what the file says" if i.recorded else "Add it", i.file.substance, false) }}{% endif %}
+      {% if i.recorded %}{{ settle(doc.doc_id, i.key, "recorded", "Keep the recorded line", i.recorded.substance) }}{% else %}{{ settle(doc.doc_id, i.key, "leave_out", "Leave it out", i.file.substance) }}{% endif %}
+    </div>
+    {% if i.recorded %}<p class="muted">If neither is right, <a href="/review/{{ profile }}/{{ doc.doc_id }}/rows">drop the recorded line</a>, then add the allergy below in your own words.</p>{% endif %}
+  </div></li>
+  {% endfor %}
+</ul>
+{% endfor %}
+{% endif %}
+{% for doc in gone if not (allergy.asks or allergy.nka) %}
+<h3>Couldn't be checked: {{ doc.label }}</h3>
+<p class="banner warn">The allergies from this health-record file couldn't be checked. An older version of Diagnoser imported it, and may have read them wrongly or left some out. The original file isn't here any more, or can't be read.</p>
+{% if doc.unsure_rows %}
+<p>What was recorded from it. The brief marks each one "(not confirmed)" and leaves out its severity, unless you corrected that line:</p>
+<ul class="dash-list">{% for r in doc.unsure_rows %}<li><span>{{ said(r) }}</span></li>{% endfor %}</ul>
+{% else %}
+<p>No allergy that needs checking was recorded from it, but the file may hold one.</p>
+{% endif %}
+<p>If you have the file, put it in the inbox and press <a href="/setup#step-import_rebuild">Import inbox &amp; Garmin</a>: what differs then shows here. If you don't, compare with the list your clinic or its portal shows. <a href="/review/{{ profile }}/{{ doc.doc_id }}/rows">Drop a line that is wrong</a>, and add below what is missing. Then press the button.</p>
+<div class="setup-btn-row">{{ settle(doc.doc_id, doc.key, "recorded", "I checked these allergies", doc.label) }}</div>
+{% endfor %}
+{% if settled or checked %}
+<details>
+  <summary>Checked against an imported file ({{ (settled | map(attribute="settled") | map("length") | sum) + (checked | length) }})</summary>
+  <ul class="dash-list">
+    {% for doc in settled %}{% for i in doc.settled %}
+    <li><span>{% if i.choice == "file" %}{{ said(i.picked) }} <span class="muted">&middot; what the file says</span>{% elif i.choice == "recorded" %}{{ said(i.recorded) }} <span class="muted">&middot; kept as recorded</span>{% else %}{{ said(i.file) }} <span class="muted">&middot; left out{% if i.by_none %} by your "No known allergies"{% endif %}</span>{% endif %}</span>
+      {% if not i.by_none %}{{ settle(doc.doc_id, i.key, "undo", "Undo", (i.picked or i.recorded or i.file).substance) }}{% endif %}</li>
+    {% endfor %}{% endfor %}
+    {% for doc in checked %}<li><span>{{ doc.label | capitalize }} <span class="muted">&middot; you checked its allergies without the file</span></span>{{ settle(doc.doc_id, doc.key, "undo", "Undo", doc.label) }}</li>{% endfor %}
+  </ul>
+</details>
+{% endif %}
+{% if waiting or gone or settled or checked %}</div>{% endif %}
+{% endmacro %}
 <section id="allergies">
   <h2>Allergies</h2>
+  {% if allergy.older %}{{ older_allergies(allergy.older) }}{% endif %}
   {% if allergy.none %}{{ undo_none(allergy) }}{% endif %}
   {% if allergy.nka %}
   <p>The brief prints "Allergies: {{ allergy.words }}". NKA is short for "no known allergies". Adding an allergy ends this answer. If something new turns up that may name one, the brief stops printing it and you are asked again.</p>

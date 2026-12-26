@@ -9,6 +9,8 @@ Each answer is an event, written by the page and never by the CLI. The brief and
   another machine doesn't come back;
 - `allergy_added`: `substance`, optionally `reaction`, `date`. `allergy_removed` and `allergy_restored`: `allergy`
   (the added one's event id);
+- `allergy_import_settled`: which line is right, for an allergy that an older version read otherwise from an imported
+  health-record file (`older_imports.py`);
 - `allergy_text_not_mine` and `allergy_text_not_mine_undone`: no longer written or used.
 
 **"NKA (patient's own answer, 25 Dec 2026)"** (`nka_words`; owner, 25 Dec 2026) is the person's statement, never the app's
@@ -46,9 +48,9 @@ from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, iter_files
 from diagnoser.records import RECORD_COLUMNS
 
-NONE, NONE_UNDONE, ADDED, REMOVED, RESTORED, NOT_MINE, NOT_MINE_UNDONE = KINDS = (
+NONE, NONE_UNDONE, ADDED, REMOVED, RESTORED, NOT_MINE, NOT_MINE_UNDONE, IMPORT_SETTLED = KINDS = (
     "allergies_none", "allergies_none_undone", "allergy_added", "allergy_removed", "allergy_restored",
-    "allergy_text_not_mine", "allergy_text_not_mine_undone")
+    "allergy_text_not_mine", "allergy_text_not_mine_undone", "allergy_import_settled")
 _ROW_DROPPED = "row_dropped"  # `rowdrop.KIND`; that module imports the review screen
 _VERIFIED, _REOPENED, _DISMISSED, _DOC_RESTORED = "document_verified", "document_reopened", "document_dismissed", "document_restored"
 _DOCUMENT = (_VERIFIED, rowkey.REVISED, _REOPENED, _DISMISSED, _DOC_RESTORED, _ROW_DROPPED)
@@ -100,6 +102,17 @@ class Standing:
     mentions: list[dict] = field(default_factory=list)  # each free text that may name one (`_mention`)
     unread: list[dict] = field(default_factory=list)  # what may hold one and couldn't be read: {"text", "links", "name"}; no key: see `held`
     pending: list[dict] = field(default_factory=list)  # each paper that isn't in the database yet: {"name", "doc_id", "waiting"}
+    older: list = field(default_factory=list)  # what an older version imported, compared with its file (`older_imports.Import`)
+
+    @property
+    def to_settle(self) -> int:
+        """How many allergies of an older import wait for the person to say which line is right."""
+        return sum(len(i.waiting) for i in self.older)
+
+    @property
+    def unchecked(self) -> bool:
+        """Whether an older import's file is gone, so nobody can tell what it holds, and the person hasn't said that they checked."""
+        return any(i.unchecked for i in self.older)
 
     @property
     def shown(self) -> list[dict]:
@@ -131,13 +144,15 @@ class Standing:
     @property
     def maybe(self) -> bool:
         """Whether an allergy isn't confirmed: something may name one, or the person's answer doesn't cover all there is."""
-        return self.recorded or self.waiting or bool(self.mentions) or (bool(self.none) and not self.nka)
+        return self.recorded or self.waiting or bool(self.mentions) or (bool(self.none) and not self.nka) or self.unchecked
 
     @property
     def held(self) -> str:
         """Why "No known allergies" can't be said now, or ""."""
         if self.added:
             return "an allergy is on the list; if it's wrong, take it off the list first"
+        if self.to_settle:
+            return "an allergy from an imported file waits for you; choose what is right under Check these against the imported file first"
         if self.recorded:
             return "one of your papers names an allergy; if it's wrong, open that document's rows and drop it there first"
         if self.waiting:
@@ -185,6 +200,8 @@ def replay(evs: Iterable[dict]) -> Log:
             source, target = (log.added, log.removed) if kind == REMOVED else (log.removed, log.added)
             if (entry := source.pop(str(ev.get("allergy")), None)) is not None:
                 target[entry["id"]] = entry
+        elif kind == IMPORT_SETTLED and ev.get("action") in ("file", "recorded"):  # one stands: ask again
+            log.none = None
         elif kind in (_ROW_DROPPED, rowkey.REVISED) and _names_allergy(ev):  # a paper held one after the answer: ask again
             log.none = None
     return log
@@ -256,10 +273,21 @@ def _as_reviewed(staging: dict, record_too: bool = True) -> Iterator[dict]:
                     yield {table: changed}
 
 
-class _Papers:
-    """What one person's documents say of allergies now (`named`), and which of them couldn't be read."""
+def left_out_mention(text: str, nth: int) -> allergy_words.Found:
+    """What an older import left out, as the page shows it above "No known allergies". Its key is in the answers given since."""
+    return allergy_words.Found(text, "allergies", -1, section="left out when it was imported", nth=nth)
 
-    def __init__(self, root: Path, profile: str, evs: list[dict]):
+
+def import_key(doc_id: str) -> str:
+    """Names, in an answer, an older import whose file is gone."""
+    return allergy_words.key(doc_id, "import")
+
+
+class _Papers:
+    """What one person's documents say of allergies now (`named`), and which of them couldn't be read. `older` is
+    `older_imports.load`'s."""
+
+    def __init__(self, root: Path, profile: str, evs: list[dict], older: list):
         from diagnoser import rowdrop
 
         self.named: list[tuple[str, dict, bool, allergy_words.Found]] = []  # (doc_id, its record, waits in Review, what)
@@ -276,8 +304,9 @@ class _Papers:
         gone = rowdrop.dropped_in(root, profile, self.verified)
         for doc_id, rec in self.verified.items():
             self._verified(doc_id, rec, gone.get(doc_id, {}))
-            if rec.get("source_kind") == "fhir":
-                self._import(root, profile, doc_id, rec)
+        for imp in older:
+            if imp.doc_id in self.verified:
+                self._import(root, profile, imp, self.verified[imp.doc_id])
         for doc_id, staging in self.staged.items():
             self._staged(doc_id, staging)
         for doc_id in self.events.keys() - self.verified.keys():
@@ -315,15 +344,15 @@ class _Papers:
         if kinds and kinds[-1] != _DISMISSED and (kinds[-1] != _DOC_RESTORED or doc_id not in self.staged):
             self.elsewhere.append(doc_id)
 
-    def _import(self, root: Path, profile: str, doc_id: str, rec: dict) -> None:
+    def _import(self, root: Path, profile: str, imp, rec: dict) -> None:
         from diagnoser import fhir
 
-        left_out = fhir.left_out_allergies(root, profile, doc_id, rec)
-        if left_out is None:
-            self.imports.append(doc_id)
-        else:  # it has no row to drop, so it is asked about here
-            self.named += [(doc_id, rec, False, allergy_words.Found(text, "allergies", -1, section="left out when it was imported", nth=n))
-                           for n, text in enumerate(left_out)]
+        if imp.gone:
+            self.imports.append(imp.doc_id)
+            return
+        # Its allergies are settled one by one (older_imports.py). A condition with no words only may be one, so it is asked about here.
+        self.named += [(imp.doc_id, rec, False, left_out_mention(text, n))
+                       for n, text in enumerate(fhir.left_out_allergies(root, profile, imp.doc_id, rec) or []) if text not in imp.texts]
 
     def unread(self, root: Path) -> list[dict]:
         """What couldn't be read, each with what to do about it. A paper that this computer may never be able to read has a
@@ -336,9 +365,9 @@ class _Papers:
                  "key": allergy_words.key(d, "elsewhere", str(self.events[d][-1].get("id")))} for d in self.elsewhere]  # checked again: asked again
         out += [{"text": "A paper wasn't read, because the AI's answer for it couldn't be used. Read it yourself: if it names an allergy, add that below.",
                  "doc_id": d, "links": [("/setup/run/extract#waiting", "See why it waits")], "key": allergy_words.key(d, "refused")} for d in self.refused]
-        out += [{"text": "A health-record export was imported by an older version that could leave an allergy out, and its original is gone. Put the same file "
-                         "in the inbox and import it again. If you don't have it, look at your record where it came from: if that names an allergy, add it below.",
-                 "doc_id": d, "links": [("/setup#step-import_rebuild", "Import inbox & Garmin")], "key": allergy_words.key(d, "import")} for d in self.imports]
+        out += [{"text": "The allergies in a health-record file couldn't be checked: an older version that could leave one out imported it, and its original is gone. Put "
+                         "the same file in the inbox and import it again. If you don't have it, look at your record where it came from: if that names an allergy, add it below.",
+                 "doc_id": d, "links": [("/setup#step-import_rebuild", "Import inbox & Garmin")], "key": import_key(d)} for d in self.imports]
         if any(u.get("doc_id") for u in out):
             from diagnoser.inventory import Inventory
 
@@ -423,15 +452,19 @@ def _asked(root: Path, profile: str) -> Iterator[dict]:
             yield _mention(allergy_words.key(QUESTIONS, q), q, "Your questions for the doctor")
 
 
-def standing(root: Path, profile: str, recorded: bool = False) -> Standing:
+def standing(root: Path, profile: str, recorded: bool = False, older: list | None = None) -> Standing:
     """Where the profile's allergies stand. `recorded`: the cache already holds one from a document, so the files
-    aren't searched for another."""
+    aren't searched for another. `older` is `older_imports.load`'s, when the caller has it."""
+    from diagnoser import older_imports
+
     evs = [ev for _who, ev in events.read(root, None, profile)]
     log = replay(evs)
-    out = Standing(list(log.added.values()), list(log.removed.values()), None, recorded)
+    older = older_imports.load(root, profile) if older is None else older
+    recorded = recorded or any(older_imports.prints(line) for i in older for line in i.lines())
+    out = Standing(list(log.added.values()), list(log.removed.values()), None, recorded, older=older)
     if recorded or log.added:
         return out
-    papers = _Papers(root, profile, evs)
+    papers = _Papers(root, profile, evs, older)
     found: dict[str, dict] = {}
     for doc_id, rec, waiting, f in papers.named:
         label = docname.label(rec.get("doc_type"), rec.get("doc_date"))
@@ -550,6 +583,11 @@ def act(root: Path, profile: str, form: dict, machine: str, today: str | None = 
             raise UserError("that allergy's place on the list changed; reload the page")
         ev = events.new(REMOVED if action == "remove" else RESTORED, allergy=ident)
         done = "allergy_removed" if action == "remove" else "allergy_restored"
+    elif action == "settle":
+        from diagnoser import older_imports
+
+        ev = older_imports.answer(root, profile, form)
+        done = "allergy_import_undone" if ev["action"] == older_imports.UNDO else "allergy_import_settled"
     else:
         raise UserError("unknown action")
     ev["ts"] = _stamps(root, profile, 1, (*KINDS, *_DOCUMENT))[0]

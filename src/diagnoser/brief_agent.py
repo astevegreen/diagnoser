@@ -51,7 +51,7 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
-from diagnoser import brief
+from diagnoser import brief, ideas
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import UserError
 from diagnoser.layout import DATE
@@ -127,7 +127,19 @@ def show(root: Path, cache_db: Path, profile: str, day: str | None = None, today
     listed = (data.get("sections") or {}).get("allergies")
     if isinstance(listed, dict) and listed.get("instead") == brief.MAY_BE_ONE:  # it can come from a paper in Review, which no agent reads
         listed["instead"] = brief.NOT_RECORDED
+    if day is not None and isinstance(listed, dict) and "unchecked" not in listed:
+        _saved_before_the_check(root, profile, listed)
     return json.dumps(_clean(data, scrub), indent=2, ensure_ascii=False)
+
+
+def _saved_before_the_check(root: Path, profile: str, listed: dict) -> None:
+    """Mark the allergies of a brief that was saved before an older import's were compared with its file, when one of them
+    differed or the file is gone: none is confirmed, no severity is told, and one may be missing."""
+    from diagnoser import older_imports
+
+    if any(i.items or i.gone for i in older_imports.load(root, profile)):
+        listed["rows"] = [r | {"severity": None, "certainty": ideas.SUSPECTED} for r in listed.get("rows") or []]
+        listed["unchecked"] = True
 
 
 # ---- questions ---------------------------------------------------------------------------

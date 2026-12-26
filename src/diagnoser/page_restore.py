@@ -157,8 +157,9 @@ def plain(exc: UserError) -> str:
     why = getattr(exc, "why", "")
     if why == "key":
         return (
-            "This key doesn't open that backup. Nothing was changed. Check that you pasted the whole key. If you have made more "
-            "than one backup key, try the others: a backup opens only with a key that was in use when it was made."
+            "This key doesn't open that backup, or the start of the file is damaged: the two look the same from here. Nothing was changed. "
+            "Check that you pasted the whole key. If you have made more than one backup key, try the others: a backup opens only with a key "
+            "that was in use when it was made. If none opens it, copy the file from its disk again, or try an older backup."
         )
     if why == "damaged":
         return (
