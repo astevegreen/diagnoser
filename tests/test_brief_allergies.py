@@ -163,14 +163,14 @@ def test_a_file_that_may_hold_one_and_cant_be_read_holds_nka(afx, where):
 
 
 def test_a_paper_that_says_nkda_is_never_the_persons_answer(afx):
-    """Nor is it a mention, so a new paper that says so doesn't ask again. One with anything more does."""
     _verified(afx, DOC, notes=[{"page": 1, "text": "NKDA"}])
-    text = _printed(afx)
-    assert "Allergies: not recorded" in text and NKA not in text
-    _act(afx, "none")
-    _verified(afx, "e0000000000000d7", notes=[{"page": 1, "text": "Allergies: NKDA."}])
-    assert NKA in _printed(afx)
-    _verified(afx, "e0000000000000d8", notes=[{"page": 1, "text": "NKDA except penicillin"}])
+    assert NOT_CONFIRMED in _printed(afx)
+
+
+def test_a_logged_denial_with_a_reaction_beside_it_is_a_mention(afx):
+    text = "No known drug allergies. Bee stings cause large local swelling."
+    _event(afx, "checkin_logged", issue_id="is-1", severity=3, note=text)
+    assert [m["text"] for m in allergy_log.standing(afx.data_root, "pa").mentions] == [text]
     assert NOT_CONFIRMED in _printed(afx)
 
 

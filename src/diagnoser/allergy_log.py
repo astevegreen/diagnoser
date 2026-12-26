@@ -402,7 +402,7 @@ def _logged(evs: list[dict]) -> Iterator[dict]:
         for at, text in said:
             if not allergy_words.names(text) and not _rules_out_allergen(ev):
                 continue
-            if allergy_words.only_denials(text) and not any(a != at and a.rsplit(".", 1)[-1] not in _NO_TEXT for a, _t in said):
+            if allergy_words.only_none(text) and not any(a != at and a.rsplit(".", 1)[-1] not in _NO_TEXT for a, _t in said):
                 continue
             medicine = medicines.get(str(ev.get("item_id")), "")
             where = next((w for start, w in _WHERE if str(ev.get("kind")).startswith(start)), "your entries")
