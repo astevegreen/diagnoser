@@ -1320,3 +1320,25 @@ def test_flagged_rows_only_review_with_crops(fx):
 
 
 
+
+
+def test_adding_a_kind_of_row_the_paper_has_none_of_is_folded_away_but_there(rfx):
+    doc = _id(rfx, "letterhead")  # lab results only
+    html = _client(rfx).get(f"/review/pa/{doc}").text
+    fold = html.index('<details class="sub" id="add-more">')  # closed
+    assert html.index('id="add-lab_results"') < fold
+    every = ["add-measurements", "add-immunizations", "add-procedures", "add-family_history",
+             "add-questionnaires", "add-cultures", "add-susceptibilities"]
+    assert all(fold < html.index(f'id="{a}"') for a in every)
+
+    # A kind the paper has rows of keeps its own line, and so does one with a row typed into its boxes.
+    spath = review.staging_path(rfx.data_root, "pa", doc)
+    st = json.loads(spath.read_text(encoding="utf-8"))
+    st["record"]["cultures"] = [{"page": 1, "organism": "Synthetococcus", "test": "Urine culture"}]
+    spath.write_text(json.dumps(st), encoding="utf-8")
+    review.save_draft(rfx.data_root, "pa", doc, _form(review.screen(rfx.data_root, "pa", doc)) | {"measadd-0-at": "1", "measadd-0-name": "Height"})
+    html = _client(rfx).get(f"/review/pa/{doc}").text
+    fold = html.index('<details class="sub" id="add-more">')
+    assert html.index('id="add-cultures"') < fold and '<details class="sub" id="add-measurements" open>' in html[:fold]
+    assert html.count('id="add-cultures"') == 1 and html.count('id="add-measurements"') == 1
+    assert fold < html.index('id="add-susceptibilities"')
