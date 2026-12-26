@@ -1,6 +1,7 @@
 """The allergies an older version read otherwise from a health-record file: what the brief prints and what the person settles."""
 
 import copy
+import hashlib
 import json
 import re
 import shutil
@@ -15,6 +16,7 @@ from test_review import _full_form
 from diagnoser import allergy_log, brief, brief_agent, events, evidence, fhir, issues, older_imports, review, rowdrop, rowkey
 from diagnoser.errors import UserError
 from diagnoser.fixtures import fhir_bundle
+from diagnoser.medications import _stamps
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve.app import ServeState, create_app
 
@@ -78,6 +80,12 @@ def _db(fx, sql="SELECT substance, reaction, severity, certainty FROM allergies 
 def _drop(fx, path, row=0):
     rec = json.loads(path.read_text(encoding="utf-8"))
     events.append(fx.data_root, "pa", "desktop", events.new(rowdrop.KIND, doc_id=path.stem, table="allergies", row=row, row_key=rowkey.keys(rec, "allergies")[row], status="dropped"))
+
+
+def _restore(fx, path, row=0):
+    rec = json.loads(path.read_text(encoding="utf-8"))
+    (after,) = _stamps(fx.data_root, "pa", 1, (*allergy_log.KINDS, rowdrop.KIND))  # an answer just before has its own second
+    events.append(fx.data_root, "pa", "desktop", events.new(rowdrop.KIND, after, doc_id=path.stem, table="allergies", row=row, row_key=rowkey.keys(rec, "allergies")[row], status="restored"))
 
 
 def _correct(fx, path, **changes):
@@ -227,6 +235,68 @@ def test_a_dropped_line_with_the_spaces_the_first_versions_kept_does_not_come_ba
     assert _rows(_printed(fx)) == [("Peanut", "Rash", "mild")] and not _imp(fx).waiting
 
 
+def test_a_line_renamed_and_then_dropped_does_not_come_back(fx):
+    path = _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    _correct(fx, path, **{"allergy-0-substance": "Amoxicillin"})
+    assert _rows(_printed(fx)) == [("Amoxicillin" + MARK, "Hives; Anaphylaxis", "mild")]
+    _drop(fx, path)
+    html = _printed(fx)
+    assert "enicillin" not in html and WARNING not in html and not _imp(fx).items
+
+
+TWIN = {"code": {"text": "Penicillin"}, "reaction": [{"manifestation": [{"text": "Rash"}], "severity": "mild"}, {"manifestation": [{"text": "Shock"}], "severity": "severe"}]}
+MASKED = [OLD_PENICILLIN | {"reaction": "[X] Hives; Anaphylaxis"}, OLD_PENICILLIN | {"reaction": "[X] Rash; Shock"}]  # the privacy list changed since
+
+
+def test_an_answer_never_moves_to_another_line_of_the_same_name(fx):
+    path = _older(fx, MASKED, PENICILLIN, TWIN)
+    assert [i.recorded["reaction"] for i in _imp(fx).waiting] == ["[X] Hives; Anaphylaxis", "[X] Rash; Shock"]  # none was touched, so their order tells
+    _settle(fx, "recorded")
+    _correct(fx, path, **{"allergy-0-drop": "on"})
+    html = _printed(fx)
+    assert _rows(html) == [("Penicillin" + MARK, "[X] Rash; Shock", "")] and WARNING in html
+    (item, alone) = _imp(fx).waiting  # the dropped line's allergy was answered for; which line the other one is, nobody can tell
+    assert item.withheld and item.file["reaction"].startswith("Rash (mild)") and alone.entry is None
+
+
+@pytest.mark.parametrize("how", ["drop", "correction", "renamed"])
+@pytest.mark.parametrize("row", [0, 1])
+def test_an_allergy_that_two_lines_may_be_is_asked_about_and_never_taken_as_dropped(fx, how, row):
+    path = _older(fx, MASKED, PENICILLIN, TWIN)
+    if how == "drop":
+        _drop(fx, path, row)
+        assert [r[0] for r in _rows(_printed(fx))] == ["Penicillin" + MARK]  # the file still holds both lines, in the order of its allergies
+        assert WARNING not in _printed(fx) and len(_imp(fx).waiting) == 1
+        return
+    _correct(fx, path, **({f"allergy-{row}-drop": "on"} if how == "correction" else {f"allergy-{row}-substance": "Synthetic other"}))
+    assert WARNING in _printed(fx)
+    assert [i.file["reaction"].split(" ")[0] for i in _imp(fx).waiting if i.withheld] == ["Hives", "Rash"]
+    assert not [r for r in _rows(_printed(fx)) if not r[0].endswith(MARK)]
+
+
+@pytest.mark.parametrize("rows", [[OLD_PENICILLIN | {"reaction": "Hives, in my words"}, OLD_PEANUT], [OLD_PEANUT]])
+def test_a_correction_with_no_entry_here_is_never_taken_as_the_importer_s(fx, rows):
+    _older(fx, rows, PENICILLIN, PEANUT, revision=2)  # its entry isn't synced yet, or is from before row keys
+    html = _printed(fx)
+    theirs = [("Penicillin" + MARK, "Hives, in my words", "mild")] if len(rows) == 2 else []
+    assert _rows(html) == [("Peanut", "Rash", "mild"), *theirs]
+    assert _imp(fx).waiting and (WARNING in html) == (not theirs)
+
+
+def test_lines_out_of_the_file_s_order_are_no_match(fx):
+    _older(fx, [MASKED[1], OLD_PEANUT | {"reaction": "[X] Rash"}, OLD_PENICILLIN], PENICILLIN, TWIN, PEANUT)
+    items = _imp(fx).waiting
+    assert [i.recorded["reaction"] if i.recorded else i.loose for i in items] == ["Hives; Anaphylaxis", True, True, "[X] Rash; Shock", "[X] Rash"]
+    assert not any(i.withheld for i in items) and all(r[0].endswith(MARK) for r in _rows(_printed(fx)))
+
+
+def test_a_line_that_a_correction_elsewhere_only_tidied_is_not_taken_as_theirs(fx):
+    spaced = copy.deepcopy(PENICILLIN) | {"code": {"text": "Penicillin "}}
+    path = _older(fx, [OLD_PENICILLIN | {"substance": "Penicillin ", "reaction": "[X] Hives", "severity": None}, OLD_PEANUT], spaced, PEANUT, version=6)
+    _correct(fx, path, **{"allergy-1-reaction": "Rash on the arms"})
+    assert _rows(_printed(fx)) == [("Peanut", "Rash on the arms", "mild"), ("Penicillin" + MARK, "[X] Hives", "")]
+
+
 def test_a_dropped_line_that_cannot_be_traced_is_asked_about_and_not_printed(fx):
     path = _older(fx, [OLD_PENICILLIN | {"reaction": "[X]; Anaphylaxis"}, OLD_PEANUT], PENICILLIN, PEANUT)  # the privacy list changed since
     _correct(fx, path, **{"allergy-0-drop": "on"})
@@ -273,6 +343,27 @@ def test_a_file_that_is_gone_is_said_to_be_unchecked(fx):
     assert WARNING not in html and _rows(html) == [("Penicillin", "Hives; Anaphylaxis", "mild")]
     _act(fx, "settle", choice="undo", **form)
     assert WARNING in _printed(fx)
+
+
+@pytest.mark.parametrize("said", ["checked", "none"])
+def test_a_line_restored_after_the_file_was_checked_is_asked_about(fx, said):
+    path = _older(fx, [OLD_PENICILLIN, OLD_PEANUT] if said == "checked" else [OLD_PENICILLIN], PENICILLIN, PEANUT)
+    _drop(fx, path)
+    _lose(fx)
+    imp = _imp(fx)
+    _act(fx, "settle", doc_id=imp.doc_id, seen=imp.key, choice="recorded") if said == "checked" else _act(fx, "none")
+    peanut = [("Peanut", "Rash", "mild")] if said == "checked" else []
+    assert not _imp(fx).unchecked and (_rows(_printed(fx)) == peanut if peanut else NKA in _printed(fx))
+    _restore(fx, path)
+    html = _printed(fx)
+    assert _rows(html) == [*peanut, ("Penicillin" + MARK, "Hives; Anaphylaxis", "")]
+    assert (WARNING in html) == (said == "none")  # a line that comes back ends "No known allergies", and with it what that answer covered
+    imp = _imp(fx)
+    assert imp.unchecked and [r["substance"] for r in imp.unsure_rows] == ["Penicillin"]
+    _act(fx, "settle", doc_id=imp.doc_id, seen=imp.key, choice="recorded")
+    assert _rows(_printed(fx)) == [*peanut, ("Penicillin", "Hives; Anaphylaxis", "mild")] and not _imp(fx).unchecked
+    _correct(fx, path, **{"allergy-0-reaction": "Hives and worse"})
+    assert ("Penicillin", "Hives and worse", "mild") in _rows(_printed(fx))  # they checked that severity
 
 
 def test_a_file_that_is_gone_with_nothing_recorded_never_reads_as_not_recorded(fx):
@@ -363,6 +454,17 @@ def test_the_context_says_that_an_allergy_may_be_missing(fx):
         assert bundle.get("allergies_unchecked") == (evidence.ALLERGIES_UNCHECKED if gone else None)
 
 
+def test_a_saved_brief_that_leaves_the_allergies_out_has_no_notice(fx, client):
+    _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    _saved_before_the_update(fx)
+    path = brief.export_dir(fx.data_root, "pa", DAY) / brief.INPUT
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["hidden"], data["sections"]["allergies"] = ["allergies"], {"rows": [], "hidden": True}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert "saved before Diagnoser" not in client.get(f"/briefs/pa/{DAY}").text
+    assert "unchecked" not in json.loads(brief_agent.show(fx.data_root, fx.ctx.cache_db, "pa", day=DAY))["sections"]["allergies"]
+
+
 def test_a_brief_saved_since_is_shown_as_it_is(fx, client):
     _older(fx, [OLD_PENICILLIN], PENICILLIN)
     _saved_before_the_update(fx)
@@ -395,6 +497,23 @@ def test_a_file_that_comes_back_is_compared(fx):
     assert fhir.run_import(fx.data_root, "desktop", today="2026-12-01").to_check == {"pa": 1}
     assert _rows(_printed(fx)) == [("Penicillin", "Hives; Anaphylaxis", "mild")]  # they checked that line: it stands until they choose
     assert _imp(fx).waiting and allergy_log.standing(fx.data_root, "pa").to_settle == 1
+
+
+def test_many_imports_are_each_read_once(fx, monkeypatch):
+    path = _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    rec, reads = json.loads(path.read_text(encoding="utf-8")), []
+    for n in range(150):
+        data = json.dumps({"resourceType": "Bundle", "entry": [{"resource": {"resourceType": "AllergyIntolerance", "id": str(n)} | PENICILLIN}]}).encode()
+        sha = hashlib.sha256(data).hexdigest()
+        folder = fx.data_root / "imports" / "pa" / "fhir" / f"2026-11-01-{sha[:8]}"
+        folder.mkdir()
+        (folder / "records.json").write_bytes(data)
+        (path.parent / f"{sha[:16]}.json").write_text(json.dumps(rec | {"doc_id": sha[:16]}), encoding="utf-8")
+    real = fhir._resources
+    monkeypatch.setattr(fhir, "_resources", lambda bundle: (reads.append(1), real(bundle))[1])
+    for _ in range(2):
+        assert len(older_imports.load(fx.data_root, "pa")) == 151
+    assert len(reads) == 151
 
 
 # ---- the page ------------------------------------------------------------------------------

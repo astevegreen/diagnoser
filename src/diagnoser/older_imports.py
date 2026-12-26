@@ -5,9 +5,10 @@ no notes, an allergy left out (`fhir.py`). `load` reads the original that the im
 importer does and sets each allergy beside the line recorded from it. Nothing here interprets a text: two lines are the
 same or they aren't, but for case and spaces. The person picks, on Briefs.
 
-**Which line comes from which allergy** (`_pair`): by the rows an older importer can have made of it (`fhir.read_again`),
-traced through the corrections made since (`rowkey`); then by the same substance, in the file's order. So a line the person
-corrected or dropped is still known as that allergy's.
+**Which line comes from which allergy** (`_pair`): by the row an older importer made of it (`fhir.read_again`), traced
+through the corrections made since (`rowkey`); then, when the privacy list changed since, by the same substance. So a line
+the person corrected or dropped is still known as that allergy's. A match that isn't certain, such as two allergies of one
+name with a line between them that can't be traced, is no match: the allergy and the line are each asked about.
 
 **What waits** (`Import.waiting`), until the person presses:
 
@@ -21,7 +22,7 @@ A line they dropped stays dropped, and isn't asked about. One exception: the fil
 they dropped ("Drug allergy", where the file also names penicillin), so they never saw that one. A line they corrected
 prints in their words, though it is asked about; while a part of it that the file has otherwise, such as the severity, is still
 the older importer's, it is marked "not confirmed" too, also when they had picked the file's words before they corrected it.
-When a line they corrected or dropped can't be traced to an allergy in the file, one that seems left out may be that line
+When a line they corrected or dropped can't be traced to an allergy in the file, one that no line matches may be that line
 (`Item.withheld`): it is asked about, and the brief says only that the allergies aren't confirmed. A spot check of an import
 looks at a sample and settles nothing here.
 
@@ -32,16 +33,17 @@ without its severity. Once settled, what they picked.
 **The event** is `allergy_import_settled`, one kind for every answer: `doc_id`, `entry` (the allergy's place in the file,
 which never changes, since a document is named by its file's hash; none for a line alone or a whole file), `row_key` (the
 recorded line, when there is one), `action` (`file`, `recorded`, `leave_out` or `undo`), and with `file` the words picked (`read`),
-so that they print whatever becomes of the file. Adding and dropping couldn't say "keep this line" or "leave this out",
-and an added allergy has no severity and is cut at 200 characters. The last answer for a place wins. A version that doesn't
-know the kind passes it over, and prints what was recorded.
+so that they print whatever becomes of the file. The answer for a whole file names the lines it covers (`row_keys`), so one
+restored later is asked about. An answer given beside a line counts only for that line. Adding and dropping couldn't say
+"keep this line" or "leave this out", and an added allergy has no severity and is cut at 200 characters. The last answer for
+a place wins. A version that doesn't know the kind passes it over, and prints what was recorded.
 """
 
 from __future__ import annotations
 
 import json
 import sqlite3
-from collections import Counter
+from collections import defaultdict
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -96,7 +98,8 @@ class Item:
     picked: dict | None = None  # the words they picked, for `file`
     by_none: bool = False  # left out by their "No known allergies", given when they were shown it
     again: bool = False  # they corrected the line after they had picked the file's words
-    withheld: bool = False  # nothing is recorded, but it may be a line they corrected or dropped
+    loose: bool = False  # no line is certain to be it, but one that matches nothing in the file may be
+    withheld: bool = False  # and that may be a line they corrected or dropped, so the brief doesn't name it
 
     @property
     def key(self) -> str:
@@ -116,8 +119,10 @@ class Import:
     authored_by: str | None
     rows: list[dict]
     kept: list[int]  # the recorded lines that aren't dropped
+    keys: list[str] = field(default_factory=list)  # each line's row key
     gone: bool = False  # its original isn't here, or can't be read
-    checked: bool = False  # they checked its lines while it was gone
+    checked: bool = False  # they said that they checked it while it was gone
+    covered: set[int] = field(default_factory=set)  # the lines that answer was about
     by_none: bool = False  # by their "No known allergies", given when they were shown that it is gone
     theirs: set[int] = field(default_factory=set)  # the lines they corrected
     doubted: set[int] = field(default_factory=set)  # those of them that may still have a part that the older importer read wrongly
@@ -135,29 +140,34 @@ class Import:
 
     @property
     def unchecked(self) -> bool:
-        """Whether nobody can tell what the file holds, and the person hasn't said that they checked."""
-        return self.gone and not self.checked
+        """Whether nobody can compare the file, and it or a line of it waits for the person to say that they checked."""
+        return self.gone and (not self.checked or bool(self.unsure_rows))
 
     @property
     def may_lack(self) -> bool:
         """Whether the file may hold an allergy that `lines` doesn't have."""
-        return self.unchecked or any(i.withheld for i in self.waiting)
+        return self.gone and not self.checked or any(i.withheld for i in self.waiting)
+
+    @property
+    def together(self) -> list[int]:
+        """The lines of a file that is gone that one answer covers: all but those settled one by one or corrected with no severity left."""
+        done = {i.row for i in self.settled} | (self.theirs - self.doubted)
+        return [n for n in self.kept if n not in done and _said(self.rows[n])]
 
     @property
     def unsure_rows(self) -> list[dict]:
-        """The recorded lines of a file that is gone, but for those settled one by one or corrected with no severity left."""
-        done = {i.row for i in self.settled} | (self.theirs - self.doubted)
-        return [self.rows[n] for n in self.kept if n not in done and _said(self.rows[n])]
+        """Those of them that no answer covers yet."""
+        return [self.rows[n] for n in self.together if n not in self.covered]
 
     @property
     def key(self) -> str:
-        return allergy_words.key(self.doc_id, "gone", self.unsure_rows)
+        return allergy_words.key(self.doc_id, "gone", [self.rows[n] for n in self.together])
 
     def replaced(self) -> tuple[dict[int, dict], list[dict]]:
         """(recorded line's place -> what stands for it, the allergies with no line of their own)."""
         out = {n: self.rows[n] for n in self.kept}
-        if self.unchecked:
-            out |= {n: self._waits(n) for n, row in out.items() if _said(row)}
+        if self.gone:
+            out |= {n: self._waits(n) for n, row in out.items() if _said(row) and n not in self.covered}
         more = []
         for i in self.items:
             if i.choice == LEAVE_OUT or (i.withheld and not i.choice):
@@ -166,7 +176,7 @@ class Import:
                 line = i.recorded
             elif i.choice == FILE:
                 line = {"basis": "clinician", **i.picked}
-            elif i.recorded is not None and self.checked and not i.again:
+            elif i.row in self.covered and not i.again:
                 continue
             elif i.theirs or i.file is None:
                 line = self._waits(i.row)
@@ -194,140 +204,194 @@ class Import:
 # ---- which line comes from which allergy ------------------------------------------------------------------------
 
 
-def _corrections(history: rowkey.History, stamp: str) -> list[dict[str, str | None]]:
-    """What each correction made of the allergy lines, the first correction first."""
+def _corrections(history: rowkey.History, stamp: str) -> tuple[list[dict[str, str | None]], bool]:
+    """(what each correction made of the allergy lines, the first correction first; whether that is every one: an entry may not
+    be synced yet, or be from before row keys)."""
     out, seen = [], set()
     while stamp in history and stamp not in seen:
         seen.add(stamp)
         stamp, tables = history[stamp]
         out.append(tables.get("allergies", {}))
-    return out[::-1]
+    return out[::-1], stamp.startswith("1-")
 
 
-def _pair(entries: list[tuple[int, dict, list[dict]]], rows: list[dict], steps: list[dict[str, str | None]]) -> tuple[dict[int, int], dict[int, dict], set[int], set[int], bool]:
-    """(entry -> its recorded line, entry -> the line a correction dropped, the lines the person corrected, those of them
-    with a part that may still be the older importer's and isn't the file's, whether a correction of some line can't be traced)."""
-    now = {p: n for n, p in enumerate(rowkey.prints(rows))}
-    theirs = {now[p] for step in steps for p in step.values() if p in now}
-    paired: dict[int, int] = {}
-    dropped: dict[int, dict] = {}
-    count: Counter[str] = Counter()
-    known: set[tuple[int, str]] = set()  # (correction, the line's print before it) of each line that is traced
-    for entry, _file, was in entries:
-        for row in was:
-            print_ = rowkey.prints([row])[0].split(".")[0]
-            way, at = _follow(steps, f"{print_}.{count[print_]}")
-            if at is None:
-                dropped[entry] = row
-            elif at in now and now[at] not in paired.values():
-                paired[entry] = now[at]
-                if _said(rows[now[at]]) == _said(row):
-                    theirs.discard(now[at])  # the correction changed nothing that is read
-            else:
-                continue
-            count[print_] += 1
-            known |= way
-            break
-    for entry, _file, was in entries:  # a version this one can't retrace, or a privacy list that changed
-        if entry in paired or entry in dropped:
+@dataclass
+class _Pairs:
+    rows: dict[int, int | None] = field(default_factory=dict)  # entry -> its recorded line, None for one a correction dropped
+    origin: dict[int, dict] = field(default_factory=dict)  # entry -> that line as it was imported, when that is known
+    theirs: set[int] = field(default_factory=set)  # the lines the person corrected
+    doubted: set[int] = field(default_factory=set)  # those of them with a part that may still be the older importer's and isn't the file's
+    loose: set[int] = field(default_factory=set)  # entries that a line which matches nothing may come from
+    withheld: set[int] = field(default_factory=set)  # those of them where the person changed or dropped such a line
+
+
+def _pair(entries: list[tuple[int, dict, list[dict]]], rows: list[dict], kept: list[int], steps: list[dict[str, str | None]], every: bool) -> _Pairs:
+    """Which recorded line comes from which allergy of the file, where that is certain."""
+    out = _Pairs()
+    now = rowkey.prints(rows)
+    # Each line's print as it was imported -> its place now, None for one a correction dropped.
+    start: dict[str, int | None] = {_back(steps[:i], p): None for i, step in enumerate(steps) for p, became in step.items() if not isinstance(became, str)}
+    start |= {_back(steps, p): n for n, p in enumerate(now)}
+    out.theirs = {n for p, n in start.items() if n is not None and _hash(p) != _hash(now[n])}
+
+    def touched(print_: str) -> bool:
+        return not every or start[print_] not in kept or start[print_] in out.theirs
+
+    free = defaultdict(list)  # hash -> the lines imported so that no entry has yet, in the file's order
+    for p in sorted(start, key=lambda p: int(p.split(".")[1])):
+        free[_hash(p)].append(p)
+    left = {entry: was for entry, _file, was in entries if was}
+    for exact in (True, False):
+        want = defaultdict(list)
+        for entry, was in left.items():
+            row = next((r for r in (was[:1] if exact else was[1:]) if free.get(_hash(rowkey.prints([r])[0]))), None)
+            if row is not None:
+                want[_hash(rowkey.prints([row])[0])].append((entry, row))
+        for hash_, found in want.items():
+            if len(found) != len(free[hash_]):
+                continue  # nobody can say whose line it is
+            for (entry, row), p in zip(found, free[hash_]):
+                out.rows[entry], out.origin[entry] = start[p], row
+                del left[entry]
+            free[hash_] = []
+
+    # Lines that no reading gives: the privacy list changed since, or a version this one can't retrace.
+    over = {p for ps in free.values() for p in ps}
+    if not every:
+        out.theirs |= {n for p in over if (n := start[p]) is not None}  # any of them may be in the person's words
+    names = {entry: {_name(r) for r in was} for entry, was in left.items()}
+    if len(start) == sum(bool(was) for _entry, _file, was in entries) or not any(map(touched, over)):
+        plain = defaultdict(list)
+        for n in sorted(n for p in over if (n := start[p]) is not None and n not in out.theirs):
+            plain[_name(rows[n])].append(n)
+        same: dict[int, int] = {}
+        for name, lines in plain.items():
+            found = [entry for entry in left if name in names[entry]]
+            if len(found) == len(lines) and not any(len(names[entry] & plain.keys()) > 1 for entry in found):
+                same |= zip(found, lines)
+        order = [n for _entry, n in sorted((out.rows | same).items()) if n is not None]
+        if order == sorted(order):  # an importer writes its lines in the file's order, and nothing moves them since
+            out.rows |= same
+            out.origin |= {entry: rows[n] for entry, n in same.items()}
+        left = {entry: was for entry, was in left.items() if entry not in out.rows}
+        over = {p for p in over if start[p] is None or start[p] not in out.rows.values()}
+        if len(left) == len(over) == 1:
+            (entry,), (n,) = left, (start[p] for p in over)
+            if n in kept and _name(rows[n]) in names[entry]:
+                out.rows[entry] = n
+                left, over = {}, set()
+    if over:
+        out.loose = set(left)
+        out.withheld = set(left) if any(map(touched, over)) else set()
+    elif not every:
+        out.loose = out.withheld = set(left)
+
+    out.doubted = {n for n in out.theirs if rows[n].get("severity") and n not in out.rows.values()}
+    for entry, file, _was in entries:
+        if (n := out.rows.get(entry)) not in out.theirs:
             continue
-        names = {_name(r) for r in was}
-        at = next((n for n, r in enumerate(rows) if n not in paired.values() and _name(r) in names), None)
-        if at is not None:
-            paired[entry] = at
-    doubted = {n for n in theirs if rows[n].get("severity") and n not in paired.values()}
-    for entry, file, was in entries:
-        if (n := paired.get(entry)) in theirs and any(_part(rows[n], k) != _part(file, k) and _part(rows[n], k) in {_part(r, k) for r in was[1:]} for k in SHOWN):
-            doubted.add(n)
-    lost = any((i, p) not in known and ((at := _follow(steps[i:], p)[1]) is None or now.get(at) not in paired.values()) for i, step in enumerate(steps) for p in step)
-    return paired, dropped, theirs, doubted, lost
+        if (old := out.origin.get(entry)) is None:
+            if _said(rows[n]) != _said(file):
+                out.doubted.add(n)  # nobody can say which part they changed: saving a correction also tidies the spaces of every line
+        elif _said(rows[n]) == _said(old):
+            out.theirs.discard(n)  # the correction changed nothing that is read
+        elif any(_part(file, k) != _part(rows[n], k) == _part(old, k) for k in SHOWN):
+            out.doubted.add(n)
+    return out
 
 
-def _follow(steps: list[dict[str, str | None]], print_: str) -> tuple[set[tuple[int, str]], str | None]:
-    """(the corrections that changed a line, each with the line's print before it, and its print after them all or None)."""
-    way, at = set(), print_
-    for i, step in enumerate(steps):
-        if at is not None and at in step:
-            way.add((i, at))
-            at = step[at]
-    return way, at
+def _hash(print_: str) -> str:
+    return print_.split(".")[0]
 
 
-def _answers(evs: list[dict]) -> tuple[dict[int, dict], dict[str, dict], dict | None]:
-    """The last answer for each place in the file, for each line alone (by its key), and for the whole file."""
-    places: dict[object, dict] = {}
+def _back(steps: list[dict[str, str | None]], print_: str) -> str:
+    """The print a line had before these corrections."""
+    for step in reversed(steps):
+        print_ = next((old for old, became in step.items() if became == print_), print_)
+    return print_
+
+
+def _answers(evs: list[dict]) -> dict[int | str | None, dict]:
+    """The last answer for each place in the file, for each line alone (by the key it was given for) and for the whole file
+    (None), the latest one last."""
+    out: dict[int | str | None, dict] = {}
     for ev in evs:
-        entry, row_key = ev.get("entry"), ev.get("row_key")
+        entry, row_key, action = ev.get("entry"), ev.get("row_key"), ev.get("action")
         at = entry if isinstance(entry, int) and not isinstance(entry, bool) else str(row_key) if row_key is not None else None
-        if ev.get("action") == FILE:
-            read = ev["read"] if isinstance(ev.get("read"), dict) else {}
-            read = {k: v for k in _WORDS if isinstance(v := read.get(k), str) and v and (k != "certainty" or v == ideas.SUSPECTED)}
-            if "substance" in read:
-                places[at] = ev | {"read": read}
-        elif ev.get("action") in (RECORDED, LEAVE_OUT):
-            places[at] = ev
-        elif ev.get("action") == UNDO:
-            places.pop(at, None)
-    return {k: v for k, v in places.items() if isinstance(k, int)}, {k: v for k, v in places.items() if isinstance(k, str)}, places.get(None)
+        read = ev["read"] if isinstance(ev.get("read"), dict) else {}
+        read = {k: v for k in _WORDS if isinstance(v := read.get(k), str) and v and (k != "certainty" or v == ideas.SUSPECTED)}
+        whole = action == RECORDED or action == FILE and "substance" in read or action == LEAVE_OUT and isinstance(at, int) and row_key is None
+        if whole or action == UNDO:
+            out.pop(at, None)
+        if whole:
+            out[at] = ev | {"read": read}
+    return out
 
 
 def _compare(imp: Import, rec: dict, evs: list[dict], history: rowkey.History, entries: list[tuple[int, dict, list[dict]]] | None) -> None:
     """Fill in the import's items."""
-    steps, stamp, keys = _corrections(history, rowkey.stamp(rec)), rowkey.stamp(rec), rowkey.keys(rec, "allergies")
-    paired, dropped, imp.theirs, imp.doubted, lost = _pair(entries or [], imp.rows, steps)
-    by_entry, by_row, whole = _answers(evs)
-    imp.checked = whole is not None
-    prints = {k.split(".", 1)[1]: n for n, k in enumerate(keys)}
+    stamp, imp.keys = rowkey.stamp(rec), rowkey.keys(rec, "allergies")
+    pairs = _pair(entries or [], imp.rows, imp.kept, *_corrections(history, stamp))
+    imp.theirs, imp.doubted = pairs.theirs, pairs.doubted
+    places = _answers(evs)
+    prints = {k.split(".", 1)[1]: n for n, k in enumerate(imp.keys)}
 
-    def line(ev: dict) -> int | None:
+    def line(row_key) -> int | None:
         """The place now of the line an answer named."""
-        return prints.get(rowkey.trace(ev.get("row_key"), "allergies", history, stamp))
-
-    def since(ev: dict) -> bool:
-        """Whether that line was corrected after the answer."""
-        n = line(ev)
-        return n is not None and keys[n].split(".", 1)[1] != str(ev["row_key"]).split(".", 1)[1]
+        return prints.get(rowkey.trace(row_key, "allergies", history, stamp))
 
     def settled(item: Item, ev: dict | None) -> Item:
         if ev is None:
             return item
-        if ev["action"] == FILE and item.row is not None and "row_key" in ev and since(ev):  # the line says something else since
-            item.again = entries is None or item.row not in imp.theirs or item.row in imp.doubted
+        if ev["action"] == FILE and item.row is not None and imp.keys[item.row].split(".", 1)[1] != str(ev["row_key"]).split(".", 1)[1]:
+            item.again = entries is None or item.row not in imp.theirs or item.row in imp.doubted  # they corrected the line since
             item.choice = "" if item.again else RECORDED
         else:
-            item.choice, item.picked = ev["action"], ev.get("read")
+            item.choice, item.picked = ev["action"], ev["read"] or None
         return item
 
-    used = set(paired.values())
-    lost = lost or any(n not in imp.kept and n not in used for n in range(len(imp.rows)))
-    for entry, file, _was in entries or []:
-        ev, n = by_entry.get(entry), paired.get(entry)
-        old = dropped.get(entry) or (imp.rows[n] if n is not None and n not in imp.kept else None)
-        if old is not None:  # they dropped its line
-            if ev is not None and "row_key" in ev or ev is None and (_name(old) == _name(file) or _said(file) is None):
+    if (whole := places.pop(None, None)) is not None:
+        about = whole.get("row_keys")
+        imp.checked, imp.covered = True, {n for k in (about if isinstance(about, list) else []) if (n := line(k)) is not None}
+    if entries is None:  # what they settled before the file went: the latest answer about a line counts
+        done = set()
+        for at, ev in reversed(places.items()):
+            entry, n = at if isinstance(at, int) else None, None
+            if "row_key" in ev:
+                if (n := line(ev["row_key"])) not in imp.kept or n in done:
+                    continue
+                done.add(n)
+            elif ev["action"] != FILE:
                 continue
-            n = None
-        if n is None:
-            if _said(file) is not None:
-                imp.items.append(settled(Item(imp.doc_id, file, entry, withheld=lost), ev if ev is None or ev["action"] != RECORDED else None))
-        else:
-            ev = ev if ev is not None and ev["action"] != LEAVE_OUT else None
-            item = settled(Item(imp.doc_id, file, entry, imp.rows[n], n, keys[n], n in imp.theirs), ev)
+            imp.items.append(settled(Item(imp.doc_id, ev["read"] or None, entry, imp.rows[n] if n is not None else None, n, ev.get("row_key"), n in imp.theirs), ev))
+        imp.items.reverse()
+        return
+    for entry, file, _was in entries:
+        n, ev = pairs.rows.get(entry), places.get(entry)
+        if ev is not None and "row_key" in ev:
+            at = line(ev["row_key"])
+            if n not in imp.kept and at not in imp.kept and rowkey.leads(ev["row_key"], history, stamp):
+                continue  # they dropped the line that they had answered beside this allergy
+            if n is None or at != n:
+                ev = None  # that answer was about another line
+        elif n in imp.kept:
+            ev = None  # given while no line was known to be this one
+        if n in imp.kept:
+            item = settled(Item(imp.doc_id, file, entry, imp.rows[n], n, imp.keys[n], n in imp.theirs), ev)
             if item.choice or _said(file) != _said(imp.rows[n]):
                 imp.items.append(item)
-    if entries is None:  # what they settled before the file went
-        for entry, ev in sorted(by_entry.items()):
-            n = line(ev) if "row_key" in ev else None
-            if n in imp.kept or "row_key" not in ev and ev["action"] == FILE:
-                imp.items.append(settled(Item(imp.doc_id, ev.get("read"), entry, imp.rows[n] if n is not None else None, n, keys[n] if n is not None else None, n in imp.theirs), ev))
-        for row_key, ev in by_row.items():
-            if (n := line(ev)) in imp.kept:
-                imp.items.append(settled(Item(imp.doc_id, None, None, imp.rows[n], n, row_key), ev))
-        return
-    alone = {line(ev): ev for ev in by_row.values()}
+            continue
+        if entry in pairs.rows and ev is None:  # they dropped its line, and it named this allergy or they named it so themselves
+            if _name(file) in {_name(pairs.origin[entry]), *([_name(imp.rows[n])] if n is not None else [])}:
+                continue
+        if _said(file) is not None:
+            item = Item(imp.doc_id, file, entry, loose=entry in pairs.loose, withheld=entry in pairs.withheld)
+            imp.items.append(settled(item, ev if ev is not None and ev["action"] != RECORDED else None))
+    alone = {line(ev["row_key"]): ev for at, ev in places.items() if isinstance(at, str)}
     for n in imp.kept:
-        if n not in used and (n not in imp.theirs or n in imp.doubted) and _said(imp.rows[n]) is not None:
-            imp.items.append(settled(Item(imp.doc_id, None, None, imp.rows[n], n, keys[n], n in imp.theirs), alone.get(n)))
+        if n not in pairs.rows.values() and (n not in imp.theirs or n in imp.doubted) and _said(imp.rows[n]) is not None:
+            ev = alone.get(n)
+            imp.items.append(settled(Item(imp.doc_id, None, None, imp.rows[n], n, ev["row_key"] if ev else imp.keys[n], n in imp.theirs), ev))
 
 
 # ---- the older imports of one person ----------------------------------------------------------------------------
@@ -375,7 +439,7 @@ def load(root: Path, profile: str) -> list[Import]:
         found = fhir.original(root, profile, doc_id) if scrub is not None else None
         try:
             if found is not None:
-                entries = [(n, *got) for n, res in found if (got := fhir.read_again(res, scrub)) is not None]
+                entries = [(n, *got) for n, res in found if (got := fhir.read_again(res, scrub, fhir.importer_version(rec))) is not None]
                 held = {c.get("label") for c in rec.get("conditions") or []}
                 kinds = dict(found)
                 if fhir.importer_version(rec) >= 9:  # it kept a condition with no words as one, but for a blank name
@@ -406,10 +470,13 @@ def _covered(imp: Import, shown: set[str], root: Path, profile: str, rec: dict, 
             item.choice, item.by_none = LEAVE_OUT, True
 
 
-def saved_before(root: Path, profile: str, listed) -> bool:
-    """Whether a saved brief's allergies (`listed`) are from before these were compared, and may be wrong or incomplete. What
+def saved_before(root: Path, profile: str, saved: dict) -> bool:
+    """Whether a saved brief lists allergies from before these were compared, so that they may be wrong or incomplete. What
     the person did with a line since doesn't mend what that brief says."""
-    return isinstance(listed, dict) and "unchecked" not in listed and any(i.items or i.gone or i.changed for i in load(root, profile))
+    listed = (saved.get("sections") or {}).get("allergies")
+    if not isinstance(listed, dict) or "unchecked" in listed or "allergies" in (saved.get("hidden") or ()):
+        return False
+    return any(i.items or i.gone or i.changed for i in load(root, profile))
 
 
 def to_check(root: Path, profile: str, doc_id: str) -> bool:
@@ -427,8 +494,8 @@ def answer(root: Path, profile: str, form: dict) -> dict:
     choice = form.get("choice")
     if imp is None:
         raise stale
-    if form.get("seen") == imp.key and imp.gone and not imp.by_none and choice == (UNDO if imp.checked else RECORDED):
-        return events.new(KIND, doc_id=imp.doc_id, action=choice)
+    if form.get("seen") == imp.key and (imp.unchecked and choice == RECORDED or imp.gone and imp.checked and not imp.by_none and choice == UNDO):
+        return events.new(KIND, doc_id=imp.doc_id, action=choice, **({"row_keys": [imp.keys[n] for n in imp.together]} if choice == RECORDED else {}))
     item = next((i for i in imp.items if i.key == form.get("seen")), None)
     if item is None or item.by_none or bool(item.choice) != (choice == UNDO):
         raise stale
