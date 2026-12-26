@@ -426,13 +426,16 @@ def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", 
     return out
 
 
-def _marks(files: dict) -> list[dict]:
-    """What was doubted about a medicine's own words, still to be said beside it when a checked paper is checked again, as
-    after a correction (`review.reopen`)."""
-    from diagnoser import paper_medicines
+def _marks(files: dict) -> dict[str, list[dict]]:
+    """What was doubted about the words of a medicine or a diagnosis, still to be said beside it when a checked paper is
+    checked again, as after a correction (`review.reopen`), under the names a staging file has them by."""
+    from diagnoser import paper_diagnoses, paper_medicines
 
-    seen = [m for kept in (files.get("staging"), files.get("verified")) if kept for m in paper_medicines.marked(kept)]
-    return [m for i, m in enumerate(seen) if m not in seen[:i]]
+    out = {}
+    for key, marked in (("medicine_marks", paper_medicines.marked), ("diagnosis_marks", paper_diagnoses.marked)):
+        seen = [m for kept in (files.get("staging"), files.get("verified")) if kept for m in marked(kept)]
+        out[key] = [m for i, m in enumerate(seen) if m not in seen[:i]]
+    return out
 
 
 def _filed(data: dict, away: dict, to: str) -> dict:
@@ -442,7 +445,7 @@ def _filed(data: dict, away: dict, to: str) -> dict:
     if away["files"]["verified"] is not None:  # its warnings were answered then, unless nobody has seen it
         new["checks"] = copy.deepcopy(review.unseen_checks(away["files"]["verified"]))
         new.pop("unread_medicines", None)
-        new["medicine_marks"] = _marks(away["files"])
+        new |= _marks(away["files"])
     return new | {"status": "staged", "profile": to, BY_HAND: True, CAME: away}
 
 
@@ -528,7 +531,7 @@ def rescrub(data: dict, scrub: Callable[[dict], dict], text: Callable[[str], str
         if verified is not None and (new := scrub(verified)) != verified:
             marks, files["verified"] = _marks(files), None
             staging = files["staging"] = {k: v for k, v in (staging or {}).items() if k not in ("review", "reopened", "verified_at", "unread_medicines", CAME)} | {
-                "doc_id": data.get("doc_id"), "profile": block["profile"], "status": "staged", "checks": review.unseen_checks(new), "medicine_marks": marks,
+                "doc_id": data.get("doc_id"), "profile": block["profile"], "status": "staged", "checks": review.unseen_checks(new), **marks,
                 "record": {k: v for k, v in new.items() if k not in review._META}}
             quoted(staging)
             changed = True

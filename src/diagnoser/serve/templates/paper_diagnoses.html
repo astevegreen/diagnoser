@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% from "_paper_diagnosis.html" import dx_words, dx_compare, dx_answers, take_back as undo_button %}
+{% block title %}Diagnoses on this paper · Diagnoser{% endblock %}
+{% block main_attrs %} class="wide"{% endblock %}
+{# After Verify: every diagnosis a letter names beside the person's issues (paper_diagnoses.py). The person says what each one is. #}
+{% block body %}
+{% set waiting = paper.waiting %}
+{% set issue_link = "/issues?profile=" ~ profile %}
+<header class="page-head">
+  <h1>{% if waiting %}Diagnoses on this paper{% else %}This paper’s diagnoses are settled{% endif %}</h1>
+  <p class="page-lede">{% if waiting %}Go through them one by one, and say what each is for you. They are in the paper’s own words, and nothing is added to your issues until you say so.{% else %}There is nothing more to answer here.{% endif %}</p>
+  <p class="muted">Paper: {{ paper.doc_type | doc_label(none) }}{% if paper.day %} of {{ day(paper.day) }}{% endif %}, for {{ profile | person(nav) }}</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}" role="status">{{ message[1] | linked }}</p>{% endif %}
+{% if take_back %}<div class="undo-bar"><span>Pressed by mistake? {{ dx_words(take_back) }}</span> {{ undo_button(take_back, home) }}</div>{% endif %}
+{% include "_undo.html" %}
+{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
+{% if files_said %}<p class="banner warn">{{ files_said }} just now, so an issue or an answer may be missing, and nothing can be answered here until everything opens. Reload this page in a moment. If this stays, check that Google Drive has finished syncing.</p>{% endif %}
+{% if paper.gone %}
+<section id="what-changed">
+  <h2>Check these on your list</h2>
+  <ul class="med-list">{% for i in paper.gone %}<li><strong>{{ i.title }}</strong><br><span class="muted">You added this from words that this paper doesn’t have now: it was corrected since.</span></li>{% endfor %}</ul>
+  <p>Is one of them wrong? <a href="{{ issue_link }}">Close it or change it on Issues</a>.</p>
+</section>
+{% endif %}
+
+<div class="review beside-list">
+<section id="paper-lines">
+  <h2>{% if waiting %}{{ waiting | length }} to answer{% else %}All of them{% endif %}</h2>
+  {% if waiting and paper.settled %}<p class="muted">{{ paper.settled | length }} settled.</p>{% endif %}
+  {% for x in waiting %}
+  <details class="issue" id="line-{{ x.id }}"{% if loop.first %} open{% endif %}>
+    <summary>{{ dx_words(x) }}{% if x.marks %} <span class="tag">Marked on Review</span>{% endif %} <span class="muted">As read from the paper</span></summary>
+    {{ dx_compare(x, beside[x.id], paper.kind, profile) }}
+    {% if not locked %}
+    <p><strong>What is it for you?</strong></p>
+    {{ dx_answers(x, beside[x.id], step, home) }}
+    {% endif %}
+  </details>
+  {% endfor %}
+  <div class="form-actions">
+    {% if queue %}<a class="btn-link{{ ' secondary' if waiting }} big" href="/review/next">{{ "Do this later" if waiting else "Check the next paper" }}</a>
+    {% else %}<a class="btn-link{{ ' secondary' if waiting }} big" href="{{ issue_link }}">{{ "Do this later" if waiting else "See my issues" }}</a>{% endif %}
+    {% if waiting | length > 1 and not locked %}
+    <form method="post" action="{{ home }}">
+      <input type="hidden" name="lines" value="{{ waiting | map(attribute='id') | join(' ') }}">
+      <button type="submit" class="secondary big">Not now, or not mine, for all {{ waiting | length }}</button>
+    </form>
+    {% endif %}
+    {% if others and not waiting %}<a class="btn-link secondary big" href="{{ others_href }}">Diagnoses on another paper ({{ others | length }} to do)</a>{% endif %}
+  </div>
+  {% if waiting %}<p class="muted">You can stop at any time. What you answered is saved, and the rest waits for you on Home and on Issues.</p>
+  {% if not locked %}<form method="post" action="/review/{{ profile }}/{{ paper.doc_id }}/reopen"><p>Was something read wrong, or left out? <button type="submit" class="secondary big">Correct it on Review</button></p></form>{% endif %}{% endif %}
+
+  {% if paper.settled %}
+  <details class="more-fields" id="settled-lines"{% if not waiting %} open{% endif %}>
+    <summary>{{ paper.settled | length }} settled</summary>
+    <ul class="med-list">
+      {% for x in paper.settled %}
+      <li>{{ dx_words(x) }}<br>
+        <span class="muted">{% if x.state == "same" %}Your issues have this name already{% if x.issue and x.issue.status == "closed" %} (closed){% endif %}, so there is nothing to answer.
+        {% else %}{% if x.state == "carried" %}You answered the same words on another paper: {% else %}You said: {% endif %}
+        {%- if x.choice == "add" %}add it to my issues{% elif x.choice == "listed" %}it’s already on my list{% else %}not now, or not mine{% endif %}{% if x.issue %} (<a href="{{ issue_link }}#issue-{{ x.issue.issue_id }}">{{ x.issue.title }}</a>){% endif %}.{% endif %}</span>
+        {% if x.state == "add" %}<a href="{{ issue_link }}">Close it or change it on Issues</a>
+        {% elif not locked %}
+        {% if x.state in ("listed", "leave") %}{{ undo_button(x, home) }}{% endif %}
+        <details class="sub"><summary>Look at it again</summary>{{ dx_compare(x, beside[x.id], paper.kind, profile) }}{% if x.state != "same" %}{{ dx_answers(x, beside[x.id], step, home) }}{% endif %}</details>
+        {% endif %}</li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>
+
+<section id="your-list">
+  <h2>Your issues now</h2>
+  {% if step.issues %}
+  <ul class="med-list">{% for i in step.issues %}<li>{{ i.title }}{% if i.status == "closed" %} <span class="muted">(closed)</span>{% endif %}</li>{% endfor %}</ul>
+  {% else %}
+  <p class="muted">You have no issue yet.</p>
+  {% endif %}
+  <p><a href="{{ issue_link }}">Open Issues</a></p>
+</section>
+</div>
+{% endblock %}

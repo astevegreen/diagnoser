@@ -64,7 +64,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
-from diagnoser import body_scans, cultures, docname, events, gates, home_readings, lab_marks, markdown_view, microbiome, paper_medicines, score_charts, skipped, test_numbers, verifylock, vital_signs
+from diagnoser import body_scans, cultures, docname, events, gates, home_readings, lab_marks, markdown_view, microbiome, paper_diagnoses, paper_medicines, score_charts, skipped, test_numbers, verifylock, vital_signs
 from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.dates import day_words, is_iso_day, local_day
 from diagnoser.errors import GateRefused, UserError, log_exception
@@ -72,6 +72,7 @@ from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
 from diagnoser.serve import banner_links, page_words, paper_meds
 from diagnoser.serve import lab_marks as marks_page
+from diagnoser.serve import paper_diagnoses as dx_page
 from diagnoser.serve import tour as _tour
 from diagnoser.serve import upkeep
 from diagnoser.serve.dashboard import backup_due
@@ -279,7 +280,7 @@ MESSAGES = {
     "excludes_saved": ("ok", "Folder and pattern exclusions saved."),
     "missing_forgotten": ("ok", "Removed those missing file entries from the inventory."),
 }
-MESSAGES |= paper_medicines.MESSAGES | lab_marks.MESSAGES
+MESSAGES |= paper_medicines.MESSAGES | paper_diagnoses.MESSAGES | lab_marks.MESSAGES
 # A medication save that raises a red flag says so after its own message (`medications.FLAGGED`).
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
@@ -1610,6 +1611,8 @@ def create_app(state: ServeState) -> FastAPI:
                 msg_key = "revised" if ev["revision"] > 1 else "verified"
                 if paper_meds.waits(state, cfg, profile, doc_id):  # its medicines beside the list, then the next paper
                     target = f"{paper_meds.path(profile, doc_id)}?msg={'paper_verified' if msg_key == 'verified' else msg_key}"
+                elif dx_page.waits(state, cfg, profile, doc_id):  # then the diagnoses it names, beside the person's issues
+                    target = f"{dx_page.path(profile, doc_id)}?msg={'dx_verified' if msg_key == 'verified' else msg_key}"
                 elif review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)):
                     target = f"/review/next?msg={msg_key}"
                 else:
@@ -2880,6 +2883,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(possibilities.router(state))
     app.include_router(spotcheck.router(state))
     app.include_router(paper_meds.router(state, _maybe_start_bg_med_lookup))
+    app.include_router(dx_page.router(state))
     app.include_router(marks_page.router(state))
     app.include_router(results.router(state))
     app.include_router(timelines.router(state))

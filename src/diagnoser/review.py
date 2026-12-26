@@ -2589,7 +2589,7 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
 
     One a person verified opens with no warnings: they were answered then. One read automatically keeps those of its rows,
     since nobody has seen them."""
-    from diagnoser import paper_medicines
+    from diagnoser import paper_diagnoses, paper_medicines
 
     now = now or _now()
     current = _read_verified(verified_path(root, profile, doc_id), doc_id)
@@ -2608,9 +2608,10 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
     # A mark for an earlier revision is stale (verified elsewhere since, or the staging file couldn't be marked): `verify` refuses it.
     if is_reopened_current(root, profile, doc_id, staging):
         raise UserError(f"document {doc_id} is already open for a correction")
-    seen_marks = paper_medicines.marked(staging)
+    seen_marks, seen_doubts = paper_medicines.marked(staging), paper_diagnoses.marked(staging)
     staging |= {
         "medicine_marks": seen_marks,  # shown again beside the lines the correction leaves alone (paper_medicines.marks)
+        "diagnosis_marks": seen_doubts,  # the same for the diagnoses (paper_diagnoses.marked)
         "record": {k: v for k, v in current.items() if k not in _META},
         "status": REOPENED, "reopened": {"from_revision": revision, "at": now, "machine": machine},
         "revisions": kept_revisions(staging, current),
@@ -3004,6 +3005,14 @@ def _locate_row_band(words: list, primary: str, secondary: str) -> tuple[float, 
     return best[1] if best is not None else None
 
 
+def _lines_with(words: list, text: str) -> int:
+    """How many printed lines have every word of `text`."""
+    from diagnoser.checks import rows as group_rows
+
+    want = set(_CROP_TOKEN.findall(text.casefold()))
+    return sum(1 for row in group_rows(words) if want and want <= {t for w in row for t in _CROP_TOKEN.findall(w.text.casefold())})
+
+
 def _open_checked_pdf(cfg, doc_id: str):
     """A document's PDF, opened from the very bytes that were checked against the inventory's hash, so the file is read
     once and can't change between the check and the picture. None when there is no such PDF, or it changed."""
@@ -3023,8 +3032,9 @@ def _open_checked_pdf(cfg, doc_id: str):
     return pymupdf.open(stream=data, filetype="pdf")
 
 
-def _boxes_in(doc, flagged_rows: list[tuple[str, int, int, dict]]) -> dict[tuple[str, int], tuple[float, float, float, float]]:
-    """The clip rect `(x0, y0, x1, y1)` of each row that can be found on its page of an open PDF."""
+def _boxes_in(doc, flagged_rows: list[tuple[str, int, int, dict]], alone: bool = False) -> dict[tuple[str, int], tuple[float, float, float, float]]:
+    """The clip rect `(x0, y0, x1, y1)` of each row that can be found on its page of an open PDF. `alone`: only where one line
+    of the page has all its words, so the picture can't be of another line that says the same ("No diabetes")."""
     from diagnoser.ocr import Word
 
     boxes: dict[tuple[str, int], tuple[float, float, float, float]] = {}
@@ -3038,14 +3048,15 @@ def _boxes_in(doc, flagged_rows: list[tuple[str, int, int, dict]]) -> dict[tuple
             page_cache[page_num] = (page.rect, words)
         rect, words = page_cache[page_num]
         primary, secondary = _row_crop_terms(table, row)
-        band = _locate_row_band(words, primary, secondary)
+        band = None if alone and _lines_with(words, primary) != 1 else _locate_row_band(words, primary, secondary)
         if band is None:
             continue
         y0, y1 = band
         pad = max(36.0, 2.5 * (y1 - y0))
+        above = max(144.0, 10 * (y1 - y0)) if alone else pad  # and as far as the heading of a short list, such as "Family history"
         boxes[(table, idx)] = (
             float(rect.x0),
-            max(float(rect.y0), y0 - pad),
+            max(float(rect.y0), y0 - above),
             float(rect.x1),
             min(float(rect.y1), y1 + pad),
         )
@@ -3053,7 +3064,7 @@ def _boxes_in(doc, flagged_rows: list[tuple[str, int, int, dict]]) -> dict[tuple
 
 
 def row_crop_boxes(
-    cfg, doc_id: str, flagged_rows: list[tuple[str, int, int, dict]]
+    cfg, doc_id: str, flagged_rows: list[tuple[str, int, int, dict]], alone: bool = False
 ) -> dict[tuple[str, int], tuple[float, float, float, float]]:
     """Compute PDF clip rects `(x0, y0, x1, y1)` for flagged rows, opening the PDF once. Returns `{}` on error."""
     if not flagged_rows or cfg is None or cfg.data_root is None:
@@ -3063,7 +3074,7 @@ def row_crop_boxes(
         if doc is None:
             return {}
         with doc:
-            return _boxes_in(doc, flagged_rows)
+            return _boxes_in(doc, flagged_rows, alone)
     except Exception:
         return {}
 
@@ -3107,7 +3118,7 @@ def row_crop_png(cfg, root: Path, profile: str, doc_id: str, table: str, index: 
     return found_crop_png(cfg, doc_id, (table, index, page_num, row), dpi)
 
 
-def found_crop_png(cfg, doc_id: str, spec: tuple[str, int, int, dict], dpi: int = CROP_DPI) -> bytes:
+def found_crop_png(cfg, doc_id: str, spec: tuple[str, int, int, dict], dpi: int = CROP_DPI, alone: bool = False) -> bytes:
     """The PNG band of a row, (table, index, page, row), where its page prints it; raises UserError when that can't be found."""
     from diagnoser.pdflib import pymupdf
 
@@ -3116,7 +3127,7 @@ def found_crop_png(cfg, doc_id: str, spec: tuple[str, int, int, dict], dpi: int 
     if doc is None:
         raise UserError(f"document {doc_id}'s file isn't a PDF where the inventory saw it")
     with doc:
-        box = _boxes_in(doc, [spec]).get((table, index))
+        box = _boxes_in(doc, [spec], alone).get((table, index))
         if box is None:
             raise UserError("that row couldn't be located on the page")
         return doc[page_num - 1].get_pixmap(dpi=dpi, clip=pymupdf.Rect(*box)).tobytes("png")

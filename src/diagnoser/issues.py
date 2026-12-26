@@ -48,7 +48,9 @@ when it carries the same id or key.
 The event kinds, each under `events/<profile>/`:
 
 - `issue_reported`: `issue_id`, `issue` (the title), `body_site`, `onset`, `notes`, `body_system`, and
-  `from_symptom` (`{"doc_id", "row_key"}`) when it was started from a document's symptom;
+  `from_symptom` (`{"doc_id", "row_key"}`) when it was started from a document's symptom, or `from_condition`
+  (`{"doc_id", "line"}`) when it was added from a diagnosis a checked letter names (`paper_diagnoses.py`). The second is only
+  the issue's source for the page: the issue is the same as a typed one everywhere else;
 - `symptom_attached`: `issue_id`, `doc_id`, `row_key`: a document's symptom belongs to this issue too;
 - `symptom_detached`: the same three, the row key as the link has it: the owner took that symptom out of the issue, whichever
   of the two events above put it there. Only the link goes: an issue started from the symptom stays, with all it holds;
@@ -1227,9 +1229,11 @@ def note_on_a_new_issue(root: Path, profile: str, form: dict, machine: str, form
     return checkin["id"]
 
 
-def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] | None = None, cache_db: Path | None = None) -> str:
+def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] | None = None, cache_db: Path | None = None,
+        from_condition: dict | None = None) -> str:
     """Apply one form post; returns the message key, and puts the event written in `written`. Raises UserError with a reason the page shows.
-    `cache_db` is where a lab pick's ticks are checked against the profile's tests; `tests` in `form` is the list of ticks."""
+    `cache_db` is where a lab pick's ticks are checked against the profile's tests; `tests` in `form` is the list of ticks.
+    `from_condition` is the paper's line a new issue was added from, which only `paper_diagnoses.answer` knows."""
     out: list[dict] = written if written is not None else []
     book = load(root, profile)
     action = form.get("action")
@@ -1248,7 +1252,7 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
             symptom = symptom_links.picked(root, profile, book, form)
         issue_id = f"is-{secrets.token_hex(8)}"
         evs = [events.new(REPORTED, issue_id=issue_id, issue=fields["title"], body_site=fields["body_site"],
-                          onset=onset, notes=fields["notes"], body_system=system, from_symptom=symptom)]
+                          onset=onset, notes=fields["notes"], body_system=system, from_symptom=symptom, from_condition=from_condition)]
         if over:
             evs.append(events.new(CLOSED, issue_id=issue_id, ended=ended))
         _write(root, book, profile, machine, out, *evs)
@@ -1380,10 +1384,10 @@ def _labs_model(choice: dict, tests: list[dict] | None) -> dict:
 
 
 def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
-    from diagnoser import evidence, literature, symptom_links
+    from diagnoser import evidence, literature, paper_diagnoses, symptom_links
 
     book = load(root, profile)
-    told = symptom_links.by_issue(root, profile, book)
+    told, (letters, naming) = symptom_links.by_issue(root, profile, book), paper_diagnoses.for_issues(root, profile, book)
     tests = evidence.cached_lab_tests(cache_db, profile)  # the tick list for a lab pick: the profile's tests as the cache names them
     papers = literature.owner_papers(root, profile)
     mine = [i for i in book.issues.values() if i["profile"] == profile]
@@ -1407,7 +1411,7 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
         own = {f: checkin_form.past_words(cs, f) for f in checkin_form.WORD_FIELDS}  # the words this issue's check-ins used
         row = {"issue": i, "checkins": len(cs), "last": cs[-1] if cs else None, "last_day": day_of(cs[-1]) if cs else None,
                "signs_unread": [t for c in cs for t in c["signs_unread"]],  # a closed issue's row shows no timeline to read them in
-               "timeline": _timeline(book, i["issue_id"]), "papers": papers.get(i["issue_id"], []), "symptoms": told.get(i["issue_id"], []),
+               "timeline": _timeline(book, i["issue_id"]), "papers": papers.get(i["issue_id"], []), "symptoms": told.get(i["issue_id"], []), "letters": letters.get(i["issue_id"], []),
                "system": history_form.system(i["body_system"]), "checkin": checkin, "own_words": own,
                "chips": {f: checkin_form.with_own_words(own[f], getattr(checkin, f)) for f in checkin_form.WORD_FIELDS},
                "history": history, "answered": sum(1 for q in history if q["answer"]),
@@ -1429,7 +1433,7 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
             "issues": [{"issue_id": i["issue_id"], "title": i["title"], "status": i["status"]} for i in mine],
             "unmatched": sorted(unmatched.values(), key=lambda u: u["name"].casefold()),
             "unnamed": [c for c in book.unmatched if not c["name"]],
-            "loose_symptoms": symptom_links.loose(root, profile, book, cache_db),
+            "loose_symptoms": symptom_links.loose(root, profile, book, cache_db), "diagnosis_papers": naming,
             "rules_unread": unread or bool(decided and decided.skipped),  # a rule the owner accepted may be missing or out of date
             "files_skipped": book.files_skipped, "files_said": events.files_said(book.files_skipped),
             "flags": flags, "safety": safety_model(book, profile), "skipped": book.skipped, "severity": SEVERITY,
