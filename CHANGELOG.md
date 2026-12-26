@@ -34,6 +34,9 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
   - **Questions kept from an earlier visit** come with "Still want to ask these?", so an old question isn't printed without your say.
   - Update every computer: an older version doesn't know the allergies you add there, nor what you chose for an imported file.
   - When the database is from another version of Diagnoser, the message says which one is older, and what to do.
+- **The brief says what it doesn't hold.** Above the lab results, and on the Briefs page, it counts the papers in the folder that nobody has read, the ones read but not checked, and files added since the folder was last looked through. It says so when a folder can't be opened. With no abnormal result it no longer prints a dash: it says that no results are checked in yet, or that the checked papers show none and how new they are. An empty medicine list says whether you confirmed that you take nothing.
+- **Undo a stop.** After **Stop it** on Medications, the message that it is saved has **Undo the stop**, which puts the medicine back as it was.
+- **The emergency words stand beside every place you type a symptom:** the questions on Briefs, a new issue, a check-in and Home's quick note, not only the history questions. They are the same fixed words and read nothing you type.
 - **Trends says what isn't on a chart.** Above the tests it names each result that has none, and below them it gives the latest value, the lab's flag, the date and why: the test isn't confirmed yet, there is no date, the unit is unknown, or the result isn't a number. Where Diagnoser thinks it knows the test, one press confirms it there and the chart appears.
 - **Plainer words** on Home, Review, Briefs and Trends:
   - A save no longer adds "Database refreshed". The page's own message says it is saved, and a refresh that failed is still reported.

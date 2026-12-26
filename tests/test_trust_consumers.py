@@ -332,7 +332,7 @@ def test_brief_auto_read_never_masks_confirmed_abnormal_and_hidden_empties_pendi
         ],
     )
     # Newer auto-read doc: normal Glucose (must NOT give all-clear), abnormal ALT (must NOT hide confirmed ALT),
-    # and abnormal Calcium (only row, no held_rows on any doc -> footer must still warn).
+    # and abnormal Calcium (only row, no held_rows on any doc -> the brief must still warn).
     _auto_doc(
         root,
         "00000000ccccdddd",
@@ -359,7 +359,7 @@ def test_brief_auto_read_never_masks_confirmed_abnormal_and_hidden_empties_pendi
     assert "ALT" in printed_names
     assert pending_names == {"ALT", "Calcium"}
     html = brief.render_html(made)
-    assert "2 abnormal lab result(s) that nobody has checked against the report await confirmation" in html
+    assert "2 abnormal lab result(s) that nobody has checked against the report await confirmation" in html.split('<section id="labs">')[1].split("<table>")[0]  # above the results, not in a footer
 
     # When labs is hidden, needs_confirmation must be emptied too
     hidden = brief.current(root, fx.ctx.cache_db, "pa", date.today().isoformat(), hidden=("labs",), stale_ok=True)

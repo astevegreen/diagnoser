@@ -730,7 +730,7 @@ def cmd_brief(ctx: Context, args, out: _Out) -> int:
         raise UserError(f"give one profile token: `uv run diagnoser brief {action} <profile>{' [YYYY-MM-DD]' if action == 'show' else ''}`")
     profile = brief.check_profile(args.args[0])
     if action == "show":
-        out(brief_agent.show(cfg.data_root, ctx.cache_db, profile, *args.args[1:], view=args.view))
+        out(brief_agent.show(cfg.data_root, ctx.cache_db, profile, *args.args[1:], view=args.view, cfg=cfg))
     elif action == "questions":
         n = brief_agent.draft(cfg.data_root, ctx.cache_db, profile, args.question or [])
         out(f"Saved {n} drafted question(s) for profile {profile}. A brief made today prints them, with today's date as the drafting day; later, the Briefs page asks whether to print them.")

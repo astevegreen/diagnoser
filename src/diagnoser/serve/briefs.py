@@ -31,7 +31,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import allergy_log, brief, brief_agent, gates, older_imports
+from diagnoser import allergy_log, brief, brief_agent, gates, older_imports, papers_left
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DATE, PROFILE
 
@@ -226,6 +226,7 @@ def router(state) -> APIRouter:
             sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
             offer_set=brief.set_view_ready(),
             may_be_one=brief.MAY_BE_ONE,
+            papers_said=papers_left.lines(papers_left.waiting(cfg, profile)) if base and profile else [],
             brief_confirm_rows=_brief_confirm_rows(base, profile, now["allergy"]),
             **{"allergy_typed": {}} | now | _questions(base, profile) | typed,
             message=message,
@@ -306,7 +307,7 @@ def router(state) -> APIRouter:
         # view the cache is behind on shows a banner here, where the PDF is refused.
         now = _allergies(cfg.data_root, profile)
         made = brief.current(cfg.data_root, state.ctx.cache_db, profile, hidden=hidden, view=brief.check_view(q.get("view")),
-                             stale_ok=True, said=now["allergy"])
+                             stale_ok=True, said=now["allergy"], papers=papers_left.waiting(cfg, profile))
         html = brief.render_html(made, brief.identity(cfg.data_root, profile), preview={
             "script_sri": preview_js()[1],
             "earlier": brief_agent.for_page(cfg.data_root, profile, date.today().isoformat())["waiting"],
