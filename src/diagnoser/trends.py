@@ -196,6 +196,65 @@ def tests(conn: sqlite3.Connection, profile: str) -> list[dict]:
     return sorted(out, key=lambda t: t["name"].casefold())
 
 
+# Why a result is on no chart, and what there is to do about it (`not_charted`).
+CONFIRM, NO_CODE, SAVED, NO_TEST_UNIT, NO_CONVERSION, NO_DATE, WORDS = "confirm", "no_code", "saved", "no_test_unit", "no_conversion", "no_date", "words"
+
+
+def not_charted(conn: sqlite3.Connection, profile: str, suggested: list[dict], confirmed: dict[str, str]) -> list[dict]:
+    """The lab results that `tests` leaves out, one entry per test name, specimen and reasons, each with its latest result:
+    {"name", "specimen", "count", "day", "result", "unit", "flag", "mark", "why", "suggestion", "doc_id", "doc_type", "doc_date"}.
+
+    `suggested` is what the LOINC map page offers to save (`mappings.page_model`) and `confirmed` the saved map: a name with a
+    likely code waits for the person's yes, which this only reports. A copy of a result counts with the one it repeats."""
+    from diagnoser import lab_names, normalize
+
+    rows = conn.execute(
+        """
+        SELECT r.*, substr(r.collected_at, 1, 10) AS day, d.doc_type, d.doc_date, d.doc_id AS doc
+        FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+        WHERE p.token = ? AND r.duplicate_of IS NULL
+          AND (r.loinc IS NULL OR r.value_std IS NULL OR r.collected_at IS NULL OR r.collected_at = '')
+        ORDER BY COALESCE(NULLIF(r.collected_at, ''), d.doc_date, ''), r.id
+        """,
+        (profile,),
+    ).fetchall()
+    offers = {s["key"]: s for s in suggested}
+    others = lab_names.other_samples(conn) if any(r["loinc"] is None for r in rows) else set()
+
+    def why(r: sqlite3.Row) -> tuple[list[str], dict | None]:
+        if r["value_num"] is None:
+            return [WORDS], None
+        out, offer = [], None
+        if r["loinc"] is None:
+            about = {"blank_ok": lab_names.blank_ok(r["analyte_raw"], r["specimen"], r["unit_raw"], r["doc"], others)}
+            offer = offers.get(normalize.map_entry(offers, r["analyte_raw"], r["specimen"], **about))
+            saved = normalize.map_entry(confirmed, r["analyte_raw"], r["specimen"], **about)
+            out.append(SAVED if saved else CONFIRM if offer else NO_CODE)
+        elif r["value_std"] is None:
+            out.append(NO_CONVERSION if r["loinc"] in normalize.UNITS else NO_TEST_UNIT)
+        if not r["day"]:
+            out.append(NO_DATE)
+        return out, offer if CONFIRM in out else None
+
+    found: dict[tuple, dict] = {}
+    for r in rows:
+        reasons, offer = why(r)
+        key = (normalize.map_key(r["analyte_raw"], r["specimen"]), *reasons)
+        count = found.pop(key, {"count": 0})["count"] + 1
+        found[key] = {
+            "name": r["analyte_raw"], "specimen": r["specimen"], "count": count, "day": r["day"] or None, "result": _as_printed(r), "unit": r["unit_raw"], "flag": r["flag"],
+            "mark": trust.mark(r["trust"]), "why": reasons, "suggestion": offer, "doc_id": r["doc"], "doc_type": r["doc_type"], "doc_date": r["doc_date"],
+        }
+    return sorted(found.values(), key=lambda e: ((e["name"] or "").casefold(), e["why"]))
+
+
+def _as_printed(r: sqlite3.Row) -> str:
+    """A result as its paper prints it, with a sign such as "<" kept in front once."""
+    said = str(r["value_raw"] or r["value_text"] or ("" if r["value_num"] is None else f"{r['value_num']:g}")).strip()
+    sign = r["comparator"] or ""
+    return said if not sign or said.startswith(sign) else f"{sign}{said}"
+
+
 def _name(rows) -> str:
     return Counter(r["analyte_raw"] for r in rows).most_common(1)[0][0]
 

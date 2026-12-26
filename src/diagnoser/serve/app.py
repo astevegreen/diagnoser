@@ -188,6 +188,8 @@ MESSAGES = {
     "mapped_warn": ("warn", "Saved to the map, but some of its rows won't convert under that code: they get no standard value and stay "
                     "out of the trend charts. The map below says which. Press Update database on Setup to fill the codes into the cache."),
     "mapped_all": ("ok", "The ticked codes are saved to the map. You can change or take out each one under The map."),
+    "charted_all": ("ok", "Saved. Each result of those tests that has a date and a unit Diagnoser knows is on a chart now. You can change this on the LOINC map page."),
+    "charted_some": ("warn", "Saved, except for suggestions that had changed since the page was loaded. Look at the ones below again."),
     "mapped_some": ("warn", "Saved to the map, except for suggestions that had changed since the page was loaded. Look at the ones below again."),
     "unmapped": ("ok", "Taken out of the map. Press Update database on Setup to take the code off its results. If the test is one Diagnoser matches by itself, "
                  "that match comes back; press Not this test there to undo it."),
@@ -1910,6 +1912,19 @@ def create_app(state: ServeState) -> FastAPI:
             "form": typed or {}, "today": date.today().isoformat(), "signs": home_readings.FORM_SIGNS, "arms": home_readings.ARMS,
             "positions": home_readings.POSITIONS, "device_max": home_readings.DEVICE_MAX, "words": vital_signs.SETTING_WORDS}
 
+    def _not_charted_model(cfg, conn: sqlite3.Connection, profile: str) -> dict:
+        """The results on no chart, and the codes one press can confirm for them, as the LOINC map page offers them."""
+        from diagnoser import normalize, trends
+
+        try:
+            suggested = _mappings_model(cfg)["suggested"] if cfg is not None and cfg.data_root else []
+            confirmed = normalize.load_map(cfg.data_root) if cfg is not None and cfg.data_root else {}
+        except (UserError, OSError):  # the LOINC map page says what is wrong with the map
+            suggested, confirmed = [], {}
+        rows = trends.not_charted(conn, profile, suggested, confirmed)
+        used = {r["suggestion"]["key"] for r in rows if r["suggestion"]}
+        return {"not_charted": rows, "offers": [s for s in suggested if s["key"] in used]}
+
     def _trends_model(request: Request | None, profile: str, view: str = "printed", sign: str = "", typed: dict | None = None) -> dict:
         from diagnoser import followups, trends
         from diagnoser.serve import missing
@@ -1932,12 +1947,12 @@ def create_app(state: ServeState) -> FastAPI:
                          "scores": score_charts.score_charts(conn, chosen), "cultures": cultures.dated(conn, chosen),
                          "vitals": _vitals_model(cfg, conn, chosen, sign, typed),
                          "timeline": trends.timeline(conn, chosen), "follow_ups": fus,
-                         "missing": missing.section(state, cfg, conn, chosen, fus)}
+                         "missing": missing.section(state, cfg, conn, chosen, fus), **_not_charted_model(cfg, conn, chosen)}
                 if view == "set":
                     model |= {"set_stale": _set_view_stale(conn, chosen), "set_count": trends.set_range_count(conn, chosen)}
         finally:
             conn.close()
-        return {"cache": True, "profiles": tokens, "profile": chosen, "view": view, **model}
+        return {"cache": True, "profiles": tokens, "profile": chosen, "view": view, "not_charted": [], "offers": [], **model}
 
     @app.get("/trends")
     async def trends_page(request: Request, profile: str = "", msg: str = "", view: str = "", reading: str = "", undo: str = ""):
@@ -2400,6 +2415,9 @@ def create_app(state: ServeState) -> FastAPI:
                 picks = [v for v in form.getlist("pick") if isinstance(v, str)]
                 whole = mappings.accept_suggested(cfg.data_root, picks, _mappings_model(cfg))
                 _auto_rebuild(state, cfg)
+                back = str(form.get("back") or "")  # pressed on Trends, for this person
+                if back in [t for t, _ in _profiles(cfg.data_root)]:
+                    return RedirectResponse(f"/trends?profile={back}&msg={'charted_all' if whole else 'charted_some'}{_kept_view('/trends', str(form.get('view') or ''))}#tests", status_code=303)
                 return RedirectResponse(f"/mappings?msg={'mapped_all' if whole else 'mapped_some'}", status_code=303)
             if action == "remove":
                 done = mappings.remove(cfg.data_root, key, str(form.get("saved") or ""), cfg.machine_id)
