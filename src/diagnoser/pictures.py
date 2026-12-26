@@ -141,7 +141,8 @@ def _points(w: int, h: int, dpi: tuple[float, float]) -> tuple[float, float]:
 
 
 def page_sizes(path: Path, fmt: str) -> list[tuple[float, float]]:
-    """The size in points of every page, the same as `load_page` gives, from the headers alone; no pixel is decoded."""
+    """The size in points of every page, the same as `load_page` gives, from the headers alone,
+    except that Pillow decodes a PNG with no EXIF block to look for one."""
     out = []
     with _opened(path, fmt) as img:
         for n in _frames(img, fmt):
