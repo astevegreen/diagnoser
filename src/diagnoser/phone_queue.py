@@ -168,7 +168,7 @@ def _said(ev: dict) -> str:
         return f"The list of what you take, {day}"
     freq = (ev.get("frequency") or {}).get("text")
     amount, unit = ev.get("dose_amount"), ev.get("dose_unit")
-    dose = " ".join(x for x in (f"{amount:g}" if amount is not None else "", unit or "") if x)
+    dose = " ".join(x for x in (regimen.number_text(amount) if amount is not None else "", unit or "") if x)
     parts = [dose, freq.casefold() if freq and freq.casefold() in regimen.FREQUENCIES else freq, day]
     return " ".join([str(ev.get("change")).capitalize(), ", ".join(p for p in parts if p)]) if dose else ", ".join(
         p for p in (str(ev.get("change")).capitalize(), *parts[1:]) if p)

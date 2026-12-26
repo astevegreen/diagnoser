@@ -215,7 +215,7 @@ def test_lines_word_for_word_the_same_are_folded_together(home):
 def test_a_paper_with_no_medicine_line_shows_no_step(home):
     _write(home, PAPER, {"name_raw": "Penicillin", "context": "allergy"})
     c = _client(_build(home))
-    assert c.get(f"/review/pa/{PAPER}/medicines").headers["location"] == "/medications"
+    assert c.get(f"/review/pa/{PAPER}/medicines").headers["location"] == "/medications?profile=pa"
     assert _papers(home) == []
 
 
@@ -1113,8 +1113,161 @@ def test_leaving_every_line_says_when_some_were_settled_already(home):
 # ---- any order of presses ---------------------------------------------------------------------------
 
 
+GONE = "That press saved nothing, because this paper's medicines can't be found now. Your list below is as it stands."
+
+
+def _landed(c, r) -> str:
+    """The words of the page a press leads to, as a browser follows it."""
+    while r.status_code == 303:
+        r = c.get(r.headers["location"])
+    assert r.status_code == 200, r.text
+    return _text(r.text)
+
+
+def _no_line(fx):
+    _corrected(fx)
+
+
+def _no_paper(fx):
+    (fx.data_root / "verified" / "pa" / f"{PAPER}.json").unlink()
+    _build(fx)
+
+
+def _no_database(fx):
+    fx.ctx.cache_db.unlink()
+
+
+@pytest.mark.parametrize("lose", [_no_line, _no_paper, _no_database])
+@pytest.mark.parametrize("press", ["save", "check", "edit", "listed", "leave", "all"])
+def test_a_press_on_a_paper_that_is_gone_says_that_it_saved_nothing(home, press, lose):
+    _item(home, MET, "Metformin")
+    _write(home, PAPER, {"name_raw": "Metformin", "dose_raw": "1000 mg", "context": "med_list"}, *([{"name_raw": "Lisinopril", "context": "med_list"}] if press == "all" else []))
+    c, waiting = _client(_build(home)), _step(home).paper.waiting
+    line = waiting[0]
+    if press == "all":
+        assert "Leave my list as it is for these 2 lines" in _text(_page(c))
+        url, fields = f"/review/pa/{PAPER}/medicines", {"lines": " ".join(x.id for x in waiting)}
+    elif press in ("listed", "leave"):
+        url, fields = _url(line), _one_press(c, line, press, MET if press == "listed" else "")
+    else:
+        url, fields = _url(line), _fields(c, line, **_dose("1000")) | {"step": press}
+    lose(home)
+    was = _events(home)
+    r = _post(c, url, **fields)
+    assert r.status_code == 303 and GONE in _landed(c, r) and _events(home) == was
+    assert GONE not in _landed(c, c.get(f"/review/pa/{PAPER}/medicines"))  # only opening it presses nothing
+
+
+def test_a_second_press_after_the_first_saved_says_only_what_that_press_did(home):
+    _item(home, MET, "Metformin")
+    line, c = _one(home), _client(home)
+    fields = _fields(c, line, **_dose("1000"))
+    first = _save(c, line, fields)
+    home.ctx.cache_db.unlink()
+    second = _save(c, line, fields)
+    assert GONE in _landed(c, second) and len(_events(home, regimen.CHANGED)) == 1
+    assert "Saved. Your list has the new dose" in _landed(c, first)  # what the first one saved is said wherever it lands
+
+
+@pytest.mark.parametrize("mention", [
+    {"name_raw": "Amlodipine 5 mg benazepril 20 mg", "dose_raw": "5 mg"}, {"name_raw": "Metformin 500 mg tablet, take 2 tablets", "dose_raw": "500 mg"},
+    {"name_raw": "Metformin 2 tablets", "dose_raw": "500 mg"}, {"name_raw": "Metformin 500 mg 500 mg", "dose_raw": "500 mg"},
+    {"name_raw": "Metformin 1500 mg", "dose_raw": "500 mg"}, {"name_raw": "Metformin, take two tablets", "dose_raw": "500 mg"},
+    {"name_raw": "Insulin glargine", "dose_raw": "100 units/mL"}, {"name_raw": "Insulin glargine 100 units/mL", "dose_raw": "100 units/mL"},
+    {"name_raw": "Insulin glargine", "dose_raw": "100 units/ML"},
+])
+def test_no_amount_is_filled_in_beside_another_number_or_from_a_strength(home, mention):
+    fill = paper_medicines.first_fill(_one(home, sig_raw=None, **mention), "change")
+    assert (fill["dose_amount"], fill["dose_unit"]) == ("", "")
+
+
+def test_the_dose_said_once_more_in_the_name_is_still_filled_in(home):
+    fill = paper_medicines.first_fill(_one(home, name_raw="Metformin 500 MG tablet", dose_raw="500 mg"), "change")
+    assert (fill["dose_amount"], fill["dose_unit"]) == ("500", "mg")
+
+
+@pytest.mark.parametrize("amount, said", [
+    (1234567, "1234567"), (1000000, "1000000"), (0.00005, "0.00005"), (2.50, "2.5"), (100, "100"), (1000.0, "1000"), (1234567.25, "1234567.25")])
+def test_a_dose_is_printed_in_full(amount, said):
+    assert medications._dose_text({"dose_amount": amount, "dose_unit": "units"}) == f"{said} units"
+
+
+def test_a_large_dose_is_printed_in_full_and_a_small_change_of_it_is_saved(home):
+    from diagnoser import phone_queue
+
+    _item(home, MET, "Bacitracin", dose=1000000, unit="units")
+    line, c = _one(home, name_raw="Bacitracin", dose_raw="1000001 units", sig_raw=None), _client(home)
+    said, _ = _answer(c, line, do="change", item_id=MET, dose_amount="1000001", dose_unit="units", frequency="not sure", day="paper")
+    assert said == "Change Bacitracin from 1000000 units to 1000001 units from 28 Feb 2026" and _list(home) == {"Bacitracin": "1000001 units"}
+    assert phone_queue._said({"change": "dose", "date": DAY, "dose_amount": 1234567, "dose_unit": "units"}).startswith("Dose 1234567 units")
+
+
+@pytest.mark.parametrize("have, typed, same", [
+    ({"dose_amount": 500, "dose_unit": "mg", "frequency": {"per_day": 1}}, {"dose_amount": "500.0", "dose_unit": "mg", "frequency": "once a day"}, True),
+    ({"dose_amount": 500, "dose_unit": "mg", "frequency": {"per_day": 1, "text": "Once a day"}}, {"dose_amount": "500", "dose_unit": "mg", "frequency": "once a day"}, True),
+    ({"dose_amount": 500, "dose_unit": "mg", "frequency": {"per_day": 5}}, {"dose_amount": "500", "dose_unit": "mg", "frequency": "not sure"}, False),
+    ({"dose_amount": 500, "dose_unit": "mg", "frequency": {"per_day": 1, "text": "with food"}}, {"dose_amount": "500", "dose_unit": "mg", "frequency": "once a day"}, False),
+])
+def test_a_dose_is_already_on_the_list_when_its_fields_are_the_same(home, have, typed, same):
+    _item(home, MET, "Metformin", dose=None)
+    _log(home, regimen.CHANGED, item_id=MET, date="2026-01-06", precision="day", **have)
+    line = _one(home)
+    r = _post(_client(home), _url(line), step="check", seen=line.seen, do="change", item_id=MET, day="paper", **typed)
+    assert (r.status_code, "your list already says" in r.text) == ((422, True) if same else (200, False))
+
+
+def _rows(page: str) -> dict:
+    return {_text(k): _text(v) for k, v in re.findall(r"<dt[^>]*>(.*?)</dt>\s*<dd[^>]*>(.*?)</dd>", page, re.S)}
+
+
+def test_the_check_page_names_the_entry_the_list_has_and_all_that_will_be_saved(home):
+    _item(home, MET, "Metformin")
+    c, line = _client(home), _one(home)
+    form = {"do": "now", "name": "Metformin", "item_kind": "supplement", "frequency": "once a day", "day": "today", "reason": "blood sugar"}
+    page = _check(c, line, **form)
+    rows = _rows(page)
+    assert rows["Now"] == "Already on your list: Metformin, 500 mg, since 5 Jan 2026"
+    assert "Not on your list" not in _text(page)
+    assert rows["After"].endswith(f". Kind: {medications.KIND_LABELS['supplement']}. Why you take it: blood sugar")
+    _post(c, _url(line), step="save", **_hidden(page, _url(line)))
+    assert _events(home, regimen.ADDED)[-1]["item_kind"] == "supplement" and _events(home, regimen.STARTED)[-1]["reason"] == "blood sugar"
+
+
+def test_with_no_like_entry_the_check_page_says_that_it_isnt_on_the_list(home):
+    _item(home, LIS, "Lisinopril")
+    assert _rows(_check(_client(home), _one(home), do="now", name="Metformin", item_kind="rx", frequency="not sure", day="today"))["Now"] == "Not on your list of what you take"
+
+
+def test_the_name_the_person_typed_is_looked_for_on_the_list_too(home):
+    _item(home, MET, "Metformin")
+    line = _one(home, name_raw="Glucophage")
+    page = _text(_check(_client(home), line, do="now", name="Metformin 500 mg", item_kind="rx", frequency="not sure", day="today"))
+    assert "Your list already has Metformin, 500 mg. This adds a second entry beside it." in page and "Already on your list: Metformin, 500 mg" in page
+
+
+def test_leaving_several_lines_cut_short_says_that_some_may_be_saved(home, monkeypatch):
+    _write(home, PAPER, {"name_raw": "Metformin", "context": "med_list"}, {"name_raw": "Lisinopril", "context": "med_list"})
+    c = _client(_build(home))
+    ids = [x.id for x in _step(home).paper.waiting]
+    said = "Not finished: the disk couldn't be written, so some of these lines may be saved already; press the button again for the rest."
+    mend = _cut(monkeypatch, 2)  # a line's older question, then its answer
+    here = _post(c, f"/review/pa/{PAPER}/medicines", lines=" ".join(ids))
+    mend()
+    assert here.status_code == 422 and said in _text(here.text) and "event file" not in here.text and "Not saved" not in here.text
+    assert _status(home).count("answered") == 1
+    again = re.search(r'name="lines" value="([^"]+)"', here.text)
+    left = again.group(1).split() if again else [x.id for x in _step(home).paper.waiting]
+    mend = _cut(monkeypatch, 0)
+    there = _post(c, "/medications/pa", action="papers_leave", lines=" ".join(f"{PAPER}:{x}" for x in left))
+    mend()
+    assert there.status_code == 422 and said in _text(there.text) and "event file" not in there.text and "Not saved" not in there.text
+    assert _post(c, "/medications/pa", action="papers_leave", lines=" ".join(f"{PAPER}:{x}" for x in left)).headers["location"].endswith("msg=papers_left")
+    keys = [ev["key"] for ev in _events(home, reconcile.ANSWERED)]
+    assert _status(home) == ["answered", "answered"] and len(keys) == len(set(keys)) == 4  # nothing is written twice
+
+
 class _Wander:
-    """A person with several tabs open, the days passing, the paper corrected, Medications used beside it and a disk that sometimes fails.
+    """A person with several tabs open, the days passing, the paper corrected or removed, Medications used beside it and a disk that sometimes fails.
     After each press, what the button said is compared with what the list holds. The words of the button are the oracle; the digests aren't
     looked at."""
 
@@ -1133,9 +1286,9 @@ class _Wander:
         self.correct(build=True)
 
     def correct(self, build=None):
-        """Other words, another date, or a line less."""
+        """Other words, another date, or a line less, the last one too."""
         self.revision += 1
-        lines = [{"name_raw": n, "dose_raw": f"{self.rng.choice(self.DOSES)} mg", "context": "med_list"} for n in self.rng.sample(self.NAMES, self.rng.randint(1, 2))]
+        lines = [{"name_raw": n, "dose_raw": f"{self.rng.choice(self.DOSES)} mg", "context": "med_list"} for n in self.rng.sample(self.NAMES, self.rng.choice((0, 1, 1, 2, 2)))]
         self.day = (date.today() - timedelta(days=self.rng.randint(10, 12))).isoformat()
         _write(self.fx, PAPER, *lines, day=self.day, at=f"2026-06-{self.revision:02d}T00:00:00Z")
         path = self.fx.data_root / "verified" / "pa" / f"{PAPER}.json"
@@ -1143,6 +1296,13 @@ class _Wander:
         self.words = {f"{x['name_raw']}, {x['dose_raw']}" for x in lines}
         self.behind = True
         if build if build is not None else self.rng.random() < 0.6:
+            self.update()
+
+    def remove(self):
+        """The whole paper is taken away; a later correction brings it back."""
+        (self.fx.data_root / "verified" / "pa" / f"{PAPER}.json").unlink(missing_ok=True)
+        self.words, self.behind = set(), True
+        if self.rng.random() < 0.6:
             self.update()
 
     def update(self):
@@ -1170,6 +1330,7 @@ class _Wander:
         """Open the paper: a line's one-press buttons, or its form filled in and checked."""
         page = self.c.get(f"/review/pa/{PAPER}/medicines")
         if page.status_code != 200:
+            assert not self.words or self.behind
             return
         self.truthful(page.text)
         step = _step(self.fx)
@@ -1224,13 +1385,20 @@ class _Wander:
         new = _events(self.fx)[len(was):]
         self.trail.append((says, r.status_code, [ev["kind"] for ev in new]))
         if r.status_code != 303:
-            assert "Not saved" in r.text and (not new or fail is not None)  # nothing, or it says that it isn't finished
+            assert not new or fail is not None
+            assert "Not finished: " in r.text if new else "Not saved: " in r.text or fail is not None and "Not finished: " in r.text
             if new and any(ev["kind"] in regimen.EVENT_KINDS for ev in new):
                 assert "part of it may be on your list already" in r.text and _button(r.text) == says
             self.done["refused" if not new else "cut"] += 1
             if new == [] and fields["do"] in ("now", "change", "stop") and 'value="save"' in r.text:  # it shows what it would do now
                 self.tabs.append((url, _hidden(r.text, url), _button(r.text), r.text))
             return
+        landed = _landed(self.c, r)
+        if GONE in landed:
+            assert not new
+            self.done["gone"] += 1
+            return
+        assert paper_medicines.MESSAGES[paper_medicines._SAVED[fields["do"]]][1] in landed  # it says that it saved
         self.done[("saved " if new else "again ") + fields["do"]] += 1
         self.holds(url, fields, says, page, new, log)
 
@@ -1272,10 +1440,10 @@ class _Wander:
                 assert log.items[item_id]["name_entered"] in said and medications._dose_text(piece) in said and "Your list stays as it was" not in page
 
     def go(self, steps=14):
-        acts = (self.look, self.look, self.look, self.back, self.save, self.save, self.save, self.midnight, self.medications, self.correct, self.update,
+        acts = (self.look, self.look, self.look, self.back, self.save, self.save, self.save, self.midnight, self.medications, self.correct, self.update, self.remove,
                 lambda: self.save(fail=self.rng.randint(0, 2)))
         for _ in range(steps):
-            self.rng.choice(acts)()
+            (self.correct if not self.words and self.rng.random() < 0.4 else self.rng.choice(acts))()
         return self.done
 
 
@@ -1284,7 +1452,7 @@ def test_any_order_of_presses_saves_what_was_confirmed_or_nothing(home, monkeypa
     from diagnoser.serve import app
 
     monkeypatch.setattr(app, "_auto_rebuild", lambda *a: None)  # the answers are read from the event files; `update` makes the database
-    first, last = map(int, os.environ.get("WANDER_SEEDS", "0-8").split("-"))
+    first, last = map(int, os.environ.get("WANDER_SEEDS", "0-12").split("-"))
     done = Counter()
     for seed in range(first, last):
         w = _Wander(home, monkeypatch, seed)
@@ -1292,6 +1460,6 @@ def test_any_order_of_presses_saves_what_was_confirmed_or_nothing(home, monkeypa
             done += w.go()
         except AssertionError as exc:
             raise AssertionError(f"seed {seed}: {w.trail}") from exc
-    assert done["saved change"] and done["refused"] and done["cut"], done
+    assert done["saved change"] and done["refused"] and done["cut"] and done["gone"], done
     if "WANDER_SEEDS" in os.environ:
         print(dict(done))

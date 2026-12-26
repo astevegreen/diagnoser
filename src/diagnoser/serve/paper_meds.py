@@ -17,7 +17,11 @@ from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE
 
 _DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
-_WRITE_FAILED = "the event file couldn't be written; try again"
+_WRITE_FAILED = "the disk couldn't be written; try again"
+
+
+def error_prefix(exc: Exception) -> str:
+    return "Not finished: " if isinstance(exc, paper_medicines.Unfinished) else "Not saved: "
 
 
 def path(profile: str, doc_id: str) -> str:
@@ -75,14 +79,14 @@ def router(state, look_up_names) -> APIRouter:
 
     r = APIRouter()
 
-    def opened(profile: str, doc_id: str):
-        """(cfg, the paper's step), or (None, where to go instead)."""
+    def opened(profile: str, doc_id: str, msg: str = ""):
+        """(cfg, the paper's step), or (None, where to go instead, with the message `msg`)."""
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _DOC.fullmatch(f"{profile}/{doc_id}"):
             return None, RedirectResponse("/review", status_code=303)
         found = paper_medicines.step(state.ctx.cache_db, cfg.data_root, profile, doc_id)
-        if found is None:  # no medicine line, or not in the database
-            return None, RedirectResponse("/medications", status_code=303)
+        if found is None:  # no medicine line, or not in the database, or there is no database
+            return None, RedirectResponse(f"/medications?profile={profile}{f'&msg={msg}' if msg in MESSAGES else ''}", status_code=303)
         return cfg, found
 
     def page(request: Request, cfg, profile: str, step, name: str, status: int = 200, **ctx):
@@ -98,18 +102,22 @@ def router(state, look_up_names) -> APIRouter:
             files_said=events.files_said(skipped) if skipped else "", nav=build_nav_context(state, request, cfg, profile),
             beside=beside(cfg, profile, step.paper, shown), where=paper_medicines.where, day=paper_medicines.plain_day, entry_text=paper_medicines.entry_text, **ctx)
 
-    def lines(request: Request, cfg, profile: str, step, status: int = 200, message=None, error=None, ruled: str = ""):
-        return page(request, cfg, profile, step, "paper_medicines.html", status, message=message, error=error, undo="", ruled=ruled,
+    def refusal(exc: Exception | None) -> dict:
+        # An OSError's text can hold a path, so it gets a fixed message.
+        return {"error": exc and (str(exc) if isinstance(exc, UserError) else _WRITE_FAILED), "error_prefix": exc and error_prefix(exc)}
+
+    def lines(request: Request, cfg, profile: str, step, status: int = 200, message=None, exc: Exception | None = None, ruled: str = ""):
+        return page(request, cfg, profile, step, "paper_medicines.html", status, message=message, undo="", ruled=ruled, **refusal(exc),
                     rebuild_notice=state.pop_rebuild_notice())
 
-    def form_page(request: Request, cfg, profile: str, step, line, do: str, typed: dict, status: int = 200, error=None, made=None):
-        return page(request, cfg, profile, step, "paper_medicine_form.html", status, line=line, do=do, typed=typed, error=error, made=made,
+    def form_page(request: Request, cfg, profile: str, step, line, do: str, typed: dict, status: int = 200, exc: Exception | None = None, made=None):
+        return page(request, cfg, profile, step, "paper_medicine_form.html", status, line=line, do=do, typed=typed, made=made, **refusal(exc),
                     groups=step.pick(line, do), kinds=medications.KIND_LABELS, frequencies=[k for k in medications.FREQUENCIES if k],
                     not_sure=paper_medicines.NOT_SURE, paper_day=paper_medicines.paper_day(line, step.today))
 
     @r.get("/review/{profile}/{doc_id}/medicines")
     async def medicines_page(request: Request, profile: str, doc_id: str, msg: str = "", ruled: str = ""):
-        cfg, step = opened(profile, doc_id)
+        cfg, step = opened(profile, doc_id, msg)  # what a press saved is said wherever it lands
         if cfg is None:
             return step
         return lines(request, cfg, profile, step, message=MESSAGES.get(msg), ruled=_undo_doc(ruled))
@@ -118,7 +126,7 @@ def router(state, look_up_names) -> APIRouter:
     async def medicines_leave(request: Request, profile: str, doc_id: str):
         """Leave the list as it is for every line this page showed as waiting."""
         sent = (await request.form()).get("lines")  # before the list is read: another save can run while this waits
-        cfg, step = opened(profile, doc_id)
+        cfg, step = opened(profile, doc_id, "paper_gone")
         if cfg is None:
             return step
         shown = {(doc_id, x) for x in (sent if isinstance(sent, str) else "").split()}
@@ -127,8 +135,8 @@ def router(state, look_up_names) -> APIRouter:
                 raise paper_medicines.Moved(paper_medicines.BEHIND)
             msg = paper_medicines.leave_all(state.ctx.cache_db, cfg.data_root, profile, cfg.machine_id, shown)
         except (UserError, OSError) as exc:
-            cfg, step = opened(profile, doc_id)  # some of the lines may be saved
-            return step if cfg is None else lines(request, cfg, profile, step, 422, error=str(exc) if isinstance(exc, UserError) else _WRITE_FAILED)
+            cfg, step = opened(profile, doc_id, "papers_cut" if isinstance(exc, paper_medicines.Unfinished) else "paper_gone")  # some may be saved
+            return step if cfg is None else lines(request, cfg, profile, step, 422, exc=exc)
         if msg != "papers_none":
             _auto_rebuild(state, cfg)
         return RedirectResponse(f"{path(profile, doc_id)}?msg={'paper_left' if msg == 'papers_left' else msg}", status_code=303)
@@ -159,7 +167,7 @@ def router(state, look_up_names) -> APIRouter:
         try:
             line = step.line(line_id)
         except paper_medicines.Moved as exc:
-            return lines(request, cfg, profile, step, 404, error=str(exc))
+            return lines(request, cfg, profile, step, 404, exc=exc)
         if do not in ("now", "change", "stop", "listed") or not line.again or step.locked:
             return RedirectResponse(path(profile, doc_id), status_code=303)
         return form_page(request, cfg, profile, step, line, do, paper_medicines.first_fill(line, do))
@@ -167,7 +175,7 @@ def router(state, look_up_names) -> APIRouter:
     @r.post("/review/{profile}/{doc_id}/medicines/{line_id}")
     async def medicine_save(request: Request, profile: str, doc_id: str, line_id: str):
         form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}  # before the list is read, as above
-        cfg, step = opened(profile, doc_id)
+        cfg, step = opened(profile, doc_id, "paper_gone")
         if cfg is None:
             return step
         do = form.get("do", "")
@@ -186,16 +194,15 @@ def router(state, look_up_names) -> APIRouter:
                 return form_page(request, cfg, profile, step, line, do, form, made=made)
             msg = medications.say_flag(root, profile, lambda: paper_medicines.save(
                 state.ctx.cache_db, root, profile, cfg.machine_id, doc_id, line_id, form))
-        except paper_medicines.Moved as exc:
-            return lines(request, cfg, profile, step, 409, error=str(exc))
+        except paper_medicines.Moved as exc:  # nothing was written
+            cfg, step = opened(profile, doc_id, "paper_gone")
+            return step if cfg is None else lines(request, cfg, profile, step, 409, exc=exc)
         except paper_medicines.Again as exc:
-            return form_page(request, cfg, profile, step, line, do, form, 422, error=str(exc), made=exc.made)
+            return form_page(request, cfg, profile, step, line, do, form, 422, exc=exc, made=exc.made)
         except (UserError, OSError) as exc:
-            # An OSError's text can hold a path, so it gets a fixed message.
-            reason = str(exc) if isinstance(exc, UserError) else _WRITE_FAILED
             if do == "leave":
-                return lines(request, cfg, profile, step, 422, error=reason)
-            return form_page(request, cfg, profile, step, line, do, medications.shown_again(root, form), 422, error=reason)
+                return lines(request, cfg, profile, step, 422, exc=exc)
+            return form_page(request, cfg, profile, step, line, do, medications.shown_again(root, form), 422, exc=exc)
         if do in ("now", "change", "stop"):
             _refresh_form(state, cfg)
         _auto_rebuild(state, cfg)

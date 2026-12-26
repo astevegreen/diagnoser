@@ -51,7 +51,7 @@
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
 </header>
-{% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">{{ error_prefix }}{{ error | linked }}.</p>{% endif %}
 <section id="paper-line">
   <h2>As read from the paper</h2>
   <p>{{ words(line) }}</p>

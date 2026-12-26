@@ -617,15 +617,41 @@ def _dose_text(p: dict) -> str:
 
     parts = []
     if p.get("dose_amount") is not None:
-        parts.append(f"{float(p['dose_amount']):g}")
+        parts.append(regimen.number_text(p["dose_amount"]))
     if p.get("dose_unit"):
         parts.append(p["dose_unit"])
     freq = p.get("frequency")
     if freq:
         f = json.loads(freq) if isinstance(freq, str) else freq
-        label = next((k for k, v in FREQUENCIES.items() if v and {kk: vv for kk, vv in f.items() if kk != "text"} == v), "")
+        label = _often(f)
         parts.append(", ".join(x for x in (label, "" if str(f.get("text") or "").casefold() == label else f.get("text")) if x))
     return " ".join(parts) or "dose not given"
+
+
+def _often(f: dict) -> str:
+    """How often, in the words of the form where it has them."""
+    timing = {k: v for k, v in f.items() if k != "text"}
+    label = next((k for k, v in FREQUENCIES.items() if v and timing == v), "")
+    if not label and "per_day" in f:
+        label = f"{regimen.number_text(f['per_day'])} times a day"
+    elif not label and "every_days" in f:
+        label = f"every {regimen.number_text(f['every_days'])} days"
+    return label
+
+
+def _same_dose(a: dict, b: dict) -> bool:
+    """Whether two doses say the same, field by field; a frequency's text that only repeats it doesn't count."""
+    import json
+
+    def fields(p: dict) -> tuple:
+        f = p.get("frequency") or {}
+        f = json.loads(f) if isinstance(f, str) else f
+        text = " ".join(str(f.get("text") or "").split())
+        amount = p.get("dose_amount")
+        return (None if amount is None else float(amount), p.get("dose_unit") or None, {k: v for k, v in f.items() if k != "text"},
+                "" if text.casefold() == _often(f) else text)
+
+    return fields(a) == fields(b)
 
 
 def _when(d: str | None, precision: str | None) -> str:

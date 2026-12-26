@@ -113,7 +113,6 @@ import time
 import tomllib
 from collections.abc import Callable, Iterable
 from datetime import date
-from decimal import Decimal
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
@@ -612,14 +611,10 @@ def ranges_line(brief: dict) -> str:
 
 
 def _dose(p: dict) -> str:
-    """A period's dose and how often, whole. The Medications page's own text shortens an amount past six digits ("1e+06")
-    and has words only for the forms' choices, while the log takes any number of times a day or of days between."""
+    """A period's dose and how often, whole: the log takes any number of times a day or of days between."""
     from diagnoser.regimen import FREQUENCIES
 
-    def number(n: float) -> str:
-        said = f"{Decimal(str(n)):f}"
-        return said.rstrip("0").rstrip(".") if "." in said else said
-
+    number = regimen.number_text
     freq = json.loads(p["frequency"] or "{}")
     text = freq.pop("text", None)
     often = next((label for label, choice in FREQUENCIES.items() if choice == freq), None)

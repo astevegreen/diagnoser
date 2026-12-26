@@ -10,6 +10,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
   - You see what will change before it is saved, on a button that says it in full. A dose change keeps the day you first started. If your list, the paper or the day changes before you press it, nothing is saved, and the page shows what the button would save now.
   - Press **Do this later** at any time. What you answered is saved, and the rest waits on Home and on Medications, under "Medicines your papers name". At the end the page lists what changed, also when the paper was corrected since, and "Papers already settled" on Medications leads back to it.
   - This replaces the questions about papers under "Differences to sort out" on Medications, with their Add, Link and Dismiss. Papers you verified before this version are listed there too, and one button leaves your list as it is for all of them.
+- **Doses are written in full** on Medications and everywhere else: 1000000 units, not 1e+06 units.
 - **Review says when a printed line may have been left out.** On digital PDFs it lists lines that look like results but weren't read, and marks a result whose printed range differs from the one read. Scans and photos can't be checked this way.
 - **Easier to read, in plainer words.** Pick Normal, Large or Extra large text beside Appearance. Many headings and messages now say what they mean instead of using technical words.
 - **A new front page for families**, and a guide for whoever helps someone set Diagnoser up.

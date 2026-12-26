@@ -2572,6 +2572,7 @@ def create_app(state: ServeState) -> FastAPI:
                 mode=state.mode,
                 message=None,
                 error=reason,
+                error_prefix=paper_meds.error_prefix(exc),
                 enhance_sri=_enhance_integrity(),
                 nav=build_nav_context(state, request, cfg, model.get("profile", profile)),
                 **model,

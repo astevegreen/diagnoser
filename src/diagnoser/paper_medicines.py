@@ -89,12 +89,15 @@ MESSAGES = {
     "paper_listed": ("ok", "Saved. Your list stays as it is."),
     "paper_left": ("ok", "Saved. Your list stays as it is."),
     "papers_left": ("ok", "Saved. Your list stays as it is, and those papers are settled."),
-    "papers_some": ("warn", "Saved for some of the lines, and your list stays as it is. The others were settled already, or their paper was changed since."),
-    "papers_none": ("warn", "Nothing was saved: those lines were settled already, or their paper was changed since."),
+    "papers_some": ("warn", "Saved for some of the lines, and your list stays as it is. The others were settled already, or their paper was changed since or can't be found now."),
+    "papers_none": ("warn", "Nothing was saved: those lines were settled already, or their paper was changed since or can't be found now."),
+    "papers_cut": ("warn", "Not finished: the disk couldn't be written, and this paper's medicines can't be found now. Some of its lines may be saved already."),
+    "paper_gone": ("warn", "That press saved nothing, because this paper's medicines can't be found now. Your list below is as it stands."),
 }
 _SAVED = {"now": "paper_added", "change": "paper_changed", "stop": "paper_stopped", "listed": "paper_listed", "leave": "paper_left"}
 _SINCE = "your list, the paper or the day has changed since that page was shown; this is what the button would save now, so look at it again before you press it"
 _SINCE_PICK = "your list or the paper has changed since that page was shown; look at it again, then press the button"
+_HALF = "the disk couldn't be written, so some of these lines may be saved already; press the button again for the rest"
 _CUT = ("the disk couldn't be written, so this isn't finished, and part of it may be on your list already; press the same button again to "
         "finish it")
 BEHIND = ("this paper was changed on Review, and the lines here are from before that; press Update database on Setup, then open this page again")
@@ -111,6 +114,14 @@ class Again(UserError):
     def __init__(self, reason: str, made: Plan):
         super().__init__(reason)
         self.made = made
+
+
+class Unfinished(UserError):
+    """The disk failed part-way, so something may be saved: the page doesn't say "Not saved"."""
+
+
+class CutShort(Again, Unfinished):
+    """`Again`, for a save that the same button finishes."""
 
 
 # ---- the lines ----------------------------------------------------------------------------------
@@ -440,11 +451,11 @@ def _core(name: str) -> set[str]:
     return {w for w in words if w not in _ASIDE and not w[0].isdigit()} or words
 
 
-def _namesakes(line: Line, items: dict[str, dict], known: dict[str, set[str]]) -> set[str]:
-    """The entries whose name is like the line's: every word that names the one is in the other, by the entry's name, an earlier
-    name or an ingredient, or the person answered the same name with it before. Only for putting them first."""
-    words, core = set(reconcile._words(line.name).split()), _core(line.name)
-    out = set(known.get(fold(line.name), ()))
+def _namesakes(name: str, items: dict[str, dict], known: dict[str, set[str]]) -> set[str]:
+    """The entries whose name is like this one, a line's or a typed one: every word that names the one is in the other, by the entry's
+    name, an earlier name or an ingredient, or the person answered the same name with it before. Only for showing them."""
+    words, core = set(reconcile._words(name).split()), _core(name)
+    out = set(known.get(fold(name), ()))
     for item_id, it in items.items():
         names = [it["name_entered"], *it.get("former_names", ()), *(i["name"] for i in it["rxcui_ingredients"] if len(it["rxcui_ingredients"]) == 1)]
         if any(_core(n) <= words or core <= set(reconcile._words(n).split()) for n in names if n and reconcile._words(n).strip()):
@@ -615,6 +626,11 @@ class Step:
     def alike(self, line: Line) -> list[dict]:
         return self._sorted(self.entries[i] for i in self.like[line.id])
 
+    def named(self, name: str) -> list[dict]:
+        """The entries with a name like this typed one."""
+        found = _namesakes(name, {i: self.log.items[i] for i in self.entries}, _known_names(self.papers))
+        return [e for i, e in self.entries.items() if i in found or fold(e["name"]) == fold(name)]
+
     def pick(self, line: Line, do: str) -> list[tuple[str, list[dict]]]:
         """The entries a form offers, those with the line's name first: [(heading, entries)]."""
         if do == "now":  # one taken before, under this name
@@ -639,7 +655,7 @@ def step(cache_db: Path | None, root: Path, profile: str, doc_id: str, today: st
         return None
     mine = _List(log, profile, today)
     known = _known_names(found)
-    return Step(paper, {i: _entry(mine, i) for i in mine.items}, {x.id: sorted(_namesakes(x, mine.items, known)) for x in paper.lines},
+    return Step(paper, {i: _entry(mine, i) for i in mine.items}, {x.id: sorted(_namesakes(x.name, mine.items, known)) for x in paper.lines},
                 log, today, found, _behind(cache_db, root, profile, paper))
 
 
@@ -678,16 +694,19 @@ def where(line: Line) -> str:
 
 
 _ONE_DOSE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*([^\W\d_]+(?:/[^\W\d_]+)?)")
-_AMOUNT = re.compile(r"\d\s*(?:mg|mcg|µg|g|ml|iu|units?|%)(?!\w)", re.I)
+_STRENGTH = re.compile(r"/(?:m?l|cc|millilit\w*)$", re.I)  # 100 units/mL is how strong it is, not how much is taken
+_COUNT = re.compile(r"\d|\b(?:half|one|two|three|four|five|six)\b", re.I)
 
 
 def first_fill(line: Line, do: str) -> dict:
     """What a form holds when it opens: what was read, where the record has each in a field of its own. A line with a mark
     leaves the dose to the person, and so does any doubt that the amount read is the amount taken each time: directions that say more
-    than how often ("take 2 tablets twice a day" beside 500 mg), or another amount in the name."""
-    often = "" if line.marks else _squash(line.sig)
+    than how often ("take 2 tablets twice a day" beside 500 mg), any number in the name but the dose itself said once, or a unit that
+    says a strength."""
+    often, dose = "" if line.marks else _squash(line.sig), _squash(line.dose)
     m = _ONE_DOSE.fullmatch((line.dose or "").strip())
-    if line.marks or (often and often not in regimen.FREQUENCIES) or (_AMOUNT.search(line.name) and not _holds(_squash(line.name), _squash(line.dose))):
+    rest = re.sub(rf"(?<!\S){re.escape(dose)}(?!\S)", " ", _squash(line.name), count=1)
+    if line.marks or (often and often not in regimen.FREQUENCIES) or _COUNT.search(rest) or (m and _STRENGTH.search(m.group(2))):
         m = None
     return {
         "name": line.name if do == "now" else "",
@@ -864,14 +883,15 @@ def _plan_now(root: Path, profile: str, step: Step, line: Line, form: dict) -> P
     since = f"since {plain_day(day)}" if day else "start date not known"
     what = ", ".join(x for x in (name, form_route, said, since) if x)
     notes = _lost({}, dose, line)
-    if again is None:
-        twins = [e for e in step.entries.values() if e["open"] and fold(e["name"]) == fold(name)]
-        like = twins or [e for e in step.alike(line) if e["open"]]
-        for e in like:
-            notes.insert(0, f"Your list already has {entry_text(e)}. This adds a second entry beside it. If it is the same medicine, go back and pick "
-                            "“My dose changed” or “It's already on my list”.")
+    about = {e["item_id"]: e for e in (*step.alike(line), *step.named(name)) if e["open"] and e is not again}
+    like = step._sorted(about.values())
+    for e in reversed(like):
+        notes.insert(0, f"Your list already has {entry_text(e)}. This {'puts back' if again else 'adds'} a second entry beside it. If it is the same "
+                        "medicine, go back and pick “My dose changed” or “It's already on my list”.")
+    now = f"Already on your list: {'; '.join(f'{entry_text(e)}, ' + e['when'] for e in like)}" if like else "Not on your list of what you take"
+    after = [what, "" if again else f"Kind: {medications.KIND_LABELS[form['item_kind']]}", f"Why you take it: {reason}" if reason else ""]
     return Plan("now", "paper_added", f"{'Put back on my list' if again else 'Add to my list'}: {what}", evs, item_id if again else None,
-                [("Now", "Not on your list of what you take"), ("After", what)], notes)
+                [("Now", now), ("After", ". ".join(x for x in after if x))], notes)
 
 
 def _plan_change(root: Path, step: Step, line: Line, form: dict) -> Plan:
@@ -883,7 +903,7 @@ def _plan_change(root: Path, step: Step, line: Line, form: dict) -> Plan:
     _not_too_early(step, e, day, precision)
     medications._refuse_identifiers(root, medications._dose_typed(dose))
     new = medications._dose_text(dose)
-    if new == e["dose"]:
+    if e["piece"] and medications._same_dose(dose, e["piece"]):
         raise UserError(f"your list already says {e['dose']} for {e['name']}; give another dose, or pick “It's already on my list”")
     old = step.log.open[e["item_id"]]
     notes = _lost(old, dose, line)
@@ -982,7 +1002,7 @@ def _put(cache_db: Path | None, root: Path, profile: str, machine: str, log: reg
     try:
         medications._write(root, log, profile, machine, evs, after=(*old, answer))
     except OSError as exc:
-        raise Again(_CUT, made) from exc
+        raise CutShort(_CUT, made) from exc
 
 
 def leave_all(cache_db: Path | None, root: Path, profile: str, machine: str, shown: set[tuple[str, str]]) -> str:
@@ -994,7 +1014,10 @@ def leave_all(cache_db: Path | None, root: Path, profile: str, machine: str, sho
             raise UserError(f"{events.files_said(log.files_skipped)} just now; reload the page in a moment, then try again")
         asked = [p for p in papers(cache_db, root, profile, log) if any(d == p.doc_id for d, _ in shown)]
         found = [(x, None) for p in asked if not _behind(cache_db, root, profile, p) for x in p.waiting if (x.doc_id, x.id) in shown]
-        _answer(cache_db, root, profile, machine, found, "leave")
+        try:
+            _answer(cache_db, root, profile, machine, found, "leave")
+        except OSError as exc:
+            raise Unfinished(_HALF) from exc
         return "papers_none" if not found else "papers_left" if len(found) == len(shown) else "papers_some"
 
 
