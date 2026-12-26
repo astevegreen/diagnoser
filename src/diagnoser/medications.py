@@ -99,6 +99,11 @@ def load(root: Path, profile: str) -> regimen.Log:
     return log
 
 
+def last_stop(root: Path, profile: str, item_id: str) -> str:
+    """The id of the stop that ended the item's last course, for its Undo; "" when there is none."""
+    return load(root, profile).stops.get(item_id, "")
+
+
 def _stamps(root: Path, profile: str, n: int, kinds: tuple[str, ...] = regimen.EVENT_KINDS) -> list[str]:
     """n timestamps, each after the profile's last event of these kinds (the regimen's by default) and the one before.
 
@@ -369,8 +374,8 @@ def _open_flags(root: Path, profile: str) -> set[str]:
 
 # The saves that can raise a red flag: a start, or a change of the days an item was taken. `<key>_flag` is the message then.
 FLAGGED = ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-           "med_renamed", "rec_added", "rec_confirmed", "phone_mapped", "phone_mapped_once", "phone_added")
-_MAY_FLAG = ("add", "start", "fix_start", "plan", "rename", "reconcile_add", "reconcile_confirm")
+           "med_renamed", "med_stop_undone", "rec_added", "rec_confirmed", "phone_mapped", "phone_mapped_once", "phone_added")
+_MAY_FLAG = ("add", "start", "fix_start", "plan", "rename", "undo_stop", "reconcile_add", "reconcile_confirm")
 
 
 def say_flag(root: Path, profile: str, save: Callable[[], str]) -> str:
@@ -412,7 +417,7 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         _write(root, log, profile, machine, evs)
         return "med_added"
     item_id = str(form.get("item_id") or "")
-    if action in ("start", "change", "stop", "plan", "fix_start", "rename") and item_id not in log.items:
+    if action in ("start", "change", "stop", "undo_stop", "plan", "fix_start", "rename") and item_id not in log.items:
         raise UserError("that item isn't on this profile's log")
     if action == "rename":
         return _rename(root, profile, form, machine, log, log.items[item_id])
@@ -466,6 +471,9 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
                         stop_reason=stop_reason, side_effect=form.get("side_effect") == "yes")
         _write(root, log, profile, machine, [ev])
         return "med_stopped"
+    if action == "undo_stop":
+        _write(root, log, profile, machine, [events.new(regimen.STOP_UNDONE, item_id=item_id, stop_id=str(form.get("stop_id") or ""))])
+        return "med_stop_undone"
     if action == "confirm":
         today = date.today().isoformat()
         seen = page_model(root, profile, today)
@@ -700,6 +708,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         "reconcile": [_row(r, items, log, today) for r in reconcile.open_rows(cache_db, root, profile)],
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),
         "all_items": sorted(items.values(), key=lambda v: v["name_entered"].casefold()),
+        "undo_stops": {stop: {"item_id": k, "name": items[k]["name_entered"]} for k, stop in log.stops.items() if k in items},
         "typed": {},  # what a refused add form held
         "startable": not_started + stopped, "plan_blank_rows": PLAN_BLANK_ROWS,
     }
@@ -709,7 +718,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
 _TWIN_CHANGES = {
     regimen.STARTED: ("a start", (regimen.STOPPED,), "stop one of them"),
     regimen.CHANGED: ("a dose change", (regimen.CHANGED, regimen.STOPPED), "change the dose of one of them or stop it"),
-    regimen.STOPPED: ("a stop", (regimen.STARTED,), "start one of them again"),
+    regimen.STOPPED: ("a stop", (regimen.STARTED, regimen.STOP_UNDONE), "start one of them again"),
 }
 
 

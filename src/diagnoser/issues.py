@@ -137,7 +137,7 @@ QUESTION_STATUSES = ("open", "answered", "declined")
 REPLAY_KINDS = (*ISSUE_KINDS, *regimen.EVENT_KINDS, redflags.ACK, *safety_rules.REPLAY_KINDS)
 REGIMEN_TRIGGERS = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED, regimen.START_CORRECTED)
 # What can say a medicine was being taken on a day already past: the check-ins are read again (owner, 25 Dec 2026).
-REREAD_TRIGGERS = (regimen.STARTED, regimen.START_CORRECTED, regimen.PLANNED, regimen.RENAMED)
+REREAD_TRIGGERS = (regimen.STARTED, regimen.START_CORRECTED, regimen.PLANNED, regimen.RENAMED, regimen.STOP_UNDONE)
 COUNTS = ("issues", "issue_checkins", "issue_checkins_unmatched", "issue_events_skipped", "red_flag_hits", "issue_answers",
           "clarify_questions", "issue_lab_choices", "issue_symptoms")
 LAB_SCOPES = ("every", "picked")

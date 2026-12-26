@@ -210,6 +210,7 @@ MESSAGES = {
     "med_start_corrected_planned": ("ok", "Start date saved. The page still shows a planned first day, because an item with planned dates counts only inside them. If that day is wrong, change its planned dates."),
     "med_start_corrected_past": ("ok", "Start date saved. The history still shows a planned first day, because an item with planned dates counts only inside them."),
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
+    "med_stop_undone": ("ok", "Undone: it is on the current list again, as if it had never been stopped."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
     "med_confirmed": ("ok", "Current list confirmed for today."),
     "auto_lookup_on": ("ok", "Automatic medication name lookup is on. After you save a medication, the names still waiting for everyone here are looked up in the background. Only medicine and ingredient names go to RxNav, openFDA and NIH's DSLD, with no person named."),
@@ -266,7 +267,7 @@ MESSAGES = {
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
     for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-              "med_renamed", "rec_added", "rec_confirmed", "phone_mapped", "phone_mapped_once", "phone_added")
+              "med_renamed", "med_stop_undone", "rec_added", "rec_confirmed", "phone_mapped", "phone_mapped_once", "phone_added")
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _PICTURE_FIELD = re.compile(rf"pic-({DOC_ID})")
@@ -2463,7 +2464,7 @@ def create_app(state: ServeState) -> FastAPI:
                 "auto_lookup_med_names": bool(cfg.auto_lookup_med_names), **model}
 
     @app.get("/medications")
-    async def medications_page(request: Request, profile: str = "", msg: str = ""):
+    async def medications_page(request: Request, profile: str = "", msg: str = "", undo: str = ""):
         cfg = _load(state)
         if cfg is None or not cfg.data_root:
             return RedirectResponse("/", status_code=303)
@@ -2473,6 +2474,7 @@ def create_app(state: ServeState) -> FastAPI:
             headers={"Content-Security-Policy": SCRIPT_CSP},
             mode=state.mode,
             message=MESSAGES.get(msg),
+            undo_id=undo if msg == "med_stopped" and undo in model.get("undo_stops", {}) else "",
             rebuild_notice=state.pop_rebuild_notice(),
             error=None,
             enhance_sri=_enhance_integrity(),
@@ -2595,7 +2597,8 @@ def create_app(state: ServeState) -> FastAPI:
             _maybe_start_bg_med_lookup(state, cfg)
         if form.get("return_to") == "home":
             return RedirectResponse(f"/?profile={profile}&msg={msg}#dash-medications", status_code=303)
-        return RedirectResponse(f"/medications?profile={profile}&msg={msg}", status_code=303)
+        undo = f"&undo={medications.last_stop(cfg.data_root, profile, str(form.get('item_id')))}" if msg == "med_stopped" else ""
+        return RedirectResponse(f"/medications?profile={profile}&msg={msg}{undo}", status_code=303)
 
     def _issues_model(request: Request | None, cfg, profile: str) -> dict:
         from diagnoser import issues

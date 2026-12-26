@@ -61,7 +61,7 @@ QUESTIONS = "questions"  # the source of a question for the doctor, where a pape
 _NOT_THEIRS = frozenset({
     *KINDS, *_DOCUMENT, "clarify_proposed", "literature_search", "owner_paper", "map_proposed", "map_rejected", "safety_rule_accepted",
     "safety_rule_declined", set_ranges.ACCEPTED, "source_mapping_proposed", "source_mapping_answered", "panel_accepted", "panel_declined",
-    "regimen_proposed", "missing_record_marked", "red_flag_acknowledged"})
+    "regimen_proposed", "regimen_stop_undone", "missing_record_marked", "red_flag_acknowledged"})
 _NOT_WORDS = frozenset({"id", "ts", "kind", "key", "row_key", "table", "scope", "status", "action", "via", "by", "machine"})  # names and codes
 _NO_TEXT = frozenset({"date", "precision", "source", "item_kind"})  # beside "NKDA" in one entry, these add nothing to it
 _WHERE = (("regimen", "your medicines"), ("issue", "your issues"), ("checkin", "a check-in"), ("phone", "a phone note"), ("exclusion", "what you ruled out"))
