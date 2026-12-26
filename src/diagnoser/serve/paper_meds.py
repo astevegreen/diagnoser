@@ -25,14 +25,14 @@ def path(profile: str, doc_id: str) -> str:
 
 
 def waits(state, cfg, profile: str, doc_id: str) -> bool:
-    """Whether a paper just verified has a medicine line that waits for an answer. Never raises: the paper is saved by
-    then, and is found again from Medications."""
+    """Whether a paper just verified has a medicine line that waits for an answer, or lost one that a change on the list was made
+    from. Never raises: the paper is saved by then, and is found again from Medications."""
     try:
         found = paper_medicines.step(state.ctx.cache_db, cfg.data_root, profile, doc_id)
     except Exception as exc:  # noqa: BLE001
         state.log(exc)
         return False
-    return found is not None and bool(found.paper.waiting)
+    return found is not None and (bool(found.paper.waiting) or any(g.stands for g in found.paper.gone))
 
 
 def _row(line, page: int) -> tuple:
@@ -117,18 +117,21 @@ def router(state, look_up_names) -> APIRouter:
     @r.post("/review/{profile}/{doc_id}/medicines")
     async def medicines_leave(request: Request, profile: str, doc_id: str):
         """Leave the list as it is for every line this page showed as waiting."""
+        sent = (await request.form()).get("lines")  # before the list is read: another save can run while this waits
         cfg, step = opened(profile, doc_id)
         if cfg is None:
             return step
-        sent = (await request.form()).get("lines")
         shown = {(doc_id, x) for x in (sent if isinstance(sent, str) else "").split()}
         try:
-            n = paper_medicines.leave_all(state.ctx.cache_db, cfg.data_root, profile, cfg.machine_id, shown)
+            if step.behind:
+                raise paper_medicines.Moved(paper_medicines.BEHIND)
+            msg = paper_medicines.leave_all(state.ctx.cache_db, cfg.data_root, profile, cfg.machine_id, shown)
         except (UserError, OSError) as exc:
-            return lines(request, cfg, profile, step, 422, error=str(exc) if isinstance(exc, UserError) else _WRITE_FAILED)
-        if n:
+            cfg, step = opened(profile, doc_id)  # some of the lines may be saved
+            return step if cfg is None else lines(request, cfg, profile, step, 422, error=str(exc) if isinstance(exc, UserError) else _WRITE_FAILED)
+        if msg != "papers_none":
             _auto_rebuild(state, cfg)
-        return RedirectResponse(f"{path(profile, doc_id)}?msg={'paper_left' if n else 'papers_none'}", status_code=303)
+        return RedirectResponse(f"{path(profile, doc_id)}?msg={'paper_left' if msg == 'papers_left' else msg}", status_code=303)
 
     @r.get("/review/{profile}/{doc_id}/medicines/{line_id}/page/{n}.png")
     async def medicine_crop(profile: str, doc_id: str, line_id: str, n: int):
@@ -157,16 +160,16 @@ def router(state, look_up_names) -> APIRouter:
             line = step.line(line_id)
         except paper_medicines.Moved as exc:
             return lines(request, cfg, profile, step, 404, error=str(exc))
-        if do not in ("now", "change", "stop", "listed") or not line.again or step.log.files_skipped:
+        if do not in ("now", "change", "stop", "listed") or not line.again or step.locked:
             return RedirectResponse(path(profile, doc_id), status_code=303)
         return form_page(request, cfg, profile, step, line, do, paper_medicines.first_fill(line, do))
 
     @r.post("/review/{profile}/{doc_id}/medicines/{line_id}")
     async def medicine_save(request: Request, profile: str, doc_id: str, line_id: str):
+        form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}  # before the list is read, as above
         cfg, step = opened(profile, doc_id)
         if cfg is None:
             return step
-        form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
         do = form.get("do", "")
         saving = form.get("step") == "save" or do in ("listed", "leave")
         root = cfg.data_root
@@ -175,14 +178,18 @@ def router(state, look_up_names) -> APIRouter:
             if do not in paper_medicines.CHOICES:
                 raise paper_medicines.Moved("pick one of the answers")
             if form.get("step") == "edit":
+                paper_medicines.ready(step, line, form)
                 return form_page(request, cfg, profile, step, line, do, medications.shown_again(root, form))
             if not saving:
+                paper_medicines.ready(step, line, form)
                 made = paper_medicines.plan(root, profile, step, line, form)
                 return form_page(request, cfg, profile, step, line, do, form, made=made)
             msg = medications.say_flag(root, profile, lambda: paper_medicines.save(
-                state.ctx.cache_db, root, profile, cfg.machine_id, step, line, form))
+                state.ctx.cache_db, root, profile, cfg.machine_id, doc_id, line_id, form))
         except paper_medicines.Moved as exc:
             return lines(request, cfg, profile, step, 409, error=str(exc))
+        except paper_medicines.Again as exc:
+            return form_page(request, cfg, profile, step, line, do, form, 422, error=str(exc), made=exc.made)
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else _WRITE_FAILED

@@ -31,6 +31,6 @@
   {% if step.entries %}
   <li><a class="btn-link secondary big" href="{{ home }}/{{ x.id }}?do=listed">It’s already on my list</a></li>
   {% endif %}
-  <li><form method="post" action="{{ home }}/{{ x.id }}"><input type="hidden" name="do" value="leave"><input type="hidden" name="seen" value="{{ x.seen }}"><button type="submit" class="secondary big">Leave my list as it is</button></form></li>
+  <li><form method="post" action="{{ home }}/{{ x.id }}"><input type="hidden" name="do" value="leave"><input type="hidden" name="seen" value="{{ x.seen }}"><input type="hidden" name="shown" value="{{ step.one_press(x, "leave") }}"><button type="submit" class="secondary big">Leave my list as it is</button></form></li>
 </ul>
 {%- endmacro %}

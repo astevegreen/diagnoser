@@ -35,6 +35,8 @@ Owner decisions and the backlog. Tick an item off, or delete it, once it is reso
   - "Compare the two first. The reading can have a number wrong, miss a part, or take a stop for a start. If they differ, go by the picture."
   - "Which was the first day without it?", with "If your last dose was on the 4th, that is the 5th."
   - "Leave my list as it is", which settles a line with no reason asked, also for all papers at once.
+  - For a line read as stopped with no name like it on the list: "This was read as a medicine that was stopped. If you took it before and want to keep a record of it, add it on Medications and pick 'No, I took it before'."
+  - For a change whose words were corrected on Review later: "You saved this from words that this paper doesn't have now: it was corrected since. Check that your list is still right."
 
 Technical, no owner decision needed:
 
@@ -46,6 +48,9 @@ Technical, no owner decision needed:
 
   The direction, now built: after Verify, show all the paper's medicine lines beside the person's list, say which are word for word the same, and let the person make each change themselves, with no Yes worked out by the app. "metFORMIN (GLUCOPHAGE) 500 MG tablet" should count as Metformin, since otherwise a hospital list of ten medicines raises ten questions.
 - [ ] **A paper that uses a name from before a correction.** Its line waits on the paper's medicines page, where "It's already on my list" settles it, and later papers with the same words follow that answer. The comparison with the papers (`reconcile.py`) knows an entry by its present name and its drug code only.
+- [ ] **A medicine that is planned, on a paper's medicines page** (testers, 26 Dec 2026). "Start when your pharmacy has it" waits only if the person leaves the line for later. After "Leave my list as it is" the paper counts as settled and the plan is forgotten. Options: 1. (recommended) a sixth answer, "I haven't started it yet", which keeps the line waiting under a heading of its own; 2. the planned dates form of Medications, with no date needed; 3. keep the sentence on the "I take this now" form that says to leave the line for later.
+- [ ] **Two computers saving at the same moment** (technical, low). The check that the list is still what the page showed holds within one computer. An entry the other computer made isn't seen until Google Drive has brought it, as everywhere on Medications.
+- [ ] **An agent's proposal, saved again after a write that failed part-way** (technical, low). On Medications the first try's dose and dates stand, and a second try with others still says it is saved (`medications._write_answer`). A paper's medicines page refuses that, and the proposal form should too.
 - [ ] **Undo an answer about a paper's medicine line** (technical). An answer that changed the list is put right on Medications; the medicines page itself has no undo, for the reason in the next entry. An answer that changed nothing can be given again.
 - [ ] **"Since" on Home and Medications** (technical, low). After a dose change they give the day of the new dose, and the paper's medicines page gives the day the medicine was first started. The records hold both.
 - [ ] **The picture beside a medicine line** (technical, low). A digital PDF gives a cut-out of the line. A scan, or a line that isn't found on the page, gives the whole page, so the person looks for the line. In a very narrow window the print is small and "See the whole page" is needed.

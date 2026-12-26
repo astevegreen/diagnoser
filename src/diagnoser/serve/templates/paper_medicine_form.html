@@ -79,7 +79,7 @@
   {% for heading, entries in groups %}
   {% if groups | length > 1 and heading %}<h3>{{ heading }}</h3>{% endif %}
   <ul class="answer-list">{% for e in entries %}
-    <li><form method="post" action="{{ home }}/{{ line.id }}"><input type="hidden" name="do" value="listed"><input type="hidden" name="seen" value="{{ line.seen }}"><input type="hidden" name="item_id" value="{{ e.item_id }}"><input type="hidden" name="shown" value="{{ step.token(e) }}">
+    <li><form method="post" action="{{ home }}/{{ line.id }}"><input type="hidden" name="do" value="listed"><input type="hidden" name="seen" value="{{ line.seen }}"><input type="hidden" name="item_id" value="{{ e.item_id }}"><input type="hidden" name="shown" value="{{ step.one_press(line, "listed", e.item_id) }}">
       <button type="submit" class="secondary big">It is {{ entry_text(e) }}{% if not e.open %} ({{ e.when }}){% endif %}</button></form></li>
   {% endfor %}</ul>
   {% endfor %}
@@ -98,7 +98,7 @@
       <select id="item_kind" name="item_kind"{% if not groups %} required{% endif %}><option value="">Pick one</option>{% for k, label in kinds.items() %}<option value="{{ k }}"{% if typed.item_kind == k %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
     <div class="form-group"><label for="form_route">Tablet, cream, patch or other form (optional)</label><input id="form_route" name="form_route" size="20" value="{{ typed.form_route }}"></div>
     {{ dose() }}
-    {{ when("When did you start?", "", true) }}
+    {{ when("When did you start?", "The paper’s date may not be the day you started.", true) }}
     <div class="form-group"><label for="reason">Why you take it (optional)</label><input id="reason" name="reason" size="28" value="{{ typed.reason }}"></div>
     <p>Not started yet, or waiting for the pharmacy? <a href="{{ home }}">Go back and leave this line for later</a>. It waits here until you start. If you know the days, <a href="/medications?profile={{ profile }}#add">add it on Medications</a> with its planned dates instead.</p>
     {% elif do == "change" %}

@@ -2538,7 +2538,7 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
 
     One a person verified opens with no warnings: they were answered then. One read automatically keeps those of its rows,
     since nobody has seen them."""
-    from diagnoser import trust
+    from diagnoser import paper_medicines, trust
 
     now = now or _now()
     current = _read_verified(verified_path(root, profile, doc_id), doc_id)
@@ -2557,7 +2557,9 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
     # A mark for an earlier revision is stale (verified elsewhere since, or the staging file couldn't be marked): `verify` refuses it.
     if is_reopened_current(root, profile, doc_id, staging):
         raise UserError(f"document {doc_id} is already open for a correction")
+    seen_marks = paper_medicines.marked(staging)
     staging |= {
+        "medicine_marks": seen_marks,  # shown again beside the lines the correction leaves alone (paper_medicines.marks)
         "record": {k: v for k, v in current.items() if k not in _META},
         "status": REOPENED, "reopened": {"from_revision": revision, "at": now, "machine": machine},
         "revisions": kept_revisions(staging, current),

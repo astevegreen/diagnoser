@@ -327,6 +327,14 @@ def open_rows_conn(conn: sqlite3.Connection, root: Path, profile: str) -> list[d
     return [r for r in rows if r["kind"] not in MENTION_KINDS or r["mention_id"] in waiting]
 
 
+def open_count(conn: sqlite3.Connection, root: Path, profile: str) -> int:
+    """How many differences Medications asks about: the medicine lines that its papers have waiting, and the questions about anything else.
+    The naming of units against IU is one more way to settle a line that waits, so it isn't counted again."""
+    from diagnoser import paper_medicines
+
+    return paper_medicines.waiting_count(conn, root, profile) + sum(r["kind"] not in MENTION_KINDS for r in queue_rows(conn, root, profile))
+
+
 def queue_rows(conn: sqlite3.Connection, root: Path, profile: str) -> list[dict]:
     """The profile's open rows on an open cache connection, less any answered since (read from the event files).
 

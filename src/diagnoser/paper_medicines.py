@@ -35,10 +35,23 @@ A line needs no answer (`status`) when:
   list as it is" isn't carried: it is about one paper;
 - `before`: an older version's question about it was answered.
 
-A form is shown twice. The first press checks it and shows a page with what will change, on one button; nothing is
-saved until that is pressed (`plan`, `save`). A save is refused when the entry, or the answer, isn't what that page showed;
-the same form sent twice saves once. Each answer is saved by itself, so a person can stop after any of them; the page then
-lists what they changed (`Line.did`), read from the events that name the line.
+A line with a mark from Review is never `same` or `carried`: it waits, so the person sees the mark (`hint` keeps what it is like).
+
+**What is saved is what was confirmed, or nothing.** A form is shown twice. The first press checks it and shows a page with
+what will change, on one button (`plan`). That page carries `Plan.shown`, a digest of all it says and all it stands on: the
+answer, the button, the Now and After rows, the notes, the events to write with their dates, the entry as the list has it, the line
+as read and its marks, the answer it had, and the paper's revision. `save` then reads everything again, plans again from the same form, and
+writes only when the digest is the same, all under one lock (`events.WRITE`). So anything that would make the page say something else
+(another tab, midnight, a corrected paper, an entry logged since) refuses the save. Each event written keeps a digest of the form that was confirmed (`confirms`):
+
+- the same page sent twice is known by it, and says "Saved" only while the list still holds what it saved;
+- a save that was cut short is finished only by the same page (its button is shown again); any other answer is refused, but for "It's already
+  on my list" and "Leave my list as it is".
+
+Each answer is saved by itself, so a person can stop after any of them; the page then lists what they changed (`Line.did`), read
+from the events that name the line. A change made from words that a correction took off the paper is listed too (`Paper.gone`).
+
+A paper whose verified file is newer than the database's copy takes no answer until the database is updated (`Step.behind`).
 """
 
 from __future__ import annotations
@@ -50,6 +63,7 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 
 from diagnoser import events, medications, reconcile, regimen, rowkey
@@ -75,12 +89,28 @@ MESSAGES = {
     "paper_listed": ("ok", "Saved. Your list stays as it is."),
     "paper_left": ("ok", "Saved. Your list stays as it is."),
     "papers_left": ("ok", "Saved. Your list stays as it is, and those papers are settled."),
-    "papers_none": ("warn", "Nothing was saved: those lines were settled already."),
+    "papers_some": ("warn", "Saved for some of the lines, and your list stays as it is. The others were settled already, or their paper was changed since."),
+    "papers_none": ("warn", "Nothing was saved: those lines were settled already, or their paper was changed since."),
 }
+_SAVED = {"now": "paper_added", "change": "paper_changed", "stop": "paper_stopped", "listed": "paper_listed", "leave": "paper_left"}
+_SINCE = "your list, the paper or the day has changed since that page was shown; this is what the button would save now, so look at it again before you press it"
+_SINCE_PICK = "your list or the paper has changed since that page was shown; look at it again, then press the button"
+_CUT = ("the disk couldn't be written, so this isn't finished, and part of it may be on your list already; press the same button again to "
+        "finish it")
+BEHIND = ("this paper was changed on Review, and the lines here are from before that; press Update database on Setup, then open this page again")
 
 
 class Moved(UserError):
     """The line isn't on the paper any more, or was answered since the page was shown: the paper's page says so."""
+
+
+class Again(UserError):
+    """The page with what will change is to be shown again, as `made`: it would say something else now, or the disk failed part-way
+    and the same button finishes the save."""
+
+    def __init__(self, reason: str, made: Plan):
+        super().__init__(reason)
+        self.made = made
 
 
 # ---- the lines ----------------------------------------------------------------------------------
@@ -104,9 +134,12 @@ class Line:
     choice: str | None = None  # what was answered (`answered`, `carried`)
     then: bool = False  # `same` as the list had it on the paper's date, not now
     seen: str = ""  # the id of the latest answer
+    answered: dict | None = None  # that answer
+    hint: str = ""  # what a marked line would be: `same` or `carried`, with `item_id`
+    cut: str = ""  # `did`, when that save was cut short and nothing was answered since
     places: list[tuple[int, int]] = field(default_factory=list)  # a text's (first, last) lines
     marks: list[str] = field(default_factory=list)  # what Review doubted about these words
-    did: str = ""  # what its answer changed on the list
+    did: str = ""  # what was changed on the list from it
 
     @property
     def key(self) -> str:
@@ -123,12 +156,23 @@ class Line:
 
 
 @dataclass
+class Gone:
+    """A change made from words that aren't on the paper now."""
+
+    did: str
+    stands: bool  # nothing was logged on the entry, or answered about it on this paper, since
+
+
+@dataclass
 class Paper:
     doc_id: str
     doc_type: str | None
     day: str | None
     kind: str  # the document's `source_kind`
+    revision: int = 1  # with `at`, the verified record the database holds
+    at: str = ""
     lines: list[Line] = field(default_factory=list)
+    gone: list[Gone] = field(default_factory=list)
 
     @property
     def waiting(self) -> list[Line]:
@@ -216,7 +260,7 @@ def _rows(conn: sqlite3.Connection, profile: str) -> list[tuple]:
     try:
         return [tuple(r) for r in conn.execute(
             """SELECT m.id, m.doc_id, m.page, COALESCE(m.doc_date, d.doc_date), m.name_raw, m.dose_raw, m.sig_raw, m.context,
-                      d.doc_type, d.doc_date, d.source_kind, d.verified_at, m.line, m.line_end,
+                      d.doc_type, d.doc_date, d.source_kind, d.revision, d.verified_at, m.line, m.line_end,
                       ROW_NUMBER() OVER (PARTITION BY m.doc_id ORDER BY m.id) - 1
                FROM record_med_mentions m JOIN documents d USING (doc_id) JOIN profiles p ON p.profile_id = d.profile_id
                WHERE p.token = ? ORDER BY m.id""", (profile,))]
@@ -229,12 +273,10 @@ def read(conn: sqlite3.Connection, root: Path, profile: str, log: regimen.Log | 
     cache's; the list and the answers are read from the event files."""
     papers: dict[str, Paper] = {}
     lines: dict[tuple[str, str], Line] = {}
-    verified: dict[str, str] = {}
-    for mid, doc_id, page, day, name, dose, sig, context, doc_type, doc_date, source_kind, verified_at, first, last, n in _rows(conn, profile):
+    for mid, doc_id, page, day, name, dose, sig, context, doc_type, doc_date, source_kind, revision, verified_at, first, last, n in _rows(conn, profile):
         if context == "allergy":
             continue
-        verified[doc_id] = str(verified_at or "")
-        paper = papers.setdefault(doc_id, Paper(doc_id, doc_type, doc_date, source_kind or ""))
+        paper = papers.setdefault(doc_id, Paper(doc_id, doc_type, doc_date, source_kind or "", revision or 1, str(verified_at or "")))
         lid = line_id(name, dose, sig, context)
         line = lines.get((doc_id, lid))
         if line is None:
@@ -247,37 +289,77 @@ def read(conn: sqlite3.Connection, root: Path, profile: str, log: regimen.Log | 
             line.pages.append(page)
         if first and (first, last or first) not in line.places:
             line.places.append((first, last or first))
-    if not papers:
-        return []
     today = today or date.today().isoformat()
     log = log if log is not None else medications.load(root, profile)
-    _settle(conn, root, profile, _List(log, profile, today), lines, verified)
+    evs = [ev for _, ev in events.read(root, (reconcile.ANSWERED, *regimen.EVENT_KINDS), profile)]
+    _add_gone(conn, profile, papers, lines, evs, log)
+    if lines:
+        _settle(conn, root, profile, _List(log, profile, today), lines, papers, evs)
     return sorted(papers.values(), key=lambda p: (p.day or "", p.doc_id), reverse=True)
 
 
-def _settle(conn: sqlite3.Connection, root: Path, profile: str, mine: _List, lines: dict[tuple[str, str], Line], verified: dict[str, str]) -> None:
-    """Set how each line stands (module docstring)."""
-    answers = [ev for _, ev in events.read(root, (reconcile.ANSWERED,), profile) if isinstance(ev.get("key"), str) and ev.get("action") in reconcile.ACTIONS]
+def _line_key(ev: dict, field_: str) -> tuple[str, str] | None:
+    """(doc_id, line id) that an event names in this field, or None."""
+    parts = str(ev.get(field_) or "").split(":")
+    return (parts[1], parts[2]) if len(parts) == 3 and parts[0] == KEY else None
+
+
+def _add_gone(conn: sqlite3.Connection, profile: str, papers: dict[str, Paper], lines: dict, evs: list[dict], log: regimen.Log) -> None:
+    """List on each paper what was changed from words it doesn't have now. A paper left with no medicine line comes back for it."""
+    latest = {}  # item -> the line its last log event came from
+    for ev in evs:
+        if ev["kind"] in _CHANGES:
+            latest[ev.get("item_id")] = _line_key(ev, "reconciles")
+    for (key, item_id), (did, ts) in _changes(evs, log).items():
+        doc_id, lid = _line_key({"key": key}, "key")
+        if (doc_id, lid) in lines:
+            continue
+        if doc_id not in papers:
+            row = conn.execute(
+                "SELECT d.doc_type, d.doc_date, d.source_kind, d.revision, d.verified_at FROM documents d JOIN profiles p USING (profile_id) "
+                "WHERE d.doc_id = ? AND p.token = ?", (doc_id, profile)).fetchone()
+            if row is None:
+                continue  # the paper itself isn't in the records now
+            papers[doc_id] = Paper(doc_id, row[0], row[1], row[2] or "", row[3] or 1, str(row[4] or ""))
+        looked = any(ev["kind"] == reconcile.ANSWERED and ev.get("item_id") == item_id and (at := _line_key(ev, "key")) and at[0] == doc_id and at[1] != lid
+                     and str(ev.get("ts", "")) > ts for ev in evs)
+        papers[doc_id].gone.append(Gone(did, latest.get(item_id) == (doc_id, lid) and not looked))
+
+
+def _settle(conn: sqlite3.Connection, root: Path, profile: str, mine: _List, lines: dict[tuple[str, str], Line], papers: dict[str, Paper], evs: list[dict]) -> None:
+    """Set how each line stands (module docstring), its marks, and what its answer changed."""
+    answers = [ev for ev in evs if ev["kind"] == reconcile.ANSWERED and isinstance(ev.get("key"), str) and ev.get("action") in reconcile.ACTIONS]
     own: dict[tuple[str, str], dict] = {}
     words: dict[str, dict] = {}  # line id -> the latest answer to those words, on any paper
     for ev in answers:
-        parts = ev["key"].split(":")
-        if len(parts) == 3 and parts[0] == KEY and ev.get("choice") in CHOICES:
-            own[parts[1], parts[2]] = words[parts[2]] = ev
+        if (at := _line_key(ev, "key")) and ev.get("choice") in CHOICES:
+            own[at] = words[at[1]] = ev
     touched: dict[str, str] = {}
-    for _, ev in events.read(root, _CHANGES, profile):
-        touched[str(ev.get("item_id"))] = max(touched.get(str(ev.get("item_id")), ""), str(ev.get("ts", "")))
+    for ev in evs:
+        if ev["kind"] in _CHANGES:
+            touched[str(ev.get("item_id"))] = max(touched.get(str(ev.get("item_id")), ""), str(ev.get("ts", "")))
     before = _answered_before(conn, profile, answers)
+    changed: dict[str, list[tuple[str, str]]] = {}
+    for (key, _item), did in _changes(evs, mine.log).items():
+        changed.setdefault(key, []).append(did)
+    doubts = {doc_id: marks(root, profile, doc_id) for doc_id in {d for d, _ in lines}}
     for (doc_id, lid), line in lines.items():
         ev = own.get((doc_id, lid))
+        line.marks = doubts[doc_id].get(lid, [])
         if ev is not None:
-            line.status, line.choice, line.item_id, line.seen = "answered", ev["choice"], ev.get("item_id"), str(ev.get("id") or "")
-        elif (hit := mine.same(line)) is not None:
+            line.status, line.choice, line.item_id, line.seen, line.answered = "answered", ev["choice"], ev.get("item_id"), str(ev.get("id") or ""), ev
+        line.did = "; ".join(did for did, _ts in changed.get(line.key, ()))
+        line.cut = "; ".join(did for did, ts in changed.get(line.key, ()) if ts > str((ev or {}).get("ts", "")))
+        if ev is not None:
+            continue
+        if (hit := mine.same(line)) is not None:
             line.status, (line.item_id, line.then) = "same", hit
         elif _still_holds(words.get(lid), mine, touched):
             line.status, line.choice, line.item_id = "carried", words[lid]["choice"], words[lid]["item_id"]
-        elif before(line, verified[doc_id]):
+        elif before(line, papers[doc_id].at):
             line.status = "before"
+        if line.status in ("same", "carried") and (line.marks or line.cut):
+            line.status, line.hint = _WAITING, line.status
 
 
 def _still_holds(ev: dict | None, mine: _List, touched: dict[str, str]) -> bool:
@@ -337,6 +419,11 @@ def waiting_mentions(conn: sqlite3.Connection, root: Path, profile: str) -> set[
     return {m for p in read(conn, root, profile) for x in p.waiting for m in x.mentions}
 
 
+def waiting_count(conn: sqlite3.Connection, root: Path, profile: str) -> int:
+    """How many lines wait for an answer, over all papers."""
+    return sum(len(p.waiting) for p in read(conn, root, profile))
+
+
 # ---- the names ----------------------------------------------------------------------------------
 
 
@@ -379,51 +466,78 @@ def _known_names(found: list[Paper]) -> dict[str, set[str]]:
 
 def marks(root: Path, profile: str, doc_id: str) -> dict[str, list[str]]:
     """line id -> what Review doubts, or doubted, about those very words. Verify keeps the checks beside the rows as they were read
-    (review.py), so words the person put right there carry no mark."""
+    (review.py), so words the person put right there carry no mark, and those they left alone keep theirs."""
     from diagnoser import review
 
     out: dict[str, list[str]] = {}
     for path in (review.staging_path(root, profile, doc_id), review.verified_path(root, profile, doc_id)):
         try:
-            kept = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            at = path.stat()
+            found = _marked_file(path, at.st_mtime_ns, at.st_size)
+        except OSError:
             continue
-        if not isinstance(kept, dict):
-            continue
-        rows, checks = (kept.get("record") or {}).get("med_mentions"), kept.get("checks")
-        if checks is None:  # a document read automatically keeps both in its own record
-            rows, checks = kept.get("med_mentions"), (kept.get("reading") or {}).get("checks")
-        for c in checks or []:
-            i = c.get("index") if isinstance(c, dict) and c.get("table") == "med_mentions" else None
-            if isinstance(i, int) and isinstance(rows, list) and 0 <= i < len(rows) and isinstance(rows[i], dict):
-                said = review.CHECK_LABELS.get(c.get("kind"), str(c.get("kind")).replace("_", " "))
-                mine = out.setdefault(line_id(*(rows[i].get(k) for k in ("name_raw", "dose_raw", "sig_raw", "context"))), [])
-                if said not in mine:
-                    mine.append(said)
+        for lid, kind in found:
+            said = review.CHECK_LABELS.get(kind, kind.replace("_", " "))
+            if said not in out.setdefault(lid, []):
+                out[lid].append(said)
     return out
 
 
-def _changes(root: Path, profile: str, log: regimen.Log) -> dict[str, str]:
-    """line key -> what its answer changed on the list, as it was saved."""
-    out: dict[str, str] = {}
+@lru_cache(maxsize=2048)
+def _marked_file(path: Path, _mtime: int, _size: int) -> tuple[tuple[str, str], ...]:
+    try:
+        kept = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return ()
+    return tuple((m["line"], m["kind"]) for m in marked(kept)) if isinstance(kept, dict) else ()
+
+
+def marked(kept: dict) -> list[dict]:
+    """The marks on medicine lines that a staging file, or an automatically read document, holds: [{"line": its id, "kind"}]. A
+    correction starts from the verified rows with no checks, so `review.reopen` keeps these as `medicine_marks`: no text of the paper."""
+    rows, checks = (kept.get("record") or {}).get("med_mentions"), kept.get("checks")
+    if checks is None:  # a document read automatically keeps both in its own record
+        rows, checks = kept.get("med_mentions"), (kept.get("reading") or {}).get("checks")
+    earlier = kept.get("medicine_marks")
+    out = [{"line": m["line"], "kind": m["kind"]} for m in (earlier if isinstance(earlier, list) else [])
+           if isinstance(m, dict) and isinstance(m.get("line"), str) and isinstance(m.get("kind"), str)]
+    for c in checks or []:
+        i = c.get("index") if isinstance(c, dict) and c.get("table") == "med_mentions" else None
+        if isinstance(i, int) and isinstance(rows, list) and 0 <= i < len(rows) and isinstance(rows[i], dict):
+            m = {"line": line_id(*(rows[i].get(k) for k in ("name_raw", "dose_raw", "sig_raw", "context"))), "kind": str(c.get("kind"))}
+            if m not in out:
+                out.append(m)
+    return out
+
+
+def _changes(evs: list[dict], log: regimen.Log) -> dict[tuple[str, str], tuple[str, str]]:
+    """(line key, entry) -> (what was changed on the list from that line, as it was saved; when). A line has two entries when a save
+    of the one was cut short and settled as it stood, and the line was answered again."""
+    out: dict[tuple[str, str], tuple[str, str]] = {}
     dose: dict[str, str] = {}
     new: set[str] = set()
-    for _, ev in events.read(root, regimen.EVENT_KINDS, profile):
+    for ev in evs:
+        if ev["kind"] == reconcile.ANSWERED:
+            continue
         item_id, key, kind = str(ev.get("item_id")), str(ev.get("reconciles") or ""), ev["kind"]
         was = dose.get(item_id, "")
         if kind in (regimen.STARTED, regimen.CHANGED):
             dose[item_id] = medications._dose_text(ev)
-        if not key.startswith(f"{KEY}:") or item_id not in log.items:
+        if _line_key(ev, "reconciles") is None or item_id not in log.items:
             continue
         name, on = log.items[item_id]["name_entered"], plain_day(ev.get("date"))
         if kind == regimen.ADDED:
             new.add(key)
+            did = f"{name}: added, with no dose or start yet"
         elif kind == regimen.STARTED:
-            out[key] = f"{name}, {dose[item_id]}: {'added to' if key in new else 'put back on'} your list, {f'since {on}' if on else 'start date not known'}"
+            did = f"{name}, {dose[item_id]}: {'added to' if key in new else 'put back on'} your list, {f'since {on}' if on else 'start date not known'}"
         elif kind == regimen.CHANGED:
-            out[key] = f"{name}: {dose[item_id]} from {on}{f'. Before that, {was}' if was and was != _NO_DOSE else ''}"
+            did = f"{name}: {dose[item_id]} from {on}{f'. Before that, {was}' if was and was != _NO_DOSE else ''}"
         elif kind == regimen.STOPPED:
-            out[key] = f"{name}: off your list, stopped {on}"
+            did = f"{name}: off your list, stopped {on}"
+        else:
+            continue
+        out[key, item_id] = (did, str(ev.get("ts", "")))
     return out
 
 
@@ -473,6 +587,12 @@ class Step:
     log: regimen.Log
     today: str
     papers: list[Paper]
+    behind: bool = False  # the database holds an earlier reading of the paper than the one verified
+
+    @property
+    def locked(self) -> bool:
+        """Whether nothing can be answered now."""
+        return self.behind or bool(self.log.files_skipped)
 
     @property
     def current(self) -> list[dict]:
@@ -488,10 +608,9 @@ class Step:
             raise Moved("that line isn't on this paper any more; here are the lines it has now")
         return found
 
-    @staticmethod
-    def token(e: dict) -> str:
-        """What a page showed of an entry, so an answer about one that changed since is refused."""
-        return _hash(e["shown"])
+    def one_press(self, line: Line, do: str, item_id: str | None = None) -> str:
+        """The digest of an answer that changes nothing, for its button: there is no page after it."""
+        return _one_press(self, line, do, item_id).shown
 
     def alike(self, line: Line) -> list[dict]:
         return self._sorted(self.entries[i] for i in self.like[line.id])
@@ -509,22 +628,44 @@ class Step:
         return [(h, es) for h, es in groups if es]
 
 
-def step(cache_db: Path | None, root: Path, profile: str, doc_id: str, today: str | None = None) -> Step | None:
-    """The paper's step, or None when the database has no medicine line of it."""
+def step(cache_db: Path | None, root: Path, profile: str, doc_id: str, today: str | None = None, log: regimen.Log | None = None) -> Step | None:
+    """The paper's step, or None when the database has no medicine line of it, and nothing was changed from one it had. `log`: the
+    list to set it beside, when it isn't the one saved."""
     today = today or date.today().isoformat()
-    log = medications.load(root, profile)
+    log = log if log is not None else medications.load(root, profile)
     found = papers(cache_db, root, profile, log, today)
     paper = next((p for p in found if p.doc_id == doc_id), None)
     if paper is None:
         return None
     mine = _List(log, profile, today)
     known = _known_names(found)
-    doubts, changed = marks(root, profile, doc_id), _changes(root, profile, log)
-    for x in paper.lines:
-        x.marks = doubts.get(x.id, [])
-        x.did = changed.get(x.key, "") if x.status == "answered" and x.choice in ("now", "change", "stop") else ""
     return Step(paper, {i: _entry(mine, i) for i in mine.items}, {x.id: sorted(_namesakes(x, mine.items, known)) for x in paper.lines},
-                log, today, found)
+                log, today, found, _behind(cache_db, root, profile, paper))
+
+
+def _behind(cache_db: Path | None, root: Path, profile: str, paper: Paper) -> bool:
+    """Whether the paper was corrected, or a row of it dropped or put back, since the database was made. True too when that can't be told."""
+    from diagnoser import review, rowdrop
+    from diagnoser.trends import open_cache
+
+    try:
+        rec = json.loads(review.verified_path(root, profile, paper.doc_id).read_text(encoding="utf-8"))
+        if (rec.get("revision") or 1, str(rec.get("verified_at") or "")) != (paper.revision, paper.at):
+            return True
+    except (OSError, ValueError, AttributeError):
+        return True
+    drops = {str(ev.get("id")) for _, ev in events.read(root, (rowdrop.KIND,), profile) if ev.get("doc_id") == paper.doc_id}
+    if not drops:
+        return False
+    conn = open_cache(cache_db) if cache_db else None
+    if conn is None:
+        return True
+    try:
+        return not drops <= {r[0] for r in conn.execute("SELECT event_id FROM events WHERE kind = ?", (rowdrop.KIND,))}
+    except sqlite3.Error:
+        return True
+    finally:
+        conn.close()
 
 
 _CONTEXTS = {"med_list": "from a list of medicines", "started": "as a medicine started", "stopped": "as a medicine stopped",
@@ -537,13 +678,17 @@ def where(line: Line) -> str:
 
 
 _ONE_DOSE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*([^\W\d_]+(?:/[^\W\d_]+)?)")
+_AMOUNT = re.compile(r"\d\s*(?:mg|mcg|µg|g|ml|iu|units?|%)(?!\w)", re.I)
 
 
 def first_fill(line: Line, do: str) -> dict:
     """What a form holds when it opens: what was read, where the record has each in a field of its own. A line with a mark
-    leaves the dose to the person."""
-    m = None if line.marks else _ONE_DOSE.fullmatch((line.dose or "").strip())
+    leaves the dose to the person, and so does any doubt that the amount read is the amount taken each time: directions that say more
+    than how often ("take 2 tablets twice a day" beside 500 mg), or another amount in the name."""
     often = "" if line.marks else _squash(line.sig)
+    m = _ONE_DOSE.fullmatch((line.dose or "").strip())
+    if line.marks or (often and often not in regimen.FREQUENCIES) or (_AMOUNT.search(line.name) and not _holds(_squash(line.name), _squash(line.dose))):
+        m = None
     return {
         "name": line.name if do == "now" else "",
         "dose_amount": m.group(1) if m else "", "dose_unit": m.group(2) if m else "",
@@ -641,14 +786,39 @@ def _lost(old: dict, new: dict, line: Line) -> list[str]:
     return out
 
 
+def _seal(step: Step, line: Line, made: Plan) -> Plan:
+    """Put on a plan the digest of the whole page that shows it (module docstring)."""
+    new = {ev["item_id"] for ev in made.evs if ev["kind"] == regimen.ADDED}  # its id is drawn anew each time
+    evs = [{k: "new" if k == "item_id" and v in new else v for k, v in ev.items() if k not in ("id", "ts")} for ev in made.evs]
+    about = sorted({made.item_id, *step.like[line.id]} - {None})
+    made.shown = _hash(json.dumps([
+        made.do, made.msg, made.says, made.rows, made.notes, evs, [step.entries[i]["shown"] for i in about if i in step.entries], made.item_id,
+        line.doc_id, line.id, line.day, line.marks, line.seen, step.paper.revision, step.paper.at], sort_keys=True, ensure_ascii=False))
+    return made
+
+
+def _one_press(step: Step, line: Line, do: str, item_id: str | None) -> Plan:
+    if do == "leave":
+        return _seal(step, line, Plan("leave", "paper_left", "Leave my list as it is"))
+    e = _chosen(step, {"item_id": item_id}, do)
+    return _seal(step, line, Plan("listed", "paper_listed", f"It is {entry_text(e)}", item_id=e["item_id"]))
+
+
+def ready(step: Step, line: Line, form: dict) -> None:
+    """Refuse a form when nothing can be answered now, or when the line isn't as its page showed it."""
+    if step.log.files_skipped:
+        raise UserError(f"{events.files_said(step.log.files_skipped)} just now, so your list may lack something; reload the page in a moment, then try again")
+    if step.behind:
+        raise Moved(BEHIND)
+    if (form.get("seen") or "") != line.seen or not line.again:
+        raise Moved("that line was answered since the page was shown; here is how the paper stands now")
+
+
 def plan(root: Path, profile: str, step: Step, line: Line, form: dict) -> Plan:
     """Check a form and say what it would save; writes nothing. Raises UserError with a reason the page shows."""
     do = form.get("do")
-    if do == "leave":
-        return Plan("leave", "paper_left", "Leave my list as it is")
-    if do == "listed":
-        e = _chosen(step, form, do)
-        return Plan(do, "paper_listed", f"It is {entry_text(e)}", item_id=e["item_id"], shown=step.token(e))
+    if do in ("leave", "listed"):
+        return _one_press(step, line, do, form.get("item_id"))
     if do == "now":
         made = _plan_now(root, profile, step, line, form)
     elif do == "change":
@@ -664,7 +834,7 @@ def plan(root: Path, profile: str, step: Step, line: Line, form: dict) -> Plan:
         except regimen.Skip as exc:
             raise UserError(str(exc)) from None
         trial.apply(profile, ev)
-    return made
+    return _seal(step, line, made)
 
 
 def _plan_now(root: Path, profile: str, step: Step, line: Line, form: dict) -> Plan:
@@ -700,8 +870,8 @@ def _plan_now(root: Path, profile: str, step: Step, line: Line, form: dict) -> P
         for e in like:
             notes.insert(0, f"Your list already has {entry_text(e)}. This adds a second entry beside it. If it is the same medicine, go back and pick "
                             "“My dose changed” or “It's already on my list”.")
-    return Plan("now", "paper_added", f"{'Put back on my list' if again else 'Add to my list'}: {what}", evs, item_id if again else None, 
-                [("Now", "Not on your list of what you take"), ("After", what)], notes, _hash("now", *(e["shown"] for e in ([again] if again else step.alike(line)))))
+    return Plan("now", "paper_added", f"{'Put back on my list' if again else 'Add to my list'}: {what}", evs, item_id if again else None,
+                [("Now", "Not on your list of what you take"), ("After", what)], notes)
 
 
 def _plan_change(root: Path, step: Step, line: Line, form: dict) -> Plan:
@@ -723,7 +893,7 @@ def _plan_change(root: Path, step: Step, line: Line, form: dict) -> Plan:
     was = f"from {e['dose']} " if e["dose"] != _NO_DOSE else ""
     return Plan("change", "paper_changed", f"Change {e['name']} {was}to {new} from {plain_day(day)}", [ev], e["item_id"],
                 [("Now", f"{entry_text(e)}, {e['when']}"), ("After", f"{', '.join(x for x in (e['name'], e['form'], new) if x)}, from {plain_day(day)}. When you first started stays the same.")],
-                notes, step.token(e))
+                notes)
 
 
 def _plan_stop(root: Path, step: Step, line: Line, form: dict) -> Plan:
@@ -737,52 +907,107 @@ def _plan_stop(root: Path, step: Step, line: Line, form: dict) -> Plan:
     after = f"Off your list of what you take. Under Past medications: stopped {plain_day(day)}"
     after += "".join([", because of a side effect" if side else "", f" ({reason})" if reason else ""])
     return Plan("stop", "paper_stopped", f"Take {entry_text(e)} off my list, stopped {plain_day(day)}", [ev], e["item_id"],
-                [("Now", f"{entry_text(e)}, {e['when']}"), ("After", after)], [], step.token(e))
+                [("Now", f"{entry_text(e)}, {e['when']}"), ("After", after)])
 
 
-def save(cache_db: Path | None, root: Path, profile: str, machine: str, step: Step, line: Line, form: dict) -> str:
-    """Save a checked form's change and the line's answer; returns the message key. The same form sent twice saves once."""
-    if step.log.files_skipped:
-        raise UserError(f"{events.files_said(step.log.files_skipped)} just now, so your list may lack something; reload the page in a moment, then try again")
-    do = str(form.get("do") or "")
-    if (form.get("seen") or "") != line.seen or not line.again:
-        same = line.choice == do and (do in ("now", "leave") or line.item_id == form.get("item_id"))
-        if same:
-            return {"now": "paper_added", "change": "paper_changed", "stop": "paper_stopped", "listed": "paper_listed"}.get(do, "paper_left")
-        raise Moved("that line was answered since the page was shown; here is how the paper stands now")
-    made = plan(root, profile, step, line, form)
-    if do != "leave" and form.get("shown") != made.shown:
-        raise UserError("your list has changed since this page was shown; look at it again, then press the button")
-    if not made.evs:
-        _answer(cache_db, root, profile, machine, [(line, made.item_id)], do)
+def _sent(form: dict) -> str:
+    """The digest of a confirmed page as it was sent: its own digest and every field."""
+    return _hash(json.dumps(sorted((k, str(v)) for k, v in form.items() if k != "step" and v), ensure_ascii=False))
+
+
+def save(cache_db: Path | None, root: Path, profile: str, machine: str, doc_id: str, lid: str, form: dict) -> str:
+    """Save what a page confirmed, and the line's answer; returns the message key. `form` is that page's own fields, `shown` its digest.
+    Everything is read again here, so nothing the caller read earlier counts. Raises UserError with nothing written, or `Again`."""
+    with events.WRITE:
+        now = step(cache_db, root, profile, doc_id)
+        if now is None:
+            raise Moved("that line isn't on this paper any more; your list is as it was")
+        line = now.line(lid)
+        do, sent = str(form.get("do") or ""), _sent(form)
+        mine = [ev for _, ev in events.read(root, regimen.EVENT_KINDS, profile)]
+        if line.answered and line.answered.get("confirms") == sent and _held(line, mine, sent):
+            return _SAVED[line.choice]  # the same page sent twice: it is saved, and the list still holds it
+        ready(now, line, form)
+        done = [ev for ev in mine if ev.get("reconciles") == line.key and str(ev.get("ts", "")) > str((line.answered or {}).get("ts", ""))]
+        if done and do not in ("listed", "leave"):
+            return _finish(cache_db, root, profile, machine, now, line, form, sent, mine, done)
+        made = plan(root, profile, now, line, form)
+        if made.shown != form.get("shown"):
+            raise Again(_SINCE, made) if made.evs else UserError(_SINCE_PICK)
+        if not made.evs:
+            _answer(cache_db, root, profile, machine, [(line, made.item_id)], do, sent)
+            return made.msg
+        _put(cache_db, root, profile, machine, now.log, line, made, sent, made.evs, made.evs[0]["item_id"])
         return made.msg
-    also = _old_questions(cache_db, root, profile, line, do)
-    medications._write_answer(root, step.log, profile, machine, line.key, CHOICES[do], made.evs, extra={"choice": do}, also=also,
-                              stuck="an earlier try at this line was cut short after it changed {name}; look at your list, then pick “It's already on my list” "
-                                    "and {name}")
+
+
+def _held(line: Line, mine: list[dict], sent: str) -> bool:
+    """Whether nothing was logged since on the entry that an answer changed."""
+    if line.choice in ("listed", "leave"):
+        return True
+    last = next((ev for ev in reversed(mine) if ev.get("item_id") == line.item_id), None)
+    return last is not None and last.get("confirms") == sent
+
+
+def _finish(cache_db: Path | None, root: Path, profile: str, machine: str, now: Step, line: Line, form: dict, sent: str, mine: list[dict],
+            done: list[dict]) -> str:
+    """The rest of a save that was cut short, when this is the same page again: planned from the list as it was before that try, the page
+    comes out the same, and nothing was logged on the entry since."""
+    item_id = done[0]["item_id"]
+    e = now.entries.get(item_id)
+    stuck = UserError(f"an earlier try at this line was cut short after it changed {e['name'] if e else 'your list'}; look at your list, then pick "
+                      "“It's already on my list”" + (f" and {e['name']}" if e else ""))
+    log = regimen.replay([(profile, ev) for ev in mine if ev not in done])
+    was = step(cache_db, root, profile, line.doc_id, log=log)
+    try:
+        made = plan(root, profile, was, was.line(line.id), form)
+    except UserError:
+        raise stuck from None
+    if made.shown != form.get("shown") or any(ev.get("confirms") != sent for ev in done):
+        raise stuck
+    if [ev for ev in mine if ev.get("item_id") == item_id][-1] is not done[-1]:
+        raise stuck
+    rest = [ev | {"item_id": item_id, "save_id": done[-1]["save_id"]} for ev in made.evs[len(done):]]
+    _put(cache_db, root, profile, machine, now.log, line, made, sent, rest, item_id)
     return made.msg
 
 
-def leave_all(cache_db: Path | None, root: Path, profile: str, machine: str, shown: set[tuple[str, str]]) -> int:
-    """Answer "Leave my list as it is" for each of these waiting lines, (doc_id, line id) as a page showed them."""
-    log = medications.load(root, profile)
-    if log.files_skipped:
-        raise UserError(f"{events.files_said(log.files_skipped)} just now; reload the page in a moment, then try again")
-    found = [(x, None) for p in papers(cache_db, root, profile, log) for x in p.waiting if (x.doc_id, x.id) in shown]
-    _answer(cache_db, root, profile, machine, found, "leave")
-    return len(found)
+def _put(cache_db: Path | None, root: Path, profile: str, machine: str, log: regimen.Log, line: Line, made: Plan, sent: str, evs: list[dict],
+         item_id: str) -> None:
+    """Write a plan's events, then the answers to an older version's questions about the line, then its own answer."""
+    old = _old_questions(cache_db, root, profile, line, made.do)(item_id)
+    answer = events.new(reconcile.ANSWERED, key=line.key, action=CHOICES[made.do], choice=made.do, item_id=item_id, confirms=sent)
+    for ev in evs:
+        ev |= {"reconciles": line.key, "confirms": sent}  # the replay ignores both
+    try:
+        medications._write(root, log, profile, machine, evs, after=(*old, answer))
+    except OSError as exc:
+        raise Again(_CUT, made) from exc
 
 
-def _answer(cache_db: Path | None, root: Path, profile: str, machine: str, found: list[tuple[Line, str | None]], do: str) -> None:
+def leave_all(cache_db: Path | None, root: Path, profile: str, machine: str, shown: set[tuple[str, str]]) -> str:
+    """Answer "Leave my list as it is" for each of these waiting lines, (doc_id, line id) as a page showed them; a line's id is its words, so
+    one that was corrected isn't among them. Returns the message key: all of them, some, or none."""
+    with events.WRITE:
+        log = medications.load(root, profile)
+        if log.files_skipped:
+            raise UserError(f"{events.files_said(log.files_skipped)} just now; reload the page in a moment, then try again")
+        asked = [p for p in papers(cache_db, root, profile, log) if any(d == p.doc_id for d, _ in shown)]
+        found = [(x, None) for p in asked if not _behind(cache_db, root, profile, p) for x in p.waiting if (x.doc_id, x.id) in shown]
+        _answer(cache_db, root, profile, machine, found, "leave")
+        return "papers_none" if not found else "papers_left" if len(found) == len(shown) else "papers_some"
+
+
+def _answer(cache_db: Path | None, root: Path, profile: str, machine: str, found: list[tuple[Line, str | None]], do: str, sent: str | None = None) -> None:
     """Write answers that change nothing on the list, all at one time: no two are about the same line."""
     if not found:
         return
-    (ts,) = medications._stamps(root, profile, 1, (reconcile.ANSWERED, *regimen.EVENT_KINDS))
+    (ts,) = medications._stamps(root, profile, 1)
     asked = _open_questions(cache_db, root, profile)
     for line, item_id in found:
         for ev in _old_questions(cache_db, root, profile, line, do, asked)(item_id):
             events.append(root, profile, machine, ev | {"ts": ts})
-        events.append(root, profile, machine, events.new(reconcile.ANSWERED, ts, key=line.key, action=CHOICES[do], choice=do, item_id=item_id))
+        events.append(root, profile, machine, events.new(reconcile.ANSWERED, ts, key=line.key, action=CHOICES[do], choice=do, item_id=item_id, confirms=sent))
 
 
 def _open_questions(cache_db: Path | None, root: Path, profile: str) -> list[dict]:

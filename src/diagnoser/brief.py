@@ -1415,7 +1415,7 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
         if panels.stale(conn, root):  # a panel is one decision for everyone, so it may be in another profile's log
             raise UserError(PANELS_STALE)
         closed = followups.closed_in_files(root, profile, conn)
-        open_rec = len(reconcile.open_rows_conn(conn, root, profile))
+        open_rec = reconcile.open_count(conn, root, profile)
         if said is None:
             older = older_imports.load(root, profile)
             said = allergy_log.standing(root, profile, bool(paper_allergies(conn, profile, older)), older)

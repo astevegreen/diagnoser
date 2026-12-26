@@ -317,6 +317,12 @@
   {% else %}
   <p class="muted">Nothing is waiting: every medicine line in your papers is the same as your list, or answered.</p>
   {% endif %}
+  {% if papers_settled and not files_skipped %}
+  <details class="more-fields" id="settled-papers"><summary>Papers already settled ({{ papers_settled | length }})</summary>
+    <p class="muted">Open one to see what you answered, or to answer a line again.</p>
+    <ul class="med-list">{% for p in papers_settled %}<li><a href="/review/{{ profile }}/{{ p.doc_id }}/medicines">{{ p.doc_type | doc_label(p.day) }}</a></li>{% endfor %}</ul>
+  </details>
+  {% endif %}
 </section>
 
 <section id="reconcile">

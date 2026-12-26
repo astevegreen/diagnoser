@@ -41,8 +41,7 @@ The forms:
   sends what it showed of each item (`shown`: the item, dose and start), and
   a list that has changed since is refused;
 - **a paper's medicine lines** are compared with the list on their own page
-  (`paper_medicines.py`), which this one leads to. It writes through
-  `_write_answer`;
+  (`paper_medicines.py`), which this one leads to;
 - **reconcile:** the other open rows of the reconciliation queue
   (`reconcile.py`, as of the last `rebuild`) are answered here: a dose that
   differs by units against IU alone, a prescription no record names, and an
@@ -63,11 +62,11 @@ The forms:
   event (reconcile.py); the list of names below the questions has an undo
   for each. A second submit of the same naming writes nothing.
 
-Answering a paper's line and confirming a proposal write one batch, the answer
-last, each log event carrying `reconciles: <key>`. A retry after a write that
-failed part-way finds them and writes only the rest, never a second item: what
-the first try wrote stands, whatever the retry's fields say. A retry that names
-another item is refused, and says which item the first try went to.
+Confirming a proposal writes one batch, the answer last, each log event
+carrying `reconciles: <key>`. A retry after a write that failed part-way finds
+them and writes only the rest, never a second item: what the first try wrote
+stands, whatever the retry's fields say. A retry that names another item is
+refused, and says which item the first try went to.
 
 On every form, each typed free-text field (a name, ingredient, form, unit,
 frequency note, reason or note) is checked against `private/identities.json`
@@ -102,15 +101,18 @@ def load(root: Path, profile: str) -> regimen.Log:
     return log
 
 
-def _stamps(root: Path, profile: str, n: int, kinds: tuple[str, ...] = regimen.EVENT_KINDS) -> list[str]:
-    """n timestamps, each after the profile's last event of these kinds (the regimen's by default) and the one before.
+def _stamps(root: Path, profile: str, n: int, kinds: tuple[str, ...] | None = None) -> list[str]:
+    """n timestamps, each after the profile's last event of these kinds (by default the regimen's, and the answers to
+    questions about it) and the one before.
 
     Events replay by time, then the file's day, machine and line. Two entries
     in the same second from two machines replay by machine name, not by when
     they were made, and the other machine's clock may run ahead of ours. Moving
     a stamp a second past the last one keeps them in the order made.
     """
-    last = max((str(ev.get("ts", "")) for _, ev in events.read(root, kinds, profile)), default="")
+    from diagnoser import reconcile
+
+    last = max((str(ev.get("ts", "")) for _, ev in events.read(root, kinds or (reconcile.ANSWERED, *regimen.EVENT_KINDS), profile)), default="")
     t = datetime.now(timezone.utc).replace(microsecond=0)
     if _iso(t) <= last:  # a stamp from a clock ahead of ours: go one second past it
         try:
@@ -334,10 +336,8 @@ def _add_events(root: Path, profile: str, form: dict) -> tuple[list[dict], list[
     return evs, typed
 
 
-def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key: str, action: str, evs: list[dict],
-                  extra: dict | None = None, also: Callable[[str], list[dict]] | None = None, stuck: str = "") -> None:
-    """Write the log events that answer `key`, then the answer (with any `extra` fields), as one checked batch; before the answer,
-    what `also` gives for the item it went to. `stuck` is said, with the item's `{name}`, when an earlier try went to another item.
+def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key: str, action: str, evs: list[dict]) -> None:
+    """Write the log events that answer `key`, then the answer, as one checked batch.
 
     Each event is its own append, so a failure can leave only some of them: the ones already written for this key
     name the item, and the retry adds the rest to it. What the owner has logged on the item since stands: then only
@@ -349,12 +349,11 @@ def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key:
     done = [ev for ev in written if ev.get("reconciles") == key]
     item_id = (done or evs)[0]["item_id"]
     if done:
-        begun = log.items[item_id]["name_entered"] if item_id in log.items else item_id
+        begun = log.items[item_id]["name_entered"] if item_id in log.items else "another medicine"
         new = evs[0]["kind"] == regimen.ADDED
         same = fold(evs[0]["name"]) == fold(begun) and any(ev["kind"] == regimen.ADDED for ev in done) if new else evs[0]["item_id"] == item_id
         if not same:
-            raise UserError(stuck.format(name=begun) if stuck else
-                            f"an earlier try at this question already went to {begun}; send it again for that item, "
+            raise UserError(f"an earlier try at this question already went to {begun}; send it again for that item, "
                             "or dismiss the question and log the rest with the forms above")
         last = [ev for ev in written if ev.get("item_id") == item_id][-1]
         kinds = {regimen.ADDED, *(ev["kind"] for ev in done)}
@@ -363,8 +362,7 @@ def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key:
         ev["reconciles"] = key  # the replay ignores it; a retry finds the item by it
         if done and done[-1].get("save_id"):
             ev["save_id"] = done[-1]["save_id"]
-    answer = events.new(reconcile.ANSWERED, key=key, action=action, item_id=item_id, **(extra or {}))
-    _write(root, log, profile, machine, evs, after=(*(also(item_id) if also else ()), answer))
+    _write(root, log, profile, machine, evs, after=(events.new(reconcile.ANSWERED, key=key, action=action, item_id=item_id),))
 
 
 def _open_flags(root: Path, profile: str) -> set[str]:
@@ -389,9 +387,10 @@ def say_flag(root: Path, profile: str, save: Callable[[], str]) -> str:
 
 def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None = None) -> str:
     """Apply one form post; returns the message key. Raises UserError with a reason the page shows."""
-    if form.get("action") not in _MAY_FLAG:
-        return _act(root, profile, form, machine, cache_db)
-    return say_flag(root, profile, lambda: _act(root, profile, form, machine, cache_db))
+    with events.WRITE:
+        if form.get("action") not in _MAY_FLAG:
+            return _act(root, profile, form, machine, cache_db)
+        return say_flag(root, profile, lambda: _act(root, profile, form, machine, cache_db))
 
 
 def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None) -> str:
@@ -401,7 +400,7 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         from diagnoser import paper_medicines
 
         shown = {tuple(x.split(":", 1)) for x in str(form.get("lines") or "").split()}
-        return "papers_left" if paper_medicines.leave_all(cache_db, root, profile, machine, shown) else "papers_none"
+        return paper_medicines.leave_all(cache_db, root, profile, machine, shown)
     if action in ("reconcile_dismiss", "reconcile_confirm"):
         if log.files_skipped:  # the question may be answered, or the medicine added, in an entry that can't be seen
             raise UserError(f"{events.files_said(log.files_skipped)} just now, so this may be answered already; "
@@ -687,6 +686,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         course = log.course(k, past=k not in log.open)
         past_starts[k] = {"start": course[0]["start_date"] or "", "past": k not in log.open}
     taken = {p["item_id"] for p in log.periods if p["course"] not in never_courses}
+    named = paper_medicines.papers(cache_db, root, profile, log, today)
     confirmed = log.confirmed.get(profile)
     age = (date.fromisoformat(today) - date.fromisoformat(confirmed["date"])).days if confirmed else None
     return {
@@ -699,7 +699,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         # a question about a paper's medicine line is asked on that paper's page, but for the naming of units that only this page has
         "reconcile": [_row(r, items, log, today) for r in reconcile.open_rows(cache_db, root, profile)
                       if r["kind"] not in reconcile.MENTION_KINDS or r.get("units_iu")],
-        "papers": [p for p in paper_medicines.papers(cache_db, root, profile, log, today) if p.waiting],
+        "papers": [p for p in named if p.waiting], "papers_settled": [p for p in named if not p.waiting],
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),
         "typed": {},  # what a refused add form held
         "startable": not_started + stopped, "plan_blank_rows": PLAN_BLANK_ROWS,
