@@ -920,6 +920,21 @@ details:not([open]):has([data-tour-active]) > summary { outline: 2px solid var(-
   .dash-card::before { background: CanvasText; }
 }
 
+/* ---- The large-print card (/card) and Home's way to it ------------------------------------ */
+.doctor-paper { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-5); margin-bottom: var(--space-5); }
+.doctor-paper h2 { margin: 0 0 var(--space-1); }
+.doctor-paper p { margin: 0; }
+.doctor-paper-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.card-actions p { margin: var(--space-2) 0; }
+.large-card { font-size: 1.375rem; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; }
+.large-card h2 { font-size: 1.75rem; margin: 0 0 var(--space-3); border-block-end: 3px solid var(--ink); }
+.large-card h3 { font-size: 1.5rem; }
+.large-card section { border: 2px solid var(--ink); }
+.card-list { list-style: none; margin: 0; padding: 0; }
+.card-list li { padding-block: var(--space-2); border-block-end: 1px solid var(--line-strong); }
+.card-list li:last-child { border-block-end: 0; }
+.card-warn { font-weight: 700; border-inline-start: 4px solid var(--ink); padding-inline-start: var(--space-3); }
+
 /* ---- 19. Print (the brief preview prints itself) ------------------------------------------ */
 @media print {
   :root { color-scheme: light; }
@@ -927,6 +942,16 @@ details:not([open]):has([data-tour-active]) > summary { outline: 2px solid var(-
   body { display: block !important; background: #fff; color: #000; }
   main, main.wide, main.dashboard-main { max-width: none; padding: 0; }
   section, .dash-card { box-shadow: none; break-inside: avoid; }
+  .no-print { display: none !important; }
+  /* The card prints black on white in either appearance, and may go on to a second sheet. */
+  :root:has(.large-card) { color-scheme: light !important; font-size: 100%; }
+  .large-card { font-size: 15pt; line-height: 1.35; color: #000; }
+  .large-card h2 { font-size: 17pt; margin-bottom: 4pt; break-after: avoid; }
+  .large-card h3 { font-size: 15pt; break-after: avoid; }
+  .large-card p { margin-block: 4pt; }
+  .large-card section { background: #fff; padding: 6pt 10pt; margin: 8pt 0; border-radius: 0; break-inside: auto; }
+  .card-list li { padding-block: 3pt; break-inside: avoid; }
+  main:has(.large-card) h1 { font-size: 18pt; margin: 0 0 6pt; }
 }
 
 /* History and clarifying questions on the Issues page: one answer each, "No answer" by default. */

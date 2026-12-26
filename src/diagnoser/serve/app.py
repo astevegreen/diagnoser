@@ -93,6 +93,7 @@ PROFILE_SCOPED_PATHS = frozenset({
     "/duplicates",
     "/possibilities",
     "/briefs",
+    "/card",
     "/garmin",
     "/genome",
     "/phone",
@@ -292,7 +293,7 @@ _PICTURE_FIELD = re.compile(rf"pic-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
 _PROFILE_RE = re.compile(PROFILE)
 _EVENT_ID_RE = re.compile(r"ev-[0-9a-f]{8,32}")
-_SCRIPT_PAGE_PATH = re.compile(rf"/(?:medications|issues)(?:/{PROFILE})?|/setup(?:/run/extract|/tasks/[0-9a-f]{{16}})?")
+_SCRIPT_PAGE_PATH = re.compile(rf"/(?:medications|issues)(?:/{PROFILE})?|/card|/setup(?:/run/extract|/tasks/[0-9a-f]{{16}})?")
 # A lab row is six fields and an inventory row one, so a long report passes Starlette's own limit of 1000.
 MAX_FIELDS = 20_000
 
@@ -2871,11 +2872,13 @@ def create_app(state: ServeState) -> FastAPI:
 
     from diagnoser.serve.backup_page import backup_router
     from diagnoser.serve.setup import setup_router
+    from diagnoser.serve.card import card_router
     from diagnoser.serve.share import share_router
 
     app.include_router(setup_router(state, _render, _load, MESSAGES))
     app.include_router(backup_router(state, _render, _load))
     app.include_router(share_router(state, _render, _load))
+    app.include_router(card_router(state, _render, _load))
 
     from diagnoser.serve import briefs, genome, missing, panels, possibilities, ranges, results, safety, search, spotcheck, timelines, whose
 

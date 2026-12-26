@@ -31,6 +31,19 @@
 {% endmacro %}
 {{ said_here("") }}
 
+{% if cfg and profiles and active_profile and not cfg_error %}
+<section class="doctor-paper" id="doctor-paper" aria-labelledby="doctor-paper-title">
+  <div>
+    <h2 id="doctor-paper-title">Seeing a doctor?</h2>
+    <p>For {{ active_profile | person(nav) }}.</p>
+  </div>
+  <div class="doctor-paper-actions">
+    <a href="/briefs?profile={{ active_profile }}#make" class="btn-link big">Paper for the doctor</a>
+    <a href="/card?profile={{ active_profile }}" class="btn-link big secondary">Large-print card</a>
+  </div>
+</section>
+{% endif %}
+
 {% if cfg and profiles and not cfg_error %}
 <section class="add-papers" id="add-papers" aria-labelledby="add-papers-title">
   <div>
