@@ -27,6 +27,16 @@ def _flat(text: str) -> str:
     return "".join(text.split()).casefold()
 
 
+def _words(text: str | None) -> str:
+    return " ".join((text or "").split()).casefold()
+
+
+def _lines(html: str) -> list[tuple[str, str, str]]:
+    """(name, reaction, severity) of each printed line, without the mark of one that isn't confirmed."""
+    cells = [re.findall(r'<td class="full">(.*?)</td>', tr, re.S) for tr in re.findall(r"<tr>(<td.*?)</tr>", _box(html), re.S)]
+    return [(_words(unescape(c[0]).removesuffix(" (not confirmed)")), _words(unescape(c[1])), _words(unescape(c[2]))) for c in cells]
+
+
 def _box(html: str) -> str:
     return html[html.index('<section id="allergies">'):].split("<b>Test-confirmed negatives:")[0]
 
@@ -45,8 +55,9 @@ def _papers(fx, *papers: list[dict]):
 
 
 @pytest.mark.parametrize("seed", range(6))
-def test_every_recorded_allergy_and_reaction_is_printed_whatever_else_the_brief_holds(afx, seed):  # noqa: F811
-    """The property, on made-up sets: names that repeat, share a code or differ by case, with long texts, on a full brief."""
+def test_every_recorded_allergy_is_a_line_of_its_own_as_recorded_whatever_else_the_brief_holds(afx, seed):  # noqa: F811
+    """The property, on made-up sets: names that repeat, share a code or differ by case, with long texts, on a full brief.
+    Each row's name, reaction and severity stand together on one line, and no line holds text of two rows that differ."""
     rnd = random.Random(seed)
     words = ["Amoxicillin", "clavulanate", "synthetic", "peanut", "latex", "no", "none", "known", "allergies", "except", "drug", "denies", "(NKA)", "unknown", "unnamed allergy"]
     reactions = [None, "Hives", "hives ", "ANAPHYLAXIS", "none", "collapsed, " * 25 + "then better", "swelling of the lips"]
@@ -69,16 +80,21 @@ def test_every_recorded_allergy_and_reaction_is_printed_whatever_else_the_brief_
     _later_tables(afx, n=8)
     _act(afx, "add", substance="Typed by the person", reaction="itch")
     said.append({"substance": "Typed by the person", "reaction": "itch"})
+    said += [{"substance": f"Extended-release combination supplement with an unusually long printed name {i}", "reaction": "rash and swelling of the hands",
+              "severity": "moderate"} for i in range(5)]  # `_stuff`'s own
     for _size, limits in brief.FITS:
         got = brief.current(afx.data_root, afx.ctx.cache_db, "pa", DAY, limits=limits)
         assert got["sections"]["allergies"]["more"] == 0
-        text = _flat(unescape(re.sub(r"<[^>]+>", " ", _box(brief.render_html(got)))))
+        want = set()
         for r in said:
-            if not says_none(r["substance"]):
-                assert _flat(r["substance"]) in text or r["substance"].casefold().split() == ["unnamed", "allergy"]
-                assert _flat(r.get("reaction") or "") in text
-            elif not allergy_words.no_reaction(r.get("reaction")):
-                assert _flat(r["reaction"]) in text
+            name = r["substance"]
+            if says_none(name):
+                if allergy_words.no_reaction(r.get("reaction")):
+                    continue
+                name = allergy_words.UNNAMED  # a denial with a reaction beside it
+            want.add(tuple(_words(t) for t in (name, r.get("reaction"), r.get("severity"))))
+        lines = _lines(brief.render_html(got))
+        assert set(lines) == want and len(lines) == len(want)
 
 
 def test_no_step_that_fits_the_page_caps_the_allergies_or_the_medicines():
@@ -109,40 +125,40 @@ def test_the_pdf_holds_every_allergy_whole_with_edge(afx, n):  # noqa: F811
 # ---- which rows are one ---------------------------------------------------------------------------------------------
 
 
-def test_the_same_allergen_in_several_papers_is_one_row_that_keeps_every_difference(afx):  # noqa: F811
-    _papers(afx, [{"substance": "Latex", "reaction": "Rash", "severity": "mild", "basis": "self"}], [{"substance": " latex", "reaction": "rash"}],
-            [{"substance": "LATEX", "reaction": "anaphylaxis", "severity": "severe", "basis": "test"}], [{"substance": "latex", "reaction": "wheeze", "certainty": "suspected"}],
-            [{"substance": "Penicillin"}])
-    latex, penicillin = _rows(afx)
-    assert (latex["substance"], latex["reaction"], latex["severity"], latex["basis"], latex["papers"], latex["certainty"]) == (
-        "Latex", "Rash (mild); anaphylaxis (severe); wheeze (not confirmed)", None, "test", 4, None)
-    assert len(latex["cite"].split("; ")) == 3  # a paper that adds nothing isn't cited
-    assert penicillin["substance"] == "Penicillin"
-    assert "test, 4 papers</td>" in brief.render_html(brief.current(afx.data_root, afx.ctx.cache_db, "pa", DAY))
+def _said(fx) -> list[tuple]:
+    return [(r["substance"], r["reaction"], r["severity"]) for r in _rows(fx)]
 
 
-@pytest.mark.parametrize(("rows", "reaction", "severity"), [
-    ([("hives", "mild"), ("anaphylaxis", "severe")], "hives (mild); anaphylaxis (severe)", None),
-    ([("hives", "mild"), ("anaphylaxis", None)], "hives (mild); anaphylaxis", None),
-    ([("hives", "mild"), (None, "severe")], "hives (mild); severity: severe", None),
-    ([("hives (mild); anaphylaxis (severe)", None), (None, "severe")], "hives (mild); anaphylaxis (severe); severity: severe", None),
-    ([("hives; wheeze", "mild"), ("shock", "severe")], "hives; wheeze (all mild); shock (severe)", None),
-    ([("hives", "mild"), ("Hives", "severe")], "hives (mild); Hives (severe)", None),
-    ([("hives", "severe"), ("wheeze", "severe"), ("hives", None), (None, None)], "hives; wheeze", "severe"),
-    ([(None, "mild"), (None, None)], None, "mild"),
-])
-def test_a_merged_rows_severities_stand_beside_their_own_reactions(afx, rows, reaction, severity):  # noqa: F811
-    _papers(afx, *([{"substance": "Latex"} | {k: v for k, v in (("reaction", r), ("severity", s)) if v}] for r, s in rows))
-    (latex,) = _rows(afx)
-    assert (latex["reaction"], latex["severity"]) == (reaction, severity)
+def test_only_what_says_the_same_is_one_line(afx):  # noqa: F811
+    _papers(afx, [{"substance": "Latex", "reaction": "Rash", "severity": "mild", "basis": "self"}], [{"substance": " latex", "reaction": "rash", "severity": "MILD", "basis": "test"}],
+            [{"substance": "LATEX", "reaction": "rash", "severity": "mild", "certainty": "suspected"}], [{"substance": "latex", "reaction": "rash"}],
+            [{"substance": "Penicillin"}], [{"substance": "latex", "reaction": "anaphylaxis", "severity": "severe"}])
+    assert _said(afx) == [("Latex", "Rash", "mild"), ("latex", "rash", None), ("latex", "anaphylaxis", "severe"), ("Penicillin", None, None)]
+    first = _rows(afx)[0]
+    assert (first["basis"], first["papers"], first["certainty"]) == ("test", 3, None) and first["cite"]
+    html = brief.render_html(brief.current(afx.data_root, afx.ctx.cache_db, "pa", DAY))
+    assert "test, 3 papers</td>" in html and "(all " not in html
 
 
-def test_a_shared_code_merges_and_keeps_both_names_and_anything_less_stays_apart(afx):  # noqa: F811
-    _papers(afx, [{"substance": "Penicillin G", "rxcui": "7980", "reaction": "hives"}, {"substance": "PCN", "rxcui": "7980"}],
-            [{"substance": "Co-trimoxazole"}, {"substance": "Co trimoxazole"}, {"substance": "Penicillins"}],
-            [{"substance": "unnamed allergy", "reaction": "hives"}, {"substance": "unnamed allergy", "reaction": "wheeze"}])
-    assert sorted(r["substance"] for r in _rows(afx)) == sorted(
-        ["PCN; Penicillin G", "Co-trimoxazole", "Co trimoxazole", "Penicillins", "unnamed allergy", "unnamed allergy"])
+def test_rows_that_share_a_code_or_a_name_stand_together_and_stay_apart(afx):  # noqa: F811
+    _papers(afx, [{"substance": "Penicillin G", "rxcui": "7980", "reaction": "hives"}, {"substance": "Aspirin"}, {"substance": "PCN", "rxcui": "7980"}],
+            [{"substance": "Bee venom"}, {"substance": "penicillin g", "severity": "severe"}, {"substance": "Aspirin", "certainty": "suspected", "reaction": "itch"}])
+    assert _said(afx) == [("Aspirin", None, None), ("Aspirin", "itch", None), ("Bee venom", None, None),
+                          ("PCN", None, None), ("Penicillin G", "hives", None), ("penicillin g", None, "severe")]
+
+
+def test_a_second_substance_and_a_note_keep_their_line_beside_other_papers(page):  # noqa: F811
+    """Rows of an import beside other papers' rows of the same allergy: nothing goes missing and no severity spreads."""
+    fx, client = page
+    pen = {"text": "Penicillin", "coding": [{"system": fhir.RXNORM, "code": "7980"}]}
+    hives = {"manifestation": [{"text": "hives"}]}
+    _import(fx, {"resourceType": "AllergyIntolerance", "code": pen, "reaction": [hives | {"substance": {"text": "Latex"}}]},
+            {"resourceType": "AllergyIntolerance", "code": pen, "reaction": [hives | {"severity": "mild"}]},
+            {"resourceType": "AllergyIntolerance", "code": pen, "criticality": "high", "note": [{"text": "went into shock"}], "reaction": [{"manifestation": [{"text": "rash"}], "severity": "mild"}]})
+    _papers(fx, [{"substance": "Penicillin", "reaction": "wheeze", "severity": "severe"}])
+    assert _said(fx) == [("Penicillin", "hives", "mild"), ("Penicillin", "rash (mild); criticality: high; went into shock", None),
+                         ("Penicillin", "wheeze", "severe"), ("Penicillin; Latex", "hives", None)]
+    assert "From your papers: Penicillin, Penicillin; Latex." in client.get("/briefs?profile=pa").text  # each name once
 
 
 # ---- a denial isn't an allergy, and nothing else is taken for one ---------------------------------------------------

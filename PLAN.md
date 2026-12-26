@@ -622,7 +622,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - active issues and their trajectory, each with its history answers under their clinical terms: a "no" is a pertinent negative; the "not sure" ones come last, in a group of their own (owner, 21 Dec 2026);
   - abnormal labs (no drift from the person's own baseline: owner, 23 Dec 2026);
   - the reconciled medication and supplement list, and apart from it the ones planned but not taken today, with their next date, and the ones stopped in the last 6 months (owner, 25 Dec 2026);
-  - allergies and test-confirmed negatives (owner, 13a); the stated allergies first, then the suspected ones, each marked "(not confirmed)" in full;
+  - allergies and test-confirmed negatives (owner, 13a); each as recorded, one line only for rows whose name, reaction and severity are the same; rows of one name or one RxCUI together, the stated allergies first, then the suspected ones, each marked "(not confirmed)";
   - open possibilities: hypotheses marked "considering", each with its evidence for and against;
   - 3–5 prioritized questions, drafted through `brief questions`.
 - **Rendering:** Jinja HTML, then headless Edge to PDF. A test checks it is one page. Every current or planned medicine (name, dose and how often) and every recorded allergy prints whole, so a brief with many of them runs to another page, and the other sections, cut first, are then back at their normal length (25 Dec 2026). Save as PDF and `brief render` refuse while papers changed since the last rebuild.
