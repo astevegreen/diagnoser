@@ -524,7 +524,7 @@ def _stuff(fx):
     _verified(fx, "e000000000000001",
               lab_results=[_lab(f"{long} test {i:02d}", 500, 30, 400) for i in range(brief.LIMITS["labs"] + 5)],
               allergies=[{"substance": f"{long} {i}", "reaction": "rash and swelling of the hands", "severity": "moderate",
-                          "basis": "clinician", "page": 1} for i in range(brief.LIMITS["allergies"] + 3)],
+                          "basis": "clinician", "page": 1} for i in range(5)],  # all of them print, so few enough for one page
               follow_ups=[{"page": 1, "text": f"{long}: repeat in three months and compare with the earlier result {i}",
                            "due_by": f"2026-0{1 + i % 9}-01"} for i in range(brief.LIMITS["open_loops"] + 4)])
     # A later report that may answer the two loops printed at the tightest fit, so both print their second line.

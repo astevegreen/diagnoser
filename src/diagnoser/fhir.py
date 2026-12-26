@@ -102,8 +102,9 @@ from diagnoser.scrub import MIN_PART, Scrubber, load_identities
 
 # 2: integer, ratio, range, boolean, date and component values; 3: vital signs, vaccinations and procedures; 4: family history;
 # 5: questionnaire scores and cultures; 6: an unconfirmed condition is an idea, and an unconfirmed allergy a suspected one;
-# 7: an allergy with no name in words is kept
-EXTRACTOR_VERSION = "fhir-import-9"
+# 7: an allergy with no name in words is kept; 8 and 9: so is what stands beside a "No known allergies", and a condition with
+# no words; 10: a clinic's own code beside a "No known allergies" names no allergy
+EXTRACTOR_VERSION = "fhir-import-10"
 LOINC = "http://loinc.org"
 ICD10 = ("http://hl7.org/fhir/sid/icd-10-cm", "http://hl7.org/fhir/sid/icd-10")
 RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm"
@@ -673,35 +674,55 @@ def _unread_condition(res: dict) -> str | None:
 # SNOMED CT's codes for a stated absence, which would otherwise read as the name of an allergy.
 _NO_ALLERGY = {"716186003": "No known allergies", "409137002": "No known drug allergies", "429625007": "No known food allergies",
                "428607008": "No known environmental allergies", "160244002": "No known allergies"}
-UNNAMED = "unnamed allergy"
+SNOMED = ("http://snomed.info/sct", "urn:oid:2.16.840.1.113883.6.96")
+# The code systems whose code names a substance, so that one with no words still tells of an allergy beside a denial. A
+# clinic's own code there is mostly the denial again.
+_NAMES_SUBSTANCES = (RXNORM, *SNOMED, *ICD10, "http://fdasis.nlm.nih.gov", "http://hl7.org/fhir/sid/ndc", "http://www.whocc.no/atc",
+                     "http://hl7.org/fhir/ndfrt", "http://va.gov/terminology/medrt", "http://hl7.org/fhir/sid/cvx")
+UNNAMED = allergy_words.UNNAMED
 
 
 def _system(coding: dict) -> str:
     system = str(coding.get("system") or "")
-    return "RxNorm" if system == RXNORM else "SNOMED CT" if system == "http://snomed.info/sct" else "ICD-10" if system in ICD10 else "code"
+    return "RxNorm" if system == RXNORM else "SNOMED CT" if system in SNOMED else "ICD-10" if system in ICD10 else "code"
+
+
+def _none_coded(coding: dict) -> str | None:
+    """What a code for a stated absence says, whatever its words are: SNOMED CT's, or a clinic's own such as "no-known-allergies"."""
+    code, system = str(coding.get("code") or ""), coding.get("system")
+    if system in SNOMED or not system:
+        return _NO_ALLERGY.get(code)
+    own = system not in _NAMES_SUBSTANCES and not coding.get("display")
+    return "No known allergies" if own and allergy_words.names(code) and allergy_words.says_none(code) else None
 
 
 def _coded(concept: dict | None) -> str | None:
     """A concept with no words, by its code: "RxNorm 7980"."""
     for c in (concept or {}).get("coding", []):
         if code := c.get("code"):
-            return _NO_ALLERGY.get(str(code)) or f"{UNNAMED} ({_system(c)} {code})"
+            return _none_coded(c) or f"{UNNAMED} ({_system(c)} {code})"
     return None
 
 
 def _allergen(res: dict) -> tuple[str, bool]:
     """The best name an AllergyIntolerance gives: its own, what set off a reaction, its code. `substance` beside `reaction`
     is an older FHIR's `code`. True when it says there is none and still names what set one off, which is then the name."""
-    own = [res.get("code"), res.get("substance")]
-    set_off = [r.get("substance") for r in res.get("reaction") or []]
-    # Beside a "No known allergies", any other coding of the same resource (an RxNorm code) names something too.
-    codings = [{"coding": [c]} for concept in own for c in (concept or {}).get("coding", []) if str(c.get("code")) not in _NO_ALLERGY]
-    said = [*(n for c in set_off if (n := _label(c) or _coded(c))), *(n for c in codings if (n := _label(c) or _coded(c)))]
-    caused = list(dict.fromkeys(n for n in said if not allergy_words.says_none(n)))
+    own = [c for c in (res.get("code"), res.get("substance")) if c]
+    codings = [c for concept in own for c in concept.get("coding", [])]
+    denied = next(filter(None, map(_none_coded, codings)), None)  # the codes first: a denial's words may be in any language
+    texts = [c["text"] for c in own if c.get("text")]
     names = [n for c in own if (n := _label(c))] or [n for c in own if (n := _coded(c))][:1]
-    if (none := bool(names) and all(map(allergy_words.says_none, names))) and caused or not names:
-        names = caused  # with no name of its own, its codings hold none either
-    return "; ".join(names) or UNNAMED, none and bool(caused)
+    set_off = [n for r in res.get("reaction") or [] if (n := _label(r.get("substance")) or _coded(r.get("substance")))]
+    if not denied and not (names and any(map(allergy_words.says_none, names))):
+        return "; ".join(names or dict.fromkeys(set_off)) or UNNAMED, False
+    # Beside a denial, whatever else the resource names may be an allergy: any words, and a code of a system that names substances.
+    beside = [c.get("display") or (_coded({"coding": [c]}) if c.get("system") in _NAMES_SUBSTANCES and not _none_coded(c) else None) for c in codings]
+    # The denial's own words, which speak of allergies in any language: a "Penicillin" there isn't one.
+    meant = {str(c["display"]).strip().casefold() for c in codings if c.get("display") and _none_coded(c) and allergy_words.names(str(c["display"]))}
+    caused = list(dict.fromkeys(n for n in (*texts, *set_off, *beside) if n and not allergy_words.says_none(n) and n.strip().casefold() not in meant))
+    if caused:
+        return "; ".join(caused), True
+    return next((n for n in names if allergy_words.says_none(n)), denied), False
 
 
 def allergy(res: dict, scrub: Scrubber) -> dict | None:

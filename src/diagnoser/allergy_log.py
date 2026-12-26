@@ -554,7 +554,7 @@ def act(root: Path, profile: str, form: dict, machine: str, today: str | None = 
         substance = issues._form_text(form, "substance", SUBSTANCE_MAX, "type what the allergy is to")
         reaction = issues._form_text(form, "reaction", REACTION_MAX)
         if allergy_words.says_none(substance):
-            raise UserError("to say that there are none, press No known allergies" if NKA_PRINTS else "type what the allergy is to; with none, leave this empty")
+            raise UserError("to say that there are none, press No known allergies" if NKA_PRINTS else "to say that there are none, leave the list empty. Type only what the allergy is to")
         issues._clean(root, {"allergy": substance, "reaction": reaction})
         if substance.casefold() in (a["substance"].casefold() for a in log.added.values()):
             raise UserError("that allergy is already on the list; to change it, take it off and add it again")
