@@ -42,8 +42,9 @@ def _row(line, page: int) -> tuple:
 
 
 def beside(cfg, profile: str, paper, lines) -> dict[str, dict]:
-    """`paper_meds.beside` for diagnoses: the whole page where more than one line has the same words, so a picture never shows another line."""
-    return paper_meds.beside(cfg, profile, paper, lines, row=_row, base=path, around=_AROUND, alone=True)
+    """`paper_meds.beside` for diagnoses: the whole page where more than one line has the same words, so a picture never shows
+    another line, and no picture of a page that can't be opened, since a line can be added only while it is in sight."""
+    return paper_meds.beside(cfg, profile, paper, lines, row=_row, base=path, around=_AROUND, strict=True)
 
 
 def router(state) -> APIRouter:
@@ -136,7 +137,7 @@ def router(state) -> APIRouter:
             line = step.line(line_id)
         except paper_diagnoses.Moved as exc:
             return lines(request, cfg, profile, step, 404, exc)
-        if do not in ("add", "listed") or line.state == "add" or (line.state == "same" and do == "add") or step.files_skipped:
+        if do not in ("add", "listed") or line.state == "add" or (line.same and do == "add") or step.files_skipped:
             return RedirectResponse(path(profile, doc_id), status_code=303)
         if do == "add" and not seen(cfg, profile, step, line):
             return lines(request, cfg, profile, step, 409, UserError(_UNSEEN))

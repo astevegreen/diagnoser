@@ -83,6 +83,8 @@ def test_each_diagnosis_is_offered_in_the_letters_words_beside_its_printed_line(
         crop = f"{_url(row)}/page/1.png"
         assert f'<img src="{crop}"' in page and c.get(crop).content.startswith(b"\x89PNG")
         assert page.index(crop) < page.index(f'{_url(row)}?do=add')  # the printed line comes before the button
+        figure = next(f for f in re.findall(r"<figure.*?</figure>", page, re.S) if crop in f)
+        assert f'<a href="/review/pa/{PAPER}/page/1.png">See the whole page</a>' in figure
     assert "“no”, “family history of”, “rule out”, “suspected” or “resolved”" in text
     assert "checked>" not in page and _titles(letter) == {}
 
@@ -120,6 +122,68 @@ def test_nothing_can_be_added_while_the_paper_cant_be_shown(home):  # noqa: F811
     assert c.get(f"{_url(DIAB)}?do=add").status_code == 409
     r = _add(c, DIAB)
     assert r.status_code == 409 and "so nothing can be added from it" in html.unescape(r.text) and _titles(home) == {}
+
+
+def _spoil(fx, how):
+    """The paper's file as a computer can find it one day; the inventory's copy of its hash follows only for `damaged`."""
+    from diagnoser.inventory import Inventory, sha256_file
+
+    at = fx.data_root / "private" / "inventory.json"
+    inv = Inventory.load_or_empty(at)
+    entry = inv.entries[PAPER]
+    path = fx.ctx.load().raw_roots[entry.root] / entry.path
+    if how == "gone":
+        return path.unlink()
+    path.write_bytes(path.read_bytes() + b" " if how == "changed" else b"%PDF-1.7 not a page in it")
+    if how == "damaged":
+        entry.sha256 = sha256_file(path)
+        at.write_text(inv.to_json(), encoding="utf-8")
+
+
+@pytest.mark.parametrize("how", ["changed", "damaged", "gone", "past the end"])
+def test_a_page_that_cant_be_opened_is_not_in_sight(letter, how):
+    c = _client(letter)
+    assert c.get(f"{_url(DIAB)}?do=add").status_code == 200
+    if how == "past the end":
+        _write(letter, PAPER, {**DIAB, "page": 2}, ASTH)
+    else:
+        _spoil(letter, how)
+    page = _page(c)
+    assert f"{_url(DIAB)}?do=add" not in page and "can’t be added here while the paper can’t be shown" in page and "/page/2.png" not in page
+    assert (f"{_url(ASTH)}?do=add" in page) == (how == "past the end") and ("<img" in page) == (how == "past the end")  # no broken picture
+    assert c.get(f"{_url(DIAB)}?do=add").status_code == 409
+    assert _add(c, DIAB).status_code == 409 and _titles(letter) == {}
+    assert _post(c, _url(DIAB), do="leave").status_code == 303
+
+
+def test_a_photo_is_in_sight_only_while_it_can_be_drawn(home):  # noqa: F811
+    from PIL import Image
+
+    from diagnoser.inventory import Inventory, sha256_file
+
+    _pdf(home, PAPER, "-")
+    at = home.data_root / "private" / "inventory.json"
+    inv = Inventory.load_or_empty(at)
+    entry = inv.entries[PAPER]
+    path = home.ctx.load().raw_roots[entry.root] / f"{PAPER}.png"
+    Image.new("RGB", (60, 40), "white").save(path)
+    entry.path, entry.kind, entry.format, entry.sha256 = path.name, "image", "png", sha256_file(path)
+    at.write_text(inv.to_json(), encoding="utf-8")
+    cfg = home.ctx.load()
+    assert review.pages_shown(cfg, PAPER, [1, 2]) == {1} and review.page_png(cfg, PAPER, 1)
+    path.write_bytes(path.read_bytes()[:40])
+    assert review.pages_shown(cfg, PAPER, [1]) == set()
+    entry.sha256 = sha256_file(path)
+    at.write_text(inv.to_json(), encoding="utf-8")
+    assert review.pages_shown(cfg, PAPER, [1]) == set()
+
+
+def test_a_paper_with_many_lines_is_read_a_fixed_number_of_times(home, monkeypatch):  # noqa: F811
+    _pdf(home, PAPER, *(f"Finding {n}" for n in range(10)))
+    _write(home, PAPER, *({"label": f"Finding {n}"} for n in range(10)))
+    opened, real = [], review._open_checked_pdf
+    monkeypatch.setattr(review, "_open_checked_pdf", lambda *a: opened.append(1) or real(*a))
+    assert _page(_client(home)).count("?do=add") == 10 and len(opened) == 2
 
 
 def test_only_papers_a_person_checked_are_asked_about(home):  # noqa: F811
@@ -188,6 +252,27 @@ def test_an_issue_added_from_a_letter_is_the_same_in_the_database_as_a_typed_one
     assert _lid(DIAB) not in everything and "from_condition" not in everything
 
 
+def test_a_brief_says_the_same_of_it_as_of_a_typed_one(letter):
+    from diagnoser import brief, trends
+
+    c = _client(letter)
+    _add(c, DIAB, onset_partial="2019")
+    issues.act(letter.data_root, "pa", {"action": "create", "title": "Gout", "onset_partial": "2019"}, "desktop")
+    rebuild.run_rebuild(letter.ctx, letter.ctx.load())
+    conn = trends.open_cache(letter.ctx.cache_db)
+    conn.row_factory = None
+    try:
+        made = brief.assemble(conn, "pa", "2026-04-01")
+    finally:
+        conn.close()
+    by = {i["title"]: i for i in made["sections"]["issues"]["rows"]}
+    added, typed = ({k: v for k, v in by[t].items() if k not in ("title", "issue_id")} for t in ("Type 2 diabetes", "Gout"))
+    assert added == typed and added["onset"] == "2019"
+    page = brief.render_html(made)
+    lines = {t: next(x for x in page.splitlines() if t in x) for t in ("Type 2 diabetes", "Gout")}
+    assert lines["Type 2 diabetes"].replace("Type 2 diabetes", "Gout") == lines["Gout"] and PAPER not in page
+
+
 def test_picking_an_issue_changes_no_issue_and_undo_asks_again(letter):
     c = _client(letter)
     for title in ("Bad knee", "Diabetes (sugar)"):
@@ -237,14 +322,53 @@ def test_two_letters_with_the_same_diagnosis_make_one_issue(letter):
     assert _add(c, DIAB).status_code == 409 and len(_titles(letter)) == 1  # the same form pressed again
 
 
-def test_the_same_words_left_on_one_letter_arent_asked_again_on_the_next(letter):
-    _write(letter, OTHER, DIAB, {**DIAB, "status": "confirmed"}, day="2026-03-20")
+def test_not_mine_on_one_letter_leaves_the_same_words_waiting_on_every_other(letter):
+    """"Mother: diabetes" is not mine; the letter that says it of the person must still ask."""
+    _write(letter, THIRD, DIAB, day="2026-01-10")
+    _write(letter, OTHER, DIAB, day="2026-03-20")
     c = _client(letter)
     _post(c, _url(DIAB), do="leave")
+    assert _states(letter) == ["leave", "waiting"] and _states(letter, OTHER) == _states(letter, THIRD) == ["waiting"]
+
+
+def test_the_same_words_added_or_picked_on_one_letter_need_no_answer_on_the_next(letter):
+    _write(letter, OTHER, DIAB, {**DIAB, "status": "confirmed"}, day="2026-03-20")
+    c = _client(letter)
+    _add(c, DIAB, title="Diabetes, from the clinic")
     assert _states(letter, OTHER) == ["carried", "waiting"]  # other words beside it are another line
-    assert "You answered the same words on another paper: not now, or not mine" in _text(_page(c, OTHER))
-    _post(c, _url(DIAB), do="open")
-    assert _states(letter, OTHER) == ["waiting", "waiting"]
+    page = _page(c, OTHER)
+    made = _titles(letter)["Diabetes, from the clinic"]
+    assert "You answered the same words on another paper: add it to my issues" in _text(page) and f'#issue-{made["issue_id"]}' in page
+    _post(c, _url(ASTH), do="listed", issue_id=made["issue_id"])
+    _write(letter, THIRD, ASTH)
+    assert _states(letter, THIRD) == ["carried"]
+    _post(c, _url(ASTH), do="open")
+    assert _states(letter, THIRD) == ["waiting"]
+
+
+def _doubt(fx, doc_id, row, kind="may_be_relatives"):
+    staged = fx.data_root / "staging" / "pa" / f"{doc_id}.json"
+    staged.parent.mkdir(parents=True, exist_ok=True)
+    staged.write_text(json.dumps({"status": "verified", "record": {"conditions": [row]}, "checks": [{"table": "conditions", "index": 0, "kind": kind}]}), encoding="utf-8")
+
+
+def test_a_line_review_marked_always_waits(letter):
+    """Marked as maybe a relative's: neither an answer on another letter nor an issue of that name settles it."""
+    c = _client(letter)
+    _add(c, DIAB)
+    _add(c, ASTH, title="Asthma as a child", over="1")
+    _pdf(letter, OTHER, "Mother: type 2 diabetes")
+    for row in (DIAB, ASTH):
+        _write(letter, OTHER, row, day="2026-03-20")
+        assert _states(letter, OTHER) == [{"Type 2 diabetes": "same", "Asthma": "carried"}[row["label"]]]
+        _doubt(letter, OTHER, row)
+        assert _states(letter, OTHER) == ["waiting"] and "Marked on Review" in _page(c, OTHER)
+    _write(letter, OTHER, DIAB, day="2026-03-20")
+    _doubt(letter, OTHER, DIAB)
+    page = _page(c, OTHER)
+    assert "Your issues have this name already." in page and "?do=add" not in page and "?do=listed" in page  # it can't be added twice
+    _post(c, _url(DIAB, OTHER), do="leave")
+    assert _states(letter, OTHER) == ["leave"]
 
 
 def test_an_identifier_typed_into_the_name_is_refused(letter, monkeypatch):
@@ -281,9 +405,22 @@ def test_an_issue_added_from_words_that_were_corrected_is_pointed_out(letter):
     _write(letter, PAPER, {"label": "Type 2 diabetes ruled out in 2020"}, revision=2)
     page = _text(_page(c))
     assert "Check these on your list" in page and "it was corrected since" in page
+    assert "Named on your paper" not in _text(c.get("/issues?profile=pa").text)  # the paper doesn't name it now
     made = _titles(letter)["Type 2 diabetes"]
     issues.act(letter.data_root, "pa", {"action": "close", "issue_id": made["issue_id"]}, "desktop")
     assert "Check these on your list" not in _page(c)
+
+
+@pytest.mark.parametrize("corrected", [{"label": "Type II diabetes"}, {**DIAB, "status": "active"}])
+def test_saying_that_the_corrected_words_are_that_issue_ends_the_reminder(letter, corrected):
+    """The second keeps the issue's own name, and is asked about all the same: it could read "ruled out" now."""
+    c = _client(letter)
+    _add(c, DIAB)
+    _write(letter, PAPER, corrected, revision=2)
+    assert _states(letter) == ["waiting"] and "Check these on your list" in _page(c)
+    _post(c, _url(corrected), do="listed", issue_id=_titles(letter)["Type 2 diabetes"]["issue_id"])
+    assert "Check these on your list" not in _page(c) and _step(letter).paper.gone == [] and not _step(letter).paper.waiting
+    assert "Named on your paper" in _text(c.get("/issues?profile=pa").text)
 
 
 def test_a_paper_filed_under_the_other_person_waits_for_them_and_comes_back_answered(rfx):  # noqa: F811

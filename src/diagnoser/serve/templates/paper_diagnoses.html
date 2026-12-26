@@ -24,6 +24,7 @@
 <section id="what-changed">
   <h2>Check these on your list</h2>
   <ul class="med-list">{% for i in paper.gone %}<li><strong>{{ i.title }}</strong><br><span class="muted">You added this from words that this paper doesn’t have now: it was corrected since.</span></li>{% endfor %}</ul>
+  {% if waiting %}<p>Is it one of the lines below? Then answer “It’s already on my list” there.</p>{% endif %}
   <p>Is one of them wrong? <a href="{{ issue_link }}">Close it or change it on Issues</a>.</p>
 </section>
 {% endif %}

@@ -7,8 +7,9 @@
 {{ compare(x, it, kind, profile, thing="line", wrong="Look for words before it, after it or in a heading above it that change what it says, such as “no”, “family history of”, “rule out”, “suspected” or “resolved”. The reading can miss them.") }}
 {%- endmacro %}
 {% macro dx_answers(x, it, step, home) -%}
+{% if x.same and x.waiting %}<p>Your issues have this name already{% if x.same.status == "closed" %} (closed){% endif %}.</p>{% endif %}
 <ul class="answer-list">
-  {% if x.state != "same" %}
+  {% if not x.same %}
   {% if it.pictures or it.text %}<li><a class="btn-link secondary big" href="{{ home }}/{{ x.id }}?do=add">Add it to my issues</a></li>
   {% else %}<li class="muted">It can’t be added here while the paper can’t be shown.</li>{% endif %}
   {% endif %}

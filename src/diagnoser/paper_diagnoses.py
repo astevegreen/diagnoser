@@ -17,8 +17,10 @@ isn't mine" still has its answers. The answers are the person's: a paper filed u
   or `open`, which takes either back). The last one per line stands.
 
 A line whose words are an issue's title, now or before, needs no answer (`same`): a title is used once, so it can't be added twice. One
-answered on another paper in the very same words needs none either (`carried`), and can be answered here too. An issue added from words
-the paper no longer has is named (`gone`): only the person can say whether it still belongs on their list.
+that was added or picked on another paper in the very same words needs none either (`carried`), while that issue is there. "Not now, or
+not mine" stays with its own paper: the next letter may say the same words of the person, not of their mother. A line that Review
+marked always waits. An issue added from words the paper no longer has is named (`gone`) until the person says that a line
+the paper has now is that issue, or closes it.
 
 Read from the files, so it is right before any Update database."""
 
@@ -76,6 +78,7 @@ class Line:
     state: str = "waiting"  # waiting, add, listed, leave, same, carried
     choice: str = ""  # the answer that stands, here or (`carried`) on another paper
     issue: dict | None = None
+    same: dict | None = None  # the issue that has these words as its title, so it can't be added again
 
     @property
     def waiting(self) -> bool:
@@ -221,15 +224,26 @@ def _add_marks(root: Path, profile: str, paper: Paper) -> None:
     """Put beside each line what Review doubted about those very words."""
     from diagnoser import review
 
+    path = review.staging_path(root, profile, paper.doc_id)
     try:
-        kept = json.loads(review.staging_path(root, profile, paper.doc_id).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        at = path.stat()
+        found = _marked_file(path, at.st_mtime_ns, at.st_size)
+    except OSError:
         return
-    for m in marked(kept) if isinstance(kept, dict) else ():
-        said = review.CHECK_LABELS.get(m["kind"], m["kind"].replace("_", " "))
+    for lid, kind in found:
+        said = review.CHECK_LABELS.get(kind, kind.replace("_", " "))
         for x in paper.lines:
-            if x.id == m["line"] and said not in x.marks:
+            if x.id == lid and said not in x.marks:
                 x.marks.append(said)
+
+
+@lru_cache(maxsize=2048)
+def _marked_file(path: Path, _mtime: int, _size: int) -> tuple[tuple[str, str], ...]:
+    try:
+        kept = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return ()
+    return tuple((m["line"], m["kind"]) for m in marked(kept)) if isinstance(kept, dict) else ()
 
 
 # ---- the answers -----------------------------------------------------------------------
@@ -260,30 +274,36 @@ def _load(root: Path, profile: str, book: issues.Book | None = None) -> tuple[li
     evs = [ev for _who, ev in evs]
     drops = rowdrop._fold([ev for ev in evs if ev["kind"] in (rowdrop.KIND, rowkey.REVISED)], records)
     said = _answers(ev for ev in evs if ev["kind"] in (ANSWERED, issues.REPORTED))
-    elsewhere: dict[str, dict] = {}  # the same words answered on any paper, the last one read
+    elsewhere: dict[str, dict] = {}  # the same words added or picked on any paper, the last one read
     for (_doc, lid), a in said.items():
-        if a["choice"] != OPEN:
+        if a["choice"] in (ADD, LISTED) and a["issue_id"] in mine:
             elsewhere[lid] = a
     papers = []
     for doc_id, rec in records.items():
         day = rec.get("doc_date") if isinstance(rec.get("doc_date"), str) else ""
         paper = Paper(doc_id, rec.get("doc_type"), day, rec["source_kind"], rec.get("date_order") == "day_first",
                       _lines(doc_id, rec, drops.get(doc_id, {}).get(TABLE, set())))
+        _add_marks(root, profile, paper)
+        now = {x.id for x in paper.lines}
+        lost = [a["issue_id"] for (d, lid), a in said.items() if d == doc_id and lid not in now and a["choice"] == ADD
+                and mine.get(a["issue_id"], {}).get("status") == "active"]
         for x in paper.lines:
+            x.same = mine.get(book.titles.get((profile, issues._fold(x.label[:issues.TEXT_MAX]))))
             a = said.get((doc_id, x.id))
             if a and a["choice"] == ADD and a["issue_id"] not in mine:  # another computer's issue took that title first
                 a = None
             if a and a["choice"] != OPEN:
                 x.state = x.choice = a["choice"]
                 x.issue = mine.get(a["issue_id"])
-            elif same := book.titles.get((profile, issues._fold(x.label[:issues.TEXT_MAX]))):
-                x.state, x.issue = "same", mine.get(same)
+            elif x.marks or (x.same and x.same["issue_id"] in lost):
+                continue  # only the person can say
+            elif x.same:
+                x.state, x.issue = "same", x.same
             elif a is None and x.id in elsewhere:
                 a = elsewhere[x.id]
-                x.state, x.choice, x.issue = "carried", a["choice"], mine.get(a["issue_id"])
-        now = {x.id for x in paper.lines}
-        added = [mine.get(a["issue_id"]) for (d, lid), a in said.items() if d == doc_id and lid not in now and a["choice"] == ADD]
-        paper.gone = [i for i in added if i is not None and i["status"] == "active"]
+                x.state, x.choice, x.issue = "carried", a["choice"], mine[a["issue_id"]]
+        stand = {x.issue["issue_id"] for x in paper.lines if x.issue}
+        paper.gone = [mine[i] for i in lost if i not in stand]
         if paper.lines or paper.gone:
             papers.append(paper)
     papers.sort(key=lambda p: p.doc_id)
@@ -302,7 +322,6 @@ def step(root: Path, profile: str, doc_id: str) -> Step | None:
     paper = next((p for p in every if p.doc_id == doc_id), None)
     if paper is None:
         return None
-    _add_marks(root, profile, paper)
     return Step(every, paper, listed, skipped)
 
 
@@ -311,7 +330,7 @@ def for_issues(root: Path, profile: str, book: issues.Book) -> tuple[dict[str, l
     out: dict[str, list[Paper]] = {}
     every = _load(root, profile, book)[0]
     for p in every:
-        for i in [x.issue for x in p.lines if x.state in (ADD, LISTED)] + p.gone:
+        for i in (x.issue for x in p.lines if x.state in (ADD, LISTED)):
             if i is not None and p not in out.setdefault(i["issue_id"], []):
                 out[i["issue_id"]].append(p)
     return out, every

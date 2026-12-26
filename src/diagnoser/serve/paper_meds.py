@@ -44,10 +44,11 @@ def _row(line, page: int) -> tuple:
     return "med_mentions", 0, page, {"name_raw": line.name, "dose_raw": line.dose}
 
 
-def beside(cfg, profile: str, paper, lines, *, row=_row, base=path, around: int = 1, alone: bool = False) -> dict[str, dict]:
+def beside(cfg, profile: str, paper, lines, *, row=_row, base=path, around: int = 1, strict: bool = False) -> dict[str, dict]:
     """line id -> what stands beside it to compare with: `pictures` ({"src", "page"}, the crop where the row is found on
     its page, else the page), or `text` (a note's own numbered lines, with `around` more each side), or neither. `row` gives what to look for on the page
-    and `base` the step's address, for the diagnoses (paper_diagnoses.py); `alone` is `review.found_crop_png`'s."""
+    and `base` the step's address, for the diagnoses (paper_diagnoses.py). `strict`: only pages that are sure to be shown
+    (`review.pages_shown`), and a crop only where it can't be of another line (`alone` in `review.found_crop_png`)."""
     from diagnoser import review
     from diagnoser.extract import locate
     from diagnoser.inventory import Inventory
@@ -62,8 +63,11 @@ def beside(cfg, profile: str, paper, lines, *, row=_row, base=path, around: int 
         except (UserError, OSError):  # the page then says that no picture can be shown
             return out
         spots = [(x, n) for x in lines for n in x.pages]
+        if strict:
+            shown = review.pages_shown(cfg, paper.doc_id, {n for _x, n in spots})
+            spots = [(x, n) for x, n in spots if n in shown]
         table = row(lines[0], 1)[0] if lines else ""
-        found = review.row_crop_boxes(cfg, paper.doc_id, [(table, i, n, row(x, n)[3]) for i, (x, n) in enumerate(spots)], alone)
+        found = review.row_crop_boxes(cfg, paper.doc_id, [(table, i, n, row(x, n)[3]) for i, (x, n) in enumerate(spots)], strict)
         for i, (x, n) in enumerate(spots):
             src = f"{base(profile, x.doc_id)}/{x.id}/page/{n}.png" if (table, i) in found else f"/review/{profile}/{x.doc_id}/page/{n}.png"
             out[x.id]["pictures"].append({"src": src, "page": n, "crop": (table, i) in found})

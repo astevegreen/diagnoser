@@ -2932,6 +2932,45 @@ def page_png(cfg, doc_id: str, page: int, dpi: int = PAGE_DPI) -> bytes:
         return doc[page - 1].get_pixmap(dpi=dpi).tobytes("png")
 
 
+def pages_shown(cfg, doc_id: str, wanted: Iterable[int]) -> set[int]:
+    """Which of these pages `page_png` can show now: the file is the one the inventory saw, and each page was really drawn, very
+    small. The file is read once, however many pages are asked about."""
+    from diagnoser.extract import locate
+    from diagnoser.pdflib import pymupdf
+
+    out: set[int] = set()
+    try:
+        entry = Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json").entries.get(doc_id)
+        if entry is not None and entry.kind == IMAGE:
+            base = cfg.raw_roots.get(entry.root)
+            path = locate(base, entry.path) if base else None
+            if path is None or hashlib.sha256(path.read_bytes()).hexdigest() != entry.sha256:
+                return out
+            for n in wanted:
+                try:
+                    with pictures.page_document(path, entry.format, n) as doc:
+                        doc[0].get_pixmap(dpi=_TINY_DPI)
+                    out.add(n)
+                except Exception:  # noqa: BLE001  this page only
+                    continue
+            return out
+        doc = _open_checked_pdf(cfg, doc_id)
+        if doc is None:
+            return out
+        with doc:
+            for n in wanted:
+                if 1 <= n <= doc.page_count:
+                    try:
+                        doc[n - 1].get_pixmap(dpi=_TINY_DPI)
+                        out.add(n)
+                    except Exception:  # noqa: BLE001
+                        continue
+    except Exception:  # noqa: BLE001  a locked, damaged or missing file: MuPDF's errors derive straight from Exception
+        return out
+    return out
+
+
+_TINY_DPI = 9
 CROP_DPI = 150
 _CROP_TOKEN = re.compile(r"[a-z0-9]+")
 
