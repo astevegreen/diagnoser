@@ -1385,7 +1385,7 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
             u = unmatched.setdefault(c["name"].casefold(), {"name": c["name"], "count": 0, "last": "", "signs_unread": []})
             u["count"] += 1
             u["signs_unread"] += c["signs_unread"]
-            u["last"] = max(u["last"], c["ts"])
+            u["last"] = max(u["last"], day_of(c))
     flags = [h | {"banner": h.get("banner") or redflags.banner(h["rule_id"], book.rules), "title": titles.get(h["issue_id"] or "", "")}
              for h in book.open_hits(profile)]
     return {"active": out_active, "closed": out_closed,

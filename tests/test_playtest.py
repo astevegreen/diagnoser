@@ -63,6 +63,30 @@ print(keyring.get_password("diagnoser", "x"), os.environ["USERNAME"], events.now
     assert world.notes()["keyring"] == {"diagnoser/x": "y"}
 
 
+@pytest.mark.parametrize("day", ["2027-01-04", "2027-07-20"])
+@pytest.mark.parametrize("hour", [0, 23])
+def test_the_moved_clock_gives_one_day_whichever_way_it_is_asked(day, hour):
+    """Just before and after midnight, with summer time starting or ending between the real day and the moved one."""
+    code = """
+import sys, datetime as dt
+from playtest import clock
+real, day, hour = dt.datetime, dt.date.fromisoformat(sys.argv[1]), int(sys.argv[2])
+class Fixed(real):
+    @classmethod
+    def now(cls, tz=None):
+        at = real(2026, 12, 26, hour, 30)
+        return at.astimezone(tz) if tz else at
+clock._real_datetime = Fixed
+clock._load_app = lambda: None
+clock.install(day)
+from datetime import date, datetime, timezone
+print(date.today(), datetime.now().date(), datetime.now(timezone.utc).astimezone().date(), datetime.now().hour)
+"""
+    done = subprocess.run([sys.executable, "-c", code, day, str(hour)], cwd=REPO, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert done.stdout.split() == [day, day, day, str(hour)]
+
+
 def test_a_machine_holds_only_the_papers_that_have_arrived(tmp_path):
     world = build(tmp_path / "pc", "linda", FIRST)
     assert {p.name for p in world.medical.iterdir()} == {"Blood test.pdf", "Doctor visit letter.pdf"}

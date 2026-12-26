@@ -60,7 +60,7 @@
   {% if model.proposals %}
   {% for p in model.proposals %}
   <div class="maprow">
-    <p><strong><code>{{ p.profile }}/{{ p.source }}</code></strong> <span class="muted">proposed {{ p.ts[:10] }}</span></p>
+    <p><strong><code>{{ p.profile }}/{{ p.source }}</code></strong> <span class="muted">proposed {{ p.ts | local_day }}</span></p>
     {% if p.preview %}
     <p class="muted">First {{ p.preview | length }} parsed row(s):</p>
     <div class="scroll">

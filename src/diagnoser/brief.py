@@ -560,7 +560,7 @@ def _set_cells(r: dict, row: dict) -> dict:
         unit, bounds = r["unit_std"] or "", _set_bounds(r)
         if bounds and (r["unit_raw"] or "").strip().casefold() != unit.strip().casefold():
             bounds = f"{bounds} {unit}".strip()
-        changed = (str(r["set_accepted_at"] or "")[:10] or True) if r["set_changed"] else None  # True: for agents, without the day
+        changed = (local_day(r["set_accepted_at"]) or True) if r["set_changed"] else None  # True: for agents, without the day
         return {"range": bounds, "flag": SET_FLAG_WORDS[status] + beside,
                 "range_kind": r["set_kind"], "verdict": status,
                 "_source": (r["set_body"], r["set_document"], r["set_year"], changed)}

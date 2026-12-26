@@ -47,6 +47,7 @@ from html import escape
 from pathlib import Path
 
 from diagnoser import signals, trust
+from diagnoser.dates import local_day
 
 LOINC_PATTERN = r"\d{1,7}-\d"
 
@@ -428,7 +429,7 @@ def _cite(r) -> str:
     """A set range's source and year, as every set figure carries them, and the day the owner changed its numbers."""
     text = f"{plain(str(r['set_body']))}, {plain(str(r['set_document']))}, {r['set_year']}"
     if r["set_changed"]:
-        text += f" · changed by you on {plain(str(r['set_accepted_at'] or '')[:10])}"
+        text += f" · changed by you on {plain(local_day(r['set_accepted_at']))}"
     return text
 
 

@@ -44,6 +44,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from diagnoser import allergy_words, docname, events, rowkey, set_ranges
+from diagnoser.dates import local_day
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, iter_files
 from diagnoser.records import RECORD_COLUMNS
@@ -189,7 +190,7 @@ def replay(evs: Iterable[dict]) -> Log:
     for ev in evs:
         kind, ident = ev.get("kind"), ev.get("id")
         if kind == NONE:
-            log.none = {"id": str(ident), "date": str(ev.get("date") or str(ev.get("ts"))[:10]), "shown": {str(k) for k in ev.get("shown") or ()}}
+            log.none = {"id": str(ident), "date": str(ev.get("date") or local_day(ev.get("ts"))), "shown": {str(k) for k in ev.get("shown") or ()}}
         elif kind == NONE_UNDONE:
             log.none = None
         elif kind == ADDED:
@@ -438,7 +439,7 @@ def _logged(evs: list[dict]) -> Iterator[dict]:
             where = next((w for start, w in _WHERE if str(ev.get("kind")).startswith(start)), "your entries")
             about = medicine or issues.get(str(ev.get("issue_id")), "")
             yield _mention(allergy_words.key(str(ev.get("id") or ev.get("ts")), str(ev.get("kind")), at, medicine, text), text,
-                           f"What you logged: {where}", ", ".join(filter(None, (about if about != text else "", str(ev.get("ts"))[:10]))))
+                           f"What you logged: {where}", ", ".join(filter(None, (about if about != text else "", local_day(ev.get("ts"))))))
 
 
 def _asked(root: Path, profile: str) -> Iterator[dict]:

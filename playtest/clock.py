@@ -28,7 +28,7 @@ def _load_app() -> None:
 
 def install(day: _real_date) -> None:
     _load_app()
-    offset = day - _real_date.today()
+    offset = day - _real_datetime.now().date()
 
     class _AnyDate(type):
         def __instancecheck__(cls, obj):
@@ -41,13 +41,17 @@ def install(day: _real_date) -> None:
     class date(_real_date, metaclass=_AnyDate):
         @classmethod
         def today(cls):
-            d = _real_date.today() + offset
+            d = _real_datetime.now() + offset
             return cls(d.year, d.month, d.day)
 
     class datetime(_real_datetime, metaclass=_AnyDatetime):
         @classmethod
         def now(cls, tz=None):
-            t = _real_datetime.now(tz) + offset
+            # Moved as local time, then given its zone. Moving a UTC time by whole days is an hour off once summer time
+            # starts or ends in between, so a UTC stamp near midnight would be another day than `today`.
+            t = _real_datetime.now() + offset
+            if tz is not None:
+                t = t.astimezone(tz)
             return cls(t.year, t.month, t.day, t.hour, t.minute, t.second, t.microsecond, tzinfo=t.tzinfo, fold=t.fold)
 
         @classmethod

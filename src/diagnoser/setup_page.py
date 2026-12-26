@@ -53,7 +53,7 @@ from diagnoser import (
 from diagnoser.config import (
     EXTRACT_PAGE_CEILING, SECOND_MODEL_RE, ConfigError, Context, MachineConfig, same_model, validate_exclude_pattern,
 )
-from diagnoser.dates import normalize_compact_date, normalize_valid_compact_date
+from diagnoser.dates import local_day, normalize_compact_date, normalize_valid_compact_date
 from diagnoser.errors import UserError, log_exception, redact
 from diagnoser.paths import _canon, atomic_write_text, is_exclude_pattern, is_within, nfc
 from diagnoser.serve.tasks import TaskCancelled
@@ -541,11 +541,11 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     agent_done = bool(cfg.agent_settings.settled)
     agent_optional = bool(cfg.agent_settings.not_used and not cfg.agent_settings.confirmed)
     if cfg.agent_settings.confirmed:
-        agent_status = f"Confirmed on {cfg.agent_settings.confirmed_at}."
+        agent_status = f"Confirmed on {local_day(cfg.agent_settings.confirmed_at)}."
     elif cfg.agent_settings.not_used:
-        agent_status = "Skipped — you marked that you don't use Claude or Antigravity on this computer. Agent read commands stay blocked."
+        agent_status = "Skipped — you marked that you don't use Claude or Antigravity on this computer. AI tools can't read your records through Diagnoser."
     else:
-        agent_status = "Confirm that AI training and telemetry are turned off before using AI read tools."
+        agent_status = "Confirm that AI training and telemetry are turned off before an AI tool reads your records."
     steps.append(SetupStep(
         id="agent_settings",
         number=4,
