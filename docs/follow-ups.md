@@ -807,3 +807,22 @@ Still to check:
 
 - [x] **The full review of the v2 work**, done 25 Dec 2026 on `7a57678` (Steps 1 to 3). What it found beyond the items above, fixed on the same branch: body scans, heart, lung and sleep tests, vital signs, gut bacteria, the issue timeline and the Rows page showed automatic values with no mark; a visit note counted as a lab's first full review; a letter quoting results could be read automatically; a mapped table counted as checked by a person, though only a sample is; confirming a row of the audit sample brought up the next one, without end; correcting a document read automatically lost its warnings; Setup offered auto-read without saying that no model had passed.
 - [x] **The changed pages in a browser**, done 25 Dec 2026 on invented data: Review with flagged rows, crops and folded lists, Rows, Trends, Briefs, the audit sample, Setup, Home with and without people, the quick note, Medications, LOINC map and the Extract page's folder defaults. What it found is fixed: the brief showed a broken picture for a value nobody checked.
+
+## From checking medicines and allergies against the paper (`fix/mark-medicine-misreads`, 26 Dec 2026)
+
+Measured on invented papers read right: 3 marks on the 71 playtest papers (61 medicine lines), all on lines that weren't read in full: "Avoid aspirin and ibuprofen", "Amoxicillin not given because of the penicillin allergy", and "first tablet 36 hours after the last ramipril". Such advice, naming a medicine the person doesn't take, is the usual extra mark.
+
+- [ ] **What the checks on medicines still miss** (technical), all in `medicine_lines.py`:
+  - a page that prints two amounts or both "started" and "stopped" beside one medicine: any of them passes;
+  - "how to take it" that is neither a number, a time nor "how often": by mouth, with food, before meals, a reason, a side of the body;
+  - a misread allergy marks no row: the printed line is quoted instead when its name or its reaction wasn't read. A misread severity shows nowhere;
+  - on a scan, a name with one letter read otherwise passes as the local OCR's slip, unless both are usual medicines' names. A salt or a kind of release (tartrate, XL) that wasn't read is quoted only when it follows the name;
+  - a combination read as one of its parts at the same strength ("Losartan HCTZ 50 mg" read as "Losartan 50 mg"), unless the other part is a usual medicine's full name;
+  - in a letter's sentence, a second allergy after a longer aside ("allergic to penicillin. The same goes for latex"), and the other way round a short aside after "and" that isn't an allergy may be quoted;
+  - a second allergy printed in brackets after one that was read, "Penicillin (latex)", unless it is a usual medicine's name;
+  - a list that runs on to the next page has no heading there, so only a line with a strength or a usual medicine's name is quoted. The same goes for a bare brand name in a letter;
+  - in a laboratory's report, or a text the person or an AI wrote, only what stands under a printed heading is quoted.
+- [ ] **A poor scan's second reading doesn't compare medicines or allergies** (technical). `compare_passes` and its kin cover results, measurements, events, relatives and the scored tables.
+- [ ] **No box on Review for a medicine or an allergy nobody read** (technical). Review says to add it under Medications or Briefs. A button beside the quoted line, as a result has, would keep its source.
+- [ ] **Papers already waiting in Review get these marks only when they are read again** (technical, low). Checking them on opening needs the original file and, for a scan, the local OCR.
+- [ ] **A text kept as a local note is not checked** (technical, low): nothing was read from it, so nothing says that it names a medicine.

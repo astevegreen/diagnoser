@@ -94,7 +94,7 @@ from pathlib import Path
 from diagnoser.config import EXTRACT_PAGE_CEILING
 from diagnoser.checks import (EVENTS, Check, check_dates, check_events, check_family, check_flags, check_homes, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, check_doubts,
                               check_skin_allergies, check_wrong_person, comparator, page_dates, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number, unread_result_rows)
-from diagnoser import cultures, date_order, doclines, family, ideas, left_out, questionnaires, sending, textdoc
+from diagnoser import cultures, date_order, doclines, family, ideas, left_out, medicine_lines, questionnaires, sending, textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, is_iso_day, read_event_date
 from diagnoser.errors import UserError
@@ -160,6 +160,7 @@ class ExtractReport:
     idea_rows: int = 0  # causes, tests and treatments somebody only thought of
     poor_pages: int = 0
     uncited_lines: int = 0  # lines of text documents holding a number that no row cites
+    unread_medicines: int = 0  # printed lines about a medicine or an allergy that no row covers in full (medicine_lines.py)
     unread_lines: int = 0  # printed lines on digital pages that look like a result and match no row read (left_out.py)
     unread_rows: int = 0  # results-table rows on PDF or scan pages holding a number that no row read
     checks: dict[str, int] = field(default_factory=dict)
@@ -522,7 +523,7 @@ def stage(
     } | ({"quality": quality} if quality else {})
     blanked = blank_identity_rows(full_record, scrub)
     checks = [*checks, *blanked]
-    for k in ("date_reads", "date_order", "unread_rows", "unread_lines"):  # of the reading before this one
+    for k in ("date_reads", "date_order", "unread_rows", "unread_lines", "unread_medicines", "unchecked_medicine_pages"):  # of the reading before this one
         staging.pop(k, None)
     if extra.get("date_order") is None:
         extra.pop("date_order", None)
@@ -592,7 +593,8 @@ def _maybe_auto_read(
     rec = dict(staging.get("record") or {})
     if rec.get("source_kind") != DIGITAL or rec.get("authored_by") != "provider" or rec.get("doc_type") not in trust.LAB_TYPES:
         return False
-    if staging.get("unread_lines"):  # a result may be missing: the whole report waits for a person to look (left_out.py)
+    # A result, a medicine or an allergy may be missing: the whole report waits for a person to look (left_out.py, medicine_lines.py)
+    if staging.get("unread_lines") or staging.get("unread_medicines"):
         return False
     checks = list(staging.get("checks") or [])
     if wrong:
@@ -800,6 +802,14 @@ def _other_texts(ex: Extraction) -> list[tuple[int, str]]:
             for r in items if isinstance(r, dict) and isinstance(r.get("page"), int)]
 
 
+def _medicines_left(found: medicine_lines.Found, rep: ExtractReport) -> dict:
+    """What staging keeps of the printed lines about medicines and allergies: quoted on the Review screen only."""
+    if found.lines:
+        rep.unread_medicines += len(found.lines)
+        rep.checks["medicine_line_left_out"] = rep.checks.get("medicine_line_left_out", 0) + len(found.lines)
+    return ({"unread_medicines": found.lines} if found.lines else {}) | ({"unchecked_medicine_pages": found.unchecked} if found.unchecked else {})
+
+
 def extract_document(
     path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, engine, rep: ExtractReport,
     personal: textdoc.Masker, held: str,
@@ -844,6 +854,12 @@ def extract_document(
     others = {t: [r.model_dump() for r in getattr(ex, t)] for t in _READINGS}
     found += questionnaires.check(others["questionnaires"], read.words)
     found += cultures.check(others["cultures"], others["susceptibilities"], read.words, rows)
+    # Set beside the page like a lab row, a scan by the local engine's words. A laboratory's report, or a text the person or an AI
+    # wrote, names medicines in passing: there only a printed heading makes a line one of theirs.
+    medicines = medicine_lines.check_pages(
+        ex.model_dump(), read.words, scans=read.scans, hardly_read=[p for p in read.scans if read.conf[p] < POOR_CONF], scrub=scrub,
+        headings_only=ex.doc_type in trust.LAB_TYPES or cleared is not None)
+    found += medicines.checks
     births = _birth_dates(root)
     date_checks, candidates = check_dates(rows, measured, read.words, skip_dates=births, day_first=day_first)
     found += date_checks
@@ -858,6 +874,7 @@ def extract_document(
         numbers = (n for n in count(secrets.randbelow(900_000) + 100_000) if scrub(str(n)) == str(n) and not scrub.survivors(json.dumps({"id": n})))
         # Quoted on the Review screen only: never in a summary, a log or a verified file.
         extra["unread_lines"] = [found | {"id": next(numbers)} if "line" in found else found for found in lines_left]
+    extra |= _medicines_left(medicines, rep)
     if order:  # the dates Review offers in either order, for a person who switches it
         turned = {d.iso for ws in read.words.values() for d in page_dates(ws, skip_dates=births, day_first=not day_first)}
         # What these checks went by, should its order be settled later (date_settle.py).
@@ -1131,6 +1148,8 @@ def extract_text_document(
 ) -> None:
     """A route B document: its masked, numbered lines to the transcriber, its rows checked against them. `personal`
     masks one the owner or an AI wrote, of which only what the owner approved is sent. `held`: see `extract_document`."""
+    from diagnoser import trust
+
     cleared = sending.require(entry, path, personal)
     read = textdoc.read_entry(path, entry)
     lines, encoding = read.lines, read.encoding
@@ -1142,7 +1161,9 @@ def extract_text_document(
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
     order = date_order.work_out(root, profile, entry.doc_id, lines, ex, scrub(ex.facility))
     found, uncited = textdoc.check_text(rows, masked, day_first=date_order.day_first(order))
-    extra = {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited, "speaker_marks": ideas.shows_speakers(masked), "date_order": order}
+    medicines = medicine_lines.check_text(ex.model_dump(), masked, headings_only=ex.doc_type in trust.LAB_TYPES or cleared is not None, scrub=scrub)
+    found += medicines.checks
+    extra = _medicines_left(medicines, rep) | {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited, "speaker_marks": ideas.shows_speakers(masked), "date_order": order}
     if wrong:
         extra["wrong_person"] = wrong
         rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
@@ -1779,6 +1800,8 @@ def summary(rep: ExtractReport) -> list[str]:
         lines.append(f"  {rep.uncited_lines} line(s) of text documents hold a number that no row cites.")
     if rep.unread_lines:
         lines.append(f"  {rep.unread_lines} printed line(s) that look like a result weren't read. Review shows them.")
+    if rep.unread_medicines:
+        lines.append(f"  {rep.unread_medicines} printed line(s) about a medicine or an allergy weren't read in full. Review shows them.")
     if rep.unread_rows:
         lines.append(f"  {rep.unread_rows} results-table row(s) on PDF or scan pages hold a number that no row read.")
     if rep.checks:

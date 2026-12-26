@@ -82,7 +82,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, measured_fields, parse_range, signed_number, to_number
-from diagnoser import cultures, date_order, doclines, family, ideas, left_out, markdown_view, measurements, pictures, questionnaires, rowkey
+from diagnoser import cultures, date_order, doclines, family, ideas, left_out, markdown_view, measurements, medicine_lines, pictures, questionnaires, rowkey
 from diagnoser.dates import date_precision, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
@@ -229,6 +229,9 @@ CHECK_LABELS = {
     "value_not_next_to_name": "the value isn't the first result after the test name",
     "unit_not_on_row": "the unit isn't on this test's row",
     "unit_differs_from_range": "the unit differs from the range's printed unit, so the flag wasn't checked",
+    medicine_lines.NUMBER: "Check this against the paper: a number, a strength or a time read here isn't printed beside this medicine",
+    medicine_lines.NAME: "Check this against the paper: this medicine's name isn't printed there as it was read",
+    medicine_lines.STATUS: "Check this against the paper: whether this was started, stopped, changed or continued isn't what is printed beside it",
     "text_not_on_lines": "the text doesn't match those lines",
     "line_not_in_document": "the cited line isn't in the document",
     "value_from_other_column": "the value stands under another measure's heading",
@@ -1442,6 +1445,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "redacted_count": redacted_count,
         "uncited_lines": staging.get("uncited_lines") or [],
         "unread_lines": (unread_lines := _left_out_lines(staging, draft)),
+        "unread_medicines": _medicines_left(staging), "unchecked_medicine_pages": staging.get("unchecked_medicine_pages") or [],
         # The count alone, where no line of the page is quoted: on a scan, and for a report read before lines were kept.
         "unread_rows": [u for u in staging.get("unread_rows") or [] if u.get("page") not in {x["page"] for x in unread_lines}],
         "doc_checks": ([here_waiting["_date_doubt_said"]] if doubt else [])
@@ -1533,7 +1537,7 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "pages": 1, "lines": 0, "tabular_full": False, "mapping": None,
         "page_images": False, "text_lines": None, "rendered_markdown": None, "source_issue": None,
         "redacted_count": 0,
-        "uncited_lines": [], "unread_lines": [], "unread_rows": [], "doc_checks": [], "wrong_person": [], "candidate_dates": [], "encoding": None,
+        "uncited_lines": [], "unread_lines": [], "unread_medicines": [], "unchecked_medicine_pages": [], "unread_rows": [], "doc_checks": [], "wrong_person": [], "candidate_dates": [], "encoding": None,
         "labs": labs, "first_check": None, "flagged": 0, "total_rows": len(labs) + sum(len(g["rows"]) for g in others),
         "folded": {}, "folded_total": 0, "focused_review": False, "focus": None,
         # Posted again as they came, so a row nobody checked doesn't become checked on the way through this page.
@@ -1763,6 +1767,15 @@ def _left_out_lines(staging: dict, draft: dict[str, str]) -> list[dict]:
     lines = _keyed_lines(staging)
     added, changed = _lines_added(lines, draft)
     return [{"page": u.get("page"), "line": u.get("line"), "key": key, "added": key in added, "changed": key in changed} for key, u in lines.items()]
+
+
+def _medicines_left(staging: dict) -> list[dict]:
+    """The printed lines about medicines and allergies that weren't read in full, each kind together. A correction doesn't list
+    them again, as with `_left_out_lines`."""
+    if staging.get("status") == REOPENED and open_reading(staging) is None:
+        return []
+    lines = [u for u in staging.get("unread_medicines") or [] if isinstance(u, dict)]
+    return sorted(lines, key=lambda u: u.get("about") != medicine_lines.MEDICINE)
 
 
 def add_line(root: Path, profile: str, doc_id: str, form: dict[str, str], key: str, now: str | None = None) -> str:
@@ -2504,6 +2517,8 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     staging = staged | date_order.settled(staging, rec, left_out) | {"status": "verified", "verified_at": now}
     for k in ("review", "reopened", "reading", "unread_lines"):  # the lines aren't listed again, and no later masking reads this file
         staging.pop(k, None)
+    if isinstance(staging.get("unread_medicines"), list):  # that one was missing can still be said, without its text
+        staging["unread_medicines"] = medicine_lines.pages_only(staging["unread_medicines"])
     try:
         staging_path(root, profile, doc_id).parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(staging_path(root, profile, doc_id), json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
@@ -3253,6 +3268,9 @@ def mask_and_rescrub(
                 kept_lines = [u for u in kept_lines if isinstance(u, dict) and "page" in u]
                 staging["unread_lines"] = left_out.masked_again(kept_lines, scrubber)
                 pieces_gone = staging["unread_lines"] != kept_lines
+            if isinstance(medicines := staging.get("unread_medicines"), list):
+                staging["unread_medicines"] = left_out.masked_again([u for u in medicines if isinstance(u, dict) and "page" in u], scrubber)
+                changed = staging["unread_medicines"] != medicines or changed
             # A dismissed document keeps its draft under "dismissed_review" so
             # Restore can bring it back; it must be rescrubbed like a live one.
             for rev_key in ("review", "dismissed_review"):

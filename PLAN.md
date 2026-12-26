@@ -563,6 +563,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **M1.2 Digital PDFs:**
   - the text layer plus the page image go to Gemini;
   - each test name and its value must sit on the same row (word boxes);
+  - each number, strength, time and "how often" of a medicine must stand beside its name, and a word such as started or stopped must be the one printed there or in the heading over it. A printed line that names a medicine or an allergy, or stands under such a heading, and that no row covers in full, is quoted as not read. It goes by the page's words alone and changes nothing (`medicine_lines.py`, 26 Dec 2026; also on scans, by the local OCR's words, and on text documents);
   - flags are checked against reference ranges, as a trigger for review;
   - the rest get spot checks (Decision 13).
 - **Month first or day first** (owner, 25 Dec 2026; replaces D-4, which read every printed date month first). The model copies a date as printed, and `date_order.py` picks one order for the whole document, on this computer. The strongest signal wins:
@@ -840,6 +841,7 @@ People keep more than clinic records: their own notes, and summaries from an AI 
   - planted OCR errors are caught;
   - AST and ALT rows swapped are caught by the same-row check;
   - a reference-range bound read as a result is caught;
+  - a medicine's misread strength, a dropped dose time, a stop read as a start and an allergy nobody read are marked, and the same papers read right are not;
   - a disagreement between the two engines is highlighted;
   - a scan with a text layer is routed to the scan path;
   - a date that can be read both ways under each signal, and under signals that disagree; a guess never teaches a lab's order.

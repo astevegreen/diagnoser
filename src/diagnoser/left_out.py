@@ -581,12 +581,15 @@ def holds_piece(text: str, listed: Scrubber) -> bool:
     return listed(text) != text or _may_hold(text, map(_Term, listed.terms))
 
 
+WHERE = ("page", "at_line", "about")  # what is kept of a line whose text can't be (medicine_lines.py has the last two)
+
+
 def masked_again(lines: list[dict], scrub: Scrubber) -> list[dict]:
     """The lines kept, after a text was listed. Their rows are gone, so one the mask changes, or that may hold a part of a
-    listed text (`_may_hold`), is kept by its page alone."""
+    listed text (`_may_hold`), is kept by its place alone."""
     out, terms = [], [_Term(t) for t in scrub.terms]
     for found in lines:
         texts = [v for v in found.values() if isinstance(v, str)]
         touched = any(scrub(t) != t or scrub.survivors(t, free_text=True) for t in texts) or _may_hold(found.get("line") or "", terms)
-        out.append({"page": found["page"]} if touched else found)
+        out.append({k: found[k] for k in WHERE if k in found} if touched else found)
     return out

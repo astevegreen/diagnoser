@@ -83,6 +83,7 @@
     {% if wrong_person %}<p class="banner warn" id="wrong-person">This document prints another profile's name (profile {{ wrong_person | join(", ") }}) and not this profile's ({{ profile }}). Check that it is in the right person's folder before verifying.</p>{% endif %}
     {% if second_notes %}<div class="banner warn" id="second-model"><p>The second model read this document differently. The fields below hold what the first model read; nothing from the second is filled in, so check the page. It read:</p><ul>{% for n in second_notes %}<li>{{ n }}</li>{% endfor %}</ul></div>{% endif %}
     {% for said in doc_checks %}<p class="banner warn">{{ said }}</p>{% endfor %}
+    {% if unchecked_medicine_pages %}<p class="banner warn" id="unchecked-medicines">The app couldn't read enough text on page{{ "s" if unchecked_medicine_pages | length > 1 }} {{ unchecked_medicine_pages | join(", ") }} to double-check the medicines and allergies there. Check them against the paper.</p>{% endif %}
     {% if unread_rows %}<p class="banner warn" id="unread-rows">Results-table rows with numbers weren't read on: {% for u in unread_rows %}page {{ u.page }}{% if u.count %} ({{ u.count }} row(s)){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}. Check the page and add any missing results below.</p>{% endif %}
     <form method="post" action="/review/{{ profile }}/{{ doc_id }}">
       {# What Enter in a box presses, so it never picks a date or an order. #}
@@ -102,6 +103,20 @@
           {% endfor %}
         </ul>
         <p class="muted">The button fills in a row below for you to check. If a line isn't a result, leave it: you can still verify.</p>
+      </fieldset>
+      {% endif %}
+      {% if unread_medicines %}
+      <fieldset class="lab flagged" id="unread-medicines">
+        <legend>Medicines and allergies that may have been missed</legend>
+        <p>These lines on the paper name a medicine or an allergy, and all or part of the line wasn't read.</p>
+        <ul class="unread-lines">
+          {% for u in unread_medicines %}
+          <li><span class="muted">{% if u.page %}Page {{ u.page }}{% else %}Line {{ u.at_line }}{% endif %}, {{ u.about }}</span>
+            {% if u.line %}<q>{{ u.line }}</q> <span class="muted">Not read: {{ u.missing or "the whole line" }}</span>
+            {% else %}A line with a name or an ID in it, so it isn't shown here. Look at the page.{% endif %}</li>
+          {% endfor %}
+        </ul>
+        <p class="muted">If a row below is missing something, type it in there. If there is no row for a medicine or an allergy, add it yourself: a medicine under Medications, an allergy under Briefs. You can still verify.</p>
       </fieldset>
       {% endif %}
       {% if source_kind == "tabular" %}

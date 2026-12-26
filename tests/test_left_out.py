@@ -819,16 +819,16 @@ def test_a_line_that_cant_be_shown_is_named_by_its_page(report):
 # ---- auto-read ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("read", "auto"), [(ROWS, True), (ROWS[:2], False)])
-def test_a_report_with_a_line_left_out_is_never_read_automatically(report, read, auto):
-    """Every row that came back passes: only the missing one holds the report."""
+@pytest.mark.parametrize(("read", "extra", "held"), [(ROWS, [], None), (ROWS[:2], [], "unread_lines"), (ROWS, ["Allergies: latex"], "unread_medicines")])
+def test_a_report_with_a_line_left_out_is_never_read_automatically(report, read, extra, held):
+    """Every row that came back passes: only the missing one, or an allergy nobody read (medicine_lines.py), holds the report."""
     trust.record_qualification(report.root, reader="gemini", model="fake", prompt_version=PROMPT_VERSION, checks_version=trust.CHECKS_VERSION, passed=True)
     report.fx.cfg.auto_read_digital_labs = True
     report.read(read=ROWS, extra=["First report"])  # the lab's first one is checked by a person
     review.verify(report.root, "pa", report.doc, report.form(), "desktop")
     report.path = report.path.with_name("second.pdf")
-    staged = report.read(read=read)
-    assert (report.verified() is not None) == auto and ("unread_lines" in staged) != auto
+    staged = report.read(read=read, extra=extra)
+    assert (report.verified() is not None) == (held is None) and [k for k in ("unread_lines", "unread_medicines") if k in staged] == ([held] if held else [])
 
 
 def test_a_range_read_wrong_holds_its_own_row(report):

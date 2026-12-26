@@ -6,6 +6,11 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 - **One Add new papers button** at the top of Home and on Review. It looks in your papers folders, shows each new file by name and what would happen to it, and leads on to Review.
 - **Review says when a printed line may have been left out.** On digital PDFs it lists lines that look like results but weren't read, and marks a result whose printed range differs from the one read. Scans and photos can't be checked this way.
+- **Review checks medicines and allergies against the paper.** It does this for PDFs, scans, photos, Word files and text notes, using the words on the page alone.
+  - A medicine is marked "Check this against the paper", with its place on the page beside it, when a number, a strength or a time isn't printed beside that medicine, when its name isn't on the page, or when it was read as started, stopped or continued and the page says otherwise.
+  - A printed line about a medicine or an allergy that wasn't read, or not in full, is quoted with what is missing, such as a dose time or an allergy to contrast dye.
+  - Where the app can't read enough of a page to compare, it says so once for that page.
+  - Diagnoser never corrects or drops a line, and you can still save. Papers you already checked stay as they are. One that was read before this version and still waits in Review gets these marks only if it is read again.
 - **Easier to read, in plainer words.** Pick Normal, Large or Extra large text beside Appearance. Many headings and messages now say what they mean instead of using technical words.
 - **A new front page for families**, and a guide for whoever helps someone set Diagnoser up.
 - **A report read automatically whose dates later come into doubt goes back to Review,** and its unchecked results stay out of Trends and briefs until someone checks the dates.
