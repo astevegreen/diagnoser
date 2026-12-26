@@ -14,8 +14,8 @@ there and its words. The kinds of event, each under `events/<profile>/`:
 - `diary_removed`, `diary_restored`: `entry_id`;
 - `diary_linked`: `diary` and `issue_id`, or no `issue_id` to take the link off;
 - `diary_held`: an entry sent from the phone that can't be saved as it is (diary_form.py): `diary`, the `form` as sent, the
-  `reason` and its `response_id`. It waits on the Diaries page. A `diary_logged` with the same `response_id` settles it, and
-  so does `diary_dismissed` (`response_id`). An entry from the phone may also hold `unread`, answers that aren't one of the choices.
+  `reason` and its `response_id`. It waits on the Diaries page. A `diary_logged` saved there says so (`settles`: that
+  ID), and `diary_dismissed` (`response_id`) sets it aside. Either stands over an entry the other computer imported from the same response. An entry from the phone may also hold `unread`, answers that aren't one of the choices.
 
 **An entry keeps its meaning.** It holds the words it was asked and answered in, and those are what a list shows, whatever the
 definition says since. The chart and the counts go by the keys, so a key is never reused for something else.
@@ -166,6 +166,7 @@ class Entry:
     none: bool = False
     corrected: bool = False
     unread: tuple[str, ...] = ()  # answers from the phone that aren't one of the choices, in their own words
+    phone: bool = False  # sent from the phone and never changed on the page
 
     @property
     def day(self) -> str:
@@ -261,7 +262,7 @@ def _read(ev: dict, diaries: tuple[Diary, ...]) -> Entry:
         if not isinstance(value, str) and not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
             raise ValueError("not an answer this version knows")
         read[a["k"]] = Answer(a["q"], value, a["w"])
-    return Entry(ev["id"], diary, at, until, read, none, unread=_texts(ev.get("unread")))
+    return Entry(ev["id"], diary, at, until, read, none, unread=_texts(ev.get("unread")), phone=ev.get("via") == "phone")
 
 
 def _texts(value: object) -> tuple[str, ...]:
@@ -321,7 +322,10 @@ class Book:
 def replay(evs: Iterable[dict], diaries: tuple[Diary, ...] | None = None) -> Book:
     """What one profile's events leave, in the order given."""
     diaries, book = DIARIES if diaries is None else diaries, Book()
-    settled: set[str] = set()  # responses saved or dismissed: the other computer's import may still hold one
+    evs = list(evs)
+    # What the person settled on the page stands, even where the other computer, which hadn't seen the clash, saved the response as sent.
+    settled = {str(ev[k]) for ev in evs for kind, k in ((LOGGED, "settles"), (DISMISSED, "response_id")) if ev["kind"] == kind and ev.get(k)}
+    saved: set[str] = set()  # responses settled on both computers count once
     for ev in evs:
         kind, target = ev["kind"], str(ev.get("entry_id"))
         if kind in (LOGGED, CORRECTED):
@@ -331,10 +335,13 @@ def replay(evs: Iterable[dict], diaries: tuple[Diary, ...] | None = None) -> Boo
                 book.unread += 1
                 continue
             if kind == LOGGED:
+                rid, own = str(ev.get("response_id") or ""), str(ev.get("settles") or "")
+                if rid in settled or own in saved:
+                    continue
+                saved |= {own} - {""}
                 if entry.id not in book.removed:
                     book.entries.setdefault(entry.id, entry)
-                if ev.get("response_id"):
-                    settled.add(str(ev["response_id"]))
+                settled |= {rid} - {""}
                 continue
             for shelf in (book.entries, book.removed):
                 if target in shelf and shelf[target].diary.key == entry.diary.key:
@@ -347,7 +354,7 @@ def replay(evs: Iterable[dict], diaries: tuple[Diary, ...] | None = None) -> Boo
                 continue
             book.held[held.response_id] = held
         elif kind == DISMISSED:
-            settled.add(str(ev.get("response_id")))
+            continue
         elif kind == LINKED:
             issue_id = ev.get("issue_id")
             if isinstance(issue_id, str) and issue_id:
@@ -614,7 +621,7 @@ def act(root: Path, profile: str, diary: Diary, form: dict, machine: str) -> tup
             held = _one(form, "held")
             if held and (held not in book.held or book.held[held].diary.key != diary.key):
                 raise UserError("that entry from the phone isn't waiting any more; reload the page")
-            ev = checked(root, profile, diary, form, events.new(LOGGED, **({"via": "phone", "response_id": held} if held else {})), how='tick "Save it again" below')
+            ev = checked(root, profile, diary, form, events.new(LOGGED, settles=held or None, unread=list(book.held[held].unread) or None if held else None), how='tick "Save it again" below')
             done, entry_id = "diary_saved", ev["id"]
         elif action == "dismiss":
             held = _one(form, "held")

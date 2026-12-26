@@ -177,3 +177,12 @@ test("a diary's answers are sent whole under their titles, and no other section'
   const other = submit([["What are you logging?", "Check-in"], ["Issue", "left zindle"], ["Zindle: Kind", "Small"]]);
   assert.deepEqual(other.answers, { issue: "left zindle" });
 });
+
+test("addDiaries leads a choice left behind by a deleted section to the new one", () => {
+  const form = oldForm();
+  withForm(form).addDiaries();
+  form.items.splice(5);
+  withForm(form).addDiaries();
+  assert.equal(form.items[0].choices.length, 2);
+  assert.equal(form.items[0].choices[1].page, form.items[5]);
+});

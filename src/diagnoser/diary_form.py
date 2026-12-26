@@ -135,9 +135,11 @@ def to_event(root: Path, resp: dict, diary: Diary, scrub: Callable[[str], str]) 
     form = {k: [scrub(w)[:_KEPT] for w in v] if k in typed else [w[:_KEPT] for w in v] for k, v in form.items()}
     ts, base = resp["submitted_at"], {"via": "phone", "response_id": resp["response_id"], "unread": [scrub(w)[:_KEPT] for w in unread] or None}
     try:
-        if "none" in form and any(k.startswith("f:") or k in ("until_date", "until_time") for k in form):
-            form.pop("none")
+        if "none" in form and any(k.startswith("f:") or k in ("at_time", "until_date", "until_time") for k in form):
+            del form["none"]
             raise UserError(f"\"{diary.nothing}\" was ticked and other questions were answered too. Save it if there was one; dismiss it if there was none")
+        if "none" not in form and _words(resp.get("answers", {}).get(title(diary, NONE))):
+            raise UserError(f"the tick under \"{NONE}\" isn't one this version knows. Save it if there was one; dismiss it if there was none")
         return diaries.checked(root, resp["profile"], diary, form, events.new(diaries.LOGGED, ts, **base), now)
     except UserError as exc:
         # A date or time isn't scrubbed above, and here it may be anything.

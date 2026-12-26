@@ -311,7 +311,7 @@ def _typed_readings(log: home_readings.Log, profile: str, find: _Finder) -> None
 def _diaries(book: diaries.Book, profile: str, find: _Finder) -> None:
     for e in book.entries.values():
         said = [("Answer", e.said)] if e.none else [(a.question, a.words) for a in e.answers.values()]
-        find.add("diaries", f"{e.diary.label} diary", said, detail=e.when, date=e.day, source="typed on Diaries", href=f"/diaries?profile={profile}&diary={e.diary.key}#{e.id}")
+        find.add("diaries", f"{e.diary.label} diary", said, detail=e.when, date=e.day, source="from the phone" if e.phone else "typed on Diaries", href=f"/diaries?profile={profile}&diary={e.diary.key}#{e.id}")
 
 
 def _event(r: dict, table: str, profile: str) -> tuple[str, dict]:
@@ -588,7 +588,7 @@ def run(state, root: Path | None, profile: str, pats: list[re.Pattern], today: s
         answer.notes.append({"text": f"{n} document{' has' if n == 1 else 's have'} no person picked yet, so {'it isn' if n == 1 else 'they aren'}'t searched for anyone.",
                              "href": "/inventory", "link": "Inventory"})
     waiting = _attempt(state, answer, "Phone entries waiting for you", lambda: phone_queue.page_model(root, profile))
-    if waiting and (n := len(waiting["answers"]) + len(waiting["waiting"]) + len(waiting["notes"])):
+    if waiting and (n := len(waiting["answers"]) + len(waiting["waiting"]) + len(waiting["notes"]) + len(waiting["diary"])):
         answer.notes.append({"text": f"{n} phone entr{'y waits' if n == 1 else 'ies wait'} for you and {'isn' if n == 1 else 'aren'}'t searched.",
                              "href": f"/phone?profile={profile}", "link": "Phone queue"})
 

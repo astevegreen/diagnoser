@@ -204,12 +204,10 @@ function addDiaries() {
     if (!first) throw new Error('The Form of ' + profile + ' has no question titled ' + SECTION_TITLE);
     var pages = diaries.map(function (diary) { return diarySection_(form, diary); });
     var list = first.asMultipleChoiceItem();
-    var there = list.getChoices();
-    var names = there.map(function (c) { return c.getValue(); });
-    diaries.forEach(function (diary, n) {
-      if (names.indexOf(diary.choice) < 0) there.push(list.createChoice(diary.choice, pages[n]));
-    });
-    if (there.length > names.length) list.setChoices(there);
+    // Made afresh each time, so a choice whose section was deleted and made again leads to the new one.
+    var names = diaries.map(function (diary) { return diary.choice; });
+    var others = list.getChoices().filter(function (c) { return names.indexOf(c.getValue()) < 0; });
+    list.setChoices(others.concat(diaries.map(function (diary, n) { return list.createChoice(diary.choice, pages[n]); })));
   });
 }
 

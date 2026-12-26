@@ -153,6 +153,8 @@ def test_what_no_diary_or_clock_has_is_quarantined(fx, extra):
     ({"Bowel: Time": "23:00"}, "hasn't come yet"),
     ({"Bowel: Date": "soon"}, "isn't a real date"),
     ({"Bowel: None that day?": ["No bowel movement that day"], "Bowel: Stool type": TYPE_4}, "other questions were answered"),
+    ({"Bowel: None that day?": ["No bowel movement that day"], "Bowel: Time": "06:00"}, "other questions were answered"),
+    ({"Bowel: None that day?": ["Older words"]}, "isn't one this version knows"),
     ({"Bowel: Notes": "z" * (diaries.TEXT_MAX + 1)}, "longer than"),
 ])
 def test_an_entry_that_cannot_be_saved_waits_with_the_reason(fx, answers, why):
@@ -215,11 +217,30 @@ def test_one_computer_holding_what_the_other_saved_shows_it_once(fx):
     assert not _book(fx).held
 
 
+def test_what_was_settled_on_the_page_stands_over_the_other_computers_copy(fx):
+    _send(fx, "r-1", "Bowel diary", {"Bowel: None that day?": ["No bowel movement that day"]})
+    _send(fx, "r-2", "Bowel diary", {"Bowel: Stool type": "Option 1"})
+    _send(fx, "r-3", "Bowel diary", {"Bowel: Time": "05:00"})
+    [none] = _book(fx).of(BOWEL)
+    diaries.act(fx.data_root, "pa", BOWEL, {"action": ["remove"], "entry_id": [none.id]}, "desktop")
+    _, mine = diaries.act(fx.data_root, "pa", BOWEL, {"action": ["save"], "held": ["r-2"], "at_date": ["2026-11-20"], "at_time": ["08:00"], "f:type": ["3"]}, "desktop")
+    diaries.act(fx.data_root, "pa", BOWEL, {"action": ["dismiss"], "held": ["r-3"]}, "desktop")
+    for rid in ("r-2", "r-3"):  # the laptop's import, from before it had the day with none
+        events.append(fx.data_root, "pa", "laptop", events.new(diaries.LOGGED, "2026-11-20T14:30:00Z", via="phone", response_id=rid, diary="bowel", at="2026-11-20T09:30", answers=[]))
+    [e] = _book(fx).of(BOWEL)
+    assert (e.id, e.at, e.value("type"), e.unread) == (mine, "2026-11-20T08:00", "3", ("Bowel: Stool type: Option 1",)) and not _book(fx).held
+    diaries.act(fx.data_root, "pa", BOWEL, {"action": ["remove"], "entry_id": [mine]}, "desktop")
+    assert not _book(fx).entries  # and Undo doesn't bring the laptop's back
+
+
 def test_the_phone_queue_and_the_upkeep_page_point_to_what_waits(fx):
     from diagnoser.serve import upkeep
 
     _send(fx, "r-1", "Headache diary", {"Headache: Ended on": "2026-11-18"})
+    _send(fx, "r-2", "Bowel diary", {"Bowel: Notes": "zindle soup"})
     c = _client(fx)
+    found = c.post("/search", data={"q": "zindle soup", "profile": "pa"}, headers={"Origin": ORIGIN}).text
+    assert "1 phone entry waits for you" in found and "from the phone" in found
     assert "/diaries?profile=pa&amp;diary=headache#diary-held" in c.get("/phone?profile=pa").text
     state = ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")
     assert upkeep.read(state, fx.ctx.load())["/phone"].level == upkeep.WAITING

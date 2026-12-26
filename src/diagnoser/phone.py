@@ -4,13 +4,15 @@ The Form's `onFormSubmit` trigger (Apps Script in `phone/`) writes each response
 as `inbox/phone/<response_id>.json`:
 
     {"version": 1, "response_id": "...", "submitted_at": "2026-11-30T12:00:00Z",
-     "local_date": "2026-11-30", "email": "<the verified responder email>", "section": "...",
+     "local_date": "2026-11-30", "local_time": "07:00", "email": "<the verified responder email>", "section": "...",
      "profile": "<profile token>", "answers": {...}}
 
 `local_date` is the day in the script's time zone: what a date left empty means.
+`local_time` is the time there, what a diary entry with no date and time means.
 A response from an older script has none, and takes the UTC day.
 
-`section` is one of the Form's five sections, and each becomes events under
+`section` is one of the Form's five sections, or a diary's choice ("Bowel diary"), whose
+answers are keyed by their questions' titles (diary_form.py). Each becomes events under
 `events/<profile>/`, timed at `submitted_at`, carrying `via: "phone"` and the
 `response_id`:
 
