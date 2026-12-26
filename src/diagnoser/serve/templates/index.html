@@ -272,6 +272,7 @@
       {% if home_note_typed.issue_id %}<p>You had picked an issue. Pick it again before you log this.</p>{% endif %}
       {% if home_note_typed.ticked %}<p>You had ticked: {{ home_note_typed.ticked | join("; ") }}. Tick them again before you log this.</p>{% endif %}
       {% endif %}
+      {% include "_emergency.html" %}
       <form method="post" action="/home/quick-note/{{ active_profile }}#home-quick-note">
         <input type="hidden" name="action" value="draft">
         <div class="form-group">

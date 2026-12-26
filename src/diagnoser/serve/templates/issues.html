@@ -133,12 +133,12 @@
       {% endif %}
     </div>
     {% endfor %}
+    {% include "_emergency.html" %}
     <details class="sub"{% if a.system and not a.answered %} open{% endif %}>
       <summary>History questions: {{ a.answered }} of {{ a.history | length }} answered</summary>
       <form method="post" action="/issues/{{ profile }}">
         <input type="hidden" name="action" value="answer"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
         <p class="muted hint">Answer these once; change an answer any time. They record what tells one cause from another, and what a clinician would ask. A question you leave counts as unknown, not as a no. The words in brackets are what a clinician calls it.</p>
-        <p class="banner warn">If something is new and sudden, such as chest pressure, severe trouble breathing, weakness or numbness down one side, trouble speaking, a drooping face, sudden loss of sight, the worst headache of your life, vomiting blood, or black or bloody stool, don't wait for this page: call your local emergency number now.</p>
         {% for q in a.history %}{{ question(q, "h-" ~ i.issue_id ~ "-" ~ q.key) }}{% endfor %}
         <button type="submit">Save answers</button>
       </form>
@@ -376,6 +376,7 @@
   <h2>Add an issue</h2>
   <form method="post" action="/issues/{{ profile }}">
     <input type="hidden" name="action" value="create">
+    {% include "_emergency.html" %}
     {{ issue_fields(none, "add", systems) }}
     <button type="submit">Add</button>
   </form>
