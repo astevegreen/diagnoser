@@ -1,5 +1,6 @@
 """The brief never reads as "nothing abnormal" when papers wait, or when nothing was compared. Synthetic papers only."""
 
+import asyncio
 import json
 import re
 import shutil
@@ -107,7 +108,7 @@ def test_one_and_many(n, words):
 def test_checked_results_inside_their_range_say_what_they_cover(fx):
     _verified(fx, "e0000000000000a1", lab_results=[_lab("Sodium", 140, 135, 145, day="2026-03-02")])
     said = _box(_brief(fx))
-    assert "No test's latest checked result is marked outside the range." in said
+    assert "No test's latest checked result is marked outside the lab's range." in said
     assert "only the papers checked so far; the newest result in them is from 2 Mar 2026." in said and NONE_YET not in said
 
 
@@ -115,6 +116,65 @@ def test_a_result_with_nothing_to_compare_it_with_is_not_called_normal(fx):
     _verified(fx, "e0000000000000a1", lab_results=[_lab("Sodium", 140, day="2026-03-02")])
     said = _box(_brief(fx))
     assert "1 test came with no flag and no range to compare with" in said and "is marked outside" not in said
+
+
+def _odd(name, raw, **more):
+    return {"page": 1, "collected_at": "2026-03-02", "analyte_raw": name, "value_raw": raw, "unit_raw": "mg/L"} | more
+
+
+@pytest.mark.parametrize("agents", [False, True])
+def test_a_mark_or_value_that_cannot_be_judged_is_named_as_printed(fx, agents):
+    _verified(fx, "e0000000000000a1", lab_results=[
+        _lab("Sodium", 140, 135, 145, day="2026-03-02"), _lab("Potassium", 4, flag="Normal", day="2026-03-02"),
+        _odd("Lipozin", "80", value_num=80.0, flag="High Risk"),
+        _odd("Virozin", "Detected", value_text="Detected", unit_raw=None, flag="Detected"),
+        _odd("Crezin", "<10", value_num=10.0, comparator="<", ref_high=5.0, ref_text="<5"),
+        _odd("Notezin", "12", value_num=12.0, ref_low=5.0, ref_high=20.0, flag="See note"),
+        _odd("Smallzin", "<2", value_num=2.0, comparator="<", ref_high=5.0, ref_text="<5")])
+    said = _box(_brief(fx, agents=agents))
+    assert "is marked outside" not in said
+    assert "Of 7 tests' latest checked results, 3 are inside the lab's range or marked normal by the lab." in said
+    assert "4 results have a mark or value that the app can't judge: " in said
+    for one in ('Lipozin 80 mg/L, marked "High Risk"', 'Virozin Detected, marked "Detected"', "Crezin <10 mg/L, range <5", 'Notezin 12 mg/L, marked "See note"'):
+        assert one in said
+
+
+def test_many_that_cannot_be_judged_are_counted(fx):
+    _verified(fx, "e0000000000000a1", lab_results=[_odd(f"Virozin {n}", "Detected", value_text="Detected", unit_raw=None) for n in range(6)])
+    said = _box(_brief(fx))
+    assert "6 results have a mark or value that the app can't judge." in said and "Virozin" not in said
+
+
+@pytest.mark.parametrize(("value", "comparator", "low", "high", "inside"), [
+    (4, None, 3, 5, True), (6, None, 3, 5, False), (4, None, None, 5, True), (4, None, None, None, False),
+    (10, "<", None, 5, False), (4, "<", None, 5, True), (4, "<", 3, 5, False), (4, "<", 0, 5, True),
+    (90, ">", 60, None, True), (50, ">", 60, None, False), (90, ">", 60, 120, False), (4, "~", 3, 5, False), (None, None, 3, 5, False)])
+def test_inside_means_every_value_it_allows(value, comparator, low, high, inside):
+    row = {"value_std": None, "ref_low_std": None, "ref_high_std": None, "value_num": value, "comparator": comparator, "ref_low": low, "ref_high": high}
+    assert brief._inside(row) is inside
+
+
+def test_the_folder_is_never_listed_on_the_thread_that_serves_every_page(fx, monkeypatch):
+    """A slow drive would hold up every other page."""
+    seen, real = [], papers_left.waiting
+
+    def waiting(*args):
+        try:
+            asyncio.get_running_loop()
+            seen.append("blocks")
+        except RuntimeError:
+            seen.append("apart")
+        return real(*args)
+
+    run_rebuild(fx.ctx, fx.cfg)
+    monkeypatch.setattr(papers_left, "waiting", waiting)
+    origin = f"http://127.0.0.1:{PORT}"
+    c = TestClient(create_app(ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")), base_url=origin, follow_redirects=False)
+    post = {"Origin": origin}
+    assert c.get("/briefs?profile=pa").status_code == c.get("/briefs/pa/preview").status_code == 200
+    assert c.post("/briefs/pa/allergies", data={"action": "add"}, headers=post).status_code == 422
+    assert c.post("/briefs/pa/questions", data={"questions": "x" * 100_000}, headers=post).status_code == 422
+    assert len(seen) >= 4 and set(seen) == {"apart"}
 
 
 def test_the_agents_brief_holds_counts_and_no_file_names(fx):

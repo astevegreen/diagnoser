@@ -438,7 +438,7 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         if shown is None:  # a past course: the history shows its first piece
             shown = next((p for p in log.effective() if p["course"] == course[0]["course"]), None)
         # with planned dates the page may show a planned first day in place of the start just saved: say so
-        if shown and shown["start_date"] != day and shown["start_date"] in {first for first, _ in plan}:
+        if shown and not shown.get("start_unsaid") and shown["start_date"] != day and shown["start_date"] in {first for first, _ in plan}:
             return "med_start_corrected_past" if past else "med_start_corrected_planned"
         return "med_start_corrected"
     if action == "plan":
@@ -675,7 +675,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         course = log.course(item_id)
         course_start = (course[0]["start_date"] or "") if course else ""
         if state == "current":
-            since, dose = _when(piece["start_date"], piece["start_precision"]), _dose_text(piece)
+            since, dose = _when(*regimen.said_start(piece)), _dose_text(piece)
             current.append({"item": items[item_id], "since": since, "dose": dose, "shown": _shown(item_id, dose, since),
                             "until": regimen.planned_last_day(piece), "plan": plan, "waits": log.waits(item_id, today), "course_start": course_start})
         elif state == "planned":
@@ -692,7 +692,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
             continue
         history.append({
             "name": items[p["item_id"]]["name_entered"], "dose": _dose_text(p),
-            "start": _when(p["start_date"], p["start_precision"]),
+            "start": _when(*regimen.said_start(p)),
             "stop": _when(p["stop_date"], p["stop_precision"]) if p["stop_precision"] else None,
             "stop_reason": p["stop_reason"], "side_effect": bool(p["stopped_for_side_effect"]),
             "planned": regimen.planned_last_day(p) is not None, "never_taken": p["course"] in never_courses,

@@ -468,7 +468,9 @@ class Log:
         first = at
         while first > 0:
             before, after = mine[first - 1], mine[first]
-            same_day = (before["stop_date"], before["stop_precision"]) == (after["start_date"], after["start_precision"])
+            same_day = (before["stop_date"], before["stop_precision"]) == said_start(after)
+            if after.get("start_unsaid") and bounds(before["start_date"], before["start_precision"])[0] > after["start_date"]:
+                break  # the dose before, in a later planned range: which came first in this one isn't known
             if not same_day or (before["course"] != after["course"] and after["start_precision"] != "day"):
                 break
             first -= 1
@@ -549,6 +551,7 @@ class Log:
             if end is not None and bounds(day, ev["precision"])[0] >= end:
                 raise Skip("the change is after the item's planned dates end")
             nxt = dict(current) | {
+                "by_change": True,  # so a start that isn't known never becomes a planned day (`said_start`)
                 "dose_amount": _amount(ev.get("dose_amount")), "dose_unit": _text(ev, "dose_unit"),
                 "frequency": check_frequency(ev.get("frequency")), "start_date": day, "start_precision": ev["precision"],
                 "notes": _text(ev, "notes"),
@@ -669,6 +672,12 @@ def _mark_later_changes(periods: list[dict]) -> list[dict]:
     return periods
 
 
+def said_start(p: dict) -> tuple[str | None, str]:
+    """A period's or piece's start as a page may say it: (None, "unknown") for a dose that a change with no date opened. Under a
+    plan `_cut` counts such a dose from its range's first day, which nobody gave for it."""
+    return (None, "unknown") if p.get("start_unsaid") else (p["start_date"], p["start_precision"])
+
+
 def _cut(p: dict, plan: tuple[tuple[str, str], ...]) -> list[dict]:
     """One logged period as its course's plan cuts it (module docstring): itself without a plan, else a piece per
     range it may overlap, none when it overlaps none (a dose change in a gap that the next change replaces)."""
@@ -682,6 +691,8 @@ def _cut(p: dict, plan: tuple[tuple[str, str], ...]) -> list[dict]:
         piece = p | {"planned_ranges": ranges_json(plan)}
         if n > 0 or p["start_precision"] == "unknown" or s_hi <= a:
             piece.update(start_date=a, start_precision="day")
+        if p.get("by_change") and p["start_precision"] == "unknown":
+            piece["start_unsaid"] = True
         if n < len(spans) - 1:  # a gap follows: no stop, so none of its reason
             piece.update(stop_date=c, stop_precision="day", stop_reason=None, stopped_for_side_effect=0)
         elif p["stop_precision"] is None or e_lo >= c:  # the plan ends it, no later than a logged stop (whose reason stays)

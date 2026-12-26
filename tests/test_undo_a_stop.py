@@ -4,12 +4,15 @@ import re
 
 from fastapi.testclient import TestClient
 
-from diagnoser import events, issues, medications, regimen
+from diagnoser import events, issues, medications, regimen, safety_rules
+from diagnoser.safety_drafts import DRAFTS, resolve
 from diagnoser.serve.app import ServeState, create_app
 
 PORT = 8798
 ORIGIN = f"http://127.0.0.1:{PORT}"
 ITEM = "it-00000000000000d1"
+ISSUE = "is-00000000000000a1"
+TENDON = next(d for d in DRAFTS if d.draft_id == "sr-fq-tendon")
 
 
 def _client(fx):
@@ -55,5 +58,23 @@ def test_a_stop_that_was_followed_by_a_new_start_cannot_be_undone(fx):
     assert len(medications.load(fx.data_root, "pa").periods) == 2
 
 
-def test_the_red_flags_read_the_check_ins_again_after_an_undo():
-    assert regimen.STOP_UNDONE in issues.REREAD_TRIGGERS and regimen.STOP_UNDONE in issues.REPLAY_KINDS
+def test_a_check_in_logged_while_it_read_stopped_raises_its_flag_after_the_undo(fx):
+    """A wrong stop hides a warning; taking the stop back must bring it out, though the check-in was logged before."""
+    drug = "it-00000000000000d2"
+    picks = {c.choice_id: c.options[0].option_id for c in TENDON.choices}
+    for n, ev in enumerate((
+            events.new(safety_rules.ACCEPTED, **resolve(TENDON, picks, {}, False)),
+            events.new(issues.REPORTED, issue_id=ISSUE, issue="Zindle ache"),
+            events.new(regimen.ADDED, item_id=drug, name="Ciprofloxacin", item_kind="rx", ingredients=["Ciprofloxacin"]),
+            events.new(regimen.STARTED, item_id=drug, date="2026-01-05", precision="day"))):
+        events.append(fx.data_root, "pa", "desktop", ev | {"ts": f"2026-01-05T09:0{n}:00Z"})
+    c = _client(fx)
+    _post(c, action="stop", item_id=drug, date="2026-01-06")
+    stop_id = medications.last_stop(fx.data_root, "pa", drug)
+    r = c.post("/issues/pa", data={"action": "checkin", "issue_id": ISSUE, "severity": "3", safety_rules.SIGN_FIELD + "tendon_new": "1"}, headers={"Origin": ORIGIN})
+    assert r.status_code == 303
+    assert not issues.load(fx.data_root, "pa").open_hits("pa")
+    r = _post(c, action="undo_stop", item_id=drug, stop_id=stop_id)
+    assert "msg=med_stop_undone_flag" in r.headers["location"] and "raises a red flag" in c.get(r.headers["location"]).text
+    assert [h["rule_id"] for h in issues.load(fx.data_root, "pa").open_hits("pa")] == [f"{TENDON.draft_id}.tendon"]
+    assert "You ticked new tendon trouble" in c.get("/issues?profile=pa").text
