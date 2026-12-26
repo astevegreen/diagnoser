@@ -137,7 +137,7 @@ QUESTION_STATUSES = ("open", "answered", "declined")
 REPLAY_KINDS = (*ISSUE_KINDS, *regimen.EVENT_KINDS, redflags.ACK, *safety_rules.REPLAY_KINDS)
 REGIMEN_TRIGGERS = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED, regimen.START_CORRECTED)
 # What can say a medicine was being taken on a day already past: the check-ins are read again (owner, 25 Dec 2026).
-REREAD_TRIGGERS = (regimen.STARTED, regimen.START_CORRECTED, regimen.PLANNED, regimen.RENAMED)
+REREAD_TRIGGERS = (regimen.STARTED, regimen.START_CORRECTED, regimen.PLANNED, regimen.RENAMED, regimen.STOP_UNDONE)
 COUNTS = ("issues", "issue_checkins", "issue_checkins_unmatched", "issue_events_skipped", "red_flag_hits", "issue_answers",
           "clarify_questions", "issue_lab_choices", "issue_symptoms")
 LAB_SCOPES = ("every", "picked")
@@ -1194,6 +1194,19 @@ def _write(root: Path, book: Book, profile: str, machine: str, out: list[dict], 
         out.append(ev)
 
 
+def note_on_a_new_issue(root: Path, profile: str, form: dict, machine: str, form_id: str) -> None:
+    """Home's quick note when no issue fits it: a new issue under the name the form gives, and the note as its first
+    check-in, checked and written as one save. The issue's id comes from the form's, so a second press adds nothing."""
+    title = _form_text(form, "title", required="give the new issue a short name")
+    _clean(root, {"title": title})
+    book, issue_id = load(root, profile), f"is-{form_id}"
+    checkin = checkin_event(root, issue_id, form, None, form_id=form_id)
+    if already_logged(root, profile, book, checkin) is not None:
+        return
+    new = [] if (profile, issue_id) in book.issues else [events.new(REPORTED, issue_id=issue_id, issue=title)]
+    _write(root, book, profile, machine, [], *new, checkin)
+
+
 def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] | None = None, cache_db: Path | None = None) -> str:
     """Apply one form post; returns the message key, and puts the event written in `written`. Raises UserError with a reason the page shows.
     `cache_db` is where a lab pick's ticks are checked against the profile's tests; `tests` in `form` is the list of ticks."""
@@ -1385,7 +1398,7 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
             u = unmatched.setdefault(c["name"].casefold(), {"name": c["name"], "count": 0, "last": "", "signs_unread": []})
             u["count"] += 1
             u["signs_unread"] += c["signs_unread"]
-            u["last"] = max(u["last"], c["ts"])
+            u["last"] = max(u["last"], day_of(c))
     flags = [h | {"banner": h.get("banner") or redflags.banner(h["rule_id"], book.rules), "title": titles.get(h["issue_id"] or "", "")}
              for h in book.open_hits(profile)]
     return {"active": out_active, "closed": out_closed,

@@ -6,7 +6,7 @@
 <header>
   <p><a href="/trends?profile={{ profile }}#timeline">← Trends</a> · <a href="/review/{{ profile }}/{{ doc_id }}/ai-view">See what AI sees</a></p>
   <h1>Rows of <code>{{ doc_id }}</code></h1>
-  <p class="muted">Profile <code>{{ profile }}</code>{% if doc_date %} · {{ doc_date }}{% endif %}{% if doc_type %} · {{ doc_type | replace("_", " ") }}{% endif %} · {% if auto_read %}read automatically, not verified by a person{% else %}verified, revision {{ revision }}{% endif %}</p>
+  <p class="muted">{{ profile | person(nav) }}{% if doc_date %} · {{ doc_date }}{% endif %}{% if doc_type %} · {{ doc_type | replace("_", " ") }}{% endif %} · {% if auto_read %}read automatically, not verified by a person{% else %}verified, revision {{ revision }}{% endif %}</p>
   {% if place %}{{ part_place(place) }}{% endif %}
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>

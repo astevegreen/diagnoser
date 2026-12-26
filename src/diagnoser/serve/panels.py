@@ -15,6 +15,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
 from diagnoser import panel_drafts, panels, trends
+from diagnoser.dates import local_day
 from diagnoser.errors import UserError
 from diagnoser.serve.ranges import _WRITE_FAILED, _people, _text
 
@@ -31,12 +32,12 @@ def _status(draft: panel_drafts.Draft, decided: panels.Decisions) -> tuple[str, 
     digest = panel_drafts.draft_hash(draft)
     held, declined = decided.accepted.get(draft.panel_id), decided.declined.get(draft.panel_id)
     if held is not None:
-        day = held["accepted_at"][:10]
+        day = local_day(held["accepted_at"])
         if held["draft_hash"] != digest:
             return "warn", f"accepted {day}; the draft has changed since"
         return "ok", f"changed by you {day}" if held["changed"] else f"accepted as written {day}"
     if declined is not None:
-        day = declined["declined_at"][:10]
+        day = local_day(declined["declined_at"])
         return "calm", f"declined {day}" + ("" if declined["draft_hash"] == digest else "; the draft has changed since")
     return "calm", "not accepted"
 

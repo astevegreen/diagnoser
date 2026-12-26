@@ -440,11 +440,10 @@ def test_post_mask_auto_rebuilds_unpinned_verified_doc_even_when_another_doc_hit
     assert r.status_code == 422
     assert "Reopen the record to correct it manually" in r.text
     assert alias not in r.text
-    # doc_b was left unchanged, while doc_a was updated AND cache_db was refreshed
+    # doc_b was left unchanged, while doc_a was updated and the database has it
     assert json.loads(review.verified_path(fx.data_root, "pa", doc_b).read_text(encoding="utf-8"))["revision"] == 1
     assert json.loads(review.verified_path(fx.data_root, "pa", doc_a).read_text(encoding="utf-8"))["notes"][0]["text"] == "Unpinned [redacted]"
     assert _query_one(fx.ctx.cache_db, "SELECT text FROM notes WHERE doc_id = ?", (doc_a,)) == ("Unpinned [redacted]",)
-    assert "Database refreshed." in r.text
 
 
 def test_post_mask_route_security_auto_rebuild_and_zero_term_leak(fx):
@@ -485,7 +484,7 @@ def test_post_mask_route_security_auto_rebuild_and_zero_term_leak(fx):
     assert page.headers["content-security-policy"] == CSP
     assert "<script" not in page.text
     assert secret_term not in page.text
-    assert "Added to privacy list and re-scrubbed 1 staged and 1 verified record(s). Database refreshed." in page.text
+    assert "Now hidden in 2 papers Diagnoser had already read." in page.text
     assert _query_one(fx.ctx.cache_db, "SELECT text FROM notes WHERE doc_id = ?", (doc_ver,)) == ("Verified [redacted]",)
 
     # Error responses also never leak term

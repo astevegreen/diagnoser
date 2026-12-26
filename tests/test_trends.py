@@ -240,7 +240,7 @@ def test_the_trends_page_lists_tests_timeline_and_follow_ups(tfx):
 
 def test_the_page_switches_profile(tfx):
     r = _client(tfx).get("/trends?profile=pb")
-    assert r.status_code == 200 and "No results with a standard test code (LOINC)" in r.text and "No dated documents yet." in r.text
+    assert r.status_code == 200 and "No lab result with a number has been checked in yet" in r.text and "No dated documents yet." in r.text
 
 
 def test_an_unknown_profile_falls_back_to_the_first(tfx):
@@ -293,9 +293,9 @@ def test_the_home_page_links_the_trends(tfx):
     assert 'href="/trends"' in home or 'href="/trends?' in home
 
 
-def test_empty_trends_explains_auto_matching_and_unclear_tests(fx):
+def test_empty_trends_says_why_in_plain_words(fx):
     run_rebuild(fx.ctx, fx.cfg)
     html = _client(fx).get("/trends?profile=pb").text
-    assert "matched automatically" in html
-    assert "without a clear match" in html
-    assert 'href="/mappings"' in html
+    empty = html[html.index("No lab result with a number has been checked in yet"):].split("</p>")[0]
+    assert "goes on a chart by itself after a save" in empty and "waits for your word" in empty and 'href="/review"' in empty
+    assert "LOINC" not in empty and "Update database" not in empty

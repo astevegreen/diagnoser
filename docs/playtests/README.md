@@ -44,6 +44,7 @@ Each has three visits: day 0, two to six weeks later, and two and a half to four
 - **Installing, updating and restoring a backup aren't covered.** Every story starts after someone else installed Diagnoser and pointed it at a folder of papers. Testers have no terminal, so a step that needs one shows up as a dead end.
 - Testers compare every number. A caught mistake that the app marked shows the marking works; an unmarked one shows a little more, but not that a tired person would notice it. A tester who notices one and can't put it right shows only in their notes.
 - The printer picture in a PDF window does nothing; Ctrl+P works.
+- Edge's own "Downloads" window is kept off the tester's screen: the file lands in their Downloads folder under its real name, with a message. In headless Edge that window can't be closed, which froze two visits before 26 Dec 2026.
 - The stand-in reads perfectly but for the planted mistakes, so real scan quality isn't tested.
 
 Treat a finding as a lead: open the app, see it for yourself, then fix it. Once in a while, watch a real person do the same visit and compare.

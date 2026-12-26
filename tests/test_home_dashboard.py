@@ -390,7 +390,7 @@ def test_machine_status_collapses_once_agent_settings_confirmed(fx):
     state, c = _client(fx)
     r_unconfirmed = c.get("/")
     assert r_unconfirmed.status_code == 200
-    assert "Agent data settings need confirmation" in r_unconfirmed.text
+    assert "Do you use Claude or Antigravity on this computer?" in r_unconfirmed.text
     assert re.search(r'<details id="machine-status"[^>]*\bopen\b', r_unconfirmed.text)
 
     assert c.post(
@@ -401,7 +401,7 @@ def test_machine_status_collapses_once_agent_settings_confirmed(fx):
 
     r_confirmed = c.get("/")
     assert r_confirmed.status_code == 200
-    assert "Agent data settings need confirmation" not in r_confirmed.text
+    assert "Do you use Claude or Antigravity on this computer?" not in r_confirmed.text
     assert '<details id="machine-status" class="machine-status">' in r_confirmed.text
 
 
@@ -710,7 +710,7 @@ def test_agent_data_not_used_settles_ui_but_keeps_cli_gate_blocked(fx):
     state, c = _client(fx)
     r_before = c.get("/")
     assert r_before.status_code == 200
-    assert "Agent data settings need confirmation" in r_before.text
+    assert "Do you use Claude or Antigravity on this computer?" in r_before.text
     assert "I don't use Claude or Antigravity" in r_before.text
 
     r_opt = c.post("/settings/agent-data/not-used", headers=POST)
@@ -726,15 +726,15 @@ def test_agent_data_not_used_settles_ui_but_keeps_cli_gate_blocked(fx):
 
     r_after = c.get("/")
     assert r_after.status_code == 200
-    assert "Agent data settings need confirmation" not in r_after.text
+    assert "Do you use Claude or Antigravity on this computer?" not in r_after.text
     assert '<details id="machine-status" class="machine-status">' in r_after.text
-    assert "Marked as not used on this computer" in r_after.text
+    assert "You said that you don't use Claude or Antigravity on this computer" in r_after.text
 
     summary = setup_page.build_checklist(state, saved)
     agent_step = next(s for s in summary.steps if s.id == "agent_settings")
     assert agent_step.done is True
     assert agent_step.optional is True
-    assert "Agent read commands stay blocked" in agent_step.status_text
+    assert "AI tools can't read your records through Diagnoser" in agent_step.status_text
 
     # Confirming clears not_used
     assert c.post(

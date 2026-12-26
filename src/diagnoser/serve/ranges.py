@@ -21,7 +21,7 @@ from fastapi.responses import RedirectResponse
 
 from diagnoser import range_drafts, trends
 from diagnoser import set_ranges as sr
-from diagnoser.dates import normalize_compact_date, resolve_date_form
+from diagnoser.dates import local_day, normalize_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 
 MESSAGES = {
@@ -156,7 +156,7 @@ def _accepted_view(rid: str, r: dict, names: dict[str, str], drafts: dict[str, r
         "numberless": r["kind"] in sr.NUMBERLESS_KINDS,
         "conditions": conditions_text(r["conditions"]), "kind": r["kind"].replace("_", " "),
         "source": _source(r["body"], r["document"], r["source_year"], r["source_url"]),
-        "day": r["accepted_at"][:10], "changed": r["changed"],
+        "day": local_day(r["accepted_at"]), "changed": r["changed"],
         "draft_gone": bool(r["based_on"]) and draft is None,
         "draft_moved": draft is not None and range_drafts.draft_hash(draft) != r["draft_hash"],
     }
@@ -169,7 +169,7 @@ def _status(draft: range_drafts.Draft, decided: sr.Decisions) -> tuple[str, str]
         if (draft.loinc, draft.unit) in decided.printed:
             return "calm", "test kept on the lab's printed range"
         return "calm", "not accepted"
-    day = held["accepted_at"][:10]
+    day = local_day(held["accepted_at"])
     if held["draft_hash"] != range_drafts.draft_hash(draft):
         return "warn", f"accepted {day}; the draft has changed since"
     return "ok", f"changed by you {day}" if held["changed"] else f"accepted as written {day}"

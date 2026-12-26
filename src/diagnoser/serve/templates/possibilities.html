@@ -19,12 +19,12 @@
       <input type="hidden" name="action" value="withdraw"><input type="hidden" name="excl_id" value="{{ x.excl_id }}">
       <label>Why you're withdrawing it <input name="reason" size="28"></label> <button type="submit" class="secondary">Withdraw it</button>
     </form></details>
-  {% else %}<span class="muted">Withdrawn {{ x.withdrawn_at[:10] }}{% if x.withdrawn_reason %}: {{ x.withdrawn_reason }}{% endif %}</span>{% endif %}
+  {% else %}<span class="muted">Withdrawn {{ x.withdrawn_at | local_day }}{% if x.withdrawn_reason %}: {{ x.withdrawn_reason }}{% endif %}</span>{% endif %}
 </li>
 {%- endmacro %}
 {% macro search_row(s, whose=False) -%}
 <li><code>{{ s.query }}</code>
-  <span class="muted">{{ (s.ts or "")[:10] }}, {% if s.failed %}sent, no answer{% elif s.sent %}sent{% else %}answered from the cache (sent earlier){% endif %};
+  <span class="muted">{{ s.ts | local_day }}, {% if s.failed %}sent, no answer{% elif s.sent %}sent{% else %}answered from the cache (sent earlier){% endif %};
   {{ s.pmids | length }} PMID{{ '' if s.pmids | length == 1 else 's' }}{% if s.count is not none and s.count > s.pmids | length %} of {{ s.count }} found{% endif %}</span>
   {% if s.pmids %}<br><span class="muted">{{ s.pmids | join(", ") }}</span>{% endif %}
   {% if whose %}<br><span class="muted">Issue: {{ s.issue }}{% if s.run_id %}; used by run <code>{{ s.run_id }}</code>{% else %}; no run recorded from it{% endif %}</span>{% endif %}
@@ -54,7 +54,7 @@
 {% for r in runs %}
 {% set first_run = loop.first %}
 <section class="run">
-  <h2>{{ r.title }} <span class="muted">{{ r.run.ts[:10] }}, {{ r.run.model }}, prompt {{ r.run.prompt_version }}</span></h2>
+  <h2>{{ r.title }} <span class="muted">{{ r.run.ts | local_day }}, {{ r.run.model }}, prompt {{ r.run.prompt_version }}</span></h2>
   {% if r.broken %}
   <p class="banner fail">Run <code>{{ r.run.run_id }}</code> can't be shown: its file doesn't hold what a run holds.</p>
   {% else %}

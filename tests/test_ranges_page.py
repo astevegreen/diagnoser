@@ -497,13 +497,13 @@ def test_the_page_needs_the_session_in_real_mode(fx):
     assert client(fx, mode="real").get("/ranges").status_code == 200
 
 
-def test_a_save_refreshes_the_database_and_says_so(fx, drafts):
+def test_a_save_refreshes_the_database(fx, drafts):
     d, = drafts(draft())
     rebuild.run_rebuild(fx.ctx, fx.cfg)
     c = client(fx)
     r = c.post("/ranges/accept", data={"draft_id": d.draft_id, "profiles": ["pb"]}, headers=POST)
     text = unescape(c.get(r.headers["location"]).text)
-    assert "Database refreshed." in text and 'id="cache-state"' not in text
+    assert "Database refreshed" not in text and 'id="cache-state"' not in text
 
 
 def test_an_unwritable_event_file_is_reported_without_its_path(fx, drafts, rebuilds, monkeypatch):

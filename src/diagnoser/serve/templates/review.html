@@ -6,7 +6,7 @@
 <header>
   <p><a href="/review">← Review queue</a></p>
   <h1>Review {{ doc_ref(doc_id, doc.doc_type, doc.doc_date) }}</h1>
-  <p class="muted">Profile <code>{{ profile }}</code> · {{ source_kind | replace("_", " ") }}{% if quality and source_kind != "digital" %}, {{ quality }} reading{% endif %} · {% if source_kind in ("text", "tabular") %}{{ lines }} line(s){% else %}{{ pages }} page(s){% endif %} · document {{ position }} of {{ total }} to verify</p>
+  <p class="muted">{{ profile | person(nav) }} · {{ source_kind | replace("_", " ") }}{% if quality and source_kind != "digital" %}, {{ quality }} reading{% endif %} · {% if source_kind in ("text", "tabular") %}{{ lines }} line(s){% else %}{{ pages }} page(s){% endif %} · document {{ position }} of {{ total }} to verify</p>
   {% if place %}{{ part_place(place) }}{% endif %}
   {% if progress and progress.total > 0 %}
   <p class="progress-note muted">{{ progress.verified }} of {{ progress.total }} verified — you can stop anytime{% if progress.skipped %} ({{ progress.skipped }} dismissed){% endif %}.</p>
@@ -443,7 +443,7 @@
     {% if not stale %}
     <section class="mask-box" aria-label="Mask this everywhere">
       <h2>Mask this everywhere</h2>
-      <p class="muted">Spotted a name, ID, phone, address, or email that wasn't masked? Add it to <code>{{ profile }}</code>'s privacy list and re-scrub staged and verified records without leaving this page.</p>
+      <p class="muted">See a name, ID, phone number, address or email here that should be hidden? Add it to {{ profile | person(nav) }}'s privacy list. Diagnoser then hides it in every paper it has read, checked or not, and from AI tools that read your records. Your own files stay as they are, and scans, photos and clinic PDFs still go to Google's Gemini reader with it.</p>
       <form method="post" action="/review/{{ profile }}/{{ doc_id }}/mask" class="mask-form">
         <input type="hidden" name="drawn_from" value="{{ drawn_from }}">
         <div class="pair">

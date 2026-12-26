@@ -44,6 +44,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from diagnoser import allergy_words, docname, events, rowkey, set_ranges
+from diagnoser.dates import local_day
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, iter_files
 from diagnoser.records import RECORD_COLUMNS
@@ -60,7 +61,7 @@ QUESTIONS = "questions"  # the source of a question for the doctor, where a pape
 _NOT_THEIRS = frozenset({
     *KINDS, *_DOCUMENT, "clarify_proposed", "literature_search", "owner_paper", "map_proposed", "map_rejected", "safety_rule_accepted",
     "safety_rule_declined", set_ranges.ACCEPTED, "source_mapping_proposed", "source_mapping_answered", "panel_accepted", "panel_declined",
-    "regimen_proposed", "missing_record_marked", "red_flag_acknowledged"})
+    "regimen_proposed", "regimen_stop_undone", "missing_record_marked", "red_flag_acknowledged"})
 _NOT_WORDS = frozenset({"id", "ts", "kind", "key", "row_key", "table", "scope", "status", "action", "via", "by", "machine"})  # names and codes
 _NO_TEXT = frozenset({"date", "precision", "source", "item_kind"})  # beside "NKDA" in one entry, these add nothing to it
 _WHERE = (("regimen", "your medicines"), ("issue", "your issues"), ("checkin", "a check-in"), ("phone", "a phone note"), ("exclusion", "what you ruled out"))
@@ -189,7 +190,7 @@ def replay(evs: Iterable[dict]) -> Log:
     for ev in evs:
         kind, ident = ev.get("kind"), ev.get("id")
         if kind == NONE:
-            log.none = {"id": str(ident), "date": str(ev.get("date") or str(ev.get("ts"))[:10]), "shown": {str(k) for k in ev.get("shown") or ()}}
+            log.none = {"id": str(ident), "date": str(ev.get("date") or local_day(ev.get("ts"))), "shown": {str(k) for k in ev.get("shown") or ()}}
         elif kind == NONE_UNDONE:
             log.none = None
         elif kind == ADDED:
@@ -438,7 +439,7 @@ def _logged(evs: list[dict]) -> Iterator[dict]:
             where = next((w for start, w in _WHERE if str(ev.get("kind")).startswith(start)), "your entries")
             about = medicine or issues.get(str(ev.get("issue_id")), "")
             yield _mention(allergy_words.key(str(ev.get("id") or ev.get("ts")), str(ev.get("kind")), at, medicine, text), text,
-                           f"What you logged: {where}", ", ".join(filter(None, (about if about != text else "", str(ev.get("ts"))[:10]))))
+                           f"What you logged: {where}", ", ".join(filter(None, (about if about != text else "", local_day(ev.get("ts"))))))
 
 
 def _asked(root: Path, profile: str) -> Iterator[dict]:

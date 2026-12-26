@@ -6,7 +6,7 @@
   <ul class="dash-list">
     {% for d in local_notes %}
     <li>
-      <span><strong>{{ d.filename }}</strong> <span class="muted dash-meta">{{ d.doc_date or "no date" }} · <code>{{ d.profile }}</code></span></span>
+      <span><strong>{{ d.filename }}</strong> <span class="muted dash-meta">{{ d.doc_date or "no date" }} · {{ d.profile | person(nav) }}</span></span>
       <a href="/review/{{ d.profile }}/{{ d.doc_id }}/results" class="btn-link secondary">Read results from this</a>
     </li>
     {% endfor %}

@@ -1,5 +1,5 @@
 """The AI playtests' own checks (docs/playtests/README.md): the practice copy is sealed off, the testers are told nothing
-about the app, and the measurements read the logs rightly. No tester, browser or network is used."""
+about the app, and the measurements read the logs rightly. No tester or network is used, and a browser only in the slow test of a download."""
 
 import json
 import re
@@ -61,6 +61,134 @@ print(keyring.get_password("diagnoser", "x"), os.environ["USERNAME"], events.now
     assert out.split() == ["True", "True", "True", "True", "Reader", "Names", "Names", "Names", "{'C:':", "1}", "None",
                            "True", "True", "usb", "None", "usb", "y", "home", "2027-03"]
     assert world.notes()["keyring"] == {"diagnoser/x": "y"}
+
+
+@pytest.mark.parametrize("day", ["2027-01-04", "2027-07-20"])
+@pytest.mark.parametrize("hour", [0, 23])
+def test_the_moved_clock_gives_one_day_whichever_way_it_is_asked(day, hour):
+    """Just before and after midnight, with summer time starting or ending between the real day and the moved one."""
+    code = """
+import sys, datetime as dt
+from playtest import clock
+real, day, hour = dt.datetime, dt.date.fromisoformat(sys.argv[1]), int(sys.argv[2])
+class Fixed(real):
+    @classmethod
+    def now(cls, tz=None):
+        at = real(2026, 12, 26, hour, 30)
+        return at.astimezone(tz) if tz else at
+clock._real_datetime = Fixed
+clock._load_app = lambda: None
+clock.install(day)
+from datetime import date, datetime, timezone
+print(date.today(), datetime.now().date(), datetime.now(timezone.utc).astimezone().date(), datetime.now().hour)
+"""
+    done = subprocess.run([sys.executable, "-c", code, day, str(hour)], cwd=REPO, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert done.stdout.split() == [day, day, day, str(hour)]
+
+
+class _Window:
+    """A browser window for `Desk`; one with `stuck` never closes, as Edge's own Downloads window doesn't."""
+
+    def __init__(self, url="http://127.0.0.1/", stuck=False):
+        self.url, self.stuck, self.asked = url, stuck, []
+
+    def on(self, *_a): pass
+
+    def expect_event(self, _name, timeout):
+        assert timeout <= 10_000
+        window = self
+
+        class Wait:
+            def __enter__(self): return self
+
+            def __exit__(self, *exc):
+                if window.stuck and not exc[0]:
+                    raise TimeoutError("still open")
+        return Wait()
+
+    def close(self, run_before_unload=False):
+        assert run_before_unload  # the plain close waits for ever on such a window
+        self.asked.append("close")
+
+
+def test_a_window_that_wont_close_never_holds_up_the_visit(tmp_path):
+    d = desk.Desk(World(tmp_path), 1, tmp_path / "out")
+    page, stuck = _Window(), _Window(stuck=True)
+    for w in (page, stuck):
+        d._new_page(w)
+    d._shut(stuck)
+    assert d.pages == [page] and stuck.asked == ["close"] and "didn't close" in d.hidden["desk_errors"][0]
+    d._shut(page)
+    assert d.pages == [] and len(d.hidden["desk_errors"]) == 1
+
+
+def test_the_browsers_own_window_is_never_shown(tmp_path):
+    d = desk.Desk(World(tmp_path), 1, tmp_path / "out")
+    page = _Window()
+    for w in (page, _Window("edge://downloads-hub/")):
+        d._new_page(w)
+    d._drop_own_windows()
+    assert d.pages == [page] and d.events == []
+
+
+def test_a_download_lands_under_its_own_name_with_a_message(tmp_path):
+    class Download:
+        suggested_filename = "brief.pdf"
+
+        def save_as(self, path):
+            if self.fails:
+                raise OSError("cut off")
+            Path(path).write_bytes(b"%PDF")
+
+    d = desk.Desk(world := World(tmp_path), 1, tmp_path / "out")
+    folder = world.home / "Downloads"
+    folder.mkdir(parents=True, exist_ok=True)
+    got = Download()
+    for got.fails in (False, False, True):
+        d._download(got)
+    assert sorted(p.name for p in folder.iterdir()) == ["brief (1).pdf", "brief.pdf"]
+    assert d.events == ['A file was saved in your Downloads folder: "brief.pdf".', 'A file was saved in your Downloads folder: "brief (1).pdf".',
+                        'The download of "brief (2).pdf" didn\'t finish.']
+
+
+@pytest.mark.slow
+def test_a_real_download_opens_no_window_and_every_window_closes(tmp_path, monkeypatch):
+    """In headless Edge itself, where the playtest group is installed; the page comes from this test alone."""
+    pytest.importorskip("playwright.sync_api")
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            if self.path == "/file":
+                self.send_header("Content-Disposition", 'attachment; filename="brief.pdf"')
+            self.send_header("Content-Type", "application/pdf" if self.path == "/file" else "text/html")
+            self.end_headers()
+            self.wfile.write(b"%PDF-1.4" if self.path == "/file" else b"<a href=/file style='position:fixed;inset:0'>Download</a>")
+
+        def log_message(self, *_a): pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    Thread(target=server.serve_forever, daemon=True).start()
+    d = desk.Desk(world := World(tmp_path), 1, tmp_path / "out")
+    (world.home / "Downloads").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(d, "start_program", lambda: d.context.new_page().goto(f"http://127.0.0.1:{server.server_port}/"))
+    try:
+        try:
+            d.open_browser()
+        except Exception as exc:
+            pytest.skip(f"no Edge here: {type(exc).__name__}")
+        said = [w.get("text", "") for w in d.call("click", {"x": 200, "y": 200})]
+        for _ in range(10):  # a busy machine may take a moment to begin it
+            said += [] if any(said) else [w.get("text", "") for w in d.call("look", {})]
+        assert 'A file was saved in your Downloads folder: "brief.pdf".' in said and desk._NEW_WINDOW not in said
+        assert len(d.pages) == 1 and (world.home / "Downloads" / "brief.pdf").read_bytes() == b"%PDF-1.4"
+        assert "No window is open" in d.call("close_window", {})[-1]["text"] and d.pages == []
+    finally:
+        d.close()
+        server.shutdown()
 
 
 def test_a_machine_holds_only_the_papers_that_have_arrived(tmp_path):
