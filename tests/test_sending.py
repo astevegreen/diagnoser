@@ -105,7 +105,7 @@ class Home:
 
 
 @pytest.fixture
-def home(fx):
+def home(fx, reader_key):
     return Home(fx)
 
 
