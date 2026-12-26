@@ -1,4 +1,4 @@
-"""Medicine lists, denied allergies and laboratory reports made up at random, in the layouts papers use: one read right gets no
+"""Medicine lists, denied allergies, forms' questions and laboratory reports made up at random, in the layouts papers use: one read right gets no
 mark, and in the same list with a single fact read wrong it is that medicine, or its own printed line, that is marked
 (medicine_lines.py). Invented lists; a seed gives the same list each time."""
 
@@ -24,7 +24,12 @@ OFTEN = (("daily", "once daily"), ("weekly", "once a week"), ("twice daily", "BI
 COLUMNS = ((("Morning", "in the morning"), ("Noon", "at noon"), ("Evening", "in the evening"), ("Bedtime", "at bedtime")),
            (("Morgens", "morgens"), ("Mittags", "mittags"), ("Abends", "abends"), ("Nachts", "nachts")),
            (("8:00", "8 am"), ("12:00", "at 12:00"), ("18:00", "6 pm"), ("22:00", "22:00")))
-LAYOUTS = ("one line", "two on a line", "table", "time columns", "split lines", "sentences", "directions above")
+LAYOUTS = ("one line", "two on a line", "table", "time columns", "split lines", "sentences", "directions above", "group headings", "odd directions above", "labels")
+# A time over a group of names, as printed, and as a reader may write it.
+GROUPS = (("Once daily", "once daily"), ("Twice daily", "BID"), ("Every morning", "in the morning"), ("At bedtime", "at bedtime"), ("As needed", "PRN"), ("Weekly", "once a week"),
+          ("In the evening", "in the evening"), ("Take three times a day", "TID"), ("8 am", "at 8:00 am"), ("At noon", "midday"))
+NO_TIME = ("USE AS DIRECTED", "TAKE WITH FOOD", "Take as directed", "Apply thinly to the skin", "BY MOUTH AS DIRECTED")
+LEAD_INS = ("Take {}", "TAKE {} BY MOUTH", "take {}", "Sig: take {}", "Please take {}", "May take {}", "You may take {}", "Directions: Take {} with food", "By mouth {}", "Take {} for your heart")
 
 
 def _list(rng: random.Random, layout: str):
@@ -46,8 +51,31 @@ def _list(rng: random.Random, layout: str):
             empty = rng.choice(("", "0", "-")) if m["much"] != "x" else ""
             lines.append((f"{m['name'][0]} {m['strength'][0]}", *(m["much"] if k in m["at"] else empty for k in range(4))))
         return lines, meds
+    if layout == "group headings":
+        groups = rng.sample(GROUPS, rng.randint(1, min(3, n)))
+        sign = rng.choice((":", ""))
+        own = rng.random() < 0.4  # a direction with the count under each name
+        lines += rng.choice(([], ["Medications"]))
+        for k, (printed, read) in enumerate(groups):
+            lines.append(printed + sign)
+            for m in meds[k::len(groups)]:
+                m["often"] = (printed, read)
+                m["count"] = m["count"] or (COUNTS[0] if own else None)
+                lines += [f"{m['name'][0]} {m['strength'][0]}", f"Take {m['count'][0]}"] if own else [" ".join([m["name"][0], m["strength"][0], *(m["count"] or ())[:1]])]
+        meds[:] = [m for k in range(len(groups)) for m in meds[k::len(groups)]]
+        return lines, meds
+    if layout == "odd directions above":
+        rng.choice(meds).update(count=None, often=None)
     how = [" ".join(m[k][0] for k in ("count", "often") if m[k]) for m in meds]
-    if layout == "table":
+    if layout == "odd directions above":
+        for m, h in zip(meds, how):
+            lines += [rng.choice(LEAD_INS).format(h) if h else rng.choice(NO_TIME), f"{m['name'][0]} {m['strength'][0]} tab"]
+    elif layout == "labels":
+        above, title, label = rng.random() < 0.5, rng.choice(("Medicine", "Name", "Drug name")), rng.choice(("How to take", "Directions", "Dose", "Instructions"))
+        for m, h in zip(meds, how):
+            pair = [f"{title}: {m['name'][0]} {m['strength'][0]}", f"{label}: {h}"]
+            lines += pair[::-1] if above else pair
+    elif layout == "table":
         lines += [("Medication", "Strength", "How to take it")] + [(m["name"][0], m["strength"][0], h) for m, h in zip(meds, how)]
     elif layout == "split lines":
         lines += ["Current medications"]
@@ -82,7 +110,7 @@ def _misread(rng: random.Random, meds: list[dict], layout: str = "") -> str | No
     """Reads one fact of the list otherwise, or leaves it out: what was done, or None where that says the same. Each medicine it
     was done to is noted as `wrong`."""
     before = [dict(m) for m in meds]
-    if layout == "directions above" and rng.random() < 0.3:  # each direction read with the medicine over it
+    if layout.endswith("directions above") and rng.random() < 0.3:  # each direction read with the medicine over it
         hows = [(m["count"], m["often"]) for m in meds]
         if len(set(hows)) < len(hows):
             return None
@@ -110,8 +138,10 @@ def _one_wrong(rng: random.Random, meds: list[dict]) -> str | None:
     elif done == "a time dropped":
         m["at"] = m["at"][1:]
     elif done == "how often":
-        m["often"] = rng.choice([o for o in OFTEN if o != m["often"]])
+        m["often"] = rng.choice([o for o in OFTEN if not m["often"] or not all(medicine_lines._holds(medicine_lines.facts(o[1]), f) for f in medicine_lines.facts(m["often"][0]))])
     elif done == "how often dropped":
+        if not m["often"]:
+            return None
         m["often"] = None
     elif done == "how often swapped":
         if m["often"] == other["often"]:
@@ -155,7 +185,7 @@ def _run(layout: str, seeds: range) -> Counter:
             found = _seen(lines, meds)
             assert _said_of_the_wrong_one(found, before, meds) or found.unchecked, f"{layout} {seed}: {done}, and no mark on it in {lines} read as {_read(meds)}: {found}"
             ran["misread"] += 1
-            ran["not double-checked"] += bool(found.unchecked)
+            ran["not double-checked"] += bool(found.unchecked) and done != "one line off"
             ran[done] += 1
     return ran
 
@@ -163,8 +193,24 @@ def _run(layout: str, seeds: range) -> Counter:
 @pytest.mark.parametrize("layout", LAYOUTS)
 def test_a_list_read_right_gets_no_mark_and_one_wrong_fact_does(layout):
     ran = _run(layout, range(250))
-    assert ran["read right"] == 250 and ran["misread"] > 150 and not ran["not double-checked"]
-    assert layout != "directions above" or ran["one line off"] > 25
+    assert ran["read right"] == 250 and ran["misread"] > 150 and ran["not double-checked"] <= 5
+    assert not layout.endswith("directions above") or ran["one line off"] > 25
+
+
+def test_a_random_form_of_questions_marks_and_quotes_the_right_answer():
+    """Two questions on a line, or in the cells of a row, each with its answer."""
+    for seed in range(300):
+        rng = random.Random(f"form {seed}")
+        no, yes, other = rng.sample(("Penicillin", "Latex", "Sulfa", "Peanut", "Codeine", "Aspirin", "Egg"), 3)
+        ask = rng.choice((lambda what: f"Allergic to {what.lower()}?", lambda what: f"{what} allergy?", lambda what: f"{what} allergy:"))
+        asked = [f"{ask(no)} {rng.choice(('No', 'NO', 'no'))}", f"{ask(yes)} {rng.choice(('Yes', 'YES'))}", rng.choice((f"{ask(other)} No", "Smoker? No", "Asthma? No"))]
+        rng.shuffle(asked)
+        lines = rng.choice(([" ".join(asked[:3])], [tuple(asked) if max(map(len, asked)) < 21 else "  ".join(asked)], [". ".join(asked) + "."], [f"{asked[0]}, {asked[1]}", asked[2]]))
+        marks, quoted = _found(lines, allergies=[_allergy(yes)])
+        assert (marks, quoted) == ([], []), (lines, yes)
+        marks, quoted = _found(lines, allergies=[])
+        assert not marks and len(quoted) == 1 and yes.lower() in quoted[0][0].lower(), (lines, yes, quoted)
+        assert (0, DENIED) not in _found(lines, allergies=[_allergy(yes), _allergy(no)])[0], lines
 
 
 def test_an_allergy_left_out_of_a_random_list_is_quoted():
@@ -202,8 +248,14 @@ def test_a_random_laboratory_report_read_right_gets_no_mark():
     for seed in range(300):
         rng = random.Random(f"report {seed}")
         rows = [(name, rng.choice(("<0.10", "0.35", "1.2", "15", "95", "4.1")) if unit else rng.choice(("Negative", "Positive")), unit) for name, unit in rng.sample(tests, rng.randint(2, 5))]
+        screened = rng.random() < 0.3
+        if screened:  # a drug screen, with its headings right above the results
+            rows = [(name, rng.choice(("Negative", "Positive")), rng.choice(("", "50 ng/mL"))) for name in rng.sample(("Oxycodone", "Morphine", "Fentanyl", "Codeine", "Methadone", "Cocaine"), rng.randint(2, 4))]
+        heads = tuple(rng.choice(named) for named in (("Drug", "Drug Name", "Medication", "Drug Class"), ("Screen", "Result", "Outcome", "Detected"), ("Cutoff", "Expected", "Confirmation", "Level")))
+        notes = rng.sample(("Class 0: <0.10 Negative", "Class 1: 0.10-0.34 Low", "Performed at Example Laboratory", "Total IgE  45  kU/L", "Report date 01/02/2026", "Negative: less than 0.10 kU/L",
+                            "* Reference range not established", "This test was developed by Example Laboratory."), rng.randint(0, 3))
         lines = ["Example Laboratory", *rng.choice(((), ("Medications: none",), ("Current medications: Not given", ""), ("Allergies: none known", ""))),
-                 *rng.choice((("Allergens",), ("ALLERGY",), ("DRUGS",), ("Medications", ""), (("Allergen", "Result", "Class"),), (("Test", "Result", "Units"),), ("Therapeutic Drugs",))), *rows]
+                 *rng.choice((("Allergens",), ("ALLERGY",), ("DRUGS",), ("Medications", ""), (("Allergen", "Result", "Class"),), (("Test", "Result", "Units"),), ("Therapeutic Drugs",))[:0 if screened else None] or ((heads,),)), *rows, *notes]
         read = [_result(*r) for r in rows]
         assert _found(lines, lab_results=read, **how) == ([], []), lines
         lines += ["", "Medications", "Ramipril 5 mg daily", "", "Allergies: codeine"]

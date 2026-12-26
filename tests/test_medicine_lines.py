@@ -481,8 +481,7 @@ def test_a_direction_goes_with_the_medicine_printed_under_it(n):
     lines = [x for pair in those for x in pair]
     if n > 1:  # each read one line off
         shifted = [_med(name.removesuffix(" TAB"), how) for (_h, name), how in zip(those, [*(h for h, _n in those[1:]), None])]
-        marks, _quoted, unchecked = _seen(lines, shifted)
-        assert {i for i, _k in marks} >= set(range(n - 1)) and not unchecked
+        assert _seen(lines, shifted) == ([], [], [1])  # it fits as well as a list with its directions under the names
 
 
 def test_a_direction_under_its_medicine_still_goes_with_it():
@@ -502,10 +501,10 @@ def test_when_nobody_can_tell_whose_a_direction_is_the_page_counts_as_not_checke
     assert _seen([said], [_med("metformin", "once daily"), _med("lisinopril", "twice daily")]) == ([], [], [1])
 
 
-def test_a_direction_at_the_top_of_a_page_may_be_the_page_befores():
+def test_a_direction_at_the_top_of_a_page_may_be_the_page_befores():  # so neither page is compared
     first, second = _page("SIMVASTATIN 20 MG TAB", LABELS[1][0], "METFORMIN 500 MG TAB"), _page(LABELS[0][0], "LISINOPRIL 10 MG TAB")
     meds = [_med("SIMVASTATIN 20 MG", LABELS[1][0]), _med("METFORMIN 500 MG", LABELS[0][0]), _med("LISINOPRIL 10 MG") | {"page": 2}]
-    assert medicine_lines.check_pages({"med_mentions": meds}, {1: first[1], 2: second[1]}).unchecked == [2]
+    assert medicine_lines.check_pages({"med_mentions": meds}, {1: first[1], 2: second[1]}).unchecked == [1, 2]
 
 
 # ---- a laboratory's report -----------------------------------------------------------------------------
@@ -748,7 +747,7 @@ def test_review_marks_the_row_with_its_crop_and_quotes_the_missed_allergy(paper)
     page = paper.shown()
     assert "Check this against the paper: a number, a strength or a time read here isn't printed beside this medicine" in page
     assert re.search(r'<img src="/review/pa/[0-9a-f]+/crop/med_mentions/0\.png"', page) and "crop/med_mentions/1.png" not in page
-    assert "The app didn't match these lines to anything it read. Compare them with the paper:" in page
+    assert "The app didn't fully match these lines to what it read. Compare them with the paper:" in page
     assert '<span class="muted">Page 1</span> <q>Iodinated contrast - hives</q>' in page
     assert "If one of them is a medicine or allergy that isn't in the rows below, add it: a medicine under Medications, an allergy under Briefs." in page
     box = page.split('id="unread-medicines"')[1].split("</fieldset>")[0]

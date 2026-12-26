@@ -108,7 +108,7 @@
       {% if unread_medicines %}
       <fieldset class="lab flagged" id="unread-medicines">
         <legend>Lines to compare with the paper</legend>
-        <p>The app didn't match these lines to anything it read. Compare them with the paper:</p>
+        <p>The app didn't fully match these lines to what it read. Compare them with the paper:</p>
         <ul class="unread-lines">
           {% for u in unread_medicines %}
           <li><span class="muted">{% if u.page %}Page {{ u.page }}{% else %}Line {{ u.at_line }}{% endif %}</span>
