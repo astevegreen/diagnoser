@@ -858,19 +858,19 @@ Invented people of many kinds, each asked what someone like them would need. Wha
 
 Safety, for the owner:
 
-- [ ] **The lab's own high and low marks are not repeated after a paper is checked** (owner, medical). A potassium of 6.9 with the lab's "H" got only "Verified and saved", and nothing on Home. Options: 1. after Verify and on Home, a line that repeats the lab's marks and judges nothing, such as "The lab marked 3 results on this paper as high or low. Ask your doctor's office about them."; 2. only after Verify; 3. leave it. The same question holds for a high blood pressure typed in pregnancy.
+- [ ] **The lab's own high and low marks are not repeated after a paper is checked** (owner, medical). A potassium of 6.9 with the lab's "H" got only "Verified and saved", and nothing on Home. Options: 1. after Verify and on Home, a line that repeats the lab's marks and judges nothing, such as "The lab marked 3 results on this paper as high or low. Ask your doctor's office about them."; 2. only after Verify; 3. leave it. The same question holds for a high blood pressure typed in pregnancy. Decided 26 Dec 2026, the owner (option 1), with that sentence; not built yet. The blood pressure is still open.
 - [ ] **The emergency words are easy to miss** (owner, medical wording). They work: two testers rang at once after reading them. They asked for them at the top of the first page, in big letters, with the country's number. "No red-flag rules are in force" beside them worried or confused five testers and says nothing to do.
 - [ ] **The app doesn't check whether medicines go together, and doesn't say so** (owner, medical, scope). Four testers expected it. Options: 1. a plain sentence on Medications that the app doesn't check this, and to ask a pharmacist; 2. build such a check, which needs a source and a review; 3. leave it.
 
 The brief, for the owner:
 
 - [ ] **What stands first** (owner, wording and layout a doctor reads). Known illnesses are nowhere unless the person typed them, the person's own words stand near the bottom, and empty headings take up space. Options: 1. the person's own words first, known illnesses next, and empty headings hidden except where allergies or labs are missing (recommended); 2. leave it. More than five questions is part of the same choice.
-- [ ] **A diagnosis in a checked letter never reaches Issues or the brief** (owner). Every tester in every round met this. Options: 1. offer it after Verify, one by one, as the medicines are offered now (recommended); 2. leave it to be typed.
+- [ ] **A diagnosis in a checked letter never reaches Issues or the brief** (owner). Every tester in every round met this. Options: 1. offer it after Verify, one by one, as the medicines are offered now (recommended); 2. leave it to be typed. Decided 26 Dec 2026, the owner (option 1); not built yet.
 - [ ] **No doctor has read a brief from these rounds.** The AI sessions meant to play the doctor were refused. Recommend that a real doctor looks at an invented person's brief for two minutes.
 
 Wanted by several testers, for the owner to pick from (scope):
 
-- [ ] **One large-print card** with tablets, conditions and allergies, and a big "Paper for the doctor" button on Home (recommended first: the oldest testers asked for both).
+- [ ] **One large-print card** with tablets, conditions and allergies, and a big "Paper for the doctor" button on Home (the oldest testers asked for both). Decided 26 Dec 2026, the owner: build these two first of this list; not built yet.
 - [ ] **A quicker way to check a pile of papers.** One tester had 14, checked one and gave up. 43 results are 43 blocks of boxes.
 - [ ] **Keep one paper from being sent to the AI reader** ("keep this one here"). A tester claimed to have written a letter so that it wouldn't be sent. Also asked for: a record of what was sent.
 - [ ] **Delete a paper and everything made from it.**
