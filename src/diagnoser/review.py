@@ -1409,11 +1409,11 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
                 if row["checks"] and isinstance(row.get("page"), int) and row["page"] >= 1:
                     flagged_specs.append((group["table"], row["i"], row["page"], rec.get(group["table"], [])[row["i"]]))
     crops = row_crop_boxes(cfg, doc_id, flagged_specs) if flagged_specs else {}
-    for lab in labs:
-        lab["crop_url"] = f"/review/{profile}/{doc_id}/crop/lab_results/{lab['i']}.png" if ("lab_results", lab["i"]) in crops else None
-    for group in others:
-        for row in group["rows"]:
-            row["crop_url"] = f"/review/{profile}/{doc_id}/crop/{group['table']}/{row['i']}.png" if (group["table"], row["i"]) in crops else None
+    for table, shown in (("lab_results", labs), *((g["table"], g["rows"]) for g in others)):
+        for row in shown:
+            box = crops.get((table, row["i"]))
+            row["crop_url"] = f"/review/{profile}/{doc_id}/crop/{table}/{row['i']}.png" if box else None
+            row["crop_size"] = (round((box[2] - box[0]) * CROP_DPI / 72), round((box[3] - box[1]) * CROP_DPI / 72)) if box else None
     flagged_count = sum(1 for lab in labs if lab["checks"]) + sum(1 for g in others for r in g["rows"] if r["checks"])
     total_rows = len(labs) + sum(len(g["rows"]) for g in others)
     order_unsure = _order_unsure(staging, doubt, said_order)
@@ -1441,6 +1441,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "tabular_full": tabular_full, "mapping": rec.get("mapping"),
         # A FHIR export has no pages to render; a text document shows numbered lines.
         "page_images": page_images,
+        "page_sizes": page_sizes(cfg, doc_id) if page_images else {},
         "text_lines": text_lines, "rendered_markdown": rendered_markdown, "source_issue": source_issue,
         "converted": {"what": "Word file" if source_format == "docx" else "web page",
                       "left_out": doclines.left_out_words(source.left_out)} if converted else None,
@@ -2914,6 +2915,34 @@ def _edits(before: dict, after: dict) -> int:
         for x, y in zip(a, b):
             n += sum(1 for f in fields if str(x.get(f) or "") != str(y.get(f) or ""))
     return n
+
+
+def page_sizes(cfg, doc_id: str, dpi: int = PAGE_DPI) -> dict[int, tuple[int, int]]:
+    """Page number -> the width and height `page_png` draws it at, in pixels, so Review keeps each picture's room before it
+    arrives and nothing below it moves then. {} when the file can't be read; its pictures then take their room as they come."""
+    from diagnoser.extract import locate
+    from diagnoser.inventory import Inventory, sha256_file
+
+    def pixels(w: float, h: float) -> tuple[int, int]:
+        return round(w * dpi / 72), round(h * dpi / 72)
+
+    if cfg is None or not cfg.data_root:
+        return {}
+    try:
+        entry = Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json").entries.get(doc_id)
+        if entry is None or entry.kind != IMAGE:
+            doc = _open_checked_pdf(cfg, doc_id)
+            if doc is None:
+                return {}
+            with doc:
+                return {n: pixels(page.rect.width, page.rect.height) for n, page in enumerate(doc, 1)}
+        base = cfg.raw_roots.get(entry.root)
+        path = locate(base, entry.path) if base else None
+        if path is None or sha256_file(path) != entry.sha256:
+            return {}
+        return {n: pixels(*pictures.load_page(path, entry.format, n)[1]) for n in range(1, (entry.pages or 1) + 1)}
+    except Exception:  # noqa: BLE001  a locked, damaged or missing file: MuPDF's errors derive straight from Exception
+        return {}
 
 
 def page_png(cfg, doc_id: str, page: int, dpi: int = PAGE_DPI) -> bytes:
