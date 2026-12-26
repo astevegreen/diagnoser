@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sqlite3
 from pathlib import Path
@@ -519,6 +520,16 @@ def factor(loinc: str | None, unit: str | None) -> tuple[str, float] | None:
     std, factors = entry
     f = factors.get(unit_key(unit))
     return (std, f) if f is not None else None
+
+
+def as_exact_as_printed(loinc: str | None, unit: str | None, raw: str | None, num: float | None, std: float) -> float:
+    """A converted value for a person to read, with no more decimals than the printed number supports: 76 umol/L is
+    0.86 mg/dL, not 0.859712. A value that wasn't converted is returned as it is. Only for showing: `value_std` stays."""
+    got = factor(loinc, unit)
+    if not got or got[1] in (0, 1) or (num is None and not raw):
+        return std
+    step = got[1] * 10 ** -_decimals(raw, std if num is None else num)  # the printed number's last digit, in the standard unit
+    return round(std, max(0, math.ceil(-math.log10(step) - 1e-9)))
 
 
 # ---- the passes -------------------------------------------------------------------

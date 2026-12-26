@@ -121,7 +121,7 @@ from jinja2 import Environment, FileSystemLoader
 from diagnoser import allergy_log, allergy_words, history_form, ideas, issues, lab_partners, older_imports, papers_left
 from diagnoser.agent_scrub import birth_date
 from diagnoser.checks import outside
-from diagnoser.dates import local_day
+from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, iter_files
 from diagnoser.normalize import analyte_key, specimen_key
@@ -140,7 +140,7 @@ TITLES = {
     "allergies": "Allergies and test-confirmed negatives",
     "possibilities": "Open possibilities",
     "questions": "Questions",
-    "open_loops": "Open loops",
+    "open_loops": "Still to be done",
 }
 # In the Flag column when the lab printed no abnormal flag (owner's wording, 2 Dec 2026), so it never reads as the lab's own.
 COMPUTED_FLAG = "computed: outside printed range"
@@ -1114,6 +1114,7 @@ def counts(brief: dict) -> dict[str, int]:
 def _env() -> Environment:
     env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=True, trim_blocks=True, lstrip_blocks=True)
     env.filters["local_day"] = local_day  # a ruling's UTC stamp, printed as the day it was here
+    env.filters["day_words"] = day_words  # "6 Mar 2027": a date in figures is read as another day where the order differs
     return env
 
 
@@ -1494,10 +1495,17 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
         if said is None:
             older = older_imports.load(root, profile)
             said = allergy_log.standing(root, profile, bool(paper_allergies(conn, profile, older)), older)
-        made = assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits,
+        listed: list[dict] = []
+
+        def loops(*args) -> list[dict]:
+            listed.extend(got := open_loops(*args))
+            return got
+
+        made = assemble(conn, profile, today, loops, closed, brief_agent.latest(root, profile, today), limits,
                         open_rec, hidden, view, agents, said, papers or dict(papers_left.UNKNOWN))
         if stale_ok:  # the preview's banner; never saved, as only `render` writes `brief.json` and it never passes this
             made["range_stale"] = stale
+            made["loops_at"] = [f"{r.get('doc_id')}-{r.get('row')}" for r in listed]  # each one's own form on Trends, in the section's order
             made["papers_behind"] = papers_behind(conn, root, cache_db, profile)
         return made
     finally:

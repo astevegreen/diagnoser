@@ -812,8 +812,8 @@ Still to check:
 
 Invented people again, so each finding was checked in the code or the app first. The small ones are fixed on the branch; these are left.
 
-- [ ] **Headings on the brief that testers didn't know** (owner, wording a doctor also reads). "Allergies and test-confirmed negatives", "Open possibilities" and "Open loops" were each on testers' lists of words they didn't know. Nothing in the sections would change. Options:
-  1. **Recommended:** "Allergies, and conditions ruled out by a test", "Possible causes to discuss" and "Follow-ups still to do". They say what is in each section, to the patient and the doctor alike.
+- [ ] **Headings on the brief that testers didn't know** (owner, wording a doctor also reads). "Allergies and test-confirmed negatives" and "Open possibilities" were each on testers' lists of words they didn't know. ("Open loops" was a third; it is "Still to be done" since `fix/round-six`.) Nothing in the sections would change. Options:
+  1. **Recommended:** "Allergies, and conditions ruled out by a test" and "Possible causes to discuss". They say what is in each section, to the patient and the doctor alike.
   2. Keep the headings for the doctor, and explain each on the preview only, in a line that doesn't print.
   3. Leave them as they are.
 - [ ] **A result printed as words is only listed on Trends** (technical, small). "Negative" and the like sit folded under "Results that aren't numbers". A row per test with its dates and words would show a change from one to the next.
@@ -822,3 +822,10 @@ Invented people again, so each finding was checked in the code or the app first.
 - [ ] **"Start again" and "Stop it" still fill in today's date** (owner, small). The new-dose form no longer does, since people type in doses they have long been taking. Options: 1. leave these two as they are, as both are mostly pressed on the day (recommended); 2. leave the day empty there too.
 - [ ] **A lab report kept as a note isn't counted as missing from the brief** (technical). The brief counts papers not read, not checked or not looked at. A report saved as a local note counts as read and checked, though its results are on no page until **Read results from this** is used. Counting those needs a rule for which notes are lab reports.
 - [ ] **The form that starts an issue from a symptom in a paper has no emergency words of its own** (owner, small). The words stand beside the new-issue form, the check-in, Home's quick note and the questions on Briefs. This form fills in what a paper says, so it was left as it is.
+
+## From round six (`fix/round-six`, 26 Dec 2026)
+
+- [ ] **Dates in figures on the other pages** (technical). Medications, the brief and its preview say "6 Mar 2027" through the `day_words` filter. Home, Issues, Trends, Review, Briefs, Phone queue, Search and Inventory still print 2027-03-06. The filter is there for each template, but many of these dates also stand in links, chart code and tests, so it is a change of its own.
+- [ ] **No button for a few things the page used to give a command for** (owner, scope). The page now says "ask the person who set this up": setting up a computer that has no data folder, adding a papers folder (`machine.toml`), the full check of the data folder and the guards (`diagnoser doctor`), updating Diagnoser itself, and comparing a pasted backup key with the ones in use. Options: 1. leave these to the helper (recommended); 2. add a page for papers folders first, as that is what a person meets most.
+- [ ] **A refused issue form loses what was typed** (technical, small). Medications, home readings and the quick note keep it; the new-issue form comes back empty, so a mistyped date means typing the title and notes again.
+- [ ] **The biotin rule compares a dose on the day it is taken** (owner, medical). `safety_rules.daily_mcg` takes a weekly or monthly dose as it is, not spread over the days, so it leaves out fewer medicines than a daily average would. That was so for "once a week" and holds for the new choices. Options: 1. keep it, as the more careful reading (recommended); 2. spread the dose over its days.

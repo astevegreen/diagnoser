@@ -39,7 +39,7 @@ HOSTILE = '<script>alert("x")</script>'
 S1 = {"key": "S1", "body": "Synthetic Body", "document": "Synthetic guidance", "year": 2024, "changed": None}
 S2 = {"key": "S2", "body": "Synthetic Heart Body", "document": "Synthetic lipid guide", "year": 2023, "changed": CHANGED_ON}
 SET_LINE = ("Ranges: my set range (S1 = Synthetic Body, Synthetic guidance, 2024; S2 = Synthetic Heart Body, Synthetic lipid "
-            "guide, 2023, changed by the patient on 2026-12-01); † lab's printed range, no set range")
+            "guide, 2023, changed by the patient on 1 Dec 2026); † lab's printed range, no set range")
 PRINTED_LINE = "Ranges: as printed by each lab"
 
 
@@ -176,15 +176,18 @@ def page(fx) -> TestClient:
 @pytest.mark.parametrize("ready", [False, True])
 def test_the_printed_page_is_what_it_was_but_for_the_ranges_line(case, ready, monkeypatch):
     """The golden: the printed page as main rendered it, with "Ranges: as printed by each lab" added to the labs
-    heading, that heading now "Abnormal labs" (it was "Abnormal or drifting labs"), the differences with the papers in plain words, the
+    heading, that heading now "Abnormal labs" (it was "Abnormal or drifting labs"), "Open loops" now "Still to be done", dates with the month
+    as a word, the differences with the papers in plain words, the
     person's token only where the name isn't printed, and nothing else, whether or not the owner's words are in."""
     if ready:
         monkeypatch.setattr(brief, "SET_FLAG_WORDS", dict(WORDS))
     who, size, hidden = GOLDEN_CASES[case]
+    monkeypatch.setattr(brief, "day_words", lambda v: v)
     html = brief.render_html(GOLDEN_BRIEF | {"hidden": list(hidden)}, who, size)
     line = f" <small>{PRINTED_LINE}</small>"
     assert html.count(line) == 1 and f"<h2>{brief.TITLES['labs']}{line}</h2>" in html
     was = html.replace(line, "", 1).replace("<h2>Abnormal labs</h2>", "<h2>Abnormal or drifting labs</h2>", 1)
+    was = was.replace("<h2>Still to be done</h2>", "<h2>Open loops</h2>", 1)
     was = was.replace("2 differences between this list and the patient's papers are not checked yet</div>\n",
                       "2 record mention(s) not yet reconciled with this list</div>")
     if who:
@@ -238,7 +241,7 @@ def test_the_set_view_shows_each_rows_set_range_and_its_source(sfx, words):
     assert _cells(labs["Glucose (synthetic)"]) == ("", "can't judge (missing: birth month)", None, "cant_judge",
                                                    ["birth month"], None)
     assert b["range_sources"] == [S1, S2]
-    assert brief.ranges_line(b) == SET_LINE
+    assert brief.ranges_line(b) == SET_LINE.replace("1 Dec 2026", CHANGED_ON)  # the data keeps figures
     # The other cells are the printed view's.
     for name, row in _labs(_assemble(sfx)).items():
         keep = ("name", "day", "value", "unit", "prior", "cite", "doc_id", "page")

@@ -412,6 +412,8 @@ button, a.btn-link {
 }
 button[hidden] { display: none; }
 button.big, a.btn-link.big { min-block-size: 2.75rem; padding: var(--space-2) var(--space-5); font-size: var(--text-md); font-weight: 600; white-space: normal; }
+/* The button that ends a step, tall enough for an unsteady hand. */
+button.step { min-block-size: max(48px, 3rem); }
 button:hover:not(:disabled), a.btn-link:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
 button:active:not(:disabled), a.btn-link:active { translate: 0 1px; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }

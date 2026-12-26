@@ -181,7 +181,7 @@ def test_a_checkin_can_be_dated_to_an_earlier_day(fx):
     assert 'name="checkin_date"' in page and f'max="{date.today().isoformat()}"' in page
 
 
-@pytest.mark.parametrize("delta, why", [(-1, "future"), (issues.BACKDATE_DAYS + 1, "at most")])
+@pytest.mark.parametrize("delta, why", [(-1, "8 Dec 2026 hasn't come yet .today is 7 Dec 2026"), (issues.BACKDATE_DAYS + 1, "at most")])
 def test_a_checkin_date_out_of_bounds_is_refused(delta, why):
     today = date(2026, 12, 7)
     with pytest.raises(UserError, match=why):

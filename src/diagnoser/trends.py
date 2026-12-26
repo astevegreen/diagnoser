@@ -105,6 +105,7 @@ SET_SUFFIX = " · My set range"  # the set view's chart title and tab title end 
 
 _SERIES_SQL = """
 SELECT substr(r.collected_at, 1, 10) AS day, r.value_std, r.comparator, r.ref_low_std, r.ref_high_std,
+       r.loinc, r.unit_raw, r.value_raw, r.value_num,
        r.analyte_raw, r.unit_std, r.doc_id, r.trust, d.source_kind, d.doc_type, d.authored_by{columns}
 FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id){joins}
 WHERE p.token = ? AND r.loinc = ? AND r.duplicate_of IS NULL AND r.value_std IS NOT NULL
@@ -174,7 +175,8 @@ def tests(conn: sqlite3.Connection, profile: str) -> list[dict]:
     """One entry per LOINC code with a series: its most common printed name, standard unit, count and latest point."""
     rows = conn.execute(
         """
-        SELECT r.loinc, r.analyte_raw, r.unit_std, substr(r.collected_at, 1, 10) AS day, r.value_std, r.comparator, r.trust
+        SELECT r.loinc, r.analyte_raw, r.unit_std, substr(r.collected_at, 1, 10) AS day, r.value_std, r.comparator, r.trust,
+               r.unit_raw, r.value_raw, r.value_num
         FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
         WHERE p.token = ? AND r.loinc IS NOT NULL AND r.duplicate_of IS NULL AND r.value_std IS NOT NULL
           AND r.collected_at IS NOT NULL AND r.collected_at != ''
@@ -190,7 +192,7 @@ def tests(conn: sqlite3.Connection, profile: str) -> list[dict]:
         last = rs[-1]
         out.append({
             "loinc": code, "name": _name(rs), "unit": last["unit_std"], "points": len(rs),
-            "first": rs[0]["day"], "last": last["day"], "latest": _shown(last["comparator"], last["value_std"]),
+            "first": rs[0]["day"], "last": last["day"], "latest": _shown(last),
             "latest_mark": trust.mark(last["trust"]),
         })
     return sorted(out, key=lambda t: t["name"].casefold())
@@ -262,8 +264,12 @@ def _name(rows) -> str:
     return Counter(r["analyte_raw"] for r in rows).most_common(1)[0][0]
 
 
-def _shown(comparator: str | None, value: float) -> str:
-    return f"{comparator or ''}{value:g}"
+def _shown(r: sqlite3.Row) -> str:
+    """A point's value in the standard unit, with no more decimals than its paper's number supports."""
+    from diagnoser import normalize
+
+    value = normalize.as_exact_as_printed(r["loinc"], r["unit_raw"], r["value_raw"], r["value_num"], r["value_std"])
+    return f"{r['comparator'] or ''}{value:g}"
 
 
 def check_view(view: str | None) -> str:
@@ -427,7 +433,7 @@ def figure(loinc: str, rows: list, periods: list[dict] = (), view: str = "printe
                 tail += f" · {said}"
         except (KeyError, IndexError):
             pass
-        return f"{_shown(r['comparator'], r['value_std'])} {shown_unit} · {r['source_kind']} · {r['doc_id']}{tail}"
+        return f"{_shown(r)} {shown_unit} · {r['source_kind']} · {r['doc_id']}{tail}"
 
     marker = {"size": 9, "symbol": [_marker_symbol(r) for r in rows]}
     text = [_point_text(r) for r in rows]

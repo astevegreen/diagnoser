@@ -163,6 +163,8 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
                 for c in current
             ]
             model["meds_files_said"] = med["files_said"] if med.get("files_skipped") else ""
+            model["meds_unlisted"] = medications.unlisted_said(n) if (n := med.get("from_papers")) and not current else ""
+            model["meds_listed"] = bool(med.get("planned") or med.get("not_started"))
             model["meds_stale"] = bool(med.get("stale", True))
             model["meds_confirmed_date"] = confirmed.get("date") if isinstance(confirmed, dict) else None
             model["meds_confirmed_age"] = med.get("confirmed_age")

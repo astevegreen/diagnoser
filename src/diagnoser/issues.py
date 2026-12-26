@@ -113,7 +113,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from diagnoser import checkin_form, events, flare, history_form, redflags, regimen, rowkey, safety_rules
-from diagnoser.dates import is_ahead, local_day, normalize_compact_date, resolve_date_form
+from diagnoser.dates import is_ahead, local_day, normalize_compact_date, not_yet, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.scrub import Scrubber
@@ -1033,13 +1033,16 @@ def _form_day(form: dict, key: str, label: str) -> str | None:
 
 
 def _form_onset(form: dict) -> str | None:
-    return _form_day(form, "onset", "onset")
+    v = _form_day(form, "onset", "start date")
+    if is_ahead(v):
+        raise UserError(f"{not_yet(v)}. Give the day the problem started, or leave the date empty if you don't know it")
+    return v
 
 
 def _form_ended(form: dict) -> str | None:
     v = _form_day(form, "ended", "end")
     if is_ahead(v):
-        raise UserError("the end is in the future; leave it empty until the problem is over")
+        raise UserError(f"{not_yet(v)}. Leave the end empty until the problem is over")
     return v
 
 
@@ -1145,7 +1148,7 @@ def _checkin_day(form: dict, today: date | None = None) -> str:
     except ValueError:
         raise UserError("the check-in date isn't a real date; pick one, or leave it for today") from None
     if day > today:
-        raise UserError("the check-in date is in the future")
+        raise UserError(f"{not_yet(day.isoformat(), today.isoformat())}. A check-in is about today or a day before it")
     if (today - day).days > BACKDATE_DAYS:
         raise UserError(f"a check-in can be dated at most {BACKDATE_DAYS} days back")
     return day.isoformat()

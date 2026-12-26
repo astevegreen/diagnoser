@@ -148,8 +148,9 @@ def _date(form: dict, key: str, empty: str, ahead: str | None = None) -> tuple[s
             except regimen.Skip:
                 raise UserError("the date isn't a real date") from None
             later_ok = ahead is not None and regimen.bounds(v, precision)[1] <= ahead
-            if not later_ok and regimen.after_today(v, precision, date.today().isoformat()):
-                raise UserError(regimen.AHEAD)
+            today = date.today().isoformat()
+            if not later_ok and regimen.after_today(v, precision, today):
+                raise UserError(regimen.ahead(v, today))
             return v, precision
     raise UserError("type the date as YYYY-MM-DD, YYYY-MM or YYYY")
 
@@ -476,13 +477,16 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         return "med_stop_undone"
     if action == "confirm":
         today = date.today().isoformat()
-        seen = page_model(root, profile, today)
+        seen = page_model(root, profile, today, cache_db)
         if seen["files_skipped"]:
             raise UserError(f"{seen['files_said']} just now, so the list may lack something and can't be confirmed; "
                             "reload the page in a moment, then confirm it")
         now = seen["current"]  # a confirmation is saved only about the list the owner saw
         if set(form.get("shown", [])) != {c["shown"] for c in now}:
             raise UserError("the list isn't the one the page you confirmed from showed; check the list, then confirm it again")
+        if not now and seen["from_papers"]:
+            raise UserError(f"{unlisted_said(seen['from_papers'])}. Answer each one under Differences to sort out on Medications, "
+                            "then confirm the list")
         ticked = sorted({c["item"]["item_id"] for c in now} & set(form.get("items", [])))
         ev = events.new(regimen.CONFIRMED, date=today, items=ticked)
         _write(root, log, profile, machine, [ev])
@@ -648,6 +652,14 @@ def _shown(item_id: str, dose: str, since: str) -> str:
     return f"{item_id} {dose}, since {since}"
 
 
+UNLISTED = ("unlogged_mention", "proposed")  # the open differences that name a medicine the list lacks
+
+
+def unlisted_said(n: int) -> str:
+    """Why an empty list isn't offered as "nothing is being taken": the person's papers name medicines it lacks."""
+    return f"your papers name {n} medicine{'' if n == 1 else 's'} that {'is' if n == 1 else 'are'} not on this list yet"
+
+
 def page_model(root: Path, profile: str, today: str | None = None, cache_db: Path | None = None) -> dict:
     from diagnoser import reconcile
 
@@ -698,14 +710,17 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
     taken = {p["item_id"] for p in log.periods if p["course"] not in never_courses}
     confirmed = log.confirmed.get(profile)
     age = (date.fromisoformat(today) - date.fromisoformat(confirmed["date"])).days if confirmed else None
+    open_rows = reconcile.open_rows(cache_db, root, profile)
+    from_papers = sum(r["kind"] in UNLISTED for r in open_rows)
     return {
+        "from_papers": from_papers, "unlisted": unlisted_said(from_papers),
         "current": current, "planned": planned, "ended": ended, "history": history, "not_started": not_started, "stopped": stopped,
         "past_starts": past_starts, "never_taken": {p["item_id"] for p in never} - taken,
         "confirmed": confirmed, "confirmed_age": age, "stale": age is None or age > STALE_DAYS,
         "twins": _phone_twins(root, profile, items),
         "files_skipped": log.files_skipped, "files_said": events.files_said(log.files_skipped),
         "skipped": log.skipped, "kinds": KIND_LABELS, "frequencies": [k for k in FREQUENCIES if k], "today": today,
-        "reconcile": [_row(r, items, log, today) for r in reconcile.open_rows(cache_db, root, profile)],
+        "reconcile": [_row(r, items, log, today) for r in open_rows],
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),
         "all_items": sorted(items.values(), key=lambda v: v["name_entered"].casefold()),
         "undo_stops": {stop: {"item_id": k, "name": items[k]["name_entered"]} for k, stop in log.stops.items() if k in items},

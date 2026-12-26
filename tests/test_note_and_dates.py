@@ -76,7 +76,7 @@ def test_a_new_dose_without_a_date_claims_none(fx, c):
     made = brief.current(fx.data_root, fx.ctx.cache_db, "pa")
     (row,) = made["sections"]["medications"]["rows"]
     assert (row["dose"], row["since"], row["taking_since"]) == ("40 mg", "start date not given", "2024-04")
-    assert "start date not given; taking it since 2024-04" in brief.render_html(made)
+    assert "start date not given; taking it since Apr 2024" in brief.render_html(made)
 
 
 def test_a_medicine_added_without_a_date_claims_none(fx, c):

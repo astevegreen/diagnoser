@@ -30,7 +30,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
     - You can take the answer back, and adding an allergy ends it. A recorded allergy is always listed.
   - After an import, the preview says it is out of date and Save as PDF is refused, until you run Update database.
   - **Medicines you stopped in the last 6 months** are listed with the day you stopped.
-  - **A dose change no longer looks like a new medicine.** The brief gives the day of this dose and since when you have been taking it, such as "2027-02-28; taking it since 2024-04". For six months it also gives the dose before: "100 mcg once a day (before: 75 mcg once a day)". After a break, or when there may have been one, it gives the later start alone.
+  - **A dose change no longer looks like a new medicine.** The brief gives the day of this dose and since when you have been taking it, such as "28 Feb 2027; taking it since Apr 2024". For six months it also gives the dose before: "100 mcg once a day (before: 75 mcg once a day)". After a break, or when there may have been one, it gives the later start alone.
   - **Questions kept from an earlier visit** come with "Still want to ask these?", so an old question isn't printed without your say.
   - Update every computer: an older version doesn't know the allergies you add there, nor what you chose for an imported file.
   - When the database is from another version of Diagnoser, the message says which one is older, and what to do.
@@ -39,6 +39,15 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 - **No start date that nobody gave.** The form for a new dose no longer fills in today. Left empty, Medications and the brief say that the date isn't known, and the brief still gives since when the medicine has been taken.
 - **The quick note on Home can start an issue from its own words.** With no fitting issue you no longer have to leave and lose the note: give the new issue a name and press **Save this note**.
 - **New papers without a reader key.** The page now says first how many files need the key, with one button to add it. It offers to read only what can be read without it. Setup says plainly that the key is needed for PDFs and photos.
+- **Papers that weren't read never look finished.** When reading stops early or reads nothing, the page first says how many papers were read and how many weren't, then why in ordinary words (the reader key was refused, no internet, the reader is busy, or its limit is used up), with one button to go on with. "3 of 3 files done" is now "0 of 3 papers read".
+- **No page asks you to type a command.** Each message names the button or page to use. Where there is no button, it says to ask the person who set Diagnoser up.
+- **Dates that haven't come yet are refused** for the start or end of a problem, a check-in, a medicine's start or stop, a home reading and a birth date. The message spells the date out, such as "3 Jun 2027 hasn't come yet", and for a home reading it gives this computer's own time. Planned dates of a medicine may still lie ahead.
+- **Dates with the month as a word** ("6 Mar 2027") on Medications, the brief and its preview.
+- **A medicine taken every few weeks:** "How often" now also offers every two weeks, every four weeks and once a month.
+- **"Confirm: nothing is being taken"** is offered only when the list is empty and your papers name no medicine that is still waiting to be sorted out.
+- **Converted results on Trends** no longer show more decimals than the paper printed: a creatinine of 76 umol/L reads 0.86 mg/dL, not 0.859712.
+- **"Still to be done"** is the new name of "Open loops" on the brief. In the preview, each line has "Already done? Take it off this list", which leads to its **Done** button on Trends.
+- **A bigger Print button** on the brief's preview, and a line after you press it that says the print window should be open. The main button of each step on Medications and Review is bigger too.
 - **Undo a stop.** After **Stop it** on Medications, the message that it is saved has **Undo the stop**, which puts the medicine back as it was.
 - **The emergency words stand beside every place you type a symptom:** the questions on Briefs, a new issue, a check-in and Home's quick note, not only the history questions. They are the same fixed words and read nothing you type.
 - **Trends says what isn't on a chart.** Above the tests it names each result that has none, and below them it gives the latest value, the lab's flag, the date and why: the test isn't confirmed yet, there is no date, the unit is unknown, or the result isn't a number. Where Diagnoser thinks it knows the test, one press confirms it there and the chart appears.

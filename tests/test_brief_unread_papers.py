@@ -108,7 +108,7 @@ def test_checked_results_inside_their_range_say_what_they_cover(fx):
     _verified(fx, "e0000000000000a1", lab_results=[_lab("Sodium", 140, 135, 145, day="2026-03-02")])
     said = _box(_brief(fx))
     assert "No test's latest checked result is marked outside the range." in said
-    assert "only the papers checked so far; the newest result in them is from 2026-03-02." in said and NONE_YET not in said
+    assert "only the papers checked so far; the newest result in them is from 2 Mar 2026." in said and NONE_YET not in said
 
 
 def test_a_result_with_nothing_to_compare_it_with_is_not_called_normal(fx):
@@ -140,4 +140,4 @@ def test_the_pages_say_it_and_the_saved_page_has_no_link(fx):
 def test_an_empty_medicine_list_says_none_only_when_that_was_confirmed(fx):
     assert "the patient hasn't confirmed that none is" in _box(_brief(fx), "medications")
     events.append(fx.data_root, "pa", "desktop", events.new(regimen.CONFIRMED, "2026-11-01T09:00:00Z", date="2026-11-01", items=[]))
-    assert "The patient confirmed on 2026-11-01 that nothing was." in _box(_brief(fx), "medications")
+    assert "The patient confirmed on 1 Nov 2026 that nothing was." in _box(_brief(fx), "medications")
