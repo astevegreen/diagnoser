@@ -50,7 +50,7 @@ imported twice adds nothing. What it reads:
   `suspected`, and its own note is kept beside it. So is a condition with no words whose ICD-10 code is an allergy's; any
   other condition with no words is a note that says it wasn't read (`UNREAD_CONDITION`), since its code may be one.
   Versions before 9 left some of these out; `left_out_allergies` finds them in the original of an older import. Versions
-  before 11 kept one severity for all of an allergy's reactions, and only the allergy's own name when it had one;
+  before 11 kept one severity for all of an allergy's reactions, no notes, and only the allergy's own name when it had one;
 - `MedicationStatement` and `MedicationRequest`: a `med_mentions` row (name,
   RxCUI when coded, dose, instructions). A statement is `med_list`, or
   `stopped` when its status says so; a request is `prescribed`.
@@ -721,9 +721,19 @@ def _by_code(concept: dict) -> str | None:
     return next((f"{_system(c)} {c['code']}" for c in concept.get("coding", []) if c.get("code") and not _none_coded(c)), None)
 
 
+# Words around a substance's name that don't name it: "Allergy to penicillin (disorder)" is penicillin's.
+_AROUND = frozenset("allergy allergies allergic allergen reaction adverse to of the a an drug drugs medication medicine food environmental substance disorder "
+                    "finding situation product propensity reactions intolerance hypersensitivity".split())
+
+
+def _substance_words(name: str) -> frozenset[str]:
+    return frozenset(re.findall(r"\w+", name.casefold())) - _AROUND
+
+
 def _allergen(res: dict) -> tuple[str, bool]:
-    """The best name an AllergyIntolerance gives: its own with every other substance that set off a reaction ("Drug allergy;
-    Penicillin"), or that alone, or its code. `substance` beside `reaction` is an older FHIR's `code`. True when it says there is none and still names what set one off, which is then the name."""
+    """The best name an AllergyIntolerance gives: its own words, with every other substance that a coding of it or a
+    reaction names ("Drug allergy; Penicillin"), or its code. `substance` beside `reaction` is an older FHIR's `code`. True
+    when it says there is none and still names what set one off, which is then the name."""
     own = [c for c in (res.get("code"), res.get("substance")) if c]
     codings = [c for concept in own for c in concept.get("coding", [])]
     denied = next(filter(None, map(_none_coded, codings)), None)  # the codes first: a denial's words may be in any language
@@ -732,16 +742,20 @@ def _allergen(res: dict) -> tuple[str, bool]:
     set_off = [n for r in res.get("reaction") or [] if (n := _label(r.get("substance")) or _coded(r.get("substance")))]
     if not denied and not (names and any(map(allergy_words.says_none, names))):
         causes = [r.get("substance") or {} for r in res.get("reaction") or []]
-        worded = [n for n in map(_label, (*own, *causes)) if n and not allergy_words.says_none(n)]
-        if not worded:
-            return "; ".join(dict.fromkeys(names or set_off)) or UNNAMED, False
-        codes = [_by_code(by) for by in causes if not _label(by) and not any(c.get("code") == o.get("code") for c in by.get("coding", []) for o in codings)]
-        if not any(map(_label, own)):  # its own code beside the words of what set it off
-            codes = [*map(_by_code, own), *codes]
-        kept: dict[str, str] = {}
-        for n in (*worded, *filter(None, codes)):
-            kept.setdefault(n.casefold(), n)
-        return "; ".join(kept.values()), False
+        said = [n for c in (*own, *causes) for n in (_label(c), *(_label({"coding": [d]}) for d in c.get("coding", []))) if n]
+        kept: dict[object, str] = {}
+        for n in said:
+            if not allergy_words.says_none(n):
+                kept.setdefault(_substance_words(n) or n.casefold(), n)
+        named = any(_substance_words(_label(c) or "") for c in own)
+        if not kept:  # no words anywhere
+            kept, named = {n: n for n in names}, True
+        # A code with no words of its own, unless it is the code of a name that already says which substance it is.
+        known = {o.get("code") for o in codings} if named else set()
+        for c in (*(own if not known else ()), *causes):
+            if not _label(c) and not any(d.get("code") in known for d in c.get("coding", [])) and (n := _by_code(c)):
+                kept.setdefault(n, n)
+        return "; ".join(kept.values()) or UNNAMED, False
     # Beside a denial, whatever else the resource names may be an allergy: any words, and a code of a system that names substances.
     beside = [c.get("display") or (_coded({"coding": [c]}) if c.get("system") in _NAMES_SUBSTANCES and not _none_coded(c) else None)
               or (None if c.get("system") in _NAMES_SUBSTANCES or _none_coded(c) else _readable(c.get("code"))) for c in codings]
@@ -759,10 +773,9 @@ def allergy(res: dict, scrub: Scrubber) -> dict | None:
     name, denied = _allergen(res)
     substance = scrub(name) or UNNAMED
     reactions = res.get("reaction") or []
-    beside = allergy_words.says_none(name) or denied  # what stands beside a "No known allergies" may be one, its notes too
 
     def noted(notes) -> list:
-        return [n.get("text") if isinstance(n, dict) else n for n in (notes if isinstance(notes, list) else [notes])] if beside else []
+        return [n.get("text") if isinstance(n, dict) else n for n in (notes if isinstance(notes, list) else [notes])]
 
     said = []  # (what one reaction says, its severity)
     for r in reactions:
@@ -773,6 +786,8 @@ def allergy(res: dict, scrub: Scrubber) -> dict | None:
     told, severity = [w for words, _severity in said for w in words], next(iter(severities), None) or res.get("criticality")
     if len(severities) > 1:  # each beside its own reaction, since the row has room for one
         told, severity = [f"{', '.join(words) or 'reaction not named'}{f' ({s})' if s else ''}" for words, s in said if words or s], None
+    if res.get("criticality") == "high" and severities - {None} and not allergy_words.says_none(name):  # how bad the next one could be: no severity
+        told.append("criticality: high")
     told = list(dict.fromkeys(told + [t for n in noted(res.get("note")) if isinstance(n, str) and (t := (scrub(n) or "").strip())]))
     item = {
         "substance": substance,

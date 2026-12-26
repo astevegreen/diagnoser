@@ -6,6 +6,7 @@ from __future__ import annotations
 import html
 import re
 import sqlite3
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,6 +20,7 @@ PORT = 8779
 ORIGIN = f"http://127.0.0.1:{PORT}"
 MET, FAM = "it-00000000000000a1", "it-00000000000000a2"
 ISSUE = "is-00000000000000a1"
+TODAY = date.today().isoformat()
 
 
 def _client(fx):
@@ -141,11 +143,20 @@ def test_one_taken_before_is_past_and_one_not_begun_is_named_as_not_taken(fx, pa
     ({"taking_now": "yes", "plan_from_1": "2020-01-01", "plan_to_1": "2020-01-05"}, "have ended"),
     ({"taking_now": "no", "date": "2026-02-01"}, "started it, but gave"),
     ({"taking_now": "no", "dose_amount": "5", "dose_unit": "mg"}, "a dose is saved with its start"),
+    ({"taking_now": "past", "plan_from_1": "2020-01-01", "plan_to_1": "9999-01-01"}, "the planned dates include today"),
+    ({"taking_now": "no", "plan_from_1": "2020-01-01", "plan_to_1": "9999-01-01"}, "the planned dates include today"),
+    ({"taking_now": "no", "plan_from_1": TODAY, "plan_to_1": TODAY}, "the planned dates include today"),
 ])
 def test_answers_that_dont_fit_together_are_refused_and_kept_on_the_form(fx, page, form, why):
     r = _add(page, name="Atorvastatin", **form)
     assert r.status_code == 422 and why in _text(r.text) and 'value="Atorvastatin"' in r.text
     assert not _log(fx).items
+
+
+def test_one_not_begun_may_be_planned_from_a_later_day(fx, page):
+    assert _add(page, name="Atorvastatin", taking_now="no", plan_from_1="9998-01-01", plan_to_1="9999-01-01").status_code == 303
+    log = _log(fx)
+    assert [log.state(i, TODAY)[0] for i in log.items] == ["planned"]
 
 
 def test_the_stop_date_says_what_it_means(fx, page):
@@ -190,17 +201,18 @@ def test_a_strength_typed_in_the_name_is_saved_as_typed_with_no_dose_worked_out(
 
 
 def test_entries_of_the_build_with_questions_still_load(fx, page):
-    """The testers' build of 25 Dec 2026 wrote answers and an undo that this one doesn't know: they are passed over."""
+    """`feat/medicine-questions` (never handed out) wrote answers and an undo that this build doesn't know. They are passed
+    over, so what was undone there counts again here (docs/follow-ups.md)."""
     _item(fx, MET, "Metformin")
     key = "dose_mismatch:0123456789abcdef:0:" + MET
-    _put(fx, regimen.CHANGED, "2026-03-01T09:00:00Z", item_id=MET, date="2026-02-20", precision="day", dose_amount=1000, dose_unit="mg",
+    _put(fx, regimen.CHANGED, "2026-03-01T09:00:00Z", id="ev-00000000000000c1", item_id=MET, date="2026-02-20", precision="day", dose_amount=1000, dose_unit="mg",
          source="reconciled", reconciles=f"{key}#r1", save_id="s1")
     for action, more in (("update", {}), ("dismiss", {"claim": "c1", "about": [MET], "again": ["ev-0000000000000001"]}), ("choose", {"choice": "stop"})):
-        _put(fx, reconcile.ANSWERED, "2026-03-01T09:00:01Z", key=key, action=action, item_id=MET, row_key="r1", **more)
-    _put(fx, "reconciliation_undone", "2026-03-01T09:00:02Z", answer="ev-0000000000000001", log=[])
+        _put(fx, reconcile.ANSWERED, "2026-03-01T09:00:01Z", id=f"ev-answer-{action}", key=key, action=action, item_id=MET, row_key="r1", **more)
+    _put(fx, "reconciliation_undone", "2026-03-01T09:00:02Z", answer="ev-answer-update", log=["ev-00000000000000c1"])
     _put(fx, regimen.RENAMED, "2026-03-01T09:00:03Z", item_id=MET, name="Metformin XR", ingredients=["Metformin XR"])
     log = _log(fx)
-    assert log.skipped == 0 and log.items[MET]["name_entered"] == "Metformin XR" and log.open[MET]["dose_amount"] == 1000
+    assert log.skipped == 0 and log.items[MET]["name_entered"] == "Metformin XR" and log.open[MET]["dose_amount"] == 1000  # the undone dose
     rebuild.run_rebuild(fx.ctx, fx.cfg)
     with sqlite3.connect(fx.ctx.cache_db) as conn:  # as that build left the database
         conn.execute("ALTER TABLE reconciliation_items ADD COLUMN detail TEXT")
