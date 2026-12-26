@@ -369,7 +369,7 @@ def test_a_bundle_keeps_every_value_kind_and_component(fx, run):
     assert "12 lab result(s)" in out  # the fixture's 3, five value kinds, two components, a value and its component
     assert "4 resource(s) skipped, 1 observation(s) with a value we don't read." in out
     (doc,) = (d for d in _verified(fx) if d["source_kind"] == "fhir")
-    assert doc["extractor_version"] == "fhir-import-10"
+    assert doc["extractor_version"] == "fhir-import-11"
     run_rebuild(fx.ctx, fx.cfg)
     rows = dict(_rows(fx.ctx.cache_db, "SELECT loinc, coalesce(value_text, value_raw) FROM lab_results WHERE loinc LIKE '00%'"))
     assert rows == {
@@ -503,3 +503,61 @@ def test_detectors_catch_shapes_the_list_misses(text):
 @pytest.mark.parametrize("text", ["Account reviewed", "Platelets 250 x10^3/uL (150-400)", "Repeat on 2025-06-14"])
 def test_detectors_leave_ordinary_text(text):
     assert Scrubber([])(text) == text
+
+
+# ---- what an allergy's entry says beside its name ----------------------------------------------------------------
+
+
+def _allergy_row(**res) -> dict:
+    return fhir.allergy({"resourceType": "AllergyIntolerance", **res}, Scrubber([]))
+
+
+def _reaction(text, severity=None, **more):
+    return {"manifestation": [{"text": text}], **({"severity": severity} if severity else {}), **more}
+
+
+@pytest.mark.parametrize(("reactions", "reaction", "severity"), [
+    ([_reaction("hives", "mild"), _reaction("anaphylaxis", "severe")], "hives (mild); anaphylaxis (severe)", None),
+    ([_reaction("hives"), _reaction("anaphylaxis", "severe")], "hives; anaphylaxis (severe)", None),
+    ([_reaction("hives", "mild"), {"severity": "severe"}], "hives (mild); reaction not named (severe)", None),
+    ([{"manifestation": [{"text": "hives"}, {"text": "wheeze"}], "severity": "mild"}, _reaction("anaphylaxis", "severe")], "hives, wheeze (mild); anaphylaxis (severe)", None),
+    ([_reaction("hives", "severe"), _reaction("wheeze", "severe")], "hives; wheeze", "severe"),
+    ([_reaction("hives", "mild"), {}], "hives", "mild"),
+    ([{"description": "throat closed", "severity": "severe"}], "throat closed", "severe"),
+    ([_reaction("hives", description="hives"), {"manifestation": [{"coding": [{"system": "http://snomed.info/sct", "code": "39579001"}]}]}], "hives; SNOMED CT 39579001", None),
+])
+def test_each_severity_stays_beside_its_own_reaction_and_no_reaction_is_lost(reactions, reaction, severity):
+    row = _allergy_row(code={"text": "Penicillin"}, reaction=reactions)
+    assert (row["substance"], row.get("reaction"), row.get("severity")) == ("Penicillin", reaction, severity)
+
+
+@pytest.mark.parametrize(("code", "causes", "name"), [
+    ({"text": "Drug allergy"}, [{"text": "Penicillin"}, {"text": "penicillin"}, {"text": "Codeine"}], "Drug allergy; Penicillin; Codeine"),
+    ({"text": "Penicillin"}, [{"text": " penicillin "}], "Penicillin"),
+    ({"text": "Penicillin", "coding": [{"system": fhir.RXNORM, "code": "7980"}]}, [{"coding": [{"system": fhir.RXNORM, "code": "7980"}]}], "Penicillin"),
+    ({"text": "Drug allergy"}, [{"coding": [{"system": fhir.RXNORM, "code": "7980"}]}], "Drug allergy; RxNorm 7980"),
+    ({"coding": [{"system": "urn:x", "code": "q1"}]}, [{"text": "Penicillin"}], "Penicillin; code q1"),
+    ({"text": " ", "coding": [{"system": fhir.RXNORM, "code": "7980", "display": " Penicillin "}]}, [], "Penicillin"),
+    ({"text": "  "}, [{"text": " "}], "unnamed allergy"),
+])
+def test_every_substance_that_differs_from_the_name_is_kept(code, causes, name):
+    row = _allergy_row(code=code, reaction=[{"substance": c} for c in causes])
+    assert row["substance"] == name and "certainty" not in row
+
+
+@pytest.mark.parametrize(("coding", "name"), [
+    ({"system": "urn:oid:2.16.840.1.113883.6.88", "code": "7980"}, "unnamed allergy (RxNorm 7980)"),
+    ({"system": "urn:oid:2.16.840.1.113883.4.9", "code": "Q42T66VG0C"}, "unnamed allergy (UNII Q42T66VG0C)"),
+    ({"system": "https://fdasis.nlm.nih.gov", "code": "Q42T66VG0C"}, "unnamed allergy (UNII Q42T66VG0C)"),
+    ({"system": "urn:x", "code": "PENICILLIN"}, "PENICILLIN"),
+    ({"system": "urn:x", "code": "NOVOCAIN_ALLERGY"}, "NOVOCAIN_ALLERGY"),
+    *(({"system": "urn:x", "code": code}, None) for code in ("1234", "NKDA1", "NOKNOWNALLERGY", "DRUG_ALLERGY", "ALG1", "UNK", "b2debeef-aa")),
+])
+def test_a_substances_code_beside_a_denial_is_an_allergy_to_check(coding, name):
+    row = _allergy_row(code={"text": "No known allergies", "coding": [coding]})
+    assert (row["substance"], row.get("certainty")) == ((name, "suspected") if name else ("No known allergies", None))
+
+
+def test_an_rxnorm_oid_gives_the_rxcui():
+    coding = [{"system": "urn:oid:2.16.840.1.113883.6.88", "code": "7980"}]
+    assert _allergy_row(code={"text": "Penicillin", "coding": coding})["rxcui"] == "7980"

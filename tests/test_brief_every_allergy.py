@@ -229,7 +229,7 @@ def test_a_denial_with_a_clinics_own_code_beside_it_names_no_allergy(code):
 @pytest.mark.parametrize(("more", "name"), [
     ({"coding": [NONE, {"system": fhir.RXNORM, "code": "7980"}]}, "unnamed allergy (RxNorm 7980)"),
     ({"coding": [NONE, {"system": SNOMED, "code": "91936005"}]}, "unnamed allergy (SNOMED CT 91936005)"),
-    ({"coding": [NONE, {"system": "http://fdasis.nlm.nih.gov", "code": "Q42T66VG0C"}]}, "unnamed allergy (code Q42T66VG0C)"),
+    ({"coding": [NONE, {"system": "http://fdasis.nlm.nih.gov", "code": "Q42T66VG0C"}]}, "unnamed allergy (UNII Q42T66VG0C)"),
     ({"coding": [NONE, {"system": "urn:x", "code": "1", "display": "Penicillin V"}]}, "Penicillin V"),  # words are kept, whoever's they are
     ({"text": "Penicillin", "coding": [NONE]}, "Penicillin"),
     ({"coding": [NONE | {"display": "Penicillin"}]}, "Penicillin"),
