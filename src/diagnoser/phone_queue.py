@@ -74,7 +74,7 @@ import math
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from diagnoser import checkin_form, events, history_form, issues, medications, phone, quick_note, regimen
+from diagnoser import checkin_form, diaries, events, history_form, issues, medications, phone, quick_note, regimen
 from diagnoser.errors import UserError
 from diagnoser.scrub import MASK, Scrubber
 
@@ -527,4 +527,5 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
     names = [phone.fold(v["name_entered"]) for v in items]
     items = [v | {"label": _told_apart(log, v) if names.count(n) > 1 else v["name_entered"]} for n, v in zip(names, items)]
     return {"answers": answers(root, profile, log, cache_db), "waiting": queue(root, profile), "aliases": aliases(root, profile), "items": items, "kinds": medications.KIND_LABELS,
-            "q": checkin_form.BY_KEY, "severity": issues.SEVERITY, **notes_model(root, profile, log)}
+            "q": checkin_form.BY_KEY, "severity": issues.SEVERITY, **notes_model(root, profile, log),
+            "diary": [h.diary for h in diaries.load(root, profile).held.values()]}  # a diary's waiting entries, settled on its own page

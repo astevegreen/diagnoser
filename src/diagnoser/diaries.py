@@ -12,7 +12,10 @@ there and its words. The kinds of event, each under `events/<profile>/`:
   true, with a day alone: the person says there was nothing that day;
 - `diary_corrected`: `entry_id` and the whole entry again. It takes the entry's place; the files keep both;
 - `diary_removed`, `diary_restored`: `entry_id`;
-- `diary_linked`: `diary` and `issue_id`, or no `issue_id` to take the link off.
+- `diary_linked`: `diary` and `issue_id`, or no `issue_id` to take the link off;
+- `diary_held`: an entry sent from the phone that can't be saved as it is (diary_form.py): `diary`, the `form` as sent, the
+  `reason` and its `response_id`. It waits on the Diaries page. A `diary_logged` with the same `response_id` settles it, and
+  so does `diary_dismissed` (`response_id`). An entry from the phone may also hold `unread`, answers that aren't one of the choices.
 
 **An entry keeps its meaning.** It holds the words it was asked and answered in, and those are what a list shows, whatever the
 definition says since. The chart and the counts go by the keys, so a key is never reused for something else.
@@ -40,7 +43,8 @@ from diagnoser import dates, events, issues
 from diagnoser.dates import is_iso_day, normalize_compact_date
 from diagnoser.errors import UserError
 
-LOGGED, CORRECTED, REMOVED, RESTORED, LINKED = KINDS = ("diary_logged", "diary_corrected", "diary_removed", "diary_restored", "diary_linked")
+LOGGED, CORRECTED, REMOVED, RESTORED, LINKED, HELD, DISMISSED = KINDS = (
+    "diary_logged", "diary_corrected", "diary_removed", "diary_restored", "diary_linked", "diary_held", "diary_dismissed")
 MOMENT, STRETCH, DAY = SPANS = ("moment", "stretch", "day")
 CHOICE, TICKS, NUMBER, SCALE, TEXT = FIELD_KINDS = ("choice", "ticks", "number", "scale", "text")
 TEXT_MAX = 300
@@ -161,6 +165,7 @@ class Entry:
     answers: dict[str, Answer] = field(default_factory=dict)
     none: bool = False
     corrected: bool = False
+    unread: tuple[str, ...] = ()  # answers from the phone that aren't one of the choices, in their own words
 
     @property
     def day(self) -> str:
@@ -256,7 +261,46 @@ def _read(ev: dict, diaries: tuple[Diary, ...]) -> Entry:
         if not isinstance(value, str) and not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
             raise ValueError("not an answer this version knows")
         read[a["k"]] = Answer(a["q"], value, a["w"])
-    return Entry(ev["id"], diary, at, until, read, none)
+    return Entry(ev["id"], diary, at, until, read, none, unread=_texts(ev.get("unread")))
+
+
+def _texts(value: object) -> tuple[str, ...]:
+    return tuple(v for v in value if isinstance(v, str)) if isinstance(value, list) else ()
+
+
+@dataclass(frozen=True)
+class Held:
+    """An entry from the phone that waits: `form` as the page's form holds it."""
+
+    response_id: str
+    diary: Diary
+    form: dict[str, list[str]]
+    reason: str
+    unread: tuple[str, ...] = ()
+
+    @property
+    def none(self) -> bool:
+        return _one(self.form, "none") == "1"
+
+    @property
+    def said(self) -> str:
+        """What was sent, in one line."""
+        when = " ".join(filter(None, (_one(self.form, "at_date"), _one(self.form, "at_time"))))
+        until = " ".join(filter(None, (_one(self.form, "until_date"), _one(self.form, "until_time"))))
+        parts = [dates.day_words(when + (f" to {until}" if until else ""))] + ([self.diary.nothing] if self.none else [])
+        for f in self.diary.fields:
+            if given := self.form.get(f"f:{f.key}"):
+                parts.append(f"{f.label}: {', '.join(f.words.get(v, v) for v in given)}")
+        return "; ".join(filter(None, parts))
+
+
+def _held(ev: dict, diaries: tuple[Diary, ...]) -> Held:
+    """The waiting entry an event holds; a ValueError when this version can't read it."""
+    diary, form = next((d for d in diaries if d.key == ev.get("diary")), None), ev.get("form")
+    if (diary is None or not isinstance(ev.get("response_id"), str) or not isinstance(form, dict)
+            or not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in form.values())):
+        raise ValueError("not a waiting entry this version knows")
+    return Held(ev["response_id"], diary, form, str(ev.get("reason") or "it can't be saved as it was sent"), _texts(ev.get("unread")))
 
 
 @dataclass
@@ -266,6 +310,7 @@ class Book:
     entries: dict[str, Entry] = field(default_factory=dict)
     removed: dict[str, Entry] = field(default_factory=dict)
     links: dict[str, str] = field(default_factory=dict)  # diary key -> issue id
+    held: dict[str, Held] = field(default_factory=dict)  # by the phone's response ID
     unread: int = 0  # entries this version can't read
 
     def of(self, diary: Diary, removed: bool = False) -> list[Entry]:
@@ -276,6 +321,7 @@ class Book:
 def replay(evs: Iterable[dict], diaries: tuple[Diary, ...] | None = None) -> Book:
     """What one profile's events leave, in the order given."""
     diaries, book = DIARIES if diaries is None else diaries, Book()
+    settled: set[str] = set()  # responses saved or dismissed: the other computer's import may still hold one
     for ev in evs:
         kind, target = ev["kind"], str(ev.get("entry_id"))
         if kind in (LOGGED, CORRECTED):
@@ -287,10 +333,21 @@ def replay(evs: Iterable[dict], diaries: tuple[Diary, ...] | None = None) -> Boo
             if kind == LOGGED:
                 if entry.id not in book.removed:
                     book.entries.setdefault(entry.id, entry)
+                if ev.get("response_id"):
+                    settled.add(str(ev["response_id"]))
                 continue
             for shelf in (book.entries, book.removed):
                 if target in shelf and shelf[target].diary.key == entry.diary.key:
                     shelf[target] = replace(entry, id=target, corrected=True)
+        elif kind == HELD:
+            try:
+                held = _held(ev, diaries)
+            except ValueError:
+                book.unread += 1
+                continue
+            book.held[held.response_id] = held
+        elif kind == DISMISSED:
+            settled.add(str(ev.get("response_id")))
         elif kind == LINKED:
             issue_id = ev.get("issue_id")
             if isinstance(issue_id, str) and issue_id:
@@ -301,6 +358,7 @@ def replay(evs: Iterable[dict], diaries: tuple[Diary, ...] | None = None) -> Boo
             source, to = (book.entries, book.removed) if kind == REMOVED else (book.removed, book.entries)
             if (entry := source.pop(target, None)) is not None:  # else removed on both computers, or an entry not read above
                 to[target] = entry
+    book.held = {rid: h for rid, h in book.held.items() if rid not in settled}
     return book
 
 
@@ -455,6 +513,11 @@ def _when(form: dict, name: str, label: str, now: datetime, day: str = "", timed
     return at
 
 
+def takes(f: Field, value: str) -> bool:
+    """Whether a number or a scale takes this text."""
+    return _known(f, value) and not (f.kind == SCALE and "." in value)
+
+
 def _answer(f: Field, form: dict) -> dict | None:
     """The question's answer as an event holds it, or None when it was left empty."""
     if f.kind == TICKS:
@@ -471,7 +534,7 @@ def _answer(f: Field, form: dict) -> dict | None:
             words = f.words[value]
         elif value and f.kind in (NUMBER, SCALE):
             whole = f.kind == SCALE
-            if not _known(f, value) or (whole and "." in value):
+            if not takes(f, value):
                 raise UserError(f"{f.label}: type a {'whole ' if whole else ''}number from {f.low:g} to {f.high:g}")
             words = f"{value} of {f.high:g}" if whole else f"{value} {f.unit}".strip()
         elif len(value) > TEXT_MAX:
@@ -527,6 +590,17 @@ def _twice(book: Book, entry: Entry, form: dict, how: str) -> None:
         raise AlreadySaved(f"the same entry is already on your list: {entry.when}. If this is another one, {how}", copies)
 
 
+def checked(root: Path, profile: str, diary: Diary, form: dict, ev: dict, now: datetime | None = None,
+            how: str = 'press "Check and save", then tick "Save it again"') -> dict:
+    """`ev` with the entry the form makes, once it fits what is saved. Raises a UserError with a reason the page shows.
+    The caller holds `events.WRITE`."""
+    ev = ev | entry_fields(root, diary, form, now)
+    book, entry = load(root, profile), _read(ev, (diary,))
+    _clash(book, entry)
+    _twice(book, entry, form, how)
+    return ev
+
+
 def act(root: Path, profile: str, diary: Diary, form: dict, machine: str) -> tuple[str, str]:
     """Apply one form post, `form` mapping each name to its values. Returns the message's key and the entry's id. Raises a
     UserError with a reason the page shows."""
@@ -534,23 +608,28 @@ def act(root: Path, profile: str, diary: Diary, form: dict, machine: str) -> tup
 
     with events.WRITE:
         book, action, entry_id = load(root, profile), _one(form, "action"), _one(form, "entry_id")
-        held = {e.id: e for e in book.of(diary)}
+        kept = {e.id: e for e in book.of(diary)}
         gone = {e.id: e for e in book.of(diary, removed=True)}
         if action == "save":
-            ev = events.new(LOGGED, **entry_fields(root, diary, form))
-            entry = _read(ev, (diary,))
-            _clash(book, entry)
-            _twice(book, entry, form, 'tick "Save it again" below')
+            held = _one(form, "held")
+            if held and (held not in book.held or book.held[held].diary.key != diary.key):
+                raise UserError("that entry from the phone isn't waiting any more; reload the page")
+            ev = checked(root, profile, diary, form, events.new(LOGGED, **({"via": "phone", "response_id": held} if held else {})), how='tick "Save it again" below')
             done, entry_id = "diary_saved", ev["id"]
+        elif action == "dismiss":
+            held = _one(form, "held")
+            if held not in book.held or book.held[held].diary.key != diary.key:
+                raise UserError("that entry from the phone isn't waiting any more; reload the page")
+            ev, done = events.new(DISMISSED, response_id=held), "diary_dismissed"
         elif action == "correct":
-            if entry_id not in held or held[entry_id].none:
+            if entry_id not in kept or kept[entry_id].none:
                 raise UserError("that entry isn't on this person's list; reload the page")
             ev = events.new(CORRECTED, entry_id=entry_id, **entry_fields(root, diary, form))
             entry = _read(ev, (diary,))
             _clash(book, entry, own=entry_id)
             done = "diary_corrected"
         elif action == "remove":
-            if entry_id not in held:
+            if entry_id not in kept:
                 raise UserError("that entry isn't on this person's list; reload the page")
             ev, done = events.new(REMOVED, entry_id=entry_id), "diary_removed"
         elif action == "restore":

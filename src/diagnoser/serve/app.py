@@ -187,6 +187,7 @@ MESSAGES = {
     "diary_corrected": ("ok", "Entry corrected. The earlier version stays in the saved entries, marked corrected."),
     "diary_removed": ("ok", "Entry removed. It stays in the saved entries, marked removed."),
     "diary_restored": ("ok", "Entry brought back."),
+    "diary_dismissed": ("ok", "Dismissed. The phone's entry isn't in the diary; what was sent stays in the saved entries."),
     "diary_linked": ("ok", "Saved. This diary shows on that issue's timeline chart."),
     "diary_unlinked": ("ok", "Saved. This diary isn't kept with an issue now."),
     "missing_marked": ("ok", "Saved. Marked items are listed below the open ones, each with Undo."),

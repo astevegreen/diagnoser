@@ -620,7 +620,8 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
     - a diary records and counts, and judges nothing. A warning about an answer (blood, say) is a separate rule the owner has to approve;
     - agents see nothing of a diary: `rebuild` fills no table with it, `query` drops the events, and its lines are printed in the brief's page and PDF but not put in `brief.json`;
     - home readings, medicines, watch data and check-ins keep their own places;
-    - later, in this order: entry from the phone; more diaries (food and symptoms, cycle, baby kicks, Parkinson's by the clock); import from a spreadsheet or an app; a diary the person makes. Cycle dates stay hidden from agents.
+    - entry from the phone, through the Form (§6.1);
+    - later, in this order: more diaries (food and symptoms, cycle, baby kicks, Parkinson's by the clock); import from a spreadsheet or an app; a diary the person makes. Cycle dates stay hidden from agents.
 - **M2c:** the general importer for other health-data sources (§6.3), with Google Health's wearable data, once its format is known, as its first mapping file; and Genome reports beyond PGx.
 
 **M3: possible diagnoses (Decision 2; before the brief, owner 1b).**
@@ -680,12 +681,13 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **`serve --fixtures`** is the demo.
 
 #### 6.1 Logging from the phone (Decision 5; owner 8a, 2a)
-- **A Google Form pinned to the home screen** on each phone (Android and iOS), one Form per profile (owner, 1 Dec 2026), so each person's dropdowns list only their own titles. It works in any browser too. It has five sections:
+- **A Google Form pinned to the home screen** on each phone (Android and iOS), one Form per profile (owner, 1 Dec 2026), so each person's dropdowns list only their own titles. It works in any browser too. It has five sections, and one more for each diary:
   - check-in: issue, severity, character, stiffness (required, in minutes; owner, 1 Dec 2026; 0 for an issue that isn't a joint or muscle one), triggers, what helped, notes. The character and trigger choices follow the body systems of the profile's active issues. An optional "Warning signs" checkbox question holds the page's own boxes and help text, filled from the same list. Nothing ticked is stored as nothing said, never as a no. A ticked text that isn't one of the boxes is kept and shown, never matched to one;
   - medication change: start, stop or dose change, with item, dose, frequency, date and reason;
   - new issue, with which part of the body it is about and where exactly;
   - confirm current list;
-  - quick note: one line, read by plain rules on the PC into a draft check-in that waits on the Phone queue until the owner confirms it.
+  - quick note: one line, read by plain rules on the PC into a draft check-in that waits on the Phone queue until the owner confirms it;
+  - a diary's entry (owner, 26 Dec 2026), for the profiles the owner names in the `DIARIES` script property. The script builds the sections from the diaries' own definitions (`addDiaries`), so a new diary needs no code here. An entry is checked as if typed on the page when it was sent. One that can't be saved waits on the Diaries page with the reason; an answer that isn't one of the choices is kept and shown, never matched to one.
 
   The history questions and clarifying questions are answered on the page only.
 - **Dropdowns** for issue and item, plus "Other (type it)"; the Form a response came from names its profile.
@@ -697,7 +699,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - It is off until the owner adds the optional second script file (`phone/Reminders.gs`), names a profile in the `REMINDERS` script property, and grants the one extra permission, to send mail. `phone/Code.gs` alone can't send mail and is never asked to.
   - The mail goes only to the Google account that runs the script, which serves every profile's Form. One mail a day at most.
   - `diagnoser import`, and a save on the Medications or Phone queue page, write the days it falls due to `inbox/form_choices.json`: the due day only, never the start date or what was started. For a start still in `inbox/phone/`, the script reads the response it wrote there itself.
-- **What passes through Google:** every answer, the ticked warning signs included, is kept in the Form's responses, in the Sheet and as JSON in Drive, in the owner's own account. The Form's choices (item names, issue titles, the profile's own symptom words) are there too, and so are the reminder days. Agents never read the Form, its responses or that JSON.
+- **What passes through Google:** every answer, the ticked warning signs and diary entries included, is kept in the Form's responses, in the Sheet and as JSON in Drive, in the owner's own account. The Form's choices (item names, issue titles, the profile's own symptom words) are there too, and so are the reminder days. Agents never read the Form, its responses or that JSON.
 - **Reliability:**
   - trigger failures are notified immediately;
   - the Sheet lives in `inbox/`. On Drive for desktop it is a `.gsheet` pointer, so `backup` imports first (§4.4);

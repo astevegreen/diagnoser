@@ -10,7 +10,7 @@
   <tr><th>When</th><th>What you noted</th><th></th></tr>
   {% for e in entries %}
   <tr id="{{ e.id }}">
-    <td>{{ e.when }}</td><td>{{ e.said or "nothing more" }}{% if e.corrected %} <span class="muted">(corrected)</span>{% endif %}</td>
+    <td>{{ e.when }}</td><td>{{ e.said or "nothing more" }}{% if e.corrected %} <span class="muted">(corrected)</span>{% endif %}{% if e.unread %} <span class="muted">(from the phone, not one of the choices: {{ e.unread | join("; ") }})</span>{% endif %}</td>
     <td class="nowrap">{% if not e.none %}<a href="{{ here }}&amp;correct={{ e.id }}#add-entry" aria-label="Correct {{ e.when }}">Correct</a> {% endif %}
       <form method="post" class="inline" action="{{ post_to }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="entry_id" value="{{ e.id }}"><button type="submit" class="secondary" aria-label="Remove {{ e.when }}">Remove</button></form></td>
   </tr>
@@ -46,17 +46,34 @@
 {% if problem %}<p class="banner warn">Some entries may be missing here: {{ problem | linked }}.</p>{% endif %}
 {% if unread %}<p class="banner warn">{{ unread }} diary entr{{ "y" if unread == 1 else "ies" }} can't be read by this version of Diagnoser, and {{ "isn't" if unread == 1 else "aren't" }} shown or counted. If another computer saved {{ "it" if unread == 1 else "them" }}, update this one.</p>{% endif %}
 
+{% if held %}
+<section id="diary-held">
+  <h2>From the phone: {{ held | length }} waiting</h2>
+  <p class="muted">What you sent is kept, but isn't in the diary yet.</p>
+  <ul>
+  {% for h in held %}
+    <li><p><b>{{ h.said }}</b>{% if h.unread %} <span class="muted">(not one of the choices: {{ h.unread | join("; ") }})</span>{% endif %}</p>
+      <p>Not saved: {{ h.reason }}.</p>
+      {% if h.none %}
+      <form method="post" class="inline" action="{{ post_to }}"><input type="hidden" name="action" value="save"><input type="hidden" name="held" value="{{ h.response_id }}"><input type="hidden" name="none" value="1"><label>Day <input type="date" name="at_date" required max="{{ today }}" value="{{ (h.form.get("at_date") or [""])[0] }}"></label> <button type="submit" class="secondary">Save a day with none</button></form>
+      {% else %}<a href="{{ here }}&amp;held={{ h.response_id }}#add-entry" class="btn-link" aria-label="Check and save {{ h.said }}">Check and save</a>{% endif %}
+      <form method="post" class="inline" action="{{ post_to }}"><input type="hidden" name="action" value="dismiss"><input type="hidden" name="held" value="{{ h.response_id }}"><button type="submit" class="secondary" aria-label="Dismiss {{ h.said }}">Dismiss</button></form></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 <nav class="segmented" aria-label="Which diary">
-  {% for d in diaries %}<a href="/diaries?profile={{ profile }}&amp;diary={{ d.key }}"{% if d.key == diary.key %} aria-current="page"{% endif %}>{{ d.label }}{% if kept[d.key] %} ({{ kept[d.key] }}){% endif %}</a>
+  {% for d in diaries %}<a href="/diaries?profile={{ profile }}&amp;diary={{ d.key }}"{% if d.key == diary.key %} aria-current="page"{% endif %}>{{ d.label }}{% if kept[d.key] %} ({{ kept[d.key] }}){% endif %}{% if waiting[d.key] %}, {{ waiting[d.key] }} waiting{% endif %}</a>
   {% endfor %}
 </nav>
 
 <section id="add-entry">
-  <h2>{{ "Correct an entry" if correcting else diary.label ~ " diary: add an entry" }}</h2>
+  <h2>{{ "Correct an entry" if correcting else "Check an entry from the phone" if settling else diary.label ~ " diary: add an entry" }}</h2>
   {% include "_emergency.html" %}
   <p class="muted">{{ diary.intro }}</p>
   <form method="post" action="{{ post_to }}" class="diary-form" id="diary-form" autocomplete="off">
-    <input type="hidden" name="action" value="{{ "correct" if correcting else "save" }}">{% if correcting %}<input type="hidden" name="entry_id" value="{{ correcting }}">{% endif %}
+    <input type="hidden" name="action" value="{{ "correct" if correcting else "save" }}">{% if correcting %}<input type="hidden" name="entry_id" value="{{ correcting }}">{% endif %}{% if settling %}<input type="hidden" name="held" value="{{ settling }}">{% endif %}
     <div class="diary-when">
       <label>{{ "Started on" if diary.span == "stretch" else "Date" }} <input type="date" name="at_date" required max="{{ today }}" value="{{ first("at_date") }}"></label>
       {% if diary.span != "day" %}<label>{{ "at" if diary.span == "stretch" else "Time" }} (empty if you don't know) <input type="time" name="at_time" value="{{ first("at_time") }}"></label>{% endif %}
@@ -84,10 +101,10 @@
     {% endif %}
     {% endfor %}
     {% if copies and not asked %}<p><label><input type="checkbox" name="again" value="{{ copies }}"> Save it again: this is another one</label></p>{% endif %}
-    <p><button type="submit">{{ "Save the correction" if correcting else "Save entry" }}</button>{% if correcting %} <a href="{{ here }}">Leave it as it was</a>{% endif %}</p>
+    <p><button type="submit">{{ "Save the correction" if correcting else "Save entry" }}</button>{% if correcting %} <a href="{{ here }}">Leave it as it was</a>{% elif settling %} <a href="{{ here }}">Leave it waiting</a>{% endif %}</p>
     {% if diary.source %}<p class="muted">{{ diary.source }}</p>{% endif %}
   </form>
-  {% if not correcting %}
+  {% if not correcting and not settling %}
   <form method="post" action="{{ post_to }}" class="fuclose" id="diary-none">
     <input type="hidden" name="action" value="save"><input type="hidden" name="none" value="1">
     <label>{{ diary.nothing }} <input type="date" name="at_date" required max="{{ today }}" value="{{ today }}" aria-label="Day with none"></label>

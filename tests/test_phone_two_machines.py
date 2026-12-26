@@ -89,7 +89,9 @@ def _page_events(fx, rid):
     ("med_change", {"change": "stop", "item": "Vitamin D3", "reason": "done", "date": "2026-11-18"}, regimen.STOPPED, "started"),
     ("confirm_list", {"confirmed_items": ["Vitamin D3"]}, regimen.CONFIRMED, "started"),
     ("med_change", {"change": "start", "item": "Other (type it)", "other": "Mag glycinate"}, phone_queue.UNMATCHED, None),
-], ids=["checkin", "new_issue", "start", "dose", "stop", "confirm_list", "queued"])
+    ("Bowel diary", {"Bowel: Stool type": "Not sure"}, "diary_logged", None),
+    ("Headache diary", {"Headache: Ended on": "2026-11-18"}, "diary_held", None),
+], ids=["checkin", "new_issue", "start", "dose", "stop", "confirm_list", "queued", "diary", "diary_held"])
 def test_every_kind_the_phone_writes_counts_once(fx, tmp_path, section, answers, kind, setup):
     if setup:
         _added(fx.data_root)

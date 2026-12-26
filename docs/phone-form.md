@@ -99,6 +99,26 @@ Do these in order, or a tick can be lost without a word:
 
 A Form without the question keeps working as it is, and so do responses sent before it was added: they say nothing about warning signs, not "none". A later paste of either file leaves `REMINDERS` as it is, so the reminder stays on or off.
 
+**Diaries (Dec 2026).** A diary entry can be sent from the phone. The script adds the sections and questions itself, one section for each diary Diagnoser has. Read section 6 first: the answers stay with Google. Do these in order, or an entry sent in between is refused:
+
+1. Update Diagnoser on every machine that imports. An older version quarantines a diary entry.
+2. On one of them, press **Import inbox & Garmin** on Setup (or run `uv run diagnoser import`), so `inbox/form_choices.json` holds the diaries' questions. Wait for Drive to sync.
+3. In the Apps Script editor, replace the code in `Code.gs` with the repo's `phone/Code.gs` and save it. `setup` need not run again.
+4. In **Project Settings > Script properties**, add `DIARIES` with the profile token whose Form gets the diaries, such as `pa`. For both people, write `pa, pb`; ask the other person first.
+5. Back in the editor, pick `addDiaries` in the function list and press **Run**. It adds the sections at the end of the Form and their choices, such as `Bowel diary`, to **What are you logging?**.
+6. Open the Form and pick each diary once: its section should open, and end with **Submit**. Pick **Quick note** too: it should end with **Submit**, not go on to a diary. If it goes on, set that section to **Submit form** by hand.
+7. Send one entry from the phone and import it. It should be on the **Diaries** page; press **Remove** on it if it was only a test.
+
+If `addDiaries` stops with a message, put right what it says and run it again: it adds nothing twice. Run it again too when a later version adds a diary or changes a question. A diary you don't want can be deleted from the Form, section and choice; it comes back if you run `addDiaries` again. Don't change the diary questions' titles or choices: the import finds an answer by its question's title, and shows one it can't place beside the entry without counting it.
+
+What an empty date or time means:
+
+- **Bowel diary:** both empty means the moment you send it. A date alone means you don't know the time.
+- **Headache diary:** an empty start date means today, and an empty start time means you don't know it. Leave the end empty if it isn't over; add it later with **Correct** on the Diaries page, as the phone can't change an entry.
+- **A day with none:** tick the choice under **None that day?** and leave the rest empty but the date.
+
+An entry that can't be saved as it was sent, such as one on a day you said had none, isn't lost: it waits at the top of the **Diaries** page with the reason, and **Phone queue** says so.
+
 ### Moving from the single Form
 
 If you deployed the earlier single Form: make it the first profile's Form, delete its `Profile` question, rename `Stiffness` to `Stiffness (minutes)` and `Current list (<profile>)` to `Current list` (delete the other profiles' list questions), copy it for each other profile, then do step 2 again with `FORMS`. Run `uv run diagnoser import` before switching, so no response from the old Form waits in the inbox.
@@ -133,7 +153,7 @@ It is off until you do steps 4 to 6 of **Warning signs and the check-in reminder
 
 ## 6. What the Form sends, and where it stays
 
-Every answer goes to the Form's owner's Google account: the person's email address, the issue, the ratings, what was typed and any warning signs ticked. It stays in the Form's responses (and the response Sheet, if you linked one) until you delete it there, and as JSON in the data root's Drive folder. The choices on the Form also show anyone who can open it the profile's issue titles, item names and most used symptom words; the warning-sign boxes are the same for everyone, and say nothing about which rules you accepted. `inbox/form_choices.json` also holds, per profile, the days on which a reminder falls due, whether or not you turned it on: days only, 14 days after a start, with nothing about what was started. Names on your privacy list are masked in what Diagnoser stores from the answer, not in the Form, the Sheet or that JSON.
+Every answer goes to the Form's owner's Google account: the person's email address, the issue, the ratings, what was typed, any warning signs ticked and every diary entry sent from the phone. It stays in the Form's responses (and the response Sheet, if you linked one) until you delete it there, and as JSON in the data root's Drive folder. The choices on the Form also show anyone who can open it the profile's issue titles, item names and most used symptom words; the warning-sign boxes are the same for everyone, and say nothing about which rules you accepted. `inbox/form_choices.json` also holds, per profile, the days on which a reminder falls due, whether or not you turned it on: days only, 14 days after a start, with nothing about what was started. Names on your privacy list are masked in what Diagnoser stores from the answer, not in the Form, the Sheet or that JSON.
 
 ## 7. Check it
 
