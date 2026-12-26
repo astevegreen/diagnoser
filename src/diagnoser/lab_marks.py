@@ -3,9 +3,10 @@
 A lab prints a letter or a word beside a result it calls high or low. The page repeats how many a paper has and sends the
 person to their doctor's office, in the owner's words (`sentence`). It says nothing else about them.
 
-**What counts** is a mark that was printed and that says a direction: H, L, HH, LL and the same in words (`way`). It is never
+**What counts** is a mark that was printed and that says a direction: H, L, HH, LL, an arrow, and the same in words (`way`). It is never
 worked out from a range, so a result printed outside its range without a mark isn't counted. A mark without a direction ("A",
-"Abnormal", "*", "Critical", "Positive") isn't counted either: the sentence would call it high or low.
+"Abnormal", "*", "Critical", "Positive") isn't counted either: the sentence would call it high or low. Only `lab_results` rows are
+looked at, not `measurements` (gut bacteria, breath tests, lung function, bone density). The page says so under its list.
 
 **Which papers:** those a person checked, and those read automatically, less the rows still waiting in Review. A paper that the person or
 an AI wrote has no lab's marks. A health-record download or a spreadsheet isn't one paper, so neither is listed.
@@ -37,9 +38,13 @@ KINDS = (SEEN, UNSEEN)
 ON_HOME = 3  # the papers Home names; the rest are behind one link
 CHANGED = "these papers changed since you opened the page. Look at them again, then press the button"
 
-_WAYS = {**dict.fromkeys(("h", "hh", "hu", "high"), "high"), **dict.fromkeys(("l", "ll", "lu", "low"), "low")}
+_WAYS = {**dict.fromkeys(("h", "hh", "hu", "hi", "high"), "high"), **dict.fromkeys(("l", "ll", "lu", "lo", "low"), "low")}
+_SIGNS = str.maketrans({**dict.fromkeys("↑⇑⇈⬆▲△🔺", " high "), **dict.fromkeys("↓⇓⇊⬇▼▽🔻", " low ")})
 # Words a lab prints with "high" or "low" that leave it high or low. Any other word ("high normal", "high risk") may not.
-_STRONGER = frozenset({"critical", "critically", "crit", "very", "extremely", "abnormal", "abnormally", "panic", "alert", "flag"})
+# "A" (abnormal) and "C" (critical) are how a lab shortens two of them beside an H or an L.
+_STRONGER = frozenset({"critical", "critically", "crit", "c", "very", "extremely", "abnormal", "abnormally", "a", "panic", "alert", "flag"})
+# "Above high normal", "Below lower panic limits": past the bound it names. "Above low normal" is past neither, so it says nothing.
+_PAST = re.compile(r"(?:above (?:high |upper )?|below (?:low |lower )?)(?:normal|(?:(?:normal|panic|reference) )?(?:range|limits?))")
 
 MESSAGES = {
     "marks_seen": ("ok", "Taken off Home. The paper and its results are unchanged."),
@@ -49,7 +54,10 @@ MESSAGES = {
 
 def way(flag) -> str | None:
     """"high" or "low" as the printed mark says it; None when it says neither, or both."""
-    words = re.sub(r"[\W_]+", " ", flag.casefold()).split() if isinstance(flag, str) else []
+    said = re.sub(r"[\W_]+", " ", flag.casefold().translate(_SIGNS)).strip() if isinstance(flag, str) else ""
+    if _PAST.fullmatch(said):
+        return "high" if said.startswith("above") else "low"
+    words = said.removesuffix(" out of range").split()
     ways = {_WAYS[w] for w in words if w in _WAYS}
     return ways.pop() if len(ways) == 1 and all(w in _WAYS or w in _STRONGER for w in words) else None
 

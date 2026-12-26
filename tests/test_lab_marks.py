@@ -63,12 +63,23 @@ def _forms(page: str, profile="pa") -> list[dict]:
 
 @pytest.mark.parametrize("flag, way", [
     ("H", "high"), ("HH", "high"), ("h*", "high"), ("High", "high"), ("Critical High", "high"), ("CRITICALLY-HIGH", "high"), ("H (critical)", "high"),
-    ("Abnormal high", "high"), ("L", "low"), ("LL", "low"), ("low", "low"), ("Very low", "low"), ("[L]", "low"),
+    ("HI", "high"), ("Hi", "high"), ("LO", "low"), ("↑", "high"), ("▲", "high"), ("↑↑", "high"), ("↓", "low"), ("▼", "low"), ("H ↑", "high"), ("12↓", None),
+    ("H A", "high"), ("A H", "high"), ("H, A", "high"), ("H C", "high"), ("L A", "low"), ("Above normal", "high"), ("Above high normal", "high"),
+    ("Below low normal", "low"), ("Below normal", "low"), ("Above upper panic limits", "high"), ("Below lower panic limits", "low"),
+    ("HIGH OUT OF RANGE", "high"), ("Low, out of range", "low"), ("Abnormal high", "high"), ("L", "low"), ("LL", "low"), ("low", "low"), ("Very low", "low"), ("[L]", "low"),
     ("A", None), ("AA", None), ("Abnormal", None), ("*", None), ("Critical", None), ("C", None), ("Positive", None), ("N", None), ("Normal", None), ("", None),
     (None, None), ("High normal", None), ("High risk", None), ("not high", None), ("H/L", None), ("!", None), ("LOW-RISK", None), (5, None),
+    ("Low normal", None), ("Above low normal", None), ("Below high normal", None), ("Out of range", None), ("↑↓", None), ("A C", None), ("Hi risk", None),
 ])
 def test_only_a_printed_mark_with_a_direction_counts(flag, way):
     assert lab_marks.way(flag) == way
+
+
+def test_the_page_says_what_it_doesnt_count(bare):
+    _write(bare, A, "H", "A", "▲")
+    page = html.unescape(_client(bare).get("/lab-marks?profile=pa").text)
+    assert SAID.format(2) in page and "Only marks that say high or low are counted. Look at the paper for any other mark" in page
+    assert "gut bacteria, breath, lung and bone density tests aren't counted" in page and "has them all" not in page
 
 
 def test_the_sentence_is_the_owners_word_for_word():
