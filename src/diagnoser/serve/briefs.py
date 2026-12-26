@@ -30,7 +30,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import allergy_log, allergy_words, brief, brief_agent, gates
+from diagnoser import allergy_log, brief, brief_agent, gates
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DATE, PROFILE
 
@@ -112,14 +112,14 @@ def router(state) -> APIRouter:
     def missing() -> PlainTextResponse:
         return PlainTextResponse("Not found.", status_code=404)
 
-    def _brief_confirm_rows(base: Path | None, profile: str) -> list[dict]:
+    def _brief_confirm_rows(base: Path | None, profile: str, said) -> list[dict]:
         import json as _json
         from diagnoser import review, rowkey as _rk, trends as _trends
 
         if base is None or not profile:
             return []
         try:
-            made = brief.current(base, state.ctx.cache_db, profile, stale_ok=True)
+            made = brief.current(base, state.ctx.cache_db, profile, stale_ok=True, said=said)
         except (UserError, OSError):
             return []
         pending = (made.get("sections", {}).get("labs") or {}).get("needs_confirmation") or []
@@ -177,24 +177,16 @@ def router(state) -> APIRouter:
                 "questions_unread": made["unread"]}
 
     def _allergies(base: Path | None, profile: str) -> dict:
-        """Where the person's allergies stand, and the ones their documents record, as the cache has them."""
-        from diagnoser import trends
-
+        """Where the person's allergies stand, and the ones their documents record, as the cache has them. Worked out once for
+        a page, which hands it to the brief: it reads every document."""
         if not base or not profile:
             return {"allergy": None, "paper_allergies": [], "not_read": 0}
-        conn = trends.open_cache(state.ctx.cache_db)
-        papers: list[str] = []
-        if conn is not None:
-            try:
-                papers = [x[0] for x in conn.execute(  # a paper's "No known allergies" isn't one
-                    "SELECT DISTINCT substance FROM allergies JOIN profiles USING (profile_id) WHERE token = ? AND doc_id IS NOT NULL ORDER BY substance",
-                    (profile,)) if not allergy_words.says_none(x[0])]
-            finally:
-                conn.close()
-        return {"allergy": allergy_log.standing(base, profile, bool(papers)), "paper_allergies": papers, "not_read": allergy_log.not_read(base, profile)}
+        now, papers = brief.allergies_now(base, state.ctx.cache_db, profile)
+        return {"allergy": now, "paper_allergies": papers, "not_read": allergy_log.not_read(base, profile) if allergy_log.NKA_PRINTS else 0}
 
     def _page(request: Request, cfg, profile: str, status: int = 200, message=None, error: str | None = None, **typed):
         base = cfg.data_root if cfg is not None and cfg.data_root else None
+        now = _allergies(base, profile)
         return _render(
             "briefs.html",
             status,
@@ -204,8 +196,8 @@ def router(state) -> APIRouter:
             days=days(base, profile) if base else [],
             sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
             offer_set=brief.set_view_ready(),
-            brief_confirm_rows=_brief_confirm_rows(base, profile),
-            **{"allergy_typed": {}} | _allergies(base, profile) | _questions(base, profile) | typed,
+            brief_confirm_rows=_brief_confirm_rows(base, profile, now["allergy"]),
+            **{"allergy_typed": {}} | now | _questions(base, profile) | typed,
             message=message,
             error=error,
             nav=build_nav_context(state, request, cfg, profile),
@@ -282,12 +274,13 @@ def router(state) -> APIRouter:
         hidden = hidden_from({k: q.getlist(k) for k in ("show", "hide", "picked")})
         # A UserError (a cache to rebuild) is shown by the app's handler. A set
         # view the cache is behind on shows a banner here, where the PDF is refused.
+        now = _allergies(cfg.data_root, profile)
         made = brief.current(cfg.data_root, state.ctx.cache_db, profile, hidden=hidden, view=brief.check_view(q.get("view")),
-                             stale_ok=True)
+                             stale_ok=True, said=now["allergy"])
         html = brief.render_html(made, brief.identity(cfg.data_root, profile), preview={
             "script_sri": preview_js()[1],
             "earlier": brief_agent.for_page(cfg.data_root, profile, date.today().isoformat())["waiting"],
-        } | _allergies(cfg.data_root, profile))
+        } | now)
         return HTMLResponse(html, headers={"Content-Security-Policy": PREVIEW_CSP})
 
     @r.post("/briefs/{profile}/render")

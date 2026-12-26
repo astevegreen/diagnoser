@@ -51,7 +51,7 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
-from diagnoser import brief
+from diagnoser import allergy_log, brief
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import UserError
 from diagnoser.layout import DATE
@@ -124,6 +124,9 @@ def show(root: Path, cache_db: Path, profile: str, day: str | None = None, today
             data = data.get(brief.FOR_AGENTS)
             if not isinstance(data, dict):
                 raise UserError("that day's brief was rendered in the set view without a version for agents; the owner can render it again")
+    listed = (data.get("sections") or {}).get("allergies")
+    if not allergy_log.NKA_PRINTS and isinstance(listed, dict) and listed.get("none_known"):  # saved while NKA was printed
+        listed |= {"none_known": None, "instead": brief.NOT_RECORDED}
     return json.dumps(_clean(data, scrub), indent=2, ensure_ascii=False)
 
 

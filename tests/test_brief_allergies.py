@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from test_brief import _verified
 from test_brief_stopped import _item
 
-from diagnoser import allergy_log, brief, brief_agent, events, fhir, regimen, review, rowdrop, rowkey
+from diagnoser import allergy_log, allergy_words, brief, brief_agent, events, fhir, regimen, review, rowdrop, rowkey
 from diagnoser.errors import UserError
 from diagnoser.fixtures import fhir_bundle
 from diagnoser.rebuild import run_rebuild
@@ -41,6 +41,12 @@ def _staged(fx, status="staged", text=None, **record):
     folder = fx.data_root / "staging" / "pa"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{DOC}.json").write_text(text or json.dumps({"doc_id": DOC, "profile": "pa", "status": status, "record": record}), encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
+def nka_on(monkeypatch):
+    """What the brief and the page do once NKA is switched on; `test_brief_nka_off.py` has them as they are now."""
+    monkeypatch.setattr(allergy_log, "NKA_PRINTS", True)
 
 
 @pytest.fixture
@@ -204,11 +210,43 @@ def test_an_allergy_anywhere_in_a_verified_paper_holds_nka(afx, record, message)
     _held(afx, message)
 
 
-def test_an_ais_idea_of_an_allergy_and_a_bare_nkda_dont_hold_nka(afx):
+def test_a_bare_none_under_its_title_doesnt_hold_nka(afx):
     _act(afx, "none")
-    _verified(afx, DOC, ideas=[{"page": 1, "kind": "allergy", "label": "penicillin", "raised_by": "ai"}],
-              notes=[{"page": 1, "section": "Allergies", "text": "NKDA"}, {"page": 1, "section": "Plan", "text": "Recheck iron."}])
+    _verified(afx, DOC, notes=[{"page": 1, "section": "Allergies", "text": "None"}, {"page": 1, "section": "Plan", "text": "Recheck iron."}])
     assert NKA in _printed(afx)
+
+
+@pytest.mark.parametrize("idea", [{"raised_by": "ai"}, {"raised_by": "self", "ruled_out_by": "clinician"}])
+def test_an_ais_idea_of_an_allergy_and_one_ruled_out_are_asked_about(afx, idea):
+    _act(afx, "none")
+    _verified(afx, DOC, ideas=[{"page": 1, "kind": "allergy", "label": "penicillin", **idea}])
+    _held(afx, "a text in your records")
+    _answer_all(afx)
+    assert NKA in _printed(afx)
+
+
+def test_why_an_allergen_was_ruled_out_is_read(afx):
+    from diagnoser import possibilities
+
+    _act(afx, "none")
+    possibilities.act(afx.data_root, "pa", {"action": "rule_out", "scope": "allergen", "label": "Latex", "basis": "owner_experience", "reason": "It was the penicillin"}, "desktop")
+    (m,) = allergy_log.standing(afx.data_root, "pa").mentions
+    assert "Latex" in m["text"] and "It was the penicillin" in m["text"] and "NKA" not in _printed(afx)
+    _answer_all(afx)
+    assert NKA in _printed(afx)
+
+
+@pytest.mark.parametrize("line", ["Peanut IgE 12 H", "Rash with sulfa 2010"])
+def test_a_line_left_out_of_a_paper_in_review_is_read(afx, line):
+    _act(afx, "none")
+    _staged(afx)
+    path = afx.data_root / "staging" / "pa" / f"{DOC}.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(data | {"unread_lines": [{"page": 1, "line": "Sodium 140"}, {"page": 1}]}), encoding="utf-8")
+    assert allergy_log.standing(afx.data_root, "pa").nka
+    path.write_text(json.dumps(data | {"unread_lines": [{"page": 1, "line": line, "name": "Peanut IgE", "value": "12"}]}), encoding="utf-8")
+    (m,) = allergy_log.standing(afx.data_root, "pa").mentions
+    assert m["text"] == line
 
 
 def test_a_stop_reason_that_tells_an_allergic_reaction_holds_nka(afx):
@@ -410,23 +448,31 @@ def test_a_condition_with_a_code_and_no_words_counts_as_not_read(fx, coding, old
         assert now.recorded and coding["code"] == "Z87.892"
 
 
-@pytest.mark.parametrize("old", [False, True])
+@pytest.mark.parametrize("old", [0, 6, 8])
 @pytest.mark.parametrize(("more", "word"), [
     ({"code": {"text": "No known allergies"}, "reaction": [{"substance": {"text": "Latex"}, "manifestation": [{"text": "rash"}]}]}, "Latex"),
     ({"code": {"coding": [{"system": "http://snomed.info/sct", "code": "716186003"}]}, "reaction": [{"substance": {"text": "Latex"}}]}, "Latex"),
     ({"code": {"text": "No known drug allergies"}, "note": [{"text": "Trouble with latex"}]}, "latex"),
     ({"code": {"text": "No known allergies"}, "reaction": [{"description": "Collapsed after latex"}]}, "latex"),
+    ({"code": {"text": "No known allergies"}, "reaction": [{"note": [{"text": "Trouble with latex"}]}]}, "latex"),
+    ({"code": {"text": "No known allergies"}, "reaction": [{"manifestation": [{"coding": [{"system": "http://snomed.info/sct", "code": "39579001"}]}]}]}, "39579001"),
+    ({"code": {"text": "NKA", "coding": [{"system": fhir.RXNORM, "code": "7980"}]}}, "7980"),
+    ({"code": {"coding": [{"system": "http://snomed.info/sct", "code": "716186003", "display": "No known allergies"}, {"system": fhir.RXNORM, "code": "7980", "display": "Latex"}]}}, "Latex"),
+    ({"code": {"coding": [{"system": "http://snomed.info/sct", "code": "716186003", "display": "No known allergies"}, {"system": "urn:x", "code": "q1"}]}}, "q1"),
 ])
 def test_what_stands_beside_a_no_known_allergies_code_is_an_allergy_to_check(fx, more, word, old):
     _act(fx, "none")
     path = _import(fx, {"resourceType": "AllergyIntolerance", **more})
     (row,) = json.loads(path.read_text(encoding="utf-8"))["allergies"]
-    assert (row["substance"] == "Latex" and row["certainty"] == "suspected") or word in row["reaction"]
+    assert (word in row["substance"] and row["certainty"] == "suspected") or word in row["reaction"]
     if old:  # as versions before kept it: the "none" alone
-        rec = json.loads(path.read_text(encoding="utf-8")) | {"extractor_version": "fhir-import-6", "allergies": [{"substance": "No known allergies", "basis": "clinician"}]}
+        rec = json.loads(path.read_text(encoding="utf-8")) | {"extractor_version": f"fhir-import-{old}", "allergies": [{"substance": "No known allergies", "basis": "clinician"}]}
         path.write_text(json.dumps(rec), encoding="utf-8")
         assert word in allergy_log.standing(fx.data_root, "pa").mentions[0]["text"]
     assert "NKA" not in _printed(fx)
+    if not old:  # as version 8 kept it: what is on its list isn't asked about a second time
+        path.write_text(path.read_text(encoding="utf-8").replace(fhir.EXTRACTOR_VERSION, "fhir-import-8"), encoding="utf-8")
+        assert not any("left out" in m["detail"] for m in allergy_log.standing(fx.data_root, "pa").mentions)
 
 
 def test_an_older_import_that_only_says_none_by_its_code_holds_nothing(fx):
@@ -581,7 +627,17 @@ def test_a_paper_opened_again_elsewhere_with_no_checked_copy_here_counts_as_unre
     _event(afx, "document_reopened", "2026-01-02T09:00:00Z", doc_id=DOC, revision=1)
     _staged(afx)
     (u,) = allergy_log.standing(afx.data_root, "pa").unread
-    assert "isn't on this computer" in u["text"] and u["links"] and "key" not in u
+    assert "isn't on this computer" in u["text"] and u["links"]
+
+
+def test_a_checked_paper_that_never_comes_is_settled_by_the_person_until_it_is_checked_again(afx):
+    _act(afx, "none")
+    _event(afx, "document_verified", "2026-01-01T09:00:00Z", doc_id=DOC, revision=1)
+    _held(afx, "isn't on this computer")
+    _act(afx, "not_mine", sentence=allergy_log.standing(afx.data_root, "pa").unread[0]["key"])
+    assert NKA in _printed(afx)
+    _event(afx, rowkey.REVISED, "2026-01-02T09:00:00Z", doc_id=DOC, revision=2, rows={})
+    assert allergy_log.standing(afx.data_root, "pa").unread
 
 
 def test_every_reason_says_what_to_do_and_leads_to_where(afx):
@@ -598,7 +654,7 @@ def test_every_reason_says_what_to_do_and_leads_to_where(afx):
         if "key" in u:
             _act(afx, "not_mine", sentence=u["key"])
     now = allergy_log.standing(afx.data_root, "pa")
-    assert len(now.unread) == 3 and len(now.not_mine) == 2 and not now.nka
+    assert len(now.unread) == 2 and len(now.not_mine) == 3 and not now.nka
 
 
 def test_papers_nobody_sent_to_be_read_are_counted_and_hold_nothing(fx):
@@ -742,3 +798,34 @@ def test_another_site_cant_answer(page):
     fx, client = page
     assert client.post("/briefs/pa/allergies", data={"action": "none"}, headers={"Origin": "http://evil.example"}).status_code == 403
     assert not events.read(fx.data_root, allergy_log.KINDS, "pa")
+
+
+@pytest.mark.parametrize("url", ["/briefs?profile=pa", "/briefs/pa/preview"])
+def test_the_papers_are_read_once_for_a_page(page, monkeypatch, url):
+    fx, client = page
+    _verified(fx, DOC, notes=[{"page": 1, "text": "Rash with sulfa."}])
+    run_rebuild(fx.ctx, fx.cfg)
+    calls = []
+    for owner, name in ((allergy_log, "_Papers"), (allergy_words, "parts")):
+        monkeypatch.setattr(owner, name, lambda *a, _real=getattr(owner, name), _name=name, **k: (calls.append(_name), _real(*a, **k))[1])
+    assert client.get(url).status_code == 200
+    assert sorted(calls) == ["_Papers", "parts"]
+
+
+def test_saving_a_brief_reads_the_papers_once(afx, monkeypatch):
+    calls = []
+    real = allergy_log._Papers
+    monkeypatch.setattr(allergy_log, "_Papers", lambda *a: (calls.append(1), real(*a))[1])
+    monkeypatch.setattr(brief, "_printed", lambda _path: _two_pages())
+    brief.render(afx.cfg, afx.ctx.cache_db, "pa", DAY)
+    assert len(calls) == 1
+
+
+def _two_pages():
+    """A PDF that never fits, so every size is tried."""
+    from diagnoser.pdflib import pymupdf
+
+    with pymupdf.open() as doc:
+        doc.new_page()
+        doc.new_page()
+        return doc.tobytes()

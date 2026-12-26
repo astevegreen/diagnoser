@@ -30,8 +30,13 @@ ROWS = {
 }
 
 
+def _whole(text):
+    shown, whole = parts(text)
+    return whole or shown
+
+
 def _shown(text):
-    return "".join(piece for piece, _hit in parts(text))
+    return "".join(piece for piece, _hit in parts(text)[0])
 
 
 @pytest.mark.parametrize("table", ROWS)
@@ -43,13 +48,13 @@ def test_every_word_in_every_place_is_found_whatever_is_said_of_it(table):
         text = place.format(around.format(word))
         found = named_in({table: [ROWS[table](text, title)]})
         if only_none(text, title or ""):
-            assert table != "notes" or not found  # elsewhere it has words of its row beside it, so it may still be asked about
+            assert table != "notes" or not found  # only a note of its own is let through
             continue
         (f,) = found
         assert text.strip() in f.text and not f.hard, (table, text[:80], title)  # whole, never cut
-        assert "".join(p for p, _h in parts(f.text, whole=True)) == " ".join(f.text.split())
-        assert any(hit for _p, hit in parts(f.text))
-        assert all(piece in [p for p, _h in parts(f.text)] for piece, hit in parts(f.text, whole=True) if hit)  # no word is hidden
+        assert "".join(p for p, _h in _whole(f.text)) == " ".join(f.text.split())
+        assert any(hit for _p, hit in parts(f.text)[0])
+        assert all(piece in [p for p, _h in parts(f.text)[0]] for piece, hit in _whole(f.text) if hit)  # no word is hidden
         n += 1
     assert n >= len(WORDS) * len(AROUND) * len(PLACES) * len(titles) - 20 * len(titles)  # hardly any is let through
 
@@ -80,12 +85,45 @@ def test_a_denial_is_never_interpreted(text):
 
 
 @pytest.mark.parametrize(("text", "title"), [
-    ("NKA", None), ("NKDA.", None), ("  nkda ", None), ("No known allergies", None), ("No known drug allergies.", None), ("Allergies: none", None), ("Allergies: NKDA", None),
-    ("ALLERGIES:\nNKDA", None), ("Drug allergies: none known.", None), ("NKDA", "Allergies"), ("None", "Drug Allergies:"), ("Allergies: none", "Allergies"), ("NKDA", "Plan"),
+    ("NKA", None), ("NKA.", None), ("  nka ", None), ("No known allergies", None), ("Allergies: none", None), ("Allergies: NKA", None),
+    ("ALLERGIES:\nNKA", None), ("Allergies: none known.", None), ("NKA", "Allergies"), ("None", "Known Allergies:"), ("Allergies: none", "Allergies"), ("NKA", "Plan"),
 ])
 def test_a_whole_field_from_the_closed_list_isnt_a_mention(text, title):
     row = {"text": text} | ({"section": title} if title else {})
     assert not named_in({"notes": [row, {"section": "Assessment", "text": "Feels well."}]})
+
+
+@pytest.mark.parametrize(("text", "title"), [
+    ("NKDA", None), ("NKDA", "Allergies"), ("No known drug allergies", None), ("Allergies: NKDA", None), ("Drug allergies: none", None), ("None", "Drug allergies"),
+    ("None", "Food allergies"), ("No known food allergies", None), ("No known environmental allergies", "Allergies"), ("No known drug or food allergies", None)])
+@pytest.mark.parametrize("table", ["notes", "allergies", "med_mentions"])
+def test_a_denial_of_drugs_food_or_surroundings_alone_is_asked_about(text, title, table):
+    row = {"notes": {"text": text, "section": title}, "allergies": {"substance": text}, "med_mentions": {"name_raw": text, "context": "allergy"}}[table]
+    if title is None or table == "notes":
+        assert named_in({table: [row]})
+
+
+OTHER = {"section": "Assessment", "text": "Feels well."}
+NONE_ROWS = {"allergies": {"substance": "No known allergies", "page": 1}, "med_mentions": {"name_raw": "None", "context": "allergy", "page": 1},
+             "conditions": {"label": "No known allergies", "page": 1}}
+
+
+@pytest.mark.parametrize("beside", [{"text": "Peanuts"}, *({"section": t, "text": "Peanuts"} for t in (
+    "Food", "Drug", "Environmental", "Other", "Continued", "Allergy list, continued", "Intolerances", "Reactions", "Pets", "Penicillins"))])
+def test_a_neighbour_that_may_go_on_from_an_entry_of_the_closed_list(beside):
+    for mine in ({"section": "Allergies", "text": "None"}, {"text": "Allergies: none"}):
+        assert not named_in({"notes": [OTHER, mine, OTHER]})
+        assert named_in({"notes": [beside, mine, OTHER]}) and named_in({"notes": [OTHER, mine, beside]})
+    for table, row in NONE_ROWS.items():
+        assert not named_in({table: [row], "notes": [OTHER | {"page": 1}]})
+        assert [f.table for f in named_in({table: [row], "notes": [beside | {"page": 1}]}) if f.table == table], table
+        assert named_in({"notes": [beside], table: [row]})  # with no page to tell
+
+
+def test_a_sibling_title_counts_from_anywhere_in_the_paper():
+    mine = {"section": "Allergies", "text": "None"}
+    assert named_in({"notes": [mine, OTHER, {"section": "Food", "text": "Peanuts"}]})
+    assert not named_in({"notes": [mine, OTHER, {"section": "Family tree", "text": "Two sisters"}]})
 
 
 @pytest.mark.parametrize("rows", [
@@ -93,7 +131,7 @@ def test_a_whole_field_from_the_closed_list_isnt_a_mention(text, title):
     [{"section": "Allergies", "text": "None"}, {"section": "allergies:", "text": "Penicillin"}],
     [{"section": "Allergies", "text": "NKDA"}, {"text": "Penicillin"}],  # it may go on from the row above
     [{"text": "Allergies: none"}, {"text": "Penicillin"}],
-    [{"section": "Past history", "text": "NKDA"}, {"section": "Past history", "text": "Penicillin gave her a bad time"}],
+    [{"section": "Past history", "text": "NKDA"}, {"section": "Past history", "text": "It gave her a bad time"}],
     [{"section": "Allergies (none): penicillin", "text": "NKDA"}],
 ])
 def test_an_entry_of_the_closed_list_with_something_beside_it_is_asked_about(rows):
@@ -118,6 +156,26 @@ def test_a_text_with_no_such_word_isnt_a_mention():
     ({"ideas": [{"kind": "allergy", "label": "nuts", "raised_by": "other_person"}]}, True),
     ({"measurements": [{"kind": "allergy_skin_test", "name": "Cat hair", "value_num": 7, "value_raw": "7", "unit_raw": "mm"}]}, False),
     ({"lab_results": [{"analyte_raw": "Peanut IgE", "value_num": 12, "value_raw": "12", "ref_high": 0.35, "flag": "H"}]}, False),
+    ({"lab_results": [{"analyte_raw": "Peanut IgE", "value_num": 12}]}, False),
+    ({"lab_results": [{"analyte_raw": "Peanut IgE", "value_num": 0.1, "ref_high": 0.35}]}, False),  # nothing printed says it was negative
+    ({"lab_results": [{"analyte_raw": "Reaction to amoxicillin", "value_raw": "Yes", "value_text": "Yes"}]}, False),
+    ({"lab_results": [{"analyte_raw": "Drug sensitivities", "value_raw": "Penicillin", "value_text": "Penicillin"}]}, False),
+    ({"lab_results": [{"analyte_raw": "Penicillin", "value_raw": "Sensitive"}]}, False),
+    ({"lab_results": [{"analyte_raw": "Drug allergies", "value_raw": "0 latex", "value_num": 0}]}, False),
+    ({"lab_results": [{"analyte_raw": "Tolerated without a reaction", "value_raw": "N"}]}, False),
+    ({"measurements": [{"kind": "other", "name": "Adverse drug reactions", "value_raw": "Penicillin", "value_text": "Penicillin"}]}, False),
+    ({"measurements": [{"kind": "other", "name": "Penicillin", "section": "Adverse reactions", "value_text": "Collapse"}]}, False),
+    ({"measurements": [{"kind": "other", "name": "Penicillin", "method": "Reaction seen", "value_text": "Yes"}]}, False),
+    ({"measurements": [{"kind": "allergy_skin_test", "name": "Penicillin", "section": "prick; positive vs control", "value_raw": "8", "value_num": 8}]}, False),
+    ({"ideas": [{"kind": "allergy", "label": "nuts", "raised_by": "ai"}]}, False),
+    ({"ideas": [{"kind": "allergy", "label": "none", "raised_by": "clinician", "detail": "penicillin"}]}, False),
+    ({"ideas": [{"kind": "allergy", "label": "latex", "raised_by": "self", "ruled_out_by": "clinician", "detail": "it was the penicillin"}]}, False),
+    ({"ideas": [{"kind": "treatment", "label": "azithromycin", "raised_by": "ai", "detail": "because of your penicillin allergy"}]}, False),
+    ({"family_history": [{"relation": "mother", "condition": "Asthma", "status": "has", "detail": "patient is allergic to penicillin"}]}, False),
+    ({"susceptibilities": [{"antibiotic": "Penicillin", "organism": "E", "result": "not tested, patient allergic"}]}, False),
+    ({"susceptibilities": [{"antibiotic": "Penicillin", "organism": "E", "result": "R", "method": "gave hives"}]}, False),
+    ({"allergies": [{"substance": "No known allergies", "rxcui": "7980"}]}, False),
+    ({"med_mentions": [{"name_raw": "None", "rxcui": "7980", "context": "allergy"}]}, False),
 ])
 def test_every_part_of_a_record_is_asked(record, hard):
     (found,) = named_in(record)
@@ -127,11 +185,14 @@ def test_every_part_of_a_record_is_asked(record, hard):
 @pytest.mark.parametrize("record", [
     {"allergies": [{"substance": "No known allergies", "basis": "clinician"}]},
     {"conditions": [{"label": "No known allergies"}, {"label": "Zindlewort syndrome", "icd10": "M54.5"}]},
-    {"ideas": [{"kind": "allergy", "label": "nuts", "raised_by": "ai"}, {"kind": "allergy", "label": "eggs", "raised_by": "self", "ruled_out_by": "clinician"}]},
+    {"ideas": [{"kind": "cause", "label": "Zindlewort", "raised_by": "ai", "detail": "fits the fatigue"}]},
     {"family_history": [{"relation": "mother", "condition": "Allergy to penicillin", "status": "has"}]},
     {"measurements": [{"kind": "allergy_skin_test", "name": "Histamine control", "value_num": 6}, {"kind": "allergy_skin_test", "name": "Cat hair", "value_num": 0, "value_raw": "0"}]},
-    {"lab_results": [{"analyte_raw": "Peanut IgE", "value_num": 0.1, "value_raw": "0.1", "ref_high": 0.35}, {"analyte_raw": "Zindlemycin", "value_raw": "Sensitive"}]},
-    {"susceptibilities": [{"antibiotic": "Zindlemycin", "result": "sensitive"}]},
+    {"lab_results": [{"analyte_raw": "Peanut IgE", "value_num": 0.1, "value_raw": "0.1", "ref_high": 0.35}, {"analyte_raw": "Cat IgE", "value_raw": "<0.10", "value_num": 0.1}]},
+    {"lab_results": [{"analyte_raw": "Reaction to amoxicillin", "value_raw": "Negative"}, {"analyte_raw": "Adverse reactions", "value_text": "No reaction"}]},
+    {"lab_results": [{"analyte_raw": "CRP, high sensitivity", "value_raw": "9", "value_num": 9}, {"analyte_raw": "Zindle DNA", "value_raw": "Detected"}]},
+    {"measurements": [{"kind": "other", "name": "Zindle DNA", "method": "Polymerase chain reaction", "value_text": "Detected"}]},
+    {"susceptibilities": [{"antibiotic": "Zindlemycin", "result": "sensitive", "method": "Sensitivity by disk"}]},
 ])
 def test_what_doesnt_count(record):
     assert named_in(record) == []

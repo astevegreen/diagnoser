@@ -49,7 +49,7 @@ imported twice adds nothing. What it reads:
   "unnamed allergy". One that says "No known allergies" and still names what set off a reaction is kept as that allergy,
   `suspected`, and its own note is kept beside it. So is a condition with no words whose ICD-10 code is an allergy's; any
   other condition with no words is a note that says it wasn't read (`UNREAD_CONDITION`), since its code may be one.
-  Versions before 8 left some of these out; `left_out_allergies` finds them in the original of an older import;
+  Versions before 9 left some of these out; `left_out_allergies` finds them in the original of an older import;
 - `MedicationStatement` and `MedicationRequest`: a `med_mentions` row (name,
   RxCUI when coded, dose, instructions). A statement is `med_list`, or
   `stopped` when its status says so; a request is `prescribed`.
@@ -103,7 +103,7 @@ from diagnoser.scrub import MIN_PART, Scrubber, load_identities
 # 2: integer, ratio, range, boolean, date and component values; 3: vital signs, vaccinations and procedures; 4: family history;
 # 5: questionnaire scores and cultures; 6: an unconfirmed condition is an idea, and an unconfirmed allergy a suspected one;
 # 7: an allergy with no name in words is kept
-EXTRACTOR_VERSION = "fhir-import-8"
+EXTRACTOR_VERSION = "fhir-import-9"
 LOINC = "http://loinc.org"
 ICD10 = ("http://hl7.org/fhir/sid/icd-10-cm", "http://hl7.org/fhir/sid/icd-10")
 RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm"
@@ -694,10 +694,13 @@ def _allergen(res: dict) -> tuple[str, bool]:
     is an older FHIR's `code`. True when it says there is none and still names what set one off, which is then the name."""
     own = [res.get("code"), res.get("substance")]
     set_off = [r.get("substance") for r in res.get("reaction") or []]
-    caused = list(dict.fromkeys(n for c in set_off if (n := _label(c) or _coded(c)) and not allergy_words.says_none(n)))
+    # Beside a "No known allergies", any other coding of the same resource (an RxNorm code) names something too.
+    codings = [{"coding": [c]} for concept in own for c in (concept or {}).get("coding", []) if str(c.get("code")) not in _NO_ALLERGY]
+    said = [*(n for c in set_off if (n := _label(c) or _coded(c))), *(n for c in codings if (n := _label(c) or _coded(c)))]
+    caused = list(dict.fromkeys(n for n in said if not allergy_words.says_none(n)))
     names = [n for c in own if (n := _label(c))] or [n for c in own if (n := _coded(c))][:1]
     if (none := bool(names) and all(map(allergy_words.says_none, names))) and caused or not names:
-        names = caused
+        names = caused  # with no name of its own, its codings hold none either
     return "; ".join(names) or UNNAMED, none and bool(caused)
 
 
@@ -709,10 +712,11 @@ def allergy(res: dict, scrub: Scrubber) -> dict | None:
     reactions = res.get("reaction") or []
     manifest = [scrub(_label(m)) for r in reactions for m in r.get("manifestation", [])]
     if allergy_words.says_none(name) or denied:  # what stands beside a "No known allergies" may be one
-        written = [n for r in reactions if (n := r.get("description"))]
-        notes = res.get("note") or []
-        manifest += [scrub(t) for t in (*written, *(n.get("text") if isinstance(n, dict) else n for n in (notes if isinstance(notes, list) else [notes])))
-                     if isinstance(t, str)]
+        written = [r.get("description") for r in reactions]
+        for notes in (*(r.get("note") for r in reactions), res.get("note")):
+            written += [n.get("text") if isinstance(n, dict) else n for n in (notes if isinstance(notes, list) else [notes])]
+        written += [f"{_system(c)} {c['code']}" for r in reactions for m in r.get("manifestation", []) if not _label(m) for c in m.get("coding", []) if c.get("code")]
+        manifest += [scrub(t) for t in written if isinstance(t, str)]
     severity = next((r.get("severity") for r in reactions if r.get("severity")), None) or res.get("criticality")
     item = {
         "substance": substance,
@@ -887,7 +891,7 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
 
 
 def _nameless(bundle: dict) -> Iterator[str]:
-    """What a version before 8 may have left out of a bundle: an allergy with no name, one beside "No known allergies", and
+    """What a version before 9 may have left out of a bundle: an allergy with no name, one beside "No known allergies", and
     a condition with no words, each as this one tells it."""
     for res in _resources(bundle):
         kind = res.get("resourceType")
@@ -910,16 +914,18 @@ def _nameless_in(path: Path, _changed: int, sha_start: str) -> tuple[str, ...] |
 
 
 def left_out_allergies(root: Path, profile: str, doc_id: str, rec: dict) -> list[str] | None:
-    """The allergies an import by a version before 8 may have left out, from the original it kept; [] for a newer one's, and None
+    """The allergies an import by a version before 9 may have left out, from the original it kept; [] for a newer one's, and None
     when they can't be known because the original is gone or can't be read."""
     m = re.fullmatch(r"fhir-import-(\d+)", str(rec.get("extractor_version") or ""))
-    if m and int(m[1]) >= 8:
+    if m and int(m[1]) >= 9:
         return []
     try:
+        kept = {": ".join(a[k] for k in ("substance", "reaction", "severity") if k in a) for a in rec.get("allergies") or []}
+        kept |= {c.get("label") for c in rec.get("conditions") or []} | {n.get("text") for n in rec.get("notes") or []}
         for folder in sorted((root / "imports" / profile / "fhir").glob(f"*-{doc_id[:8]}")):
             for path in sorted(p for p in folder.iterdir() if p.is_file()):
                 if (names := _nameless_in(path, path.stat().st_mtime_ns, doc_id)) is not None:
-                    return list(names)
+                    return [n for n in names if n not in kept]
     except (OSError, ValueError, AttributeError, TypeError, KeyError):
         pass
     return None

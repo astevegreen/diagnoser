@@ -56,6 +56,7 @@ _CONTROL = re.compile(r"\bcontrols?\b", re.IGNORECASE)
 _CONTROL_LIQUIDS = {"histamine", "saline", "glycerin", "glycerine", "glycerol", "diluent"}
 _BESIDE_A_CONTROL = {"positive", "negative", "pos", "neg", "normal", "buffered", "glycerinated", "phosphate", "base", "dihydrochloride", "hcl", "solution", "mg", "ml",
                      "prick", "intradermal", "wheal", "flare"}
+CONTROL_WORDS = _CONTROL_LIQUIDS | _BESIDE_A_CONTROL
 
 
 def is_control(kind: str | None, name: str | None, section: str | None = None) -> bool:

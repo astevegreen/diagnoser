@@ -7,14 +7,15 @@ allergy counts all the same, because all it does is hold back the brief's "NKA" 
 
 - `hard`: the record says so in a place of its own. An allergy row, a medicine marked as an allergy, a condition whose
   label or ICD-10 code is an allergy's, an idea of an allergy that a person raised. It is settled where that row lives;
-- a free text, or a test result that wasn't negative. The person can say it isn't an allergy of theirs.
+- a free text, a test result that wasn't negative, or an idea of an allergy that only an AI raised or that was ruled
+  out. The person can say it isn't an allergy of theirs.
 
-The one text that doesn't count is a whole field that is exactly one entry of a short closed list (`says_none`,
-`_NONE_UNDER`: "NKDA", "Allergies: none"), with nothing else in the same note or under the same section.
+The one text that doesn't count is a whole field that is exactly one entry of a short closed list (`only_none`: "NKA",
+"Allergies: none"), with nothing beside it (`_on_its_own`). "NKDA" speaks of drugs alone, so it isn't on that list.
 
-Left out: a relative's illnesses (the family history list), which medicines a germ is sensitive to, an idea that only an
-AI raised or that was ruled out, and an allergy test that was negative. It goes by words, so an allergy told without any of them ("penicillin made me
-collapse") is not seen.
+Left out: a relative's illnesses and which medicines a germ is sensitive to, unless their free text speaks of an allergy,
+and a test that was negative. It goes by words, so an allergy told without any of them ("penicillin made me collapse") is
+not seen.
 """
 
 from __future__ import annotations
@@ -39,21 +40,35 @@ _WORDS = re.compile(f"{_ALLERGY.pattern}|{_REACTION.pattern}", re.IGNORECASE)
 
 # The closed list. Each is compared with a whole field, lower case, its spaces single and its end punctuation gone.
 _NONE = frozenset({
-    "nka", "nkda", "nka (no known allergies)", "nkda (no known drug allergies)", "no known allergies (nka)", "no known drug allergies (nkda)",
-    "no allergies", "no known allergies", "no known allergy", "no allergies known", "no known drug allergies", "no known drug allergy", "no drug allergies",
-    "no known medication allergies", "no known medicine allergies", "no known food allergies", "no known environmental allergies",
-    "no known drug or food allergies", "no known food or drug allergies"})
+    "nka", "nka (no known allergies)", "no known allergies (nka)", "no allergies", "no known allergies", "no known allergy", "no allergies known"})
 _NONE_UNDER = _NONE | {"none", "none known", "none reported", "none recorded", "no", "nil", "nil known"}  # after a title that asks
-_TITLES = frozenset({"allergies", "allergy", "known allergies", "drug allergies", "medication allergies", "medicine allergies", "food allergies"})
-_NONE_TYPED = _NONE_UNDER | {"n/a", "na", "none at all"}  # typed where an allergy's name goes
+_TITLES = frozenset({"allergies", "allergy", "known allergies"})
+# What isn't the name of an allergy where one goes. Those that speak of drugs, food or surroundings alone say nothing of the rest.
+_NONE_TYPED = _NONE_UNDER | {
+    "n/a", "na", "none at all", "nkda", "nkda (no known drug allergies)", "no known drug allergies (nkda)", "no known drug allergies", "no known drug allergy",
+    "no drug allergies", "no known medication allergies", "no known medicine allergies", "no known food allergies", "no known environmental allergies",
+    "no known drug or food allergies", "no known food or drug allergies"}
+# The titles of a note that can stand next to "Allergies: none" without going on from it. Any other title next to it may.
+_ORDINARY = frozenset({
+    "assessment", "plan", "assessment and plan", "assessment & plan", "impression", "history of present illness", "past medical history", "past history",
+    "past surgical history", "surgical history", "social history", "family history", "physical exam", "physical examination", "examination", "vital signs", "vitals",
+    "review of systems", "chief complaint", "reason for visit", "diagnosis", "diagnoses", "problem list", "current medications", "current medicines", "medication list",
+    "immunizations", "vaccinations", "labs", "laboratory results", "results", "imaging", "procedures", "follow-up", "follow up", "instructions"})
+# And the ones that may go on from it from anywhere in the paper.
+_SIBLING = re.compile(r"allerg|intoler|reaction|sensitiv|drug|food|environ|season|insect|latex|animal|contrast|substance|\bother\b|contin|cont'?d|\bcont\b", re.IGNORECASE)
 
 _ALLERGY_CODE = re.compile(r"Z88|Z910|Z87892|T78[0-4]|T805|T886|J30[1-9]|L23|L500|K522|H101", re.IGNORECASE)
 _DENIED = re.compile(r"\b(?:non|no|not|nil|none|without|den(?:y|ies|ied))\b", re.IGNORECASE)
 _NOT_WORDS = frozenset({  # fields that hold one of a fixed list, a code or a date
     "kind", "context", "basis", "certainty", "setting", "raised_by", "ruled_out_by", "section", "rxcui", "loinc", "icd10", "cvx", "code", "code_system"})
-_LEFT_OUT = ("family_history", "susceptibilities")  # a relative's illness; which germs a medicine works on ("sensitive")
+_ASIDE = ("family_history", "susceptibilities")  # a relative's illness; which germs a medicine works on ("sensitive")
 _TESTS = ("lab_results", "measurements")
-_NEGATIVE = re.compile(r"\W*(?:neg\w*|none|not\s+detected|absent|non-?reactive|no\s+reaction|normal|class\s+0|n|0+(?:\.0+)?)?\W*", re.IGNORECASE)
+_NEGATIVE = re.compile(r"\W*(?:neg|negative|none|not\s+detected|absent|non-?reactive|no\s+reaction|normal|class\s+0|0+(?:\.0+)?)\W*", re.IGNORECASE)
+_NO_FLAG = re.compile(r"\W*(?:n|neg|negative|normal)?\W*", re.IGNORECASE)
+_NUMBER = re.compile(r"\W*\d[\d.,]*\s*(?:[a-z\u00b5]{0,5}/\w{1,4}|mm|%)?\W*", re.IGNORECASE)  # a number as printed, with its unit
+# Names and methods of ordinary tests that use a word of a reaction.
+_ORDINARY_TEST = re.compile(r"\b(?:high|ultra)[-\s]?sensitiv(?:e|ity)\b(?!\s+to\b)|\bpolymerase\s+chain\s+reaction\b|\binsulin\s+sensitivity\b", re.IGNORECASE)
+_SENSITIVE = re.compile(r"\w*sensi(?:tiv|bilit)\w*", re.IGNORECASE)
 AROUND = 100  # characters shown on each side of a word that was found
 
 
@@ -107,9 +122,9 @@ def only_none(text: str, title: str = "") -> bool:
     return _plain(title) in _TITLES and (said in _NONE_UNDER or (":" in said and only_none(said)))
 
 
-def parts(text: str, whole: bool = False) -> list[tuple[str, bool]]:
+def parts(text: str) -> tuple[list[tuple[str, bool]], list[tuple[str, bool]] | None]:
     """A text as (piece, whether it is a word that was found): the words around every such word, so that none is ever cut
-    away, with an ellipsis for what is left out. All of the text when `whole`, or when no word in it was found."""
+    away, with an ellipsis for what is left out, or all of it when no word was found. Then the whole text, when that is more."""
     text = " ".join(text.split())
     hits, windows = [], []
     for m in _WORDS.finditer(text):
@@ -126,8 +141,13 @@ def parts(text: str, whole: bool = False) -> list[tuple[str, bool]]:
             windows[-1][1] = right
         else:
             windows.append([left, right])
-    if whole or not hits:
-        windows = [[0, len(text)]]
+    everything = [[0, len(text)]]
+    if not hits or windows == everything:
+        return _pieces(text, hits, everything), None
+    return _pieces(text, hits, windows), _pieces(text, hits, everything)
+
+
+def _pieces(text: str, hits: list[tuple[int, int]], windows: list[list[int]]) -> list[tuple[str, bool]]:
     out: list[tuple[str, bool]] = []
     n = 0
     for left, right in windows:
@@ -148,54 +168,91 @@ def _said(row: dict) -> list[str]:
     return [v.strip() for k, v in row.items() if isinstance(v, str) and v.strip() and k not in _NOT_WORDS and not k.endswith("_at")]
 
 
-def _positive(row: dict) -> bool:
-    """Whether a result is of an allergy test that wasn't negative, and not that test's own control."""
-    name = str(row.get("analyte_raw") or row.get("name") or "")
-    skin = row.get("kind") == measurements.SKIN
-    about = " ".join(str(row.get(k) or "") for k in ("analyte_raw", "name", "section", "method"))
-    if not (skin or _ALLERGY.search(about) or re.search(r"\bIgE\b", about)) or measurements.is_control(row.get("kind"), name, row.get("section")):
+def _is_control(row: dict, name: str) -> bool:
+    """Whether a skin test's row is its histamine or saline control, by its name alone and with no other word in it."""
+    words = set(re.findall(r"[^\W\d_]+", name.casefold())) - {"control", "controls"}
+    return measurements.is_control(row.get("kind"), name) and words <= measurements.CONTROL_WORDS
+
+
+def _negative(row: dict, allergy_test: bool) -> bool:
+    """Whether a result says no, as printed. One with nothing printed isn't negative, nor is any with a word of its own."""
+    shown = [str(row[k]).strip() for k in ("value_text", "value_raw") if str(row.get(k) or "").strip()]
+    if not shown or not _NO_FLAG.fullmatch(str(row.get("flag") or "")):
         return False
-    value, shown = row.get("value_num"), str(row.get("value_text") or row.get("value_raw") or "")
-    high, flag = row.get("ref_high"), str(row.get("flag") or "")
+    if all(map(_NEGATIVE.fullmatch, shown)):
+        return True
+    if not all(map(_NUMBER.fullmatch, shown)):
+        return False
+    value, high = row.get("value_num"), row.get("ref_high")
     number = isinstance(value, (int, float)) and not isinstance(value, bool)
-    return not (_NEGATIVE.fullmatch(flag) and (_NEGATIVE.fullmatch(shown) or str(row.get("comparator") or "").startswith("<") or shown.lstrip().startswith("<")
-                                               or (number and (value == 0 or (not skin and isinstance(high, (int, float)) and value <= high)))))
+    return ("<" in (row.get("comparator") or "") or all(s.startswith("<") for s in shown) or number and value == 0
+            or allergy_test and number and isinstance(high, (int, float)) and value <= high)
+
+
+def _result(row: dict) -> bool:
+    """Whether a test result may name an allergy: one of an allergy test, or with a word of an allergy or a reaction in its
+    name, section or method, that isn't negative; or with such a word anywhere else."""
+    name = str(row.get("analyte_raw") or row.get("name") or "")
+    about = _ORDINARY_TEST.sub(" ", " | ".join(str(row.get(k) or "") for k in ("analyte_raw", "name", "section", "method")))
+    if any(names(v) and not _NEGATIVE.fullmatch(v) for k, v in row.items() if isinstance(v, str) and k not in ("analyte_raw", "name", "section", "method", *_NOT_WORDS)):
+        return True
+    skin, tested = row.get("kind") == measurements.SKIN, bool(_ALLERGY.search(about) or re.search(r"\bIgE\b", about))
+    return (skin or tested or names(about)) and not _is_control(row, name) and not _negative(row, tested and not skin)
 
 
 def _hard(table: str, row: dict, name: str) -> bool:
-    if table == "allergies" or (table == "med_mentions" and row.get("context") == "allergy") or (table == "ideas" and row.get("kind") == ideas.ALLERGY):
+    if table == "ideas" and (row.get("raised_by") == ideas.AI or row.get("ruled_out_by") in ideas.RULES_OUT):
+        return False  # nobody says they have it, so the person is asked
+    if _placed(table, row):
         return not says_none(name)
     # A condition that also says no ("Non-allergic rhinitis") may be right as it stands, so it is asked about, not dropped.
     return table == "conditions" and (is_allergy_code(row.get("icd10")) or (_ALLERGY.search(name) is not None and not _DENIED.search(name) and not says_none(name)))
 
 
-def _in_list(table: str, rows: list[dict]) -> Iterator[Found]:
+def _placed(table: str, row: dict) -> bool:
+    """Whether the row stands where an allergy's name goes."""
+    return table == "allergies" or (table == "med_mentions" and row.get("context") == "allergy") or (table == "ideas" and row.get("kind") == ideas.ALLERGY)
+
+
+def _on_its_own(notes: list[dict], n: int | None = None, page=None) -> bool:
+    """Whether no note may go on from an entry of the closed list: from note `n`, or from a row of another list on `page`,
+    whose place among the notes nobody knows. The notes next to it need a title from `_ORDINARY`; any other may not have the
+    same title, or one like "Food" or "Continued"."""
+    own = _plain(notes[n].get("section")) if n is not None else None
+    for i, note in enumerate(notes):
+        title = _plain(note.get("section"))
+        near = abs(i - n) == 1 if n is not None else page is None or note.get("page") in (None, page)
+        if i != n and (title and title == own or _SIBLING.search(title) or near and title not in _ORDINARY):
+            return False
+    return True
+
+
+def _in_list(table: str, rows: list[dict], notes: list[dict]) -> Iterator[Found]:
     seen: dict[tuple, int] = {}
-    titles = [_plain(r.get("section")) for r in rows]
     for n, row in enumerate(rows):
-        if table == "ideas" and (row.get("raised_by") == ideas.AI or row.get("ruled_out_by") in ideas.RULES_OUT):
-            continue
         section = str(row.get("section") or "").strip()
         said = _said(row)
         hard = False
         if table in _TESTS:
-            if not (_positive(row) or any(names(str(row.get(k) or "")) and _plain(row[k]) != "sensitive" for k in ("value_text", "value_raw", "ref_text", "flag"))):
+            if not _result(row):
                 continue
             name = str(row.get("analyte_raw") or row.get("name") or "").strip()
-            value = str(row.get("value_raw") or row.get("value_text") or row.get("value_num") or "").strip()
-            said = list(dict.fromkeys(filter(None, (name, f"{value} {row.get('unit_raw') or ''}".strip(), *(s for s in said if s not in (value, row.get("unit_raw")))))))
+            shown = str(row.get("value_raw") or row.get("value_text") or "").strip() or str(row.get("value_num") if row.get("value_num") is not None else "")
+            said = list(dict.fromkeys(filter(None, (name, f"{shown} {row.get('unit_raw') or ''}".strip(), *(s for s in said if s not in (shown, row.get("unit_raw")))))))
+        elif table in _ASIDE:
+            free = [str(row.get("detail") or "")] if table == "family_history" else [_SENSITIVE.sub(" ", s) for s in (*said, section)]
+            if not any(map(names, free)):
+                continue
         else:
             name = next((row[k] for k in ("substance", "name_raw", "label") if isinstance(row.get(k), str)), "")
+            placed = _placed(table, row)
             hard = _hard(table, row, name) and any(row.values())
-            placed = table in ("allergies", "med_mentions") and name and not hard and (table == "allergies" or row.get("context") == "allergy")
-            if placed and len(said) == 1:
-                continue  # "No known allergies", and nothing beside it
-            if not hard and not placed and not any(map(names, (section, *said))):
+            if placed and not hard and row.get("rxcui"):
+                said.append(f"RxNorm {row['rxcui']}")
+            if not placed and not hard and not any(map(names, (section, *said))):
                 continue
-            if len(said) == 1 and not hard and not placed and only_none(said[0], section):
-                # On its own: no other row under its title, and none without a title right after it that could go on from it.
-                alone = titles.count(titles[n]) == 1 and not (section and n + 1 < len(rows) and not titles[n + 1])
-                if alone or table == "conditions":
+            if not hard and len(said) == 1 and table in ("notes", "conditions", "allergies", "med_mentions"):
+                if (_plain(said[0]) in _NONE_UNDER if placed else only_none(said[0], section)) and _on_its_own(notes, *((n,) if table == "notes" else (None, row.get("page")))):
                     continue
         text = " \u00b7 ".join(said) or section
         at = (row.get("page"), row.get("line"))
@@ -218,12 +275,12 @@ def _strings(value) -> Iterator[str]:
 def named_in(record: dict) -> list[Found]:
     """What in a document's record names an allergy, or may. Raises ValueError on a list it can't read."""
     out: list[Found] = []
-    for table, rows in record.items():
+    notes = record.get("notes") or []
+    for table, rows in sorted(record.items(), key=lambda kv: kv[0] != "notes"):  # the notes first: the others look at them
         if table in RECORD_COLUMNS:
             if rows is not None and (not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows)):
                 raise ValueError(table)
-            if table not in _LEFT_OUT:
-                out += _in_list(table, rows or [])
+            out += _in_list(table, rows or [], notes)
         elif table not in DOCUMENT_KEYS:  # from a newer version: read as text
             out += [Found(text, table, 0, nth=n) for n, text in enumerate(_strings(rows)) if names(text) or names(table)]
     return out

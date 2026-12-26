@@ -20,7 +20,7 @@ Three steps, each its own function so tests can run them apart:
    - the medication and supplement list: the medication log's open periods
      (`regimen_periods`), with how many reconciliation rows are still open; apart from them, the ones stopped in the
      last `STOPPED_MONTHS` months (`_stopped`);
-   - allergies, or, with none recorded, NKA when the person said they have none (`allergy_log.py`) and "not recorded"
+   - allergies, or, with none recorded, NKA when the person said they have none (off now: `allergy_log.NKA_PRINTS`) and "not recorded"
      otherwise; and test-confirmed negatives (profile-wide `exclusions` with
      `basis=test_result`, once that table exists);
    - open possibilities: the hypotheses whose status is "considering" (PLAN M4), newest run first, each with its
@@ -1208,9 +1208,29 @@ def export_dir(root: Path, profile: str, day: str) -> Path:
     return root / "exports" / check_profile(profile) / f"{day}-{KIND}"
 
 
+def paper_allergies(conn: sqlite3.Connection, profile: str) -> list[str]:
+    """What the documents in the cache record an allergy to. A paper's "No known allergies" isn't one."""
+    return [x[0] for x in conn.execute(
+        "SELECT DISTINCT substance FROM allergies JOIN profiles USING (profile_id) WHERE token = ? AND doc_id IS NOT NULL ORDER BY substance",
+        (profile,)) if not allergy_words.says_none(x[0])]
+
+
+def allergies_now(root: Path, cache_db: Path, profile: str) -> tuple[allergy_log.Standing, list[str]]:
+    """(where the profile's allergies stand, `paper_allergies`), to work out once and hand to `current`."""
+    from diagnoser.trends import open_cache
+
+    papers: list[str] = []
+    if (conn := open_cache(cache_db)) is not None:
+        try:
+            papers = paper_allergies(conn, profile)
+        finally:
+            conn.close()
+    return allergy_log.standing(root, profile, bool(papers)), papers
+
+
 def current(root: Path, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
             limits: dict[str, int] | None = None, hidden: tuple[str, ...] = (), view: str = "printed",
-            stale_ok: bool = False, agents: bool = False) -> dict:
+            stale_ok: bool = False, agents: bool = False, said: allergy_log.Standing | None = None) -> dict:
     """The brief assembled now: the cache, the closures in the event files and the newest drafted questions.
 
     Refuses while the cache lacks an entry `evidence.WATCHED` covers, so a medication changed a minute ago is never
@@ -1219,7 +1239,8 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
     typed on the page, which are read from the event files here.
     Open reconciliation rows are counted from the cache plus answered events.
     In the set `view` it refuses first while the cache lacks a set-range decision (`set_ranges.stale`), unless
-    `stale_ok` (the preview, which shows a banner instead and is told so by `range_stale`). `agents`: see `assemble`."""
+    `stale_ok` (the preview, which shows a banner instead and is told so by `range_stale`). `agents`: see `assemble`.
+    `said` is where the allergies stand (`allergies_now`), when the caller knows it: working it out reads every document."""
     from diagnoser import brief_agent, evidence, followups, home_readings, panels, reconcile, set_ranges
     from diagnoser.trends import open_cache
 
@@ -1242,9 +1263,7 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
             raise UserError(PANELS_STALE)
         closed = followups.closed_in_files(root, profile, conn)
         open_rec = len(reconcile.open_rows_conn(conn, root, profile))
-        recorded = any(not allergy_words.says_none(name) for (name,) in conn.execute(
-            "SELECT substance FROM allergies WHERE profile_id = ? AND doc_id IS NOT NULL", (pid,)))
-        said = allergy_log.standing(root, profile, recorded)
+        said = said or allergy_log.standing(root, profile, bool(paper_allergies(conn, profile)))
         made = assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits,
                         open_rec, hidden, view, agents, said)
         if stale_ok:  # the preview's banner; never saved, as only `render` writes `brief.json` and it never passes this
@@ -1280,10 +1299,11 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
     folder = export_dir(cfg.data_root, profile, today)
     who = identity(cfg.data_root, profile)  # into the HTML only: brief.json stays without it
     extra = {}
+    said, _papers = allergies_now(cfg.data_root, cache_db, profile)
     if view == "set":  # at the full caps: the step that fits the owner's page follows the owner's verdicts
-        extra = {FOR_AGENTS: current(cfg.data_root, cache_db, profile, today, open_loops, None, hidden, view, agents=True)}
+        extra = {FOR_AGENTS: current(cfg.data_root, cache_db, profile, today, open_loops, None, hidden, view, agents=True, said=said)}
     for size, limits in FITS:
-        brief = current(cfg.data_root, cache_db, profile, today, open_loops, limits, hidden, view)
+        brief = current(cfg.data_root, cache_db, profile, today, open_loops, limits, hidden, view, said=said)
         folder.mkdir(parents=True, exist_ok=True)
         atomic_write_text(folder / INPUT, json.dumps(brief | extra, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
         atomic_write_text(folder / HTML, render_html(brief, who, size, view=view))

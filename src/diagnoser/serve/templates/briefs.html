@@ -86,6 +86,7 @@
 {% macro papers_not_read(n) %}{% if n is none %}The list of papers can't be read now, so some may not have been read.{% elif n %}{{ n }} paper{{ " that was found hasn't" if n == 1 else "s that were found haven't" }} been read yet, so nobody has looked there for an allergy. <a href="/setup/run/extract">Read new papers</a>{% endif %}{% endmacro %}
 <section id="allergies">
   <h2>Allergies</h2>
+  {% if not allergy.on %}<p class="muted">The brief lists the allergies in your papers and the ones you add here. With none, it says "Allergies: not recorded".</p>{% endif %}
   {% if allergy.asks %}
   <p><strong>Any allergies?</strong> To a medicine, a food or anything else. Until you answer, the brief says "Allergies: not recorded".</p>
   <form method="post" action="/briefs/{{ profile }}/allergies">

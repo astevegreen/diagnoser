@@ -13,7 +13,11 @@ Each answer is an event, written by the page and never by the CLI. The brief and
   medicine where there is one. A change to any of them asks again. The same answer about a paper that can't be read at
   all ("It names no allergy of mine") is a hash of the paper and why it can't.
 
-**When the brief prints NKA** (owner, 25 Dec 2026): the person's answer stands, everything that could name an allergy
+**Nothing prints NKA now** (`NKA_PRINTS`): the owner is deciding how it is worded (docs/follow-ups.md). While it is off no
+brief prints NKA, the page asks nothing, and nothing is searched. Answers given before stay in the files, unused; adding an
+allergy and taking one off work as ever.
+
+**When the brief prints NKA**, once it is on: the person's answer stands, everything that could name an allergy
 was read, and nothing in it does (`Standing.nka`).
 
 - **What could name one:** the verified documents, the ones that wait in Review with their saved drafts and what a second
@@ -21,6 +25,7 @@ was read, and nothing in it does (`Standing.nka`).
   a reaction is enough, whatever the text says of it (`allergy_words.named_in`): nothing here interprets a denial.
 - **What was read:** a file that can't be opened, a document whose record isn't on this computer, one whose reading was
   refused, and an older FHIR import whose original is gone all count as not read. Each says what to do (`Standing.unread`).
+  The person can answer for a paper that this computer may never read; not for a damaged file, whose paper nobody can name.
 - **Whether the answer stands:** an allergy added since ends it, and so does a paper that named one since, even when that
   row was then dropped or corrected, or the paper dismissed (`_Papers.ended`). Once ended, the person is asked again.
 
@@ -31,7 +36,7 @@ A paper that was found and never sent to be read doesn't hold NKA back: the answ
 and the preview say how many there are (`not_read`).
 
 A document that says "no known drug allergies" speaks of drugs alone, so nothing here reads one as the person's answer.
-A possible allergy that only an AI suggested is an idea (`ideas.py`), never on a brief, and doesn't count here.
+A possible allergy that only an AI suggested, or that was ruled out, is never on a brief, and is asked about like a text.
 """
 
 from __future__ import annotations
@@ -49,6 +54,7 @@ from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, iter_files
 from diagnoser.records import RECORD_COLUMNS
 
+NKA_PRINTS = False  # whether a brief may ever print NKA, and the page asks for and looks after that answer
 NONE, NONE_UNDONE, ADDED, REMOVED, RESTORED, NOT_MINE, NOT_MINE_UNDONE = KINDS = (
     "allergies_none", "allergies_none_undone", "allergy_added", "allergy_removed", "allergy_restored",
     "allergy_text_not_mine", "allergy_text_not_mine_undone")
@@ -92,8 +98,12 @@ class Standing:
     not_mine: list[dict] = field(default_factory=list)  # those the person said aren't an allergy of theirs
 
     @property
+    def on(self) -> bool:
+        return NKA_PRINTS
+
+    @property
     def nka(self) -> bool:
-        return bool(self.none) and not self.held
+        return NKA_PRINTS and bool(self.none) and not self.held
 
     @property
     def held(self) -> str:
@@ -115,8 +125,7 @@ class Standing:
     @property
     def asks(self) -> bool:
         """Whether to ask "Any allergies?": nothing is recorded and the person hasn't said."""
-        return not (self.none or self.added or self.recorded or self.waiting)
-
+        return NKA_PRINTS and not (self.none or self.added or self.recorded or self.waiting)
 
     @property
     def papers_with(self) -> list[dict]:
@@ -199,9 +208,10 @@ def _as_reviewed(staging: dict, record_too: bool = True) -> Iterator[dict]:
         raise ValueError("record")
     if record_too:
         yield record
-    lines = [{"page": line.get("page"), "text": line["line"]} for line in staging.get("unread_lines") or [] if isinstance(line, dict) and isinstance(line.get("line"), str)]
+    # A line that looks like a result, by its words as a test's name, so that an IgE counts. Its value may not be the right one.
+    lines = [{"page": line.get("page"), "analyte_raw": line["line"]} for line in staging.get("unread_lines") or [] if isinstance(line, dict) and isinstance(line.get("line"), str)]
     if lines:
-        yield {"notes": lines}
+        yield {"lab_results": lines}
 
     def row(table: str, n) -> dict:
         rows = record.get(table)
@@ -339,9 +349,10 @@ class _Papers:
         be answered for by the person, who can (`key`)."""
         out = [{"text": "A saved document can't be opened. If Google Drive is still copying it, wait for that; if not, restore a backup.",
                 "links": [("/setup/restore/review", "Restore a backup")]}] * self.bad
-        out += [{"text": "A paper you checked isn't on this computer. If Google Drive is still copying it, wait for that. If it never comes, read the paper "
-                         "again, or restore a backup.",
-                 "doc_id": d, "links": [("/setup/run/extract", "Read new papers"), ("/setup/restore/review", "Restore a backup")]} for d in self.elsewhere]
+        out += [{"text": "A paper you checked isn't on this computer. If Google Drive is still copying it, wait for that. If it never comes, have the paper read "
+                         "again, or restore a backup. If you can do neither, read the paper yourself: if it names an allergy, add that below.",
+                 "doc_id": d, "links": [("/setup/run/extract", "Read new papers"), ("/setup/restore/review", "Restore a backup")],
+                 "key": allergy_words.key(d, "elsewhere", str(self.events[d][-1].get("id")))} for d in self.elsewhere]  # checked again: asked again
         out += [{"text": "A paper wasn't read, because the AI's answer for it couldn't be used. Read it yourself: if it names an allergy, add that below.",
                  "doc_id": d, "links": [("/setup/run/extract#waiting", "See why it waits")], "key": allergy_words.key(d, "refused")} for d in self.refused]
         out += [{"text": "A health-record export was imported by an older version that could leave an allergy out, and its original is gone. Put the same file "
@@ -378,15 +389,23 @@ def _said(ev: dict) -> Iterator[tuple[str, str]]:
             for n, v in enumerate(value):
                 yield from strings(v, name, f"{at}.{n}")
 
-    if ev.get("kind") in _NOT_THEIRS or ev.get("by") == "agent" or (ev.get("kind") == "exclusion_added" and ev.get("scope") == "allergen"):
+    if ev.get("kind") in _NOT_THEIRS or ev.get("by") == "agent":
+        return
+    if _rules_out_allergen(ev):  # what it isn't names no allergy, but why not may ("it was the penicillin")
+        if reason := str(ev.get("reason") or "").strip():
+            yield ".reason", f"Ruled out: {ev.get('label') or 'an allergen'} \u00b7 {reason}"
         return
     yield from strings(ev, "", "")
 
 
+def _rules_out_allergen(ev: dict) -> bool:
+    return ev.get("kind") == "exclusion_added" and ev.get("scope") == "allergen"
+
+
 def _mention(key: str, text: str, paper: str, detail: str = "", doc_id: str | None = None, waiting: bool = False) -> dict:
     """One text for the page: the words around each allergy word (`shown`), and all of it when that isn't all."""
-    shown, whole = allergy_words.parts(text), allergy_words.parts(text, whole=True)
-    return {"key": key, "text": text, "shown": shown, "whole": whole if shown != whole else None, "paper": paper, "detail": detail, "doc_id": doc_id, "waiting": waiting}
+    shown, whole = allergy_words.parts(text)
+    return {"key": key, "text": text, "shown": shown, "whole": whole, "paper": paper, "detail": detail, "doc_id": doc_id, "waiting": waiting}
 
 
 def _logged(evs: list[dict]) -> Iterator[dict]:
@@ -400,7 +419,7 @@ def _logged(evs: list[dict]) -> Iterator[dict]:
     for ev in evs:
         said = list(_said(ev))
         for at, text in said:
-            if not allergy_words.names(text):
+            if not allergy_words.names(text) and not _rules_out_allergen(ev):
                 continue
             if allergy_words.only_none(text) and not any(a != at and a.rsplit(".", 1)[-1] not in _NO_TEXT for a, _t in said):
                 continue
@@ -428,8 +447,8 @@ def standing(root: Path, profile: str, recorded: bool = False) -> Standing:
     aren't searched for another."""
     evs = [ev for _who, ev in events.read(root, None, profile)]
     log = replay(evs)
-    out = Standing(list(log.added.values()), list(log.removed.values()), None if recorded else log.none, recorded)
-    if recorded or log.added:
+    out = Standing(list(log.added.values()), list(log.removed.values()), log.none if NKA_PRINTS and not recorded else None, recorded)
+    if recorded or log.added or not NKA_PRINTS:
         return out
     papers = _Papers(root, profile, evs, log.not_mine)
     found: dict[str, dict] = {}
@@ -518,6 +537,8 @@ def act(root: Path, profile: str, form: dict, machine: str, today: str | None = 
     evs = [ev for _who, ev in events.read(root, (*KINDS, *_DOCUMENT), profile)]
     log = replay(evs)
     action = form.get("action")
+    if not NKA_PRINTS and action not in ("add", "remove", "restore"):
+        raise UserError("the brief doesn't print that there are no allergies, so there is nothing to answer; reload the page")
     if action == "none":
         now = standing(root, profile)
         if now.held:  # said at once, and nothing is saved: an answer is only taken when the brief can print it
@@ -533,7 +554,7 @@ def act(root: Path, profile: str, form: dict, machine: str, today: str | None = 
         substance = issues._form_text(form, "substance", SUBSTANCE_MAX, "type what the allergy is to")
         reaction = issues._form_text(form, "reaction", REACTION_MAX)
         if allergy_words.says_none(substance):
-            raise UserError("to say that there are none, press No known allergies")
+            raise UserError("to say that there are none, press No known allergies" if NKA_PRINTS else "type what the allergy is to; with none, leave this empty")
         issues._clean(root, {"allergy": substance, "reaction": reaction})
         if substance.casefold() in (a["substance"].casefold() for a in log.added.values()):
             raise UserError("that allergy is already on the list; to change it, take it off and add it again")
