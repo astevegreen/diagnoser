@@ -98,6 +98,7 @@ _SAVED = {"now": "paper_added", "change": "paper_changed", "stop": "paper_stoppe
 _SINCE = "your list, the paper or the day has changed since that page was shown; this is what the button would save now, so look at it again before you press it"
 _SINCE_PICK = "your list or the paper has changed since that page was shown; look at it again, then press the button"
 _HALF = "the disk couldn't be written, so some of these lines may be saved already; press the button again for the rest"
+_ONE = "the disk couldn't be written, so your answer isn't saved yet; your list stays as it is, and you can press the button again"
 _CUT = ("the disk couldn't be written, so this isn't finished, and part of it may be on your list already; press the same button again to "
         "finish it")
 BEHIND = ("this paper was changed on Review, and the lines here are from before that; press Update database on Setup, then open this page again")
@@ -937,7 +938,8 @@ def _sent(form: dict) -> str:
 
 def save(cache_db: Path | None, root: Path, profile: str, machine: str, doc_id: str, lid: str, form: dict) -> str:
     """Save what a page confirmed, and the line's answer; returns the message key. `form` is that page's own fields, `shown` its digest.
-    Everything is read again here, so nothing the caller read earlier counts. Raises UserError with nothing written, or `Again`."""
+    Everything is read again here, so nothing the caller read earlier counts. Raises `Unfinished` when
+    the disk fails part-way, else UserError with nothing written."""
     with events.WRITE:
         now = step(cache_db, root, profile, doc_id)
         if now is None:
@@ -1014,10 +1016,7 @@ def leave_all(cache_db: Path | None, root: Path, profile: str, machine: str, sho
             raise UserError(f"{events.files_said(log.files_skipped)} just now; reload the page in a moment, then try again")
         asked = [p for p in papers(cache_db, root, profile, log) if any(d == p.doc_id for d, _ in shown)]
         found = [(x, None) for p in asked if not _behind(cache_db, root, profile, p) for x in p.waiting if (x.doc_id, x.id) in shown]
-        try:
-            _answer(cache_db, root, profile, machine, found, "leave")
-        except OSError as exc:
-            raise Unfinished(_HALF) from exc
+        _answer(cache_db, root, profile, machine, found, "leave")
         return "papers_none" if not found else "papers_left" if len(found) == len(shown) else "papers_some"
 
 
@@ -1027,10 +1026,13 @@ def _answer(cache_db: Path | None, root: Path, profile: str, machine: str, found
         return
     (ts,) = medications._stamps(root, profile, 1)
     asked = _open_questions(cache_db, root, profile)
-    for line, item_id in found:
-        for ev in _old_questions(cache_db, root, profile, line, do, asked)(item_id):
-            events.append(root, profile, machine, ev | {"ts": ts})
-        events.append(root, profile, machine, events.new(reconcile.ANSWERED, ts, key=line.key, action=CHOICES[do], choice=do, item_id=item_id, confirms=sent))
+    try:
+        for line, item_id in found:
+            for ev in _old_questions(cache_db, root, profile, line, do, asked)(item_id):
+                events.append(root, profile, machine, ev | {"ts": ts})
+            events.append(root, profile, machine, events.new(reconcile.ANSWERED, ts, key=line.key, action=CHOICES[do], choice=do, item_id=item_id, confirms=sent))
+    except OSError as exc:
+        raise Unfinished(_HALF if len(found) > 1 else _ONE) from exc
 
 
 def _open_questions(cache_db: Path | None, root: Path, profile: str) -> list[dict]:

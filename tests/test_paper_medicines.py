@@ -1113,6 +1113,19 @@ def test_leaving_every_line_says_when_some_were_settled_already(home):
 # ---- any order of presses ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("do", ["listed", "leave"])
+def test_one_answer_cut_short_after_its_older_question_says_that_it_isnt_finished(home, monkeypatch, do):
+    _item(home, MET, "Metformin")
+    line, c = _one(home), _client(home)
+    fields = _one_press(c, line, do, MET if do == "listed" else "")
+    mend = _cut(monkeypatch, 1)
+    r = _post(c, _url(line), **fields)
+    mend()
+    assert r.status_code == 422 and "Not finished: the disk couldn't be written, so your answer isn't saved yet; your list stays as it is" in _text(r.text)
+    assert "Not saved" not in r.text and _status(home) == ["waiting"] and len(_events(home, reconcile.ANSWERED)) == 1
+    assert _post(c, _url(line), **fields).status_code == 303 and _status(home) == ["answered"]
+
+
 GONE = "That press saved nothing, because this paper's medicines can't be found now. Your list below is as it stands."
 
 
@@ -1245,23 +1258,24 @@ def test_the_name_the_person_typed_is_looked_for_on_the_list_too(home):
     assert "Your list already has Metformin, 500 mg. This adds a second entry beside it." in page and "Already on your list: Metformin, 500 mg" in page
 
 
-def test_leaving_several_lines_cut_short_says_that_some_may_be_saved(home, monkeypatch):
+@pytest.mark.parametrize("where", ["paper", "medications"])
+def test_leaving_several_lines_cut_short_says_that_some_may_be_saved(home, monkeypatch, where):
     _write(home, PAPER, {"name_raw": "Metformin", "context": "med_list"}, {"name_raw": "Lisinopril", "context": "med_list"})
     c = _client(_build(home))
     ids = [x.id for x in _step(home).paper.waiting]
-    said = "Not finished: the disk couldn't be written, so some of these lines may be saved already; press the button again for the rest."
+
+    def press(ids):
+        if where == "paper":
+            return _post(c, f"/review/pa/{PAPER}/medicines", lines=" ".join(ids))
+        return _post(c, "/medications/pa", action="papers_leave", lines=" ".join(f"{PAPER}:{x}" for x in ids))
+
     mend = _cut(monkeypatch, 2)  # a line's older question, then its answer
-    here = _post(c, f"/review/pa/{PAPER}/medicines", lines=" ".join(ids))
+    r = press(ids)
     mend()
-    assert here.status_code == 422 and said in _text(here.text) and "event file" not in here.text and "Not saved" not in here.text
-    assert _status(home).count("answered") == 1
-    again = re.search(r'name="lines" value="([^"]+)"', here.text)
-    left = again.group(1).split() if again else [x.id for x in _step(home).paper.waiting]
-    mend = _cut(monkeypatch, 0)
-    there = _post(c, "/medications/pa", action="papers_leave", lines=" ".join(f"{PAPER}:{x}" for x in left))
-    mend()
-    assert there.status_code == 422 and said in _text(there.text) and "event file" not in there.text and "Not saved" not in there.text
-    assert _post(c, "/medications/pa", action="papers_leave", lines=" ".join(f"{PAPER}:{x}" for x in left)).headers["location"].endswith("msg=papers_left")
+    said = "Not finished: the disk couldn't be written, so some of these lines may be saved already; press the button again for the rest."
+    assert r.status_code == 422 and said in _text(r.text) and "event file" not in r.text and "Not saved" not in r.text
+    (left,) = [x.id for x in _step(home).paper.waiting]
+    assert press([left]).status_code == 303
     keys = [ev["key"] for ev in _events(home, reconcile.ANSWERED)]
     assert _status(home) == ["answered", "answered"] and len(keys) == len(set(keys)) == 4  # nothing is written twice
 
