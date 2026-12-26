@@ -286,7 +286,7 @@ def _verified(papers, doc_id):
                                                        "doc_date": "2025-05-01", "pages": 1, "lab_results": []}), encoding="utf-8")
 
 
-ELSEWHERE = "1 was already read on another computer."
+ELSEWHERE = "1 was already read in the meantime."
 
 
 @pytest.mark.parametrize("answer", ["good", "unusable", "quota"])
@@ -321,10 +321,10 @@ def test_the_words_for_papers_read_elsewhere():
 
     both = (extract.ALREADY_VERIFIED, extract.ALREADY_STAGED)
     assert run(1, *both)[1] is None and run(0, *both)[1] is None  # nothing was left unread
-    assert setup_page._read_elsewhere(run(0, *both)[0]) == " 2 were already read on another computer."
+    assert setup_page._read_elsewhere(run(0, *both)[0]) == " 2 were already read in the meantime."
     stop = run(1, *both, "Gemini's reply wasn't JSON")[1]
     assert str(stop) == ("1 of 2 papers was read, and 1 was not. Something went wrong while reading it. Try again. If it says the same, ask the person who "
-                         "set this up. 2 were already read on another computer. What was read is ready for your review. The rest stay on the list, "
+                         "set this up. 2 were already read in the meantime. What was read is ready for your review. The rest stay on the list, "
                          "so nothing is lost.")
     assert (stop.read, stop.total) == (1, 2)
 
@@ -342,7 +342,7 @@ def test_when_every_paper_was_read_elsewhere_nothing_went_wrong(papers, monkeypa
     monkeypatch.setattr(extract.Batch, "hold", hold)
     snap = _task(papers, papers.form())
     assert snap["status"] == "completed" and papers.sent == before
-    assert snap["message"].startswith("No papers were read here. 2 were already read on another computer.") and "skipped" not in snap["message"]
+    assert snap["message"].startswith("No papers were read. 2 were already read in the meantime.") and "skipped" not in snap["message"]
 
 
 @pytest.mark.parametrize("both", [False, True])

@@ -182,7 +182,7 @@ class ExtractReport:
 
     @property
     def elsewhere(self) -> int:
-        """Of the documents the run set out to read, those that had been read by the time it came to them: on another computer."""
+        """Of the documents the run set out to read, those that had been read by the time it came to them: on another computer, or by the command line on this one."""
         return self.unread.get(ALREADY_VERIFIED, 0) + self.unread.get(ALREADY_STAGED, 0)
 
     def rows_read(self) -> str:
