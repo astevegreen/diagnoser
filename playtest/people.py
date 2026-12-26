@@ -376,7 +376,7 @@ Glucose sensor, 14 days: mean 98 mg/dL, highest 152 after rice, 97% of the time 
             "anxious spells, tiredness, a softer voice, small handwriting and slower thinking can all come from Parkinson's, or from its "
             "medicines, or from a dose wearing off. You don't know which is which, and each doctor looks only at their own part. Your kidney "
             "stones are something separate: you have had five in six years and dread the next. You have to drink a lot because of them, which "
-            "clashes with your restless bladder and your nights. You see a neurologist, a stomach doctor and a kidney stone clinic. Your "
+            "clashes with a bladder that already wakes you at night. You see a neurologist, a stomach doctor and a kidney stone clinic. Your "
             "neighbour Ansel helps with the computer now and then. You think in dose times, not in 'three times a day'.",
         words=("LOINC", "FHIR", "database", "pseudonymized", "COMT inhibitor", "API"),
         helper="You knock on Ansel's door. He is out; his bicycle is gone.",
