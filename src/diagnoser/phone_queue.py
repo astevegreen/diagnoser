@@ -117,7 +117,7 @@ def _means(ev: dict, items: phone._Items, profile: str, name: str) -> str | None
 
 def _by_hand(ev: dict, items: phone._Items, profile: str) -> bool:
     """Whether the page can't settle this answer with a pick: a name on it is shared by several items, or was when it
-    was sent, or two ticks of a list mean one item. It stays so whatever the person then changes on the log, so that a
+    was sent or shortly before (`sharing`), or two ticks of a list mean one item. It stays so whatever the person then changes on the log, so that a
     pick never follows what they did by hand."""
     ids = [i for n in _all_names(ev) if (i := _means(ev, items, profile, n))]
     return any(len(items.sharing(profile, n, ev.get("ts"))) > 1 for n in _all_names(ev)) or len(set(ids)) < len(ids)

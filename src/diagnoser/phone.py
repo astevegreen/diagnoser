@@ -55,7 +55,7 @@ through `mappings/aliases.json` (`{"<profile>": {"<alias>": "<item_id>"}}`) and
 the profile's own items. An item's own name always wins over an alias, whose item
 must be on the profile's log. A name that no item has now or had when the answer
 was sent is an alias, or finds the one item that ever had it. Of several items
-that share the name (now, or when the answer was sent), a stop, a dose change or
+that share the name (now, or up to two hours before the answer was sent), a stop, a dose change or
 a list means the one that was on the list on the answer's date, and none when
 several or none were; a start means none, as it may be a restart of the old one.
 A name typed under "Other (type it)" resolves the same way. A name that matches nothing or
@@ -134,6 +134,7 @@ from diagnoser.paths import atomic_write_text, nfc
 from diagnoser.scrub import Scrubber
 
 VERSION = 1
+_STALE = timedelta(hours=2)  # how long the Form may still show a name after it was corrected
 ALIASES = ("mappings", "aliases.json")
 SECTIONS = ("checkin", "new_issue", "med_change", "confirm_list", "quick_note")
 NOTE = "phone_note"  # a quick note waiting on the Phone queue page
@@ -324,8 +325,16 @@ class _Items:
         return [i for i, names in self.names.get(profile, {}).items() if names[-1][1] == fold(name)]
 
     def sharing(self, profile: str, name: str, sent: str | None) -> list[str]:
-        """The items that have this name now, then those that had it when the answer was `sent`: the Form showed that name."""
-        then = [i for i, names in self.names.get(profile, {}).items() if [n for ts, n in names if ts <= (sent or "")][-1:] == [fold(name)]]
+        """The items that have this name now, then those that had it when the answer was `sent` or in the two hours before:
+        the Form shows a name until its hourly refresh, and this computer's clock may be slow."""
+        key, sent = fold(name), sent or ""
+        try:
+            since = (datetime.fromisoformat(sent) - _STALE).strftime("%Y-%m-%dT%H:%M:%S")
+        except (ValueError, OverflowError):  # no time, or one no clock shows: just the names it had then
+            since = sent
+        then = [i for i, names in self.names.get(profile, {}).items()
+                if any(n == key and ts <= sent and (until is None or until >= since)
+                       for (ts, n), until in zip(names, [*(ts for ts, _n in names[1:]), None]))]
         return list(dict.fromkeys([*self.named(profile, name), *then]))
 
     def _listed(self, items: list[str], day: str, change: str | None, sent: str | None) -> list[str]:

@@ -218,6 +218,49 @@ def test_an_answer_sent_while_two_had_the_name_waits_after_a_correction(fx, page
     assert _answer(fx, change, "Lisinopril").queued == 1 and _from_phone(fx) == [] and len(_own_rows(fx)) == 1
 
 
+CORRECTED = "2026-11-20T12:00:00Z"
+SENT = {-10: "11:50", 0: "12:00", 30: "12:30", 119: "13:59", 121: "14:01"}  # minutes after the correction
+
+
+def _send_at(fx, change, name, clock, rid="r-900"):
+    answers = {"confirmed_items": [name]} if change == "list" else {"change": change, "item": name} | ASKED[change]
+    _drop(fx, rid, section="confirm_list" if change == "list" else "med_change", answers=answers, ts=f"2026-11-20T{clock}:00Z")
+    return phone.run_import(fx.data_root, "desktop").queued
+
+
+@pytest.mark.parametrize("minutes", SENT)
+@pytest.mark.parametrize("change", ["stop", "dose", "list"])
+def test_an_answer_sent_soon_after_a_correction_waits(fx, page, change, minutes):
+    """The phone Form may still have shown one name for both."""
+    _item(fx, MET, "Lisinopril")
+    _item(fx, FAM, "Lisinopril")
+    _correct(fx, FAM, "Losartan", CORRECTED)
+    waits = minutes < 120
+    assert _send_at(fx, change, "Lisinopril", SENT[minutes]) == waits
+    assert _waiting(fx) == [] and len(_own_rows(fx)) == waits and page.get("/phone?profile=pa").text.count("Done, remove this</button>") == waits
+    if change == "list":
+        assert _confirmed(fx) == ([] if waits else [[MET]])
+    else:
+        assert [item for _kind, item in _from_phone(fx)] == ([] if waits else [MET])
+
+
+@pytest.mark.parametrize("minutes", SENT)
+@pytest.mark.parametrize("name", ["Lisinopril", "Losartan"])
+@pytest.mark.parametrize("change", ["stop", "dose", "list"])
+def test_correcting_the_only_entry_of_a_name_holds_nothing(fx, change, name, minutes):
+    _item(fx, MET, "Lisinopril")
+    _item(fx, ZINC, "Zinc")
+    _correct(fx, MET, "Losartan", CORRECTED)
+    assert _send_at(fx, change, name, SENT[minutes]) == 0 and _own_rows(fx) == [] and _waiting(fx) == []
+    assert _confirmed(fx) == [[MET]] if change == "list" else [item for _kind, item in _from_phone(fx)] == [MET]
+
+
+def test_a_time_no_clock_shows_stops_nothing(fx):
+    _item(fx, MET, "Lisinopril")
+    items = phone._Items(fx.data_root)
+    assert [items.sharing("pa", "Lisinopril", sent) for sent in (None, "2026-13-40T99:00:00Z")] == [[MET], [MET]]
+
+
 def test_an_answer_settled_by_hand_never_gets_a_pick_afterwards(fx, page):
     _item(fx, MET, "Lisinopril")
     _item(fx, FAM, "Lisinopril")
