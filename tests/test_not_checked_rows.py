@@ -192,7 +192,7 @@ def test_one_date_picked_for_all_rows_checks_none_of_them(fx):
     assert "msg=date_applied" in c.post(f"/review/pa/{DOC}", data=form, headers=POST).headers["location"]
     form = _Page(c.get(f"/review/pa/{DOC}").text).form
     assert form["lab-0-collected_at"] == "2026-03-15"
-    form |= {"lab-2-value_raw": "141.0"}  # this one the person did type over
+    form |= {"lab-2-value_raw": "141.0", "over-lab-2": "typed:141.0"}  # this one the person did type over
     assert c.post(f"/review/pa/{DOC}", data=form | {"action": "verify"}, headers=POST).status_code == 303
     rec = json.loads(review.verified_path(root, "pa", DOC).read_text(encoding="utf-8"))
     assert [r["collected_at"] for r in rec["lab_results"]] == ["2026-03-15"] * 3
@@ -211,7 +211,7 @@ def test_a_form_whose_document_cannot_be_read_comes_back_as_typed(fx):
     again = _Page(page.text).form
     assert again["lab-1-value_raw"] == "12.7"
     path.write_text(kept, encoding="utf-8")
-    assert c.post(f"/review/pa/{DOC}", data=again | {"action": "verify"}, headers=POST).status_code == 303
+    assert c.post(f"/review/pa/{DOC}", data=again | {"action": "verify", "over-lab-1": "typed:12.7"}, headers=POST).status_code == 303
     rec = json.loads(review.verified_path(fx.data_root, "pa", DOC).read_text(encoding="utf-8"))
     assert rec["lab_results"][1]["value_raw"] == "12.7" and rec["not_checked"] == {"lab_results": [0, 2]}  # the measurements were ticked
 
