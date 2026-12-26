@@ -442,8 +442,9 @@ class Book:
         Only a start's own save can hold it back: a banner that was once shown stays until it is acknowledged, as every
         banner does. The hits are kept while they are held, so whatever happens to them in between (a check-in removed, a
         rule withdrawn) is as if they had been shown."""
+        there = {p["course"] for p in self.regimen.periods}
         for n, start in enumerate(self._starts):
-            if n >= first or start["held"]:
+            if start["course"] in there and (n >= first or start["held"]):  # one taken back stays as it was
                 start["held"] = self.regimen.surely_untaken(start["course"])
 
     def _apply_one(self, profile, ev: dict) -> None:

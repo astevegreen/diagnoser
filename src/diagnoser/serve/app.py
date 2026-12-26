@@ -219,6 +219,7 @@ MESSAGES = {
     "med_start_corrected_past": ("ok", "Start date saved. The history still shows a planned first day, because an item with planned dates counts only inside them."),
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
     "med_stop_undone": ("ok", "Undone: it is on the current list again, as if it had never been stopped."),
+    "med_entry_undone": ("ok", "Taken back. The history, the brief and what an AI helper sees now read as if it had never been entered."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
     "med_confirmed": ("ok", "Current list confirmed for today."),
     "auto_lookup_on": ("ok", "Automatic medication name lookup is on. After you save a medication, the names still waiting for everyone here are looked up in the background. Only medicine and ingredient names go to RxNav, openFDA and NIH's DSLD, with no person named."),
@@ -276,7 +277,7 @@ MESSAGES = {
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
     for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-              "med_renamed", "med_stop_undone", "rec_added", "rec_confirmed", "phone_mapped", "phone_mapped_once", "phone_added")
+              "med_renamed", "med_stop_undone", "med_entry_undone", "rec_added", "rec_confirmed", "phone_mapped", "phone_mapped_once", "phone_added")
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _PICTURE_FIELD = re.compile(rf"pic-({DOC_ID})")

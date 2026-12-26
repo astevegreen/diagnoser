@@ -158,9 +158,9 @@ def _issue_of(ev: dict) -> str:
 
 
 def _renamed(ev: dict, profile: str, renamed: dict[tuple[str, str], str]) -> dict:
-    """`ev`, or a copy of it that names the kept ids: in the fields that name an event or an issue (`note` and
-    `entries` are a dismissal's), and in the parts of an acknowledged red flag's key (`rule:event:issue`)."""
-    new: dict = {f: renamed[(profile, ev[f])] for f in ("issue_id", "checkin_id", "resolves", "note")
+    """`ev`, or a copy of it that names the kept ids: in the fields that name an event or an issue (`stop_id` and
+    `entry_id` are what a medicine's undo takes back, `note` and `entries` a dismissal's), and in the parts of an acknowledged red flag's key (`rule:event:issue`)."""
+    new: dict = {f: renamed[(profile, ev[f])] for f in ("issue_id", "checkin_id", "resolves", "note", "stop_id", "entry_id")
                  if isinstance(ev.get(f), str) and (profile, ev[f]) in renamed}
     if isinstance(ev.get("entries"), list):
         entries = [renamed.get((profile, e), e) if isinstance(e, str) else e for e in ev["entries"]]
