@@ -554,7 +554,7 @@ def _set_cells(r: dict, row: dict) -> dict:
     Can't judge: no range, and what is missing. Otherwise the lab's printed range stands, marked †, and the Flag is the
     printed view's."""
     status = r["set_status"]
-    lab = _lab_flag(r, bool(row["shown"]))
+    lab = _lab_flag(r, bool(row.get("shown")))
     beside = f" (lab: {lab})" if SET_VIEW_LAB_FLAG and lab else ""
     if status in JUDGED:
         unit, bounds = r["unit_std"] or "", _set_bounds(r)
