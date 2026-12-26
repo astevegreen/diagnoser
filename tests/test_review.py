@@ -971,6 +971,29 @@ def test_review_shows_unread_rows_banner_and_adds_lab_result(ofx):
     assert labs[-1]["page"] == 1 and labs[-1]["collected_at"] == "2025-03-14"
 
 
+def test_a_vaccine_card_is_offered_no_one_date_for_all_its_rows(rfx):
+    doc = _id(rfx, "letterhead")
+    spath = review.staging_path(rfx.data_root, "pa", doc)
+    st = json.loads(spath.read_text(encoding="utf-8"))
+    st["record"].pop("lab_results")
+    st["record"]["immunizations"] = [{"page": 1, "vaccine": "Tdap", "status": "given", "given_at": "2019-05-02"},
+                                     {"page": 1, "vaccine": "MMR", "status": "given", "given_at": "2025-03-14"}]
+    st["candidate_dates"] = ["2019-05-02", "2025-03-14"]
+    st["checks"] = [{"kind": "multiple_candidate_dates"}]
+    spath.write_text(json.dumps(st), encoding="utf-8")
+
+    html = _client(rfx).get(f"/review/pa/{doc}").text
+    assert 'value="MMR"' in html
+    assert 'id="candidate-dates"' not in html and "Use this date for all rows" not in html
+    assert "has its collection date" not in html
+
+    # With a lab result on the same paper there is a row the one date can go on, so it is asked as before.
+    st["record"]["lab_results"] = [{"page": 1, "analyte_raw": "Sodium", "value_raw": "140", "collected_at": None}]
+    spath.write_text(json.dumps(st), encoding="utf-8")
+    html = _client(rfx).get(f"/review/pa/{doc}").text
+    assert 'id="candidate-dates"' in html and "has its collection date" in html
+
+
 def test_review_wrong_person_banner_and_candidate_date_prompt(ofx):
     doc = _id(ofx, "letterhead")
     spath = review.staging_path(ofx.data_root, "pa", doc)

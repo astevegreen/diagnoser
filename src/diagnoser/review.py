@@ -1451,7 +1451,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         # The count alone, where no line of the page is quoted: on a scan, and for a report read before lines were kept.
         "unread_rows": [u for u in staging.get("unread_rows") or [] if u.get("page") not in {x["page"] for x in unread_lines}],
         "doc_checks": ([here_waiting["_date_doubt_said"]] if doubt else [])
-        + [DOC_CHECK_LABELS[k] for k in DOC_CHECK_LABELS if any(c.get("kind") == k for c in staging.get("checks") or [])],
+        + [DOC_CHECK_LABELS[k] for k in DOC_CHECK_LABELS if any(c.get("kind") == k for c in staging.get("checks") or [])
+           and not (k == "multiple_candidate_dates" and _each_row_its_own_date(staging["record"]))],
         "whose": _whose(root, profile, staging, draft),
         "typed_over": typed_over.questions(staging, draft, cfg=cfg, doc_id=doc_id, reopened=reopened),
         "second_notes": second_notes,
@@ -1864,10 +1865,16 @@ def _typed_over(form: dict[str, str], prefix: str, i: int, fields: list[str], ro
     return any(_norm_compare_val(form[key]) != _norm_compare_val(row.get(f)) for f in fields if (key := f"{prefix}-{i}-{f}") in form)
 
 
+def _each_row_its_own_date(record: dict) -> bool:
+    """Whether the paper's dated rows are vaccinations or procedures, as a vaccine card's are: each keeps the day the page
+    prints for it (`HAPPENED`), and no row is one a single collection date could go on (`_DATED`)."""
+    return any(record.get(t) for t in HAPPENED) and not any(record.get(t) for t in _DATED)
+
+
 def _shown_candidate_dates(staging: dict, labs: list[dict], others: list[dict]) -> list[str]:
-    """Candidate dates for the single-question prompt: hidden on reopened docs or multi-date tables."""
+    """Candidate dates for the single-question prompt: hidden on reopened docs, multi-date tables and vaccine cards."""
     cands = [d for d in (staging.get("candidate_dates") or []) if isinstance(d, str) and is_iso_day(d)]
-    if len(cands) < 2 or staging.get("status") == REOPENED:
+    if len(cands) < 2 or staging.get("status") == REOPENED or _each_row_its_own_date(staging["record"]):
         return []
     distinct = {r["values"].get("collected_at") for r in labs if r["values"].get("collected_at")}
     for g in others:
