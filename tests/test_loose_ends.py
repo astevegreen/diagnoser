@@ -307,8 +307,12 @@ def test_entries_to_reconcile_are_read_from_the_database(demo):
     rebuild.run_rebuild(demo.ctx, demo.ctx.load())
     waiting = len(reconcile.open_rows(demo.ctx.cache_db, demo.data_root, "pa"))
     assert waiting
-    (line,) = [h for h in _build(demo).health if h["href"].endswith("#reconcile")]
-    assert line["text"] == f"{waiting} medication difference{'' if waiting == 1 else 's'} to sort out"
+    block = _build(demo)
+    other = waiting - sum(r["kind"] in reconcile.MENTION_KINDS for r in reconcile.open_rows(demo.ctx.cache_db, demo.data_root, "pa"))
+    lines = [h["text"] for h in block.health if h["href"].endswith("#reconcile")]
+    assert lines == ([f"{other} medication difference{'' if other == 1 else 's'} to sort out"] if other else [])
+    (later,) = block.later  # a paper's lines are for when the person likes, and never a task
+    assert later["href"].endswith("#paper-medicines")
 
 
 @pytest.mark.parametrize("waiting, words", [(1, "1 page needs you"), (3, "3 pages need you")])

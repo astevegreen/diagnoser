@@ -82,7 +82,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, measured_fields, parse_range, signed_number, to_number
-from diagnoser import cultures, date_order, doclines, family, ideas, left_out, markdown_view, measurements, pictures, questionnaires, rowkey, typed_over, whose_paper
+from diagnoser import cultures, date_order, doclines, family, ideas, left_out, markdown_view, measurements, medicine_lines, pictures, questionnaires, rowkey, typed_over, whose_paper
 from diagnoser.dates import date_precision, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
@@ -229,6 +229,10 @@ CHECK_LABELS = {
     "value_not_next_to_name": "the value isn't the first result after the test name",
     "unit_not_on_row": "the unit isn't on this test's row",
     "unit_differs_from_range": "the unit differs from the range's printed unit, so the flag wasn't checked",
+    medicine_lines.NUMBER: "Check this against the paper: a number, a strength or a time read here isn't printed beside this medicine",
+    medicine_lines.NAME: "Check this against the paper: this medicine's name isn't printed there as it was read",
+    medicine_lines.STATUS: "Check this against the paper: whether this was started, stopped, changed or continued isn't what is printed beside it",
+    medicine_lines.NO_NEAR: medicine_lines.says_no_near({}),  # with its word and its line, where they can be shown
     "text_not_on_lines": "the text doesn't match those lines",
     "line_not_in_document": "the cited line isn't in the document",
     "value_from_other_column": "the value stands under another measure's heading",
@@ -1304,6 +1308,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     author = _author(root, doc_id, staging)
     checks: dict[tuple[str, int], list[str]] = {}
     seconds, second_notes = _second_words(staging)
+    beside = {(b.get("table"), b.get("index")): medicine_lines.says_no_near(b) for b in staging.get("allergy_lines") or [] if isinstance(b, dict)}
     for c in [*staging.get("checks", []), *_author_checks(staging, draft.get("authored_by", author))]:
         try:
             checks.setdefault((str(c.get("table")), int(c["index"])), []).append(c["kind"])
@@ -1350,7 +1355,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
             out.append({
                 "only_date": kinds in (["date_unread"], ["event_date_unread"]),
                 "i": i, "page": item.get("page"), "place": place(item), "values": values, "drop": draft.get(f"{prefix}-{i}-drop") == "on",
-                "checks": [CHECK_LABELS.get(k, k.replace("_", " ")) + seconds.get((table, i, k), "") for k in kinds],
+                "checks": [(beside.get((table, i)) if k == medicine_lines.NO_NEAR else None) or CHECK_LABELS.get(k, k.replace("_", " ")) + seconds.get((table, i, k), "") for k in kinds],
                 "said": said,
                 "remembered_fact": remembered_fact,
                 "page_dropped": i in gone.get(table, set()),
@@ -1442,6 +1447,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "redacted_count": redacted_count,
         "uncited_lines": staging.get("uncited_lines") or [],
         "unread_lines": (unread_lines := _left_out_lines(staging, draft)),
+        "unread_medicines": _medicines_left(staging), "unchecked_medicine_pages": staging.get("unchecked_medicine_pages") or [],
         # The count alone, where no line of the page is quoted: on a scan, and for a report read before lines were kept.
         "unread_rows": [u for u in staging.get("unread_rows") or [] if u.get("page") not in {x["page"] for x in unread_lines}],
         "doc_checks": ([here_waiting["_date_doubt_said"]] if doubt else [])
@@ -1545,7 +1551,8 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "pages": 1, "lines": 0, "tabular_full": False, "mapping": None,
         "page_images": False, "text_lines": None, "rendered_markdown": None, "source_issue": None,
         "redacted_count": 0,
-        "uncited_lines": [], "unread_lines": [], "unread_rows": [], "doc_checks": [], "whose": None, "typed_over": [], "candidate_dates": [], "encoding": None,
+        "uncited_lines": [], "unread_lines": [], "unread_medicines": [], "unchecked_medicine_pages": [], "unread_rows": [], "doc_checks": [], "whose": None, "typed_over": [],
+        "candidate_dates": [], "encoding": None,
         "labs": labs, "first_check": None, "flagged": 0, "total_rows": len(labs) + sum(len(g["rows"]) for g in others),
         "folded": {}, "folded_total": 0, "focused_review": False, "focus": None,
         # Posted again as they came, so a row nobody checked doesn't become checked on the way through this page.
@@ -1775,6 +1782,15 @@ def _left_out_lines(staging: dict, draft: dict[str, str]) -> list[dict]:
     lines = _keyed_lines(staging)
     added, changed = _lines_added(lines, draft)
     return [{"page": u.get("page"), "line": u.get("line"), "key": key, "added": key in added, "changed": key in changed} for key, u in lines.items()]
+
+
+def _medicines_left(staging: dict) -> list[dict]:
+    """The printed lines with no match among the medicines and allergies read, each kind together. A correction doesn't list
+    them again, as with `_left_out_lines`."""
+    if staging.get("status") == REOPENED and open_reading(staging) is None:
+        return []
+    lines = [u for u in staging.get("unread_medicines") or [] if isinstance(u, dict)]
+    return sorted(lines, key=lambda u: u.get("about") != medicine_lines.MEDICINE)
 
 
 def add_line(root: Path, profile: str, doc_id: str, form: dict[str, str], key: str, now: str | None = None) -> str:
@@ -2527,8 +2543,10 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         raise
     left_out = {t: {i for i in range(len(staging["record"].get(t) or [])) if _leaves(form, _tables()[t][0], i)} for t in _DAY_FIELDS}
     staging = staged | date_order.settled(staging, rec, left_out) | {"status": "verified", "verified_at": now} | ({whose_paper.FIELD: whose_paper.answered(staged)} if asked else {})
-    for k in ("review", "reopened", "reading", "unread_lines"):  # the lines aren't listed again, and no later masking reads this file
+    for k in ("review", "reopened", "reading", "unread_lines", "allergy_lines"):  # the lines aren't listed again, and no later masking reads this file
         staging.pop(k, None)
+    if isinstance(staging.get("unread_medicines"), list):  # that one was missing can still be said, without its text
+        staging["unread_medicines"] = medicine_lines.pages_only(staging["unread_medicines"])
     try:
         staging_path(root, profile, doc_id).parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(staging_path(root, profile, doc_id), json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
@@ -2563,7 +2581,7 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
 
     One a person verified opens with no warnings: they were answered then. One read automatically keeps those of its rows,
     since nobody has seen them."""
-    from diagnoser import trust
+    from diagnoser import paper_medicines, trust
 
     now = now or _now()
     current = _read_verified(verified_path(root, profile, doc_id), doc_id)
@@ -2582,12 +2600,16 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
     # A mark for an earlier revision is stale (verified elsewhere since, or the staging file couldn't be marked): `verify` refuses it.
     if is_reopened_current(root, profile, doc_id, staging):
         raise UserError(f"document {doc_id} is already open for a correction")
+    seen_marks = paper_medicines.marked(staging)
     staging |= {
+        "medicine_marks": seen_marks,  # shown again beside the lines the correction leaves alone (paper_medicines.marks)
         "record": {k: v for k, v in current.items() if k not in _META},
         "status": REOPENED, "reopened": {"from_revision": revision, "at": now, "machine": machine},
         "revisions": kept_revisions(staging, current),
         "checks": [c for c in unseen if isinstance(c, dict) and ("table" in c and "index" in c or c.get("kind") in trust.SECOND_NO_ROW)],
     }
+    if not unseen:
+        staging.pop("allergy_lines", None)
     staging.pop("review", None)
     staging.pop("not_mine", None)  # of a paper that was being taken out when something went wrong: it is theirs still
     staging.pop("reading", None)  # one left by a correction made elsewhere since
@@ -3049,7 +3071,6 @@ def row_crop_png(cfg, root: Path, profile: str, doc_id: str, table: str, index: 
 
     `index` is a place in the verified document, or on Review's screen while the document waits there."""
     from diagnoser import trust
-    from diagnoser.pdflib import pymupdf
 
     if table not in _tables():
         raise UserError("unknown table")
@@ -3075,11 +3096,19 @@ def row_crop_png(cfg, root: Path, profile: str, doc_id: str, table: str, index: 
     page_num = row.get("page")
     if not isinstance(page_num, int) or page_num < 1:
         raise UserError("row has no page number")
+    return found_crop_png(cfg, doc_id, (table, index, page_num, row), dpi)
+
+
+def found_crop_png(cfg, doc_id: str, spec: tuple[str, int, int, dict], dpi: int = CROP_DPI) -> bytes:
+    """The PNG band of a row, (table, index, page, row), where its page prints it; raises UserError when that can't be found."""
+    from diagnoser.pdflib import pymupdf
+
+    table, index, page_num, _row = spec
     doc = _open_checked_pdf(cfg, doc_id)
     if doc is None:
         raise UserError(f"document {doc_id}'s file isn't a PDF where the inventory saw it")
     with doc:
-        box = _boxes_in(doc, [(table, index, page_num, row)]).get((table, index))
+        box = _boxes_in(doc, [spec]).get((table, index))
         if box is None:
             raise UserError("that row couldn't be located on the page")
         return doc[page_num - 1].get_pixmap(dpi=dpi, clip=pymupdf.Rect(*box)).tobytes("png")
@@ -3202,6 +3231,34 @@ def _rescrub_before(staging: dict, scrubber: Scrubber) -> bool:
     return before != old
 
 
+def _mask_quoted(staging: dict, scrubber: Scrubber) -> tuple[bool, bool]:
+    """Mask what a staging file quotes from the page beside its record: the second reader's words, and the lines nobody read.
+    Returns (whether anything but the left-out results changed, whether one of those did)."""
+    changed, pieces_gone = _scrub_seconds(staging.get("checks"), scrubber), False
+    if isinstance(kept_lines := staging.get("unread_lines"), list):
+        kept_lines = [u for u in kept_lines if isinstance(u, dict) and "page" in u]
+        staging["unread_lines"] = left_out.masked_again(kept_lines, scrubber)
+        pieces_gone = staging["unread_lines"] != kept_lines
+    if isinstance(medicines := staging.get("unread_medicines"), list):
+        staging["unread_medicines"] = left_out.masked_again([u for u in medicines if isinstance(u, dict) and "page" in u], scrubber)
+        changed = staging["unread_medicines"] != medicines or changed
+    if isinstance(beside := staging.get("allergy_lines"), list):
+        staging["allergy_lines"] = medicine_lines.beside_again([b for b in beside if isinstance(b, dict)], scrubber)
+        changed = staging["allergy_lines"] != beside or changed
+    return bool(changed), pieces_gone
+
+
+def _mask_kept(kept: dict, scrubber: Scrubber, listed: Scrubber) -> None:
+    """The same for a file that is kept to be put back (not_mine.py), and the boxes of its draft that may hold a piece."""
+    changed = any(_mask_quoted(kept, scrubber))
+    draft = kept.get("review")
+    if isinstance(draft, dict) and isinstance(draft.get("draft"), dict):
+        draft["draft"], pages = _empty_pieces(draft["draft"], listed)
+        changed = changed or bool(pages)
+    if changed:  # a page opened before this still holds them: `_drawn_from` refuses it
+        kept["masked"] = (kept.get("masked") or 0) + 1
+
+
 def emptied_note(papers: list[str]) -> str:
     """What the page says after boxes were emptied (`_empty_pieces`); "" for none."""
     return f"Some boxes you had added were emptied, because they may have held part of that text. Fill them in again from the paper: {'; '.join(papers)}." if papers else ""
@@ -3275,7 +3332,7 @@ def mask_and_rescrub(
             new_rec = _scrub_record_fields(staging["record"], scrubber)
             blanked_checks = extract.blank_identity_rows(new_rec, scrubber)
             blanked_keys = {f"{_tables()[c.table][0]}-{c.index}-{f}" for c in blanked_checks for f in extract.UNSCRUBBED_FIELDS[c.table]}
-            changed = _scrub_seconds(staging.get("checks"), scrubber) or new_rec != staging["record"]
+            changed = new_rec != staging["record"]
             if blanked_checks:
                 existing_checks = list(staging.get("checks") or [])
                 existing_keys = {
@@ -3291,11 +3348,9 @@ def mask_and_rescrub(
                 staging["checks"] = existing_checks
             staging["record"] = new_rec
             changed = _rescrub_before(staging, scrubber) or changed
-            changed = not_mine.rescrub(staging, lambda rec: _masked_whole(rec, scrubber), scrubber) or changed
-            if isinstance(kept_lines := staging.get("unread_lines"), list):
-                kept_lines = [u for u in kept_lines if isinstance(u, dict) and "page" in u]
-                staging["unread_lines"] = left_out.masked_again(kept_lines, scrubber)
-                pieces_gone = staging["unread_lines"] != kept_lines
+            changed = not_mine.rescrub(staging, lambda rec: _masked_whole(rec, scrubber), scrubber, lambda kept: _mask_kept(kept, scrubber, listed_now)) or changed
+            quoted, pieces_gone = _mask_quoted(staging, scrubber)
+            changed = quoted or changed
             # A dismissed document keeps its draft under "dismissed_review" so
             # Restore can bring it back; it must be rescrubbed like a live one.
             for rev_key in ("review", "dismissed_review"):

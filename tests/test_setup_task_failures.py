@@ -124,12 +124,12 @@ def _no_config_ctx(tmp_path):
 
 
 @pytest.mark.parametrize("action", ["inventory", "import", "extract", "refs", "backup"])
-def test_no_config_json_gets_a_422_naming_init(tmp_path, action):
+def test_no_config_json_gets_a_422_naming_whom_to_ask(tmp_path, action):
     # Guards: the `cfg is None or cfg.data_root is None` JSON branch of setup_start_task.
     state, client = _client(_no_config_ctx(tmp_path))
     r = client.post(f"/setup/tasks/{action}", headers=JSON_POST)
     assert r.status_code == 422
-    assert "no config" in r.json()["error"]
+    assert r.json()["error"] == "This computer isn't set up yet. Ask the person who set this up to finish it."
     assert not state.tasks
     assert state.run_lock.acquire(blocking=False)
     state.run_lock.release()

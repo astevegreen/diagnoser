@@ -80,8 +80,12 @@ async function nextButton(status, dataset = {}) {
 test("a finished task offers one button to go on with, on this site only, and not twice", async () => {
   const done = { status: "completed", message: "Done.", next_href: "/review/next", next_label: "Next: check what was read" };
   assert.deepEqual(await nextButton(done), [["/review/next", "Next: check what was read", "btn-link"]]);
-  assert.deepEqual(await nextButton(done, { nextShown: "1" }), []); // the page has it already
-  assert.deepEqual(await nextButton({ ...done, status: "failed" }), []);
+  assert.deepEqual(await nextButton(done, { nextShown: "/review/next" }), []); // the page has it already
+  // One that stopped early goes to what fixes it, even where the page already had a button to somewhere else.
+  const stopped = { status: "failed", error: "None of the 3 papers were read.", next_href: "/setup#gemini-key", next_label: "Put in a new AI reader key" };
+  const key = [["/setup#gemini-key", "Put in a new AI reader key", "btn-link"]];
+  assert.deepEqual(await nextButton(stopped), key);
+  assert.deepEqual(await nextButton(stopped, { nextShown: "/review/next" }), key);
   for (const next_href of ["", "https://example.com", "//example.com", "/\\example.com", "javascript:alert(1)"]) {
     assert.deepEqual(await nextButton({ ...done, next_href }), [], next_href);
   }

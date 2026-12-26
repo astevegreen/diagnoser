@@ -284,7 +284,7 @@ def test_a_typed_reading_needs_no_rebuild_and_no_cache(fx, monkeypatch):
     (BP | {"systolic": "128.5"}, "isn't a plain whole number"), (BP | {"systolic": "82", "diastolic": "128"}, "must be above"),
     (BP | {"systolic": "82"}, "must be above"), (BP | {"diastolic": "0"}, "can't be zero"), (BP | {"date": "2024-02-30"}, "isn't a real date"),
     (BP | {"date": ""}, "pick the date"), (BP | {"time": ""}, "give the time"), (BP | {"time": "25:10"}, "isn't a real time"),
-    (BP | {"date": "2999-01-01"}, "in the future"), (BP | {"date": "0204-05-02"}, "check the year"), (BP | {"site": "Tail"}, "pick the arm"),
+    (BP | {"date": "2999-01-01"}, "1 Jan 2999 at 07:30 hasn't come yet"), (BP | {"date": "0204-05-02"}, "check the year"), (BP | {"site": "Tail"}, "pick the arm"),
     (WEIGHT | {"value": ""}, "type the weight"), (WEIGHT | {"value": "81,5"}, "isn't a plain number"), (WEIGHT | {"value": "-81"}, "isn't a plain number"),
     (WEIGHT | {"value": "nan"}, "isn't a plain number"), (WEIGHT | {"value": "\u0668\u0661"}, "isn't a plain number"), (WEIGHT | {"unit": ""}, "pick the unit"),
     (WEIGHT | {"unit": "stone"}, "pick the unit"), (WEIGHT | {"sign": "oxygen", "value": "101", "unit": "%"}, "can't be over 100"),
@@ -300,22 +300,23 @@ def test_what_cannot_be_a_reading_is_refused_and_nothing_is_saved(fx, form, word
 def test_a_reading_later_today_is_refused_and_this_minutes_is_not(fx):
     now = datetime(2024, 5, 2, 7, 30, 40, tzinfo=dates.LOCAL_ZONE)
     assert home_readings.reading_event(fx.data_root, BP, now)["taken_at"] == "2024-05-02T07:30"
-    with pytest.raises(UserError, match="future"):
+    with pytest.raises(UserError) as refused:
         home_readings.reading_event(fx.data_root, BP | {"time": "07:31"}, now)
+    assert "2 May 2024 at 07:31 hasn't come yet. This computer's clock says 07:30 on 2 May 2024." in str(refused.value)
 
 
 @pytest.mark.parametrize("zone", [ZoneInfo("America/New_York"), None])
 def test_a_reading_from_before_the_clocks_go_back_is_not_in_the_future(fx, monkeypatch, zone):
     monkeypatch.setattr(dates, "LOCAL_ZONE", zone)
     if zone is None:  # the machine's own zone, whatever it is: a far year is still refused, not a crash
-        with pytest.raises(UserError, match="future"):
+        with pytest.raises(UserError, match="hasn't come yet"):
             home_readings.reading_event(fx.data_root, BP | {"date": "9999-12-31"})
         return
     form = BP | {"date": "2024-11-03", "time": "01:50"}
     after = datetime(2024, 11, 3, 6, 10, tzinfo=timezone.utc)  # 01:10 for the second time; 01:50 was 20 minutes ago
     assert home_readings.reading_event(fx.data_root, form, after)["taken_at"] == "2024-11-03T01:50"
     for refused, now in ((form, after - timedelta(hours=1)), (form | {"time": "02:00"}, after)):  # 01:10 the first time; 02:00 comes once
-        with pytest.raises(UserError, match="future"):
+        with pytest.raises(UserError, match="hasn't come yet"):
             home_readings.reading_event(fx.data_root, refused, now)
 
 

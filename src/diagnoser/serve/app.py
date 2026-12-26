@@ -64,13 +64,13 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
-from diagnoser import body_scans, cultures, docname, events, gates, home_readings, markdown_view, microbiome, score_charts, skipped, test_numbers, verifylock, vital_signs
+from diagnoser import body_scans, cultures, docname, events, gates, home_readings, markdown_view, microbiome, paper_medicines, score_charts, skipped, test_numbers, verifylock, vital_signs
 from diagnoser.config import ConfigError, Context, MachineConfig
-from diagnoser.dates import is_iso_day, local_day
+from diagnoser.dates import day_words, is_iso_day, local_day
 from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
-from diagnoser.serve import banner_links
+from diagnoser.serve import banner_links, page_words, paper_meds
 from diagnoser.serve import tour as _tour
 from diagnoser.serve import upkeep
 from diagnoser.serve.dashboard import backup_due
@@ -115,7 +115,9 @@ _env.filters["place"] = place  # a row's page or lines, one label on every scree
 _env.filters["is_iso_day"] = is_iso_day
 _env.filters["doc_label"] = docname.label  # a document by its type and date, never its id alone (docname.py)
 _env.filters["local_day"] = local_day  # a ruling's UTC stamp, shown as the day it was here (as the brief and record-differential)
+_env.filters["day_words"] = day_words  # a date for a person to read, with the month as a word
 _env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
+_env.filters["page_words"] = page_words.page_words  # a message as the page says it, with no command in it
 _env.filters["linked"] = banner_links.linked  # a banner's text, with the pages it names as links
 _env.filters["person"] = lambda token, nav: next((p["display_name"] for p in (nav or {}).get("profiles_meta", ()) if p["token"] == token), token)
 _env.globals["backup_due"] = backup_due
@@ -136,13 +138,13 @@ MESSAGES = {
     "profile_saved": ("ok", "Saved."),
     "revoked": ("warn", "Confirmation removed. AI tools can't read your records through Diagnoser on this computer any more."),
     "both": ("warn", "Tick both boxes, after checking both settings, to confirm."),
-    "noconfig": ("warn", "This computer isn't set up yet. Run `uv run diagnoser init <data root>` first."),
+    "noconfig": ("warn", "This computer isn't set up yet. Ask the person who set this up to finish it."),
     "reextracted": ("ok", "Re-extracted under the current mapping; check the rows below."),
     "assigned": ("ok", "Saved. Your answers are kept when Diagnoser looks in your folders again."),
     "papers_moved": ("ok", "Saved. A paper that was read already has left the lists, charts and briefs it was in, and waits on Review to be checked under the other person. " + _LISTS_STAY + " To undo the move, pick the first person here again. Until the other person has checked the paper, it goes back as it was; after that, it waits to be checked again."),
     "papers_back": ("ok", "Saved. The papers are back with the person who had them before, as they were."),
     "papers_mixed": ("ok", "Saved. A paper that came from the person you picked is back with them as it was. Any other that was read already waits on Review to be checked under them. " + _LISTS_STAY),
-    "papers_some": ("warn", "Some papers were moved, but not all. One that came with a health-record file, has results waiting to be checked, or is in the other person's records already stays where it is, and so does one whose file couldn't be written just now. Look at the list below. A paper that was moved after it was read waits on Review to be checked under the other person. " + _LISTS_STAY),
+    "papers_partly": ("warn", "Some papers were moved, but not all. One that came with a health-record file, has results waiting to be checked, or is in the other person's records already stays where it is, and so does one whose file couldn't be written just now. Look at the list below. A paper that was moved after it was read waits on Review to be checked under the other person. " + _LISTS_STAY),
     "papers_stay": ("warn", "No paper could be moved. One that came with a health-record file, has results waiting to be checked, or is in the other person's records already stays where it is, and so does one whose file couldn't be written just now. Open it on Review to see why, or try again."),
     "papers_unpicked": ("warn", "Nothing changed: tick the papers first, then pick whose they are."),
     "papers_failed": ("fail", "A file couldn't be written, so not every paper was moved. Look at the list below, then try again."),
@@ -215,7 +217,7 @@ MESSAGES = {
     "source_picked": ("ok", "Preferred source saved."),
     "source_rejected": ("ok", "Source mapping proposal rejected."),
     "tour_opening": ("ok", "The tour opens in a window of its own in a few seconds, on made-up records. This window stays on yours."),
-    "tour_failed": ("fail", "The tour window couldn't be started. In a terminal, run `uv run diagnoser serve --fixtures --tour`."),
+    "tour_failed": ("fail", "The tour window couldn't be started. Try once more, or ask the person who set this up."),
     "med_added": ("ok", "Added to the log."),
     "med_started": ("ok", "Started. It is on the current list."),
     "med_start_corrected": ("ok", "Start date corrected."),
@@ -230,8 +232,6 @@ MESSAGES = {
     "auto_lookup_off": ("ok", "Automatic medication name lookup is off. Names are only looked up when you press Look up medication names on Setup."),
     "med_planned": ("ok", "Planned dates saved. The item counts as current only inside them."),
     "med_plan_cleared": ("ok", "Planned dates taken away. The item counts as current until it is stopped."),
-    "rec_added": ("ok", "Added to the log, and the question is answered."),
-    "rec_linked": ("ok", "Linked: that name now counts as this item."),
     "med_renamed": ("ok", "Name saved. Its history, dates and links stay with it."),
     "rec_dismissed": ("ok", "Dismissed, with your reason kept."),
     "rec_confirmed": ("ok", "Confirmed: it is on the log, marked as taken from your records, and the suggestion is answered."),
@@ -277,11 +277,12 @@ MESSAGES = {
     "excludes_saved": ("ok", "Folder and pattern exclusions saved."),
     "missing_forgotten": ("ok", "Removed those missing file entries from the inventory."),
 }
+MESSAGES |= paper_medicines.MESSAGES
 # A medication save that raises a red flag says so after its own message (`medications.FLAGGED`).
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
     for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-              "med_renamed", "med_stop_undone", "med_entry_undone", "rec_added", "rec_confirmed", "phone_mapped", "phone_mapped_once", "phone_added")
+              "med_renamed", "med_stop_undone", "med_entry_undone", "rec_confirmed", "paper_added", "phone_mapped", "phone_mapped_once", "phone_added")
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _PICTURE_FIELD = re.compile(rf"pic-({DOC_ID})")
@@ -291,6 +292,18 @@ _EVENT_ID_RE = re.compile(r"ev-[0-9a-f]{8,32}")
 _SCRIPT_PAGE_PATH = re.compile(rf"/(?:medications|issues)(?:/{PROFILE})?|/setup(?:/run/extract|/tasks/[0-9a-f]{{16}})?")
 # A lab row is six fields and an inventory row one, so a long report passes Starlette's own limit of 1000.
 MAX_FIELDS = 20_000
+
+
+def _has_checkin(root: Path, profile: str, checkin_id: str) -> bool:
+    """Whether the check-in is on this person's log now: an old address, or another person's, says nothing was saved."""
+    from diagnoser import issues
+
+    if not profile or not _EVENT_ID_RE.fullmatch(checkin_id):
+        return False
+    try:
+        return issues.load(root, profile).find_checkin(profile, checkin_id) is not None
+    except (UserError, OSError):
+        return False
 
 
 @lru_cache(maxsize=1)
@@ -322,12 +335,13 @@ class ServeState:
     demo_base: Path | None = None
     launch_tour: Callable[[], None] | None = None  # the real page's Take the tour: starts the demo window
     setup_notice: tuple[str, str] | None = None
-    home_notice: tuple[str, str] | None = None
+    home_notice: tuple[str, str, str] | None = None  # level, text, and the card it is said on (its id; "" is the top of the page)
     rebuild_notice: tuple[str, str] | None = None
     # What waits on the upkeep pages, kept for the sidebar (upkeep.py): (key, when, statuses).
     upkeep_reading: tuple | None = None
     upkeep_generation: int = 0
     last_activity: float = 0.0
+    again_round: str = field(default_factory=lambda: secrets.token_hex(8))  # setup_page.again_mark: new with each "Send again"
     tasks: dict[str, TaskState] = field(default_factory=dict)
     bg_refs_thread: threading.Thread | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -413,11 +427,11 @@ class ServeState:
             notice, self.setup_notice = self.setup_notice, None
             return notice
 
-    def set_home_notice(self, level: str, text: str) -> None:
+    def set_home_notice(self, level: str, text: str, card: str = "") -> None:
         with self._lock:
-            self.home_notice = (level, text)
+            self.home_notice = (level, text, card)
 
-    def pop_home_notice(self) -> tuple[str, str] | None:
+    def pop_home_notice(self) -> tuple[str, str, str] | None:
         with self._lock:
             notice, self.home_notice = self.home_notice, None
             return notice
@@ -461,6 +475,17 @@ def _render(name: str, status: int = 200, *, headers: dict[str, str] | None = No
     ctx.setdefault("theme", (ctx["nav"] or {}).get("theme", ""))
     ctx.setdefault("text_size", (ctx["nav"] or {}).get("text_size", ""))
     return HTMLResponse(_env.get_template(name).render(**ctx), status_code=status, headers=headers)
+
+
+def _refilled(resp: HTMLResponse, root: Path, action: str, form: dict, fill: bool = True) -> HTMLResponse:
+    """A refused save's page with the sent form still filled in (`refill`), unless what was typed holds an identifier: that is
+    never shown again (`medications.shown_again`)."""
+    from diagnoser import medications
+    from diagnoser.serve import refill
+
+    names = ("action", "item_id", "issue_id", "ask_id", "key", "mode", "symptom_doc", "symptom_key", "shown", "items", "tests")
+    safe = medications.shown_again(root, {k: v for k, v in form.items() if k not in names})
+    return refill.answer(resp, action, form if safe else {}, fill)
 
 
 def _closed(request: Request | None, status: int, title: str, text: str) -> HTMLResponse:
@@ -951,7 +976,7 @@ def create_app(state: ServeState) -> FastAPI:
     async def cache_unreadable(request: Request, exc: sqlite3.DatabaseError):
         state.log(exc)
         return _closed(request, 503, "The records database can't be read", (
-            "Press Update database on Setup (terminal: `uv run diagnoser rebuild`), then reload this page. It makes a new database from your files. "
+            "Press Update database on Setup, then reload this page. It makes a new database from your files. "
             f"If this comes back after that, look for the newest error file in {_logs_hint(state)}."
         ))
 
@@ -1057,10 +1082,12 @@ def create_app(state: ServeState) -> FastAPI:
             enc = model.get("enc")
             blocked = not cfg.agent_settings.settled or bool(enc and cfg.portable and not enc.ok)
             loose = loose_ends.build(state, cfg, active, upkeep.reading(state, cfg, fresh=True), blocked)
+        of_a_note = msg in ("checkin_logged", "note_issue_started")
+        saved_here = of_a_note and cfg is not None and bool(cfg.data_root) and _has_checkin(cfg.data_root, active, undo)
         resp = _render(
             "index.html",
             status,
-            message=MESSAGES.get(msg),
+            message=MESSAGES.get(msg) if saved_here or not of_a_note else None,
             home_notice=state.pop_home_notice(),
             rebuild_notice=state.pop_rebuild_notice(),
             msg_key=msg,
@@ -1070,7 +1097,7 @@ def create_app(state: ServeState) -> FastAPI:
             home_note=home_note,
             home_note_error=home_note_error,
             home_note_typed=home_note_typed,
-            undo_checkin=undo if msg == "checkin_logged" and _EVENT_ID_RE.fullmatch(undo) else "",
+            undo_checkin=undo if msg == "checkin_logged" and saved_here else "",
             tour_offer=_tour.offer(state, request, active),
             active_profile=active,
             nav=build_nav_context(state, request, cfg, active),
@@ -1103,7 +1130,7 @@ def create_app(state: ServeState) -> FastAPI:
             inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
             owners = inventory.root_owners(cfg.data_root)
             waiting_author = setup_page.waiting_for_owner(cfg.data_root, inv)
-            if preview.total_ready > 0 or preview.unmapped_csv > 0 or waiting_author > 0:
+            if preview.total_ready > 0 or preview.unmapped_csv > 0 or waiting_author > 0 or preview.refused:
                 return RedirectResponse("/setup/run/extract", status_code=303)
             if inventory.unowned_folders(inv, owners):
                 return RedirectResponse("/inventory#whose-folder", status_code=303)
@@ -1169,10 +1196,10 @@ def create_app(state: ServeState) -> FastAPI:
                 book = issues.load(cfg.data_root, profile)
                 issue_id = str(form.get("issue_id") or "")
                 if issue_id == "new":
-                    issues.note_on_a_new_issue(cfg.data_root, profile, form, cfg.machine_id,
-                                               form_id if re.fullmatch(r"[0-9a-f]{16}", form_id) else secrets.token_hex(8))
+                    saved = issues.note_on_a_new_issue(cfg.data_root, profile, form, cfg.machine_id,
+                                                       form_id if re.fullmatch(r"[0-9a-f]{16}", form_id) else secrets.token_hex(8))
                     _auto_rebuild(state, cfg)
-                    return RedirectResponse(f"/?profile={profile}&msg=note_issue_started#home-quick-note", status_code=303)
+                    return RedirectResponse(f"/?profile={profile}&msg=note_issue_started&undo={saved}#home-quick-note", status_code=303)
                 if (profile, issue_id) not in book.issues:
                     raise UserError("pick the issue this note is about")
                 sent = {"form_id": form_id} if re.fullmatch(r"[0-9a-f]{16}", form_id) else {}
@@ -1280,7 +1307,7 @@ def create_app(state: ServeState) -> FastAPI:
             inv = model["inv"] = inventory_model(cfg)
             if not inv.get("error"):
                 model["printed"] = whose_peek.look(cfg, [r["e"] for r in inv["mixed"] if r["profile"] is None])
-        return _render("inventory.html", message=MESSAGES.get(msg), next_step=next_for_papers(cfg) if msg in ("assigned", "papers_moved", "papers_back", "papers_mixed", "papers_some", "pictures_saved", "folder_saved") else None, nav=build_nav_context(state, request, cfg), **model)
+        return _render("inventory.html", message=MESSAGES.get(msg), next_step=next_for_papers(cfg) if msg in ("assigned", "papers_moved", "papers_back", "papers_mixed", "papers_partly", "pictures_saved", "folder_saved") else None, nav=build_nav_context(state, request, cfg), **model)
 
     def give_papers(cfg, choices: dict[str, str], picked: bool = False) -> str:
         """Whose papers are, as the person said it on Inventory. Returns the message to show."""
@@ -1291,7 +1318,7 @@ def create_app(state: ServeState) -> FastAPI:
             verifylock.hold(cfg.data_root, cfg.machine_id)
             _auto_rebuild(state, cfg)
         if done.refused:
-            return "papers_some" if done.changed else "papers_stay"
+            return "papers_partly" if done.changed else "papers_stay"
         if done.moved:
             return "papers_moved" if not done.back else "papers_mixed"
         return "papers_back" if done.back else "assigned" if done.changed else "unchanged"
@@ -1572,7 +1599,12 @@ def create_app(state: ServeState) -> FastAPI:
                     state.log(exc)
                 _auto_rebuild(state, cfg)
                 msg_key = "revised" if ev["revision"] > 1 else "verified"
-                target = f"/review/next?msg={msg_key}" if review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)) else f"/review?msg={msg_key}"
+                if paper_meds.waits(state, cfg, profile, doc_id):  # its medicines beside the list, then the next paper
+                    target = f"{paper_meds.path(profile, doc_id)}?msg={'paper_verified' if msg_key == 'verified' else msg_key}"
+                elif review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)):
+                    target = f"/review/next?msg={msg_key}"
+                else:
+                    target = f"/review?msg={msg_key}"
                 if review.ruled_out(cfg.data_root, profile, doc_id):
                     target += f"&ruled={profile}/{doc_id}"
                 return RedirectResponse(target, status_code=303)
@@ -2667,24 +2699,28 @@ def create_app(state: ServeState) -> FastAPI:
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             model = _medications_model(request, cfg, profile)
             if model.get("unread") and form.get("return_to") == "home":  # back to where it was sent from, which says so too
-                state.set_home_notice("fail", f"Not saved: {reason}.")
+                state.set_home_notice("fail", f"Not saved: {reason}.", "dash-medications")
                 return RedirectResponse(f"/?profile={profile}#dash-medications", status_code=303)
             if form.get("action") == "add":  # keep what was typed: it isn't saved anywhere yet
                 model["typed"] = medications.shown_again(cfg.data_root, form)
-            return _render(
+            resp = _render(
                 "medications.html",
                 422,
                 headers={"Content-Security-Policy": SCRIPT_CSP},
                 mode=state.mode,
                 message=None,
                 error=reason,
+                error_prefix=paper_meds.error_prefix(exc),
                 enhance_sri=_enhance_integrity(),
                 nav=build_nav_context(state, request, cfg, model.get("profile", profile)),
                 **model,
             )
+            # A refused confirmation shows the list as it is now, to be read again; the add form is filled in by its template.
+            sent = {} if form.get("action") == "confirm" else form
+            return _refilled(resp, cfg.data_root, f"/medications/{profile}", sent, fill=form.get("action") != "add")
         _refresh_form(state, cfg)
         _auto_rebuild(state, cfg)
-        if form.get("action") in ("add", "rename", "reconcile_add", "reconcile_confirm"):
+        if form.get("action") in ("add", "rename", "reconcile_confirm"):
             _maybe_start_bg_med_lookup(state, cfg)
         if form.get("return_to") == "home":
             return RedirectResponse(f"/?profile={profile}&msg={msg}#dash-medications", status_code=303)
@@ -2705,6 +2741,8 @@ def create_app(state: ServeState) -> FastAPI:
         if cfg is None or not cfg.data_root:
             return RedirectResponse("/", status_code=303)
         model = _issues_model(request, cfg, profile)
+        if msg == "checkin_logged" and not _has_checkin(cfg.data_root, model["profile"], undo):
+            msg = ""  # undone since, or another person's: as on Home, nothing is said to be saved
         undo_checkin = undo if msg in ("checkin_logged", "checkin_removed") and _EVENT_ID_RE.fullmatch(undo or "") else ""
         resp = _render(
             "issues.html",
@@ -2740,7 +2778,7 @@ def create_app(state: ServeState) -> FastAPI:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             model = _issues_model(request, cfg, profile)
-            return _render(
+            resp = _render(
                 "issues.html",
                 422,
                 headers={"Content-Security-Policy": SCRIPT_CSP},
@@ -2749,8 +2787,10 @@ def create_app(state: ServeState) -> FastAPI:
                 error=reason,
                 enhance_sri=_enhance_integrity(),
                 nav=build_nav_context(state, request, cfg, model.get("profile", profile)),
+                from_paper=form if form.get("action") == "create" and form.get("symptom_doc") else None,
                 **model,
             )
+            return _refilled(resp, cfg.data_root, f"/issues/{profile}", form)
         if msg != "unchanged":
             _auto_rebuild(state, cfg)
         if msg == "checkin_logged" and written:
@@ -2766,7 +2806,7 @@ def create_app(state: ServeState) -> FastAPI:
 
         tokens = [t for t, _ in _profiles(cfg.data_root)]
         chosen = _resolve_profile(request, tokens, profile)
-        return {"profiles": tokens, "profile": chosen, **(phone_queue.page_model(cfg.data_root, chosen) if chosen else {})}
+        return {"profiles": tokens, "profile": chosen, **(phone_queue.page_model(cfg.data_root, chosen, state.ctx.cache_db) if chosen else {})}
 
     @app.get("/phone")
     async def phone_page(request: Request, profile: str = "", msg: str = ""):
@@ -2828,6 +2868,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(briefs.router(state))
     app.include_router(possibilities.router(state))
     app.include_router(spotcheck.router(state))
+    app.include_router(paper_meds.router(state, _maybe_start_bg_med_lookup))
     app.include_router(results.router(state))
     app.include_router(timelines.router(state))
     app.include_router(genome.router(state))

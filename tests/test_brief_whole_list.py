@@ -13,6 +13,7 @@ from test_brief_every_allergy import _box, _flat
 from test_brief_every_medicine import _printed_rows
 
 from diagnoser import brief, medications, regimen
+from diagnoser.dates import day_words
 from diagnoser.rebuild import run_rebuild
 
 HEADING = "<h3>Planned, not taken today</h3>"
@@ -45,8 +46,8 @@ def _lists(fx, **kw) -> tuple[list[list[str]], list[list[str]], str]:
     return ([[r[0], *r[2:]] for r in _printed_rows('<section id="medications">' + part)] for part in (now, planned)), html
 
 
-# The dose before it is printed too, unless the day of the change isn't known at all (2).
-SAID = {n: "5mgonceaday" + ("" if n == 2 else "(before:20mgonceaday)") for n in (1, 2, 3, 4)}
+# The dose before it is printed too, unless the change may have come on the first day (2, no date; 3, a year alone).
+SAID = {n: "5mgonceaday" + ("" if n in (2, 3) else "(before:20mgonceaday)") for n in (1, 2, 3, 4)}
 
 
 @pytest.mark.parametrize("agents", [False, True])
@@ -74,7 +75,7 @@ def test_one_between_planned_ranges_or_before_the_first_is_printed_as_planned(af
     for _size, limits in brief.FITS:
         (now, planned), html = _lists(afx, limits=limits)
         assert now == []
-        assert planned == [["gapmed", "20mgonceaday", "2026-12-05"], ["latermed", "10mgonceaday", "2026-12-10"]]
+        assert planned == [["gapmed", "20mgonceaday", "5dec2026"], ["latermed", "10mgonceaday", "10dec2026"]]
         assert html.count("Gapmed") == html.count("Latermed") == 1
     b = brief.current(afx.data_root, afx.ctx.cache_db, "pa", DAY)
     assert brief.counts(b)["planned"] == 2 and [r["name"] for r in b["sections"]["medications"]["stopped"]["rows"]] == ["Donemed"]
@@ -110,7 +111,7 @@ def test_every_medicine_is_there_once_with_the_medications_pages_dose(afx, seed)
     run_rebuild(afx.ctx, afx.cfg)
     model = medications.page_model(afx.data_root, "pa", DAY)
     want_now = sorted([_flat(c["item"]["name_entered"]), _flat(c["dose"])] for c in model["current"])
-    want_planned = sorted([_flat(c["item"]["name_entered"]), _flat(c["dose"]), _flat(c["next"] or "date not known")] for c in model["planned"])
+    want_planned = sorted([_flat(c["item"]["name_entered"]), _flat(c["dose"]), _flat(day_words(c["next"]) or "date not known")] for c in model["planned"])
     assert want_now and want_planned
     for view in ({}, {"agents": True}):
         (now, planned), _html = _lists(afx, **view)

@@ -66,7 +66,7 @@ def _settle(fx, choice, n=0):
 def _rows(html):
     """Each allergy the brief prints: what it is, its reaction and its severity, in the alphabet's order."""
     section = html.split('<section id="allergies">')[1].split("</section>")[0]
-    return sorted(tuple(unescape(c) for c in re.findall(r'<td class="full">(.*?)</td>', row)[:3]) for row in re.findall(r"<tr>(<td.*?)</tr>", section))
+    return sorted(tuple(unescape(c) for c in re.findall(r'<td>(.*?)</td>', row)[:3]) for row in re.findall(r"<tr>(<td.*?)</tr>", section))
 
 
 def _db(fx, sql="SELECT substance, reaction, severity, certainty FROM allergies ORDER BY id"):
@@ -638,3 +638,12 @@ def test_an_allergy_shown_above_is_not_said_to_be_missing(fx, client):
     box = " ".join(unescape(re.sub(r"<[^>]+>", " ", _box(client))).split())
     said = "No other allergy that needs checking was recorded from it, but the file may hold one."
     assert box.index("Recorded: Penicillin") < box.index(said) and "No allergy that needs checking" not in box
+
+
+def test_a_lost_file_with_no_allergy_recorded_names_no_other(fx, client):
+    _older(fx, [], PENICILLIN)
+    _lose(fx)
+    _act(fx, "add", substance="Synthetic wool")  # else the page asks "Any allergies?" instead
+    assert not _imp(fx).waiting and not _imp(fx).unsure_rows
+    box = " ".join(unescape(re.sub(r"<[^>]+>", " ", _box(client))).split())
+    assert "No allergy that needs checking was recorded from it, but the file may hold one." in box and "No other allergy" not in box

@@ -11,6 +11,8 @@ import re
 
 from markupsafe import Markup, escape
 
+from diagnoser.serve.page_words import page_words
+
 UPDATE_DATABASE = "/setup#update-database"
 IMPORT_INBOX = "/setup#step-import_rebuild"
 EXTRACT = "/setup/run/extract"
@@ -27,6 +29,8 @@ PHRASES = {
     "Scan record folders on Setup": SCAN,
     "Scan record folders": SCAN,
     "AI reader key on Setup": "/setup#gemini-key",
+    "Look up medication names on Setup": "/setup#step-meds_issues",
+    "Agent data settings on the Home page": "/#agent-data",
     "Privacy list section on Setup": "/setup#identities",
     "on Setup under Encrypted backup": "/setup#backup",
     "on Setup under Auto-read": "/setup#auto-read",
@@ -58,10 +62,10 @@ def find(text: str) -> list[dict[str, str]]:
 
 
 def linked(text: object) -> Markup:
-    """`text` escaped, with its phrases as links. Text that is already markup is left as it is."""
+    """`text` in the page's words (`page_words`) and escaped, with its phrases as links. Text that is already markup is left as it is."""
     if isinstance(text, Markup):
         return text
-    raw = "" if text is None else str(text)
+    raw = "" if text is None else page_words(str(text))
     out, at = Markup(""), 0
     for m in _FIND.finditer(raw):
         out += escape(raw[at:m.start()]) + Markup('<a href="{}">{}</a>').format(PHRASES[m.group()], m.group())

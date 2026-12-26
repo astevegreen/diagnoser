@@ -8,6 +8,7 @@ The checks run against the PDFs' real text layers.
 import json
 import socket
 
+import httpx
 import pytest
 from conftest import confirm_settings
 
@@ -355,7 +356,7 @@ def test_a_reply_off_the_contract_is_paid_for_once_and_only_a_named_rerun_sends_
     extract.run_extract(efx.cfg, fake, None, limit=50)  # a batch skips it too
     assert sum(c.sha256 == nfd for c in fake.calls) == 1
     _, preview = setup_page.select_extract_candidates(efx.cfg)
-    assert any("didn't fit" in k for k in preview.skipped)
+    assert preview.refused == 1
 
     rep = extract.run_extract(efx.cfg, fake, [_doc_id(efx, "nfd")])  # named: sent again
     assert sum(c.sha256 == nfd for c in fake.calls) == 2 and rep.staged == 0
@@ -984,7 +985,8 @@ def test_a_document_that_works_resets_the_count_of_errors_in_a_row(efx):
     assert rep.staged == 1 and sum(rep.skipped.values()) == 3 and not rep.stopped
 
 
-def test_the_page_names_a_rejected_key(efx):
+def test_the_page_says_first_what_was_not_read_and_the_one_way_to_go_on(efx):
+    """A run that stopped early reads as unfinished: how many papers were read, why the rest weren't, and one place to go."""
     from diagnoser import setup_page
     from diagnoser.serve.app import ServeState
 
@@ -997,14 +999,91 @@ def test_the_page_names_a_rejected_key(efx):
     # skipped before the stop, changes with the session.
     ready, _ = setup_page.select_extract_candidates(cfg, file_type="pdf")
     assert len(ready) >= extract.GEMINI_ERRORS_IN_A_ROW
-    msg = setup_page.run_extract_action(state, cfg, _gemini(_Models(_api_error(401, "UNAUTHENTICATED"))), file_type="pdf")
-    assert "Stopped: key rejected" in msg and "set-gemini-key" in msg
-    assert msg.endswith(f" {len(ready)} file(s) left waiting for the next run.") and "skipped" not in msg
-    msg = setup_page.run_extract_action(state, cfg, _gemini(_Models(_api_error(429, "RESOURCE_EXHAUSTED"))), file_type="pdf")
-    assert "Stopped: quota reached" in msg and "skipped" not in msg
-    msg = setup_page.run_extract_action(state, cfg, _gemini(_Models(_api_error(503, "UNAVAILABLE"))), file_type="pdf")
-    assert "Stopped: Gemini unavailable, try later" in msg and "3 file(s) skipped" in msg
-    assert msg.endswith(f" {len(ready) - 3} file(s) left waiting for the next run.")
+
+    def stopped(*answers):
+        with pytest.raises(setup_page.NotAllRead) as got:
+            setup_page.run_extract_action(state, cfg, _gemini(_Models(*answers)), file_type="pdf")
+        said = str(got.value)
+        assert "uv run" not in said and "HTTP" not in said and "Gemini" not in said and "nothing is lost" in said.lower()
+        return said, got.value
+
+    none = f"None of the {len(ready)} papers were read. "
+    refused = "The AI reader key saved on this computer was refused"
+    for answer in (_api_error(401, "UNAUTHENTICATED"), _api_error(400, "API key not valid. Please pass a valid API key.")):
+        said, stop = stopped(answer)
+        assert said.startswith(none + refused) and (stop.read, stop.total, stop.fix.href) == (0, len(ready), "/setup#gemini-key")
+    said, stop = stopped(_api_error(429, "RESOURCE_EXHAUSTED"))
+    assert said.startswith(none + "The AI reader has reached its limit for now. Wait a few minutes, then try again. "
+                           "If it says the same, try again tomorrow.") and stop.fix.href == "/setup/run/extract"
+    said, stop = stopped(_api_error(503, "UNAVAILABLE"))
+    assert said.startswith(none + "The AI reader is too busy or isn't answering just now")
+    for answer in (_api_error(504, "DEADLINE_EXCEEDED"), httpx.ReadTimeout("synthetic")):
+        said, stop = stopped(answer)
+        assert said.startswith(none + "The AI reader is too busy or isn't answering just now")
+    for answer in (httpx.ConnectError("synthetic"), httpx.ReadError("synthetic"), httpx.RemoteProtocolError("synthetic")):
+        said, stop = stopped(answer)
+        assert said.startswith(none + "This computer couldn't reach the AI reader over the internet, or the connection broke off. Check that the internet works, "
+                               "then try again. A paper that was being read may be charged again. ")
+    said, stop = stopped({"not": "the contract"})  # a reply that can't be used is no fault of the paper's
+    assert said.startswith(none + "The AI reader answered, but its answer couldn't be used. ") and stop.fix.href == "/setup/run/extract?look=again"
+    assert "Sending a paper again may cost money again." in said and "files themselves" not in said
+
+
+@pytest.mark.parametrize("error", [httpx.ReadError("x"), httpx.WriteError("x"), httpx.RemoteProtocolError("x"), httpx.ProxyError("x"), 504], ids=str)
+def test_a_lost_connection_or_a_504_is_sent_once_and_three_in_a_row_stop_the_run(efx, error):
+    _unverify(efx)
+    models = _Models(_api_error(504, "DEADLINE_EXCEEDED") if error == 504 else error)
+    rep = extract.run_extract(efx.cfg, _gemini(models), [_doc_id(efx, k) for k in GEMINI_DOCS])
+    assert models.calls == 3  # one try for each paper: it may have been billed
+    assert rep.stopped.startswith("Stopped: Gemini unavailable") and rep.left == 1
+    assert list(rep.unanswered) == ["timeout" if error == 504 else "network"] and "billed" in next(iter(rep.skipped))
+
+
+def _report(staged, to_read, unanswered=(), before=(), unread=()):
+    rep = extract.ExtractReport(staged=staged)
+    for why in before:
+        rep.skip("d" * 16, why)
+    rep.to_read = to_read
+    for why in unread:
+        rep.skip("d" * 16, why)
+    rep.unanswered = dict.fromkeys(unanswered, 1)
+    return rep
+
+
+def test_a_run_that_read_some_of_its_papers_says_so_and_only_a_whole_one_is_done():
+    from diagnoser import setup_page
+
+    assert setup_page._not_all_read(_report(8, 8), "") is None
+    assert setup_page._not_all_read(_report(8, 8, before=["no profile assigned"]), "") is None
+    assert setup_page._not_all_read(_report(0, 0), "") is None
+    stop = setup_page._not_all_read(_report(1, 8, unread=["Gemini's reply wasn't JSON"] * 7), "")
+    assert str(stop) == ("1 of 8 papers was read, and 7 were not. Something went wrong while reading them. Try again. If it says the same, ask the person "
+                         "who set this up. What was read is ready for your review. The rest stay on the list, so nothing is lost.")
+    assert (stop.read, stop.total, stop.fix.href) == (1, 8, "/setup/run/extract")  # the review is the second way on
+    one = setup_page._not_all_read(_report(1, 2, unread=["Gemini's reply wasn't JSON"]), "")
+    assert str(one).startswith("1 of 2 papers was read, and 1 was not. Something went wrong while reading it.")
+
+
+def test_every_reason_is_said_the_main_one_first():
+    from diagnoser import setup_page
+
+    stop = setup_page._not_all_read(_report(2, 6, unanswered=["request", "network"], unread=["file not found; run the inventory again"],
+                                            before=["no profile assigned"]), "")
+    at = [str(stop).index(x) for x in ("2 of 6 papers were read, and 4 were not. This computer couldn't reach", "For some of them it was something else: The AI reader refused",
+                                       "Run Scan record folders again to refresh changed files.", "Other papers were left out from the start: Some skipped files need a person",
+                                       "What was read is ready")]
+    assert at == sorted(at) and stop.fix.href == "/setup/run/extract"
+    # The papers that no reason covers are counted too: 4 weren't read, and the reasons account for 3.
+    assert "Something went wrong while reading the other one. Try again." in str(stop) and str(stop).index("the other one") > at[2]
+    stop = setup_page._not_all_read(_report(0, 6, unanswered=["network"], unread=["Gemini unreachable (network); try later"] + ["Gemini's reply wasn't JSON"] * 5), "")
+    assert "Something went wrong while reading the other 5." in str(stop)
+    covered = _report(0, 4, unanswered=["quota reached"])  # the stop leaves the rest unread for the same reason
+    covered.left = 4
+    assert "Something went wrong" not in str(setup_page._not_all_read(covered, ""))
+    # What was left out from the start is never given as the reason for the papers it tried.
+    stop = setup_page._not_all_read(_report(1, 3, before=["no profile assigned"], unread=["Gemini's reply wasn't JSON"] * 2), "")
+    assert str(stop).index("Something went wrong while reading them") < str(stop).index("left out from the start")
+    assert stop.fix.href == "/setup/run/extract"
 
 
 def test_a_cancel_while_gemini_is_retried_stops_the_run_with_nothing_skipped(efx):

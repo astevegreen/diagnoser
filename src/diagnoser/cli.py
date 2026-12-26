@@ -328,16 +328,17 @@ class Importer:
     summary: Callable[[Any], str]
 
 
-def _run_phone(cfg) -> Any:
+def _run_phone(cfg, cache_db: Path | None = None) -> Any:
     from diagnoser import phone
 
-    rep = phone.run_import(cfg.data_root, cfg.machine_id)
+    rep = phone.run_import(cfg.data_root, cfg.machine_id, cache_db)
     rep.choices_kept = phone.write_choices(cfg.data_root) is None
     return rep
 
 
-def importers() -> tuple[Importer, ...]:
-    """The one list, in run order (Garmin zips and wearable CSVs first, so FHIR doesn't count them as files left over)."""
+def importers(cache_db: Path | None = None) -> tuple[Importer, ...]:
+    """The one list, in run order (Garmin zips and wearable CSVs first, so FHIR doesn't count them as files left over).
+    `cache_db` is the records database, which the phone's importer asks before it takes a list with nothing on it."""
     from diagnoser import fhir, garmin, genome, phone, wearables
 
     return (
@@ -349,7 +350,7 @@ def importers() -> tuple[Importer, ...]:
             fhir.summary,
         ),
         Importer("genome", "Genome card(s)", lambda c: genome.run_import(c.data_root, c.genome_reports), genome.summary),
-        Importer("phone", "phone check-in(s)", _run_phone, phone.summary),
+        Importer("phone", "phone check-in(s)", lambda c: _run_phone(c, cache_db), phone.summary),
     )
 
 
@@ -376,12 +377,12 @@ class ImportRun:
         return [f"{labels[k]}: the importer stopped ({why}); the others still ran" for k, why in self.failed.items()]
 
 
-def run_all_imports(cfg, on_step=None, check_cancel=None) -> ImportRun:
+def run_all_imports(cfg, on_step=None, check_cancel=None, cache_db: Path | None = None) -> ImportRun:
     """Run every importer, each in its own try: one that fails is recorded and the rest still run.
 
     `on_step(done, total)` follows progress; `check_cancel(done)` may raise to stop between importers (the page's).
     """
-    steps = importers()
+    steps = importers(cache_db)
     run = ImportRun()
     if on_step is not None:
         on_step(0, len(steps))
@@ -410,7 +411,7 @@ def run_imports_checked(ctx: Context, cfg, out) -> tuple[str | None, list[str]]:
     One importer stopping does not stop the rest: it is printed and logged, and the second value lists the
     exception classes that stopped (empty when none did).
     """
-    run = run_all_imports(cfg)
+    run = run_all_imports(cfg, cache_db=ctx.cache_db)
     if run.refused is not None:
         # A deliberate refusal still refuses the command (and the backup) once the rest has run, but what the
         # others found (quarantined phone responses, files left behind) is logged first. No counts are printed.

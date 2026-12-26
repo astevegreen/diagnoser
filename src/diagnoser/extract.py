@@ -94,7 +94,7 @@ from pathlib import Path
 from diagnoser.config import EXTRACT_PAGE_CEILING
 from diagnoser.checks import (EVENTS, Check, check_dates, check_events, check_family, check_flags, check_homes, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, check_doubts,
                               check_skin_allergies, check_wrong_person, comparator, page_dates, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number, unread_result_rows)
-from diagnoser import cultures, date_order, doclines, family, ideas, left_out, questionnaires, sending, textdoc, whose_paper
+from diagnoser import cultures, date_order, doclines, family, ideas, left_out, medicine_lines, questionnaires, sending, textdoc, whose_paper
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, is_iso_day, read_event_date
 from diagnoser.errors import UserError
@@ -136,6 +136,8 @@ SECOND_PASS_HINT = (
 )
 # The second reading sends its pages at the highest image level (owner, 8 Dec 2026); the first keeps the default.
 SECOND_PASS_RESOLUTION = "MEDIA_RESOLUTION_ULTRA_HIGH"
+ALREADY_VERIFIED = "already verified"
+ALREADY_STAGED = "already staged; name it to extract again"
 UNDECIDED_PICTURE = "a picture you haven't decided on; say on the Inventory page whether it is a document"
 DECLINED_PICTURE = "a picture marked as not a document on the Inventory page"
 EXTRACTABLE = (DIGITAL, SCAN, SCAN_TEXT, "mixed")
@@ -160,6 +162,7 @@ class ExtractReport:
     idea_rows: int = 0  # causes, tests and treatments somebody only thought of
     poor_pages: int = 0
     uncited_lines: int = 0  # lines of text documents holding a number that no row cites
+    unread_medicines: int = 0  # printed lines with no match among the medicines and allergies read (medicine_lines.py)
     unread_lines: int = 0  # printed lines on digital pages that look like a result and match no row read (left_out.py)
     unread_rows: int = 0  # results-table rows on PDF or scan pages holding a number that no row read
     checks: dict[str, int] = field(default_factory=dict)
@@ -172,7 +175,15 @@ class ExtractReport:
     second_failed: int = 0  # ... and those it should have read and didn't: their rows wait in Review
     second_same: bool = False  # Gemini said the second model is the first one under another name
     stopped: str = ""  # why the run stopped early on Gemini errors: a key, a quota, or Gemini unavailable
+    to_read: int = 0  # documents the run set out to read; `staged` of them were
+    unread: dict[str, int] = field(default_factory=dict)  # of `skipped`, the reasons of documents it had set out to read
+    unanswered: dict[str, int] = field(default_factory=dict)  # the kinds of Gemini failure met (`GeminiError.kind`) -> documents
     left: int = 0  # documents the stop left unread (a key or quota stop counts the one it hit); they wait for the next run
+
+    @property
+    def elsewhere(self) -> int:
+        """Of the documents the run set out to read, those that had been read by the time it came to them: on another computer."""
+        return self.unread.get(ALREADY_VERIFIED, 0) + self.unread.get(ALREADY_STAGED, 0)
 
     def rows_read(self) -> str:
         """`12 lab row(s)`, and the other kinds of result there are any of."""
@@ -187,6 +198,8 @@ class ExtractReport:
 
     def skip(self, doc_id: str, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
+        if self.to_read:  # counted once the run knows what it sets out to read
+            self.unread[reason] = self.unread.get(reason, 0) + 1
         self.problems.append(f"{doc_id}: {reason}")
 
 
@@ -523,7 +536,8 @@ def stage(
     blanked = blank_identity_rows(full_record, scrub)
     checks = [*checks, *blanked]
     # Of the reading before this one, with where it was put then.
-    for k in ("date_reads", "date_order", "unread_rows", "unread_lines", "wrong_person", whose_paper.FIELD, whose_paper.CHECKED, "not_mine"):
+    for k in ("date_reads", "date_order", "unread_rows", "unread_lines", "unread_medicines", "allergy_lines", "unchecked_medicine_pages",
+              "wrong_person", whose_paper.FIELD, whose_paper.CHECKED, "not_mine"):
         staging.pop(k, None)
     if extra.get("date_order") is None:
         extra.pop("date_order", None)
@@ -595,7 +609,8 @@ def _maybe_auto_read(
         return False
     if staging.get("filed_by_hand") or not staging.get(whose_paper.CHECKED):  # a person moved it here, or its name was never compared
         return False
-    if staging.get("unread_lines"):  # a result may be missing: the whole report waits for a person to look (left_out.py)
+    # A result may be missing, or a line on medicines or allergies has no match or couldn't be double-checked: the whole report waits for a person to look (left_out.py, medicine_lines.py)
+    if staging.get("unread_lines") or staging.get("unread_medicines") or staging.get("unchecked_medicine_pages"):
         return False
     checks = list(staging.get("checks") or [])
     if wrong:
@@ -803,6 +818,26 @@ def _other_texts(ex: Extraction) -> list[tuple[int, str]]:
             for r in items if isinstance(r, dict) and isinstance(r.get("page"), int)]
 
 
+def _compare_medicines(check, ex: dict, printed, rep: ExtractReport, doc_id: str, **how) -> medicine_lines.Found:
+    """`medicine_lines.check_pages` or `check_text`. A fault in it never keeps a paper from Review: its pages then count as not
+    double-checked, and only the kind of the fault is told."""
+    try:
+        return check(ex, printed, **how)
+    except AssertionError:  # the tests' network and client guards must stop the run
+        raise
+    except Exception as exc:
+        rep.problems.append(f"{doc_id}: its medicines and allergies couldn't be double-checked ({type(exc).__name__}); Review says so")
+        return medicine_lines.failed(ex, printed if isinstance(printed, dict) else None)
+
+
+def _medicines_left(found: medicine_lines.Found, rep: ExtractReport) -> dict:
+    """What staging keeps of the printed lines about medicines and allergies: quoted on the Review screen only."""
+    if found.lines:
+        rep.unread_medicines += len(found.lines)
+        rep.checks["medicine_line_to_compare"] = rep.checks.get("medicine_line_to_compare", 0) + len(found.lines)
+    return ({"unread_medicines": found.lines} if found.lines else {}) | ({"allergy_lines": found.beside} if found.beside else {}) | ({"unchecked_medicine_pages": found.unchecked} if found.unchecked else {})
+
+
 def extract_document(
     path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, engine, rep: ExtractReport,
     personal: textdoc.Masker, held: str,
@@ -847,6 +882,12 @@ def extract_document(
     others = {t: [r.model_dump() for r in getattr(ex, t)] for t in _READINGS}
     found += questionnaires.check(others["questionnaires"], read.words)
     found += cultures.check(others["cultures"], others["susceptibilities"], read.words, rows)
+    # Set beside the page like a lab row, a scan by the local engine's words. A laboratory's report, or a text the person or an AI
+    # wrote, names medicines in passing: there only a printed heading makes a line one of theirs.
+    medicines = _compare_medicines(
+        medicine_lines.check_pages, ex.model_dump(), read.words, rep, entry.doc_id, scans=read.scans, hardly_read=[p for p in read.scans if read.conf[p] < POOR_CONF], scrub=scrub,
+        headings_only=ex.doc_type in trust.LAB_TYPES or cleared is not None)
+    found += medicines.checks
     births = _birth_dates(root)
     date_checks, candidates = check_dates(rows, measured, read.words, skip_dates=births, day_first=day_first)
     found += date_checks
@@ -861,6 +902,7 @@ def extract_document(
         numbers = (n for n in count(secrets.randbelow(900_000) + 100_000) if scrub(str(n)) == str(n) and not scrub.survivors(json.dumps({"id": n})))
         # Quoted on the Review screen only: never in a summary, a log or a verified file.
         extra["unread_lines"] = [found | {"id": next(numbers)} if "line" in found else found for found in lines_left]
+    extra |= _medicines_left(medicines, rep)
     if order:  # the dates Review offers in either order, for a person who switches it
         turned = {d.iso for ws in read.words.values() for d in page_dates(ws, skip_dates=births, day_first=not day_first)}
         # What these checks went by, should its order be settled later (date_settle.py).
@@ -1145,6 +1187,8 @@ def extract_text_document(
 ) -> None:
     """A route B document: its masked, numbered lines to the transcriber, its rows checked against them. `personal`
     masks one the owner or an AI wrote, of which only what the owner approved is sent. `held`: see `extract_document`."""
+    from diagnoser import trust
+
     cleared = sending.require(entry, path, personal)
     read = textdoc.read_entry(path, entry)
     lines, encoding = read.lines, read.encoding
@@ -1155,7 +1199,9 @@ def extract_text_document(
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
     order = date_order.work_out(root, profile, entry.doc_id, lines, ex, scrub(ex.facility))
     found, uncited = textdoc.check_text(rows, masked, day_first=date_order.day_first(order))
-    extra = {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited, "speaker_marks": ideas.shows_speakers(masked), "date_order": order}
+    medicines = _compare_medicines(medicine_lines.check_text, ex.model_dump(), masked, rep, entry.doc_id, headings_only=ex.doc_type in trust.LAB_TYPES or cleared is not None, scrub=scrub)
+    found += medicines.checks
+    extra = _medicines_left(medicines, rep) | {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited, "speaker_marks": ideas.shows_speakers(masked), "date_order": order}
     _whose(root, profile, lines, extra, rep)
     reads = []
     rec = to_record(ex, scrub, reads, order) | _authored(entry)
@@ -1335,10 +1381,12 @@ class Batch:
     `model` is the transcriber's, or None when there is none.
     `promised` maps each document that may be read to how it goes (`sending.way`): the ones a page named and checked.
     Any other, or one that would go another way by its turn, is skipped. Naming them so doesn't read any again.
-    A run without a page's promise holds what it sends to what held when it began (`hold`)."""
+    A run without a page's promise holds what it sends to what held when it began (`hold`).
+    `again`: the page's button to send papers again whose paid reply couldn't be used, as naming them does."""
 
-    def __init__(self, cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_types=None, limit=None, reading=None, promised=None):
+    def __init__(self, cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_types=None, limit=None, reading=None, promised=None, again=False):
         self.root = root = cfg.data_root
+        self.again = again
         self.reading = reading  # note_reading.Reading: the one named document is a local note, verified or not
         self._listed: tuple[bytes | None] | None = None  # what `read_lists` last read
         self.inv = Inventory.load_or_empty(root / "private" / "inventory.json")
@@ -1456,13 +1504,13 @@ class Batch:
             return "not in the inventory"
         if self.reading is None:
             if any((root / "verified").glob(f"*/{doc_id}.json")):
-                return "already verified"
+                return ALREADY_VERIFIED
             if self.named and (who := taken_out(root, doc_id)):
                 return f"taken out of {who}'s records as somebody else's; put it back or file it under its owner on Review first"
             if self.named and has_open_reading(root, doc_id):
                 return "results read from its note wait on Review; verify them or set the reading aside there"
         if not self.named and is_staged(root, doc_id):
-            return "already staged; name it to extract again"
+            return ALREADY_STAGED
         if entry.kind == IMAGE and not entry.is_document and not entry.missing:
             return UNDECIDED_PICTURE if entry.undecided_picture else DECLINED_PICTURE
         if entry.problem == TOO_LARGE and not entry.missing:
@@ -1472,7 +1520,7 @@ class Batch:
         if entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):
             return "every page is blank" if entry.source_kind == BLANK else "pages not classified; run the inventory again"
         if (
-            not self.named and self.model is not None and uses_gemini(entry, self.text_as_note)
+            not self.named and not self.again and self.model is not None and uses_gemini(entry, self.text_as_note)
             and is_rejected(root, doc_id, entry.sha256, self.model, entry.approved)
         ):
             return REJECTED_SKIP
@@ -1657,20 +1705,22 @@ def run_extract(
     reading=None,
     second_transcriber: Transcriber | None = None,
     promised: dict[str, str] | None = None,
+    again: bool = False,
 ) -> ExtractReport:
     """Extract the given documents (again, if already staged), or every inventoried one not yet staged or verified.
 
     `engine` is the local OCR engine for scans: RapidOCR unless a test hands in another.
     With `text_as_note=True`, text, Word and web-page files are staged locally as scrubbed notes without calling Gemini.
     `reading` (note_reading.Reading) reads its one local note for results; only the page's confirm screen makes one.
-    `promised` holds the run to the documents a page named, each going as it said (Batch).
+    `promised` holds the run to the documents a page named, each going as it said (Batch); `again` sends the ones among them
+    whose earlier reply couldn't be used.
     `second_transcriber` is the owner's second model; it is used only once it and `transcriber` have passed the reading test.
     """
     root = cfg.data_root
     engine = engine or make_engine()
     rep = ExtractReport()
     batch = Batch(cfg, transcriber.model if transcriber is not None else None, doc_ids,
-                  text_as_note=text_as_note, file_types=file_types, limit=limit, reading=reading, promised=promised)
+                  text_as_note=text_as_note, file_types=file_types, limit=limit, reading=reading, promised=promised, again=again)
     inv, wanted, skip_reason = batch.inv, batch.wanted, batch.skip_reason
     batch.read_lists()
     for doc_id in batch.waiting_pictures:
@@ -1686,7 +1736,7 @@ def run_extract(
             to_read.append(doc_id)
     batch.hold(to_read)
 
-    total = len(to_read)
+    total = rep.to_read = len(to_read)
     if on_progress is not None:
         on_progress(0, total)
     if cancel is not None and hasattr(transcriber, "cancel"):
@@ -1702,8 +1752,15 @@ def run_extract(
     logged: set[tuple[str, int | None]] = set()  # one traceback per kind of Gemini error, not one per document
 
     def waiting(after: int) -> int:
-        """The documents after `after` that the loop would have gone on to read: what a stop leaves for the next run."""
-        return sum(1 for d in to_read[after + 1:] if skip_reason(d) is None)
+        """The documents after `after` that the loop would have gone on to read: what a stop leaves for the next run.
+        The others are skipped with their reason, as the loop would have done."""
+        left = 0
+        for d in to_read[after + 1:]:
+            if (reason := skip_reason(d)) is None:
+                left += 1
+            else:
+                rep.skip(d, reason)
+        return left
 
     for idx, doc_id in enumerate(to_read):
         if cancel is not None and cancel.is_set():
@@ -1763,6 +1820,7 @@ def run_extract(
                 if failed is None:
                     in_a_row = 0
                 else:
+                    rep.unanswered[failed.kind] = rep.unanswered.get(failed.kind, 0) + 1
                     if on_error and (failed.kind, failed.code) not in logged:  # Gemini's own words, once per kind
                         logged.add((failed.kind, failed.code))
                         rep.problems.append(f"{failed}: Gemini's answer in {on_error(failed.__cause__ or failed)}")
@@ -1805,6 +1863,8 @@ def summary(rep: ExtractReport) -> list[str]:
         lines.append(f"  {rep.uncited_lines} line(s) of text documents hold a number that no row cites.")
     if rep.unread_lines:
         lines.append(f"  {rep.unread_lines} printed line(s) that look like a result weren't read. Review shows them.")
+    if rep.unread_medicines:
+        lines.append(f"  {rep.unread_medicines} printed line(s) didn't match what was read of medicines and allergies. Review shows them, to compare with the paper.")
     if rep.unread_rows:
         lines.append(f"  {rep.unread_rows} results-table row(s) on PDF or scan pages hold a number that no row read.")
     if rep.checks:

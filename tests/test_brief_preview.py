@@ -291,7 +291,8 @@ def test_earlier_questions_are_asked_about_on_the_page_and_the_preview_before_a_
     brief_agent.save_owner_questions(fx.data_root, "pa", ["Older one", "Older two"], "2020-01-02")
     for url in ("/briefs?profile=pa", "/briefs/pa/preview"):
         html = client.get(url).text
-        assert "Still want to ask these?" in html and html.count('value="keep"') == 2 and "yours, from 2020-01-02" in html
+        assert "Still want to ask these?" in html and html.count('value="keep"') == 2
+        assert f"yours, from {'2 Jan 2020' if 'preview' in url else '2020-01-02'}" in html
     assert "Older one" not in html.split("Still want to ask these?")[0]  # not in the printed list
     assert "Older one" not in client.get("/briefs?profile=pa").text.split("<textarea", 1)[1].split("</textarea>")[0]
 

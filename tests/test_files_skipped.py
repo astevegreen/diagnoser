@@ -90,7 +90,7 @@ def test_home_issues_and_medications_say_so_until_it_opens(held):
     for path in ("/?profile=pa", "/medications?profile=pa"):
         html = c.get(path).text
         assert "Confirm current list" not in html and "Confirm: nothing" not in html and 'name="shown"' not in html
-    assert "Latecillin" not in {i["name_entered"] for i in medications.page_model(held.data_root, "pa")["all_items"]}
+    assert "Latecillin" not in {i["name_entered"] for i in medications.load(held.data_root, "pa").items.values()}
     held.open()
     for path in ("/?profile=pa", "/issues?profile=pa", "/medications?profile=pa"):
         assert "couldn't be opened" not in text(c, path)

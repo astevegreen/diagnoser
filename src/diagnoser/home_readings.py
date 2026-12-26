@@ -270,7 +270,9 @@ def _taken_at(form: dict, now: datetime) -> str:
         raise UserError("the time isn't a real time; type it as HH:MM, such as 07:30 or 19:30")
     taken = f"{raw}T{int(m.group(1)):02d}:{m.group(2)}"
     if _in_future(taken, now):
-        raise UserError("the date and time are in the future")
+        here = now.astimezone(dates.LOCAL_ZONE)
+        raise UserError(f"{dates.day_words(raw)} at {taken[11:]} hasn't come yet. This computer's clock says {here:%H:%M} on "
+                        f"{dates.day_words(here.date().isoformat())}. Check the date and the time; after noon, 7:30 is 19:30")
     return taken
 
 

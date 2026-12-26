@@ -8,7 +8,7 @@ import sqlite3
 import pymupdf
 import pytest
 
-from diagnoser import extract, fixtures, inventory, not_mine, rebuild, review, sending, setup_page, whose_peek
+from diagnoser import extract, fixtures, inventory, keystore, not_mine, rebuild, review, sending, setup_page, whose_peek
 from diagnoser.errors import UserError
 from test_add_new_papers import POST, _client, _scan
 from test_review import _form
@@ -206,7 +206,7 @@ def test_a_file_error_at_one_paper_leaves_no_old_database_for_the_others(shared,
     real = not_mine._Steps.remove
     monkeypatch.setattr(not_mine._Steps, "remove", lambda self, path: (_ for _ in ()).throw(PermissionError(13, "held")) if path.stem == ids["two"] else real(self, path))
     r = shared.page.post("/inventory/move", data={"pick": [ids["one"], ids["two"]], "to": "pa"}, headers=POST)
-    assert r.headers["location"] == "/inventory?msg=papers_some"
+    assert r.headers["location"] == "/inventory?msg=papers_partly"
     page = shared.page.get(r.headers["location"]).text
     assert "couldn&#39;t be written just now" in page or "couldn't be written just now" in page
     conn = sqlite3.connect(shared.ctx.cache_db)
@@ -242,6 +242,7 @@ def _slow(monkeypatch):
 def test_papers_there_was_no_time_to_look_at_are_named_and_looked_at_before_any_is_sent(shared, monkeypatch):
     _all_hers(shared)
     sending.set_authors(shared.data_root, dict.fromkeys(shared.ids.values(), "provider"))
+    monkeypatch.setattr(keystore, "has_gemini_key", lambda: True)  # without one, the page offers no button for a PDF
     _slow(monkeypatch)
     page = shared.page.get("/setup/run/extract").text
     left = int(re.search(r'id="whose-left"[^>]*><strong>(\d+) paper', page).group(1))
@@ -253,7 +254,7 @@ def test_papers_there_was_no_time_to_look_at_are_named_and_looked_at_before_any_
 
     def press(page):
         f = fields(page)
-        shown = setup_page.parse_shown(f["shown_pages"], f["shown_second_model"], f["shown_files"], None, f["shown_doubts"])
+        shown = setup_page.parse_shown(f["shown_pages"], f["shown_second_model"], f["shown_files"], doubts=f["shown_doubts"])
         monkeypatch.setattr(extract, "run_extract", lambda *a, **k: pytest.fail("papers were sent"))
         setup_page.run_extract_action(shared.state, shared.cfg, object(), shown=shown)
 

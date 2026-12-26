@@ -30,6 +30,7 @@ class Block:
     upkeep: list[dict] = field(default_factory=list)
     unchecked: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    later: list[dict] = field(default_factory=list)  # {"text", "href"}: something to do when they like, never due
     checked: list[str] = field(default_factory=list)
     checked_at: str = ""
     database: bool = True  # False: it is missing or behind, and the block links to Update database
@@ -212,6 +213,9 @@ def _health(state, block: Block, root: Path, profile: str, events_ok: bool) -> N
             block.checked.append("medication list confirmation")
             if block.database and not med["reconcile"]:
                 block.checked.append("medication differences to sort out")
+        if n := len(med["papers"]):
+            block.later.append({"text": f"{'A paper names' if n == 1 else f'{n} papers name'} medicines you can compare with your list, when you like.",
+                                "href": f"/medications?profile={profile}#paper-medicines"})
         if n := len(med["reconcile"]):
             block.health.append({"text": f"{n} medication difference{'' if n == 1 else 's'} to sort out",
                                  "href": f"/medications?profile={profile}#reconcile"})

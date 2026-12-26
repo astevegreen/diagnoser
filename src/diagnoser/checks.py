@@ -213,6 +213,17 @@ def range_unit(text: str | None) -> str | None:
     return m.group(len(m.groups())) if m else None
 
 
+def range_ends_inside(text: str | None) -> bool:
+    """Whether a one-sided range takes in its own bound: "≤14", "<=14" and "< or equal to 14" do, "<14" doesn't."""
+    return bool(re.match(r"[≤≥]|[<>]\s*(?:/?\s*=|or\b)", _clean_range(text), re.IGNORECASE))
+
+
+def range_in_another_unit(unit: str | None, text: str | None) -> bool:
+    """Whether a range is printed with a unit of its own that isn't the result's, so its bounds are in another scale."""
+    printed = range_unit(text)
+    return bool(_unit_canon(unit) and _unit_canon(printed)) and not same_unit(unit, printed)
+
+
 def _unit_canon(u: str | None) -> str:
     """One spelling per unit: case, µ/μ/u, mcg/ug, spaces and brackets dropped; `Units/L` is `u/l`, `seconds` is `sec`."""
     s = re.sub(r"[()\[\]{}]", "", unit_key(u)).strip(_PUNCT)

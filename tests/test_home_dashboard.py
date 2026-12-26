@@ -601,6 +601,41 @@ def _quick_note_setup(fx):
     return root, c, sent
 
 
+def _later(monkeypatch, seconds):
+    """The clock of the saved entries, moved on."""
+    at = (datetime.now(timezone.utc) + timedelta(seconds=seconds)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    monkeypatch.setattr(events, "now", lambda: at)
+
+
+@pytest.mark.parametrize("where", ["home", "issues"])
+def test_a_second_press_logs_nothing_and_the_same_check_in_minutes_later_is_kept(fx, monkeypatch, where):
+    root, c, sent = _quick_note_setup(fx)
+    url = "/home/quick-note/pa" if where == "home" else "/issues/pa"
+    sent = {k: v for k, v in sent.items() if k != "form_id"} | {"action": "confirm" if where == "home" else "checkin"}
+    first, again = (c.post(url, data=sent, headers=POST) for _ in range(2))
+    assert first.status_code == again.status_code == 303 and first.headers["location"] == again.headers["location"]  # the same Undo
+    assert len(issues.load(root, "pa").ordered_checkins()) == 1
+    c.post(url, data=sent | {"severity": "7"}, headers=POST)  # another answer is another check-in, however soon
+    assert len(issues.load(root, "pa").ordered_checkins()) == 2
+    _later(monkeypatch, 180)
+    c.post(url, data=sent, headers=POST)
+    assert len(issues.load(root, "pa").ordered_checkins()) == 3
+
+
+def test_check_in_saved_is_said_only_while_the_check_in_is_on_that_persons_log(fx):
+    root, c, sent = _quick_note_setup(fx)
+    at = c.post("/home/quick-note/pa", data=sent, headers=POST).headers["location"]
+    [checkin] = issues.load(root, "pa").ordered_checkins()
+    bare = at.partition("#")[0]
+    assert "Check-in saved." in c.get(at).text
+    for other in (bare.replace("profile=pa", "profile=pb"), "/?profile=pa&msg=checkin_logged", f"/?profile=pa&msg=checkin_logged&undo=ev-{'0' * 16}"):
+        page = c.get(other).text
+        assert "Check-in saved." not in page and "Undo this check-in" not in page, other
+    c.post("/issues/pa", data={"action": "remove_checkin", "checkin_id": checkin["event_id"]}, headers=POST)
+    page = c.get(at).text  # the way back in the browser, or a reload, after the Undo
+    assert "Check-in saved." not in page and "Undo this check-in" not in page
+
+
 def _cant_read(*args, **kwargs):
     raise PermissionError(13, "Access is denied")
 

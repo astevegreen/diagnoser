@@ -167,6 +167,32 @@ _MONTH_YEAR_RE = re.compile(r"(0?[1-9]|1[0-2])[/-]([0-9]{4})")
 _NAMED_MONTH_RE = re.compile(rf"(?:([0-9]{{1,2}})(?:st|nd|rd|th)?\s+)?{_MONTH_NAME}(?:\s+([0-9]{{1,2}})(?:st|nd|rd|th)?)?,?\s+([0-9]{{4}})", re.IGNORECASE)
 
 
+_DAY_IN_TEXT_RE = re.compile(r"(?<![A-Za-z0-9-])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![A-Za-z0-9-])")
+
+
+def day_words(value):
+    """A date as a person reads it, with the month as a word: "2027-03-06" is "6 Mar 2027" and "2027-03" is "Mar 2027", in
+    English whatever the computer's language. Each full date inside a longer text is written so too, and anything else is
+    left as it is. For a page and the printed brief only: what is stored, typed or read by an agent stays `YYYY-MM-DD`."""
+    if not isinstance(value, str):
+        return value
+
+    def said(m: re.Match) -> str:
+        if not is_iso_day(m.group()):
+            return m.group()
+        year, month, day = m.group().split("-")
+        return f"{int(day)} {_MONTHS[int(month) - 1].capitalize()} {year}"
+
+    if date_precision(value) == "month":
+        return f"{_MONTHS[int(value[5:]) - 1].capitalize()} {value[:4]}"
+    return _DAY_IN_TEXT_RE.sub(said, value)
+
+
+def not_yet(value: str, today: str | None = None) -> str:
+    """How a refused date that lies ahead is named: spelled out, so that a day and a month typed the wrong way round show."""
+    return f"{day_words(value)} hasn't come yet (today is {day_words(today or date.today().isoformat())})"
+
+
 def date_precision(value: str | None) -> str | None:
     """`day`, `month` or `year` for a real date kept as `YYYY-MM-DD`, `YYYY-MM` or `YYYY`; None for anything else."""
     if is_iso_day(value):

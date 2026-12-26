@@ -228,7 +228,8 @@ target = "med-current"
 title = "What's being taken"
 text = """
 The list shows what is taken now, with the dose and since when. Further down, past medicines keep their
-dates, so the log shows what was taken when the problem started.
+dates, so the log shows what was taken when the problem started. When a paper you checked names a medicine,
+**Medicines your papers name** lets you compare it with this list.
 """
 
 [[chapter.step]]

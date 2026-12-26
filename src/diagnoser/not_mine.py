@@ -401,12 +401,23 @@ def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", 
     return out
 
 
+def _marks(files: dict) -> list[dict]:
+    """What was doubted about a medicine's own words, still to be said beside it when a checked paper is checked again, as
+    after a correction (`review.reopen`)."""
+    from diagnoser import paper_medicines
+
+    seen = [m for kept in (files.get("staging"), files.get("verified")) if kept for m in paper_medicines.marked(kept)]
+    return [m for i, m in enumerate(seen) if m not in seen[:i]]
+
+
 def _filed(data: dict, away: dict, to: str) -> dict:
     """The staging file of a paper as it waits for the person it was filed under."""
     left = (*_ASKED, AWAY, CAME, "dismissed_at", "dismissed_machine", "revisions")  # the last: another person's earlier versions
     new = {k: v for k, v in data.items() if k not in left}
     if away["files"]["verified"] is not None:  # its warnings were answered then, and its rows may have moved since they were made
         new["checks"] = []
+        new.pop("unread_medicines", None)
+        new["medicine_marks"] = _marks(away["files"])
     return new | {"status": "staged", "profile": to, BY_HAND: True, CAME: away}
 
 
@@ -477,21 +488,23 @@ def put_back(root: Path, profile: str, doc_id: str, machine: str, now: str | Non
     return counts
 
 
-def rescrub(data: dict, scrub: Callable[[dict], dict], text: Callable[[str], str]) -> bool:
+def rescrub(data: dict, scrub: Callable[[dict], dict], text: Callable[[str], str], quoted: Callable[[dict], object]) -> bool:
     """Mask a detail that was just listed in the files a paper came from too (`review.mask_and_rescrub`), since "Put it back"
-    writes them as they are. A checked one that held it waits on Review again then: no person has seen it so."""
+    writes them as they are. A checked one that held it waits on Review again then: no person has seen it so. `quoted` masks
+    what else a staging file quotes from the page, its draft included."""
     changed = False
     for block in _trail(data, False):
         files = block["files"]
         staging, verified = files.get("staging"), files.get("verified")
         if verified is not None and (new := scrub(verified)) != verified:
-            files["verified"] = None
-            staging = files["staging"] = {k: v for k, v in (staging or {}).items() if k not in ("review", "reopened", "verified_at", CAME)} | {
-                "doc_id": data.get("doc_id"), "profile": block["profile"], "status": "staged", "checks": [],
+            marks, files["verified"] = _marks(files), None
+            staging = files["staging"] = {k: v for k, v in (staging or {}).items() if k not in ("review", "reopened", "verified_at", "unread_medicines", CAME)} | {
+                "doc_id": data.get("doc_id"), "profile": block["profile"], "status": "staged", "checks": [], "medicine_marks": marks,
                 "record": {k: v for k, v in new.items() if k not in review._META}}
             changed = True
         elif staging is not None and isinstance(staging.get("record"), dict):
             old = json.dumps(staging, sort_keys=True)
+            quoted(staging)
             was = review.record_hash(staging["record"])
             staging["record"] = scrub(staging["record"])
             draft = staging.get("review")

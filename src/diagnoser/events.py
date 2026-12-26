@@ -21,11 +21,16 @@ import json
 import os
 import re
 import secrets
+import threading
 from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.layout import PROFILE, iter_files
+
+# Held from reading the medication log to writing what was decided by it, by the page's saves and the phone's import (which runs beside
+# the page). It holds back this process alone; the other computer writes its own files.
+WRITE = threading.RLock()
 
 
 def now() -> str:

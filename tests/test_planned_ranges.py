@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import brief, events, medications, phone, regimen, trends
+from diagnoser.dates import day_words
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve.app import ServeState, create_app
 
@@ -21,6 +22,11 @@ ORIGIN = f"http://127.0.0.1:{PORT}"
 def day(n: int) -> str:
     """`n` days from today (negative: in the past)."""
     return (date.today() + timedelta(days=n)).isoformat()
+
+
+def said(n: int) -> str:
+    """That day as the page shows it, "6 Mar 2027"."""
+    return day_words(day(n))
 
 
 def ev(kind, n=0, **fields):
@@ -160,13 +166,16 @@ def test_a_plan_needs_an_open_course_and_a_change_after_its_end_is_skipped():
 
 
 @pytest.mark.parametrize("start, precision, first", [
-    ("2027-01", "month", "2027-01"),       # the month may begin after the range's first day: the logged start stands
+    ("2027-01", "month", "2027-01-10"),    # some time that month: from the range's first day, and `said_start` keeps the month
+    ("2027", "year", "2027-01-10"),
     ("2026-12", "month", "2027-01-10"),    # surely before the range: the range's first day
     (None, "unknown", "2027-01-10"),       # an unknown start says nothing
 ])
-def test_a_vague_start_stands_only_where_the_order_is_unclear(start, precision, first):
+def test_a_start_before_the_range_counts_from_its_first_day(start, precision, first):
     log = replay(added(), started(start, precision=precision), planned(plan(("2027-01-10", "2027-01-31"))))
-    assert log.effective()[0]["start_date"] == first
+    (piece,) = log.effective()
+    assert piece["start_date"] == first
+    assert regimen.said_start(piece) == ((start, precision) if start and start.startswith("2027") else (first, "day"))
 
 
 def test_check_tries_a_plan_without_changing_the_log():
@@ -286,8 +295,8 @@ def test_adding_with_planned_dates_starts_on_the_first_day_and_shows_them(fx):
     assert (log.open[item_id]["start_date"], log.open[item_id]["start_precision"]) == (day(-3), "day")
     assert log.plan(item_id) == ((day(-3), day(3)), (day(10), day(20)))  # sorted by date
     page = c.get(r.headers["location"]).text
-    assert f"since {day(-3)}, until {day(3)}" in page
-    assert f"Planned dates: {day(-3)} to {day(3)}; {day(10)} to {day(20)}" in page
+    assert f"since {said(-3)}, until {said(3)}" in page
+    assert f"Planned dates: {said(-3)} to {said(3)}; {said(10)} to {said(20)}" in page
     assert 'name="plan_from_4"' in page  # the plan form offers blank rows after the saved ones
 
 
@@ -302,7 +311,7 @@ def test_adding_without_planned_dates_writes_no_plan(fx):
     ({"plan_from_1": "2027-01-31", "plan_to_1": "2027-01-10"}, "ends before it starts"),
     ({"plan_from_1": "2027-01-10", "plan_to_1": "2027-01-31", "plan_from_2": "2027-01-20", "plan_to_2": "2027-02-10"}, "overlap"),
     ({"plan_from_1": "2026-01-10", "plan_to_1": "2026-01-31", "date": "2026-03-01"}, "end before the item"),
-    ({"plan_from_1": "2027-01-10", "plan_to_1": "2027-01-31", "date": "2027-03-01"}, "that date is after today"),
+    ({"plan_from_1": "2027-01-10", "plan_to_1": "2027-01-31", "date": "2027-03-01"}, "hasn&#39;t come yet"),
 ])
 def test_planned_dates_that_dont_fit_are_refused_and_nothing_is_written(fx, rows, reason):
     r = post(client(fx), {"action": "add", "name": "Exampleject", "item_kind": "rx"} | rows)
@@ -341,8 +350,8 @@ def test_the_page_splits_current_planned_for_later_and_ended(pfx):
     page = c.get("/medications").text
     current = page.split('id="confirm"', 1)[1].split("</form>", 1)[0]
     assert "Examplestatin" in current and "Exampleject" not in current and "Examplecillin" not in current
-    assert "Planned, not taken today" in page and f"next from {day(5)}" in page
-    assert f"(planned dates ended {day(-1)})" in page and "Or extend its planned dates" in page
+    assert "Planned, not taken today" in page and f"next from {said(5)}" in page
+    assert f"(planned dates ended {said(-1)})" in page and "Or extend its planned dates" in page
     assert "planned dates</td>" in page  # the history says why a planned piece ended
 
 
@@ -521,7 +530,7 @@ def test_a_stop_before_the_first_planned_day_shows_as_never_taken(fx, one_save):
     assert row["never_taken"] and (row["stop"], row["stop_reason"]) == (day(-10), "changed my mind")
     assert model["current"] == model["planned"] == [] and model["never_taken"] == {item_id}
     past = c.get("/medications").text.split('id="past"', 1)[1]
-    assert "never taken</strong>" in past and f"stopped {day(-10)}" in past and "changed my mind" in past
+    assert "never taken</strong>" in past and f"stopped {said(-10)}" in past and "changed my mind" in past
 
     # Nowhere does it count as taken.
     log = issues.load(fx.data_root, P).regimen

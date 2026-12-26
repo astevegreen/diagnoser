@@ -44,7 +44,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from diagnoser import allergy_words, docname, events, rowkey, set_ranges
-from diagnoser.dates import local_day
+from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, iter_files
 from diagnoser.records import RECORD_COLUMNS
@@ -65,16 +65,6 @@ _NOT_THEIRS = frozenset({
 _NOT_WORDS = frozenset({"id", "ts", "kind", "key", "row_key", "table", "scope", "status", "action", "via", "by", "machine"})  # names and codes
 _NO_TEXT = frozenset({"date", "precision", "source", "item_kind"})  # beside "NKDA" in one entry, these add nothing to it
 _WHERE = (("regimen", "your medicines"), ("issue", "your issues"), ("checkin", "a check-in"), ("phone", "a phone note"), ("exclusion", "what you ruled out"))
-_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-
-
-def day_words(day: str) -> str:
-    """"25 Dec 2026", in English whatever the computer's language."""
-    try:
-        d = date.fromisoformat(day)
-    except ValueError:
-        return day
-    return f"{d.day} {_MONTHS[d.month - 1]} {d.year}"
 
 
 def nka_words(day: str) -> str:

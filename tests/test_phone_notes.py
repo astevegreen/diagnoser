@@ -140,7 +140,7 @@ def test_a_note_that_waited_months_still_takes_the_phones_day(fx):
 @pytest.mark.parametrize("edits, why", [
     ({"issue_id": ""}, "pick the issue"), ({"issue_id": SHOULDER}, "pick the issue"), ({"severity": "11"}, "whole number from 0 to 10"),
     ({"notes": f"saw {OWNER}"}, "an identifier is in the notes"), ({"treatment": "call 212-555-0177"}, "an identifier is in the treatment"),
-    ({"checkin_date": "2999-01-01"}, "in the future"), ({"notes": "x" * 1001}, "longer than 1000"),
+    ({"checkin_date": "2999-01-01"}, "1 Jan 2999 hasn't come yet"), ({"notes": "x" * 1001}, "longer than 1000"),
     ({"note": "ev-0000000000000000"}, "isn't waiting any more"),
 ])
 def test_a_form_that_isnt_right_logs_nothing_and_the_note_still_waits(fx, edits, why):

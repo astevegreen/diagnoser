@@ -138,6 +138,23 @@ def test_a_checkin_can_be_undone_and_brought_back(fx):
     assert c.post("/issues/pa", data={"action": "remove_checkin", "checkin_id": "ev-0000000000000000"}, headers=POST).status_code == 422
 
 
+def test_issues_says_check_in_saved_only_while_it_is_there(fx):
+    c = _client(fx)
+    _issue(c)
+    at = c.post("/issues/pa", data={"action": "checkin", "issue_id": _issue_id(fx), "severity": "4"}, headers=POST).headers["location"]
+    page = c.get(at).text
+    assert "Check-in saved." in page and "Undo this check-in" in page
+    ev_id = at.split("undo=")[1]
+    for other in (at.replace("profile=pa", "profile=pb"), "/issues?profile=pa&msg=checkin_logged", at.replace(ev_id, "ev-" + "0" * 16)):
+        page = c.get(other).text
+        assert "Check-in saved." not in page and "Undo this check-in" not in page, other
+    c.post("/issues/pa", data={"action": "remove_checkin", "checkin_id": ev_id}, headers=POST)
+    page = c.get(at).text  # the way back in the browser, or a reload, after the Undo
+    assert "Check-in saved." not in page and "Undo this check-in" not in page
+    c.post("/issues/pa", data={"action": "restore_checkin", "checkin_id": ev_id}, headers=POST)
+    assert "Check-in saved." in c.get(at).text
+
+
 def test_a_removed_checkin_leaves_the_cache_and_comes_back(fx):
     c = _client(fx)
     _issue(c)
@@ -181,7 +198,7 @@ def test_a_checkin_can_be_dated_to_an_earlier_day(fx):
     assert 'name="checkin_date"' in page and f'max="{date.today().isoformat()}"' in page
 
 
-@pytest.mark.parametrize("delta, why", [(-1, "future"), (issues.BACKDATE_DAYS + 1, "at most")])
+@pytest.mark.parametrize("delta, why", [(-1, "8 Dec 2026 hasn't come yet .today is 7 Dec 2026"), (issues.BACKDATE_DAYS + 1, "at most")])
 def test_a_checkin_date_out_of_bounds_is_refused(delta, why):
     today = date(2026, 12, 7)
     with pytest.raises(UserError, match=why):

@@ -103,7 +103,7 @@
       {% set too = copies and asked == r.id %}
       <tr>
         <td class="nowrap">{{ r.when }}</td><td>{{ r.sign.label }}</td><td class="nowrap">{{ r.value }}</td><td>{{ r.details }}</td>
-        <td><form method="post" class="inline" action="{{ post_to }}"><input type="hidden" name="action" value="restore"><input type="hidden" name="sign" value="{{ r.sign.key }}"><input type="hidden" name="reading_id" value="{{ r.id }}">{% if too %}<input type="hidden" name="again" value="{{ copies }}">{% endif %}<button type="submit" class="secondary" aria-label="Bring back {{ r.sign.label }} {{ r.value }}, {{ r.when }}">{{ "Bring it back too" if too else "Bring it back" }}</button></form></td>
+        <td><form method="post" class="inline" action="{{ post_to }}"><input type="hidden" name="action" value="restore"><input type="hidden" name="sign" value="{{ r.sign.key }}"><input type="hidden" name="reading_id" value="{{ r.id }}">{% if too %}<input type="hidden" name="again" value="{{ copies }}">{% endif %}<button type="submit" class="secondary undo" aria-label="Bring back {{ r.sign.label }} {{ r.value }}, {{ r.when }}">{{ "Bring it back too" if too else "Bring it back" }}</button></form></td>
       </tr>
       {% endfor %}
     </table>

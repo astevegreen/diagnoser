@@ -79,14 +79,14 @@ def test_a_malformed_profiles_file_is_named_on_the_page(fx, client, data):
 
 
 @pytest.mark.parametrize("damage", ["not a database", "cut short"])
-def test_a_damaged_cache_says_to_rebuild_and_rebuild_replaces_it(fx, client, damage):
+def test_a_damaged_cache_names_the_button_and_a_rebuild_replaces_it(fx, client, damage):
     write_demo_history(fx)
     run_rebuild(fx.ctx, fx.cfg)
     db = fx.ctx.cache_db
     db.write_bytes(b"not a database " * 400 if damage == "not a database" else db.read_bytes()[:8192])
     for url in ("/trends", "/duplicates", "/mappings", "/medications"):
         r = client.get(url)
-        assert r.status_code == 503 and "diagnoser rebuild" in r.text, url
+        assert r.status_code == 503 and "Update database on Setup" in r.text and "uv run" not in r.text, url
         assert r.headers["content-security-policy"] == CSP
     r = client.post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "status": "closed"}, headers=POST)
     assert r.status_code == 503

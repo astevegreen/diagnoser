@@ -47,8 +47,8 @@ def test_the_review_page_names_the_person_and_says_what_hiding_does(fx):
 
 
 @pytest.mark.parametrize(("n", "line", "link"), [
-    (1, "1 difference between this list and the patient's papers is not checked yet", "Check it under"),
-    (3, "3 differences between this list and the patient's papers are not checked yet", "Check them under"),
+    (1, "1 difference between this list and the patient's papers is not checked yet", "Check it on Medications"),
+    (3, "3 differences between this list and the patient's papers are not checked yet", "Check them on Medications"),
 ])
 def test_the_brief_says_what_is_still_to_compare_and_the_screen_says_where(fx, monkeypatch, n, line, link):
     run_rebuild(fx.ctx, fx.cfg)
@@ -57,7 +57,7 @@ def test_the_brief_says_what_is_still_to_compare_and_the_screen_says_where(fx, m
     monkeypatch.setattr(brief, "current", lambda *a, **kw: b)
     saved, screen = _text(brief.render_html(b)), _client(fx).get("/briefs/pa/preview").text
     assert line in saved and link not in saved and "reconciled" not in saved
-    assert line in _text(screen) and link in _text(screen) and 'href="/medications?profile=pa#reconcile"' in screen
+    assert line in _text(screen) and link in _text(screen) and 'href="/medications?profile=pa#paper-medicines"' in screen
 
 
 def test_a_saved_brief_says_how_many_pages_are_the_summary(fx):

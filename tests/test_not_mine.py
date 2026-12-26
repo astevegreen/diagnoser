@@ -247,3 +247,19 @@ def test_the_pages_say_what_stays_and_how_to_undo_a_move(paper):
     assert "Put it back there, as it was before." in page.get(f"/review/pb/{paper.doc}/not-mine").text
     review.verify(paper.data_root, "pb", paper.doc, _form(review.screen(paper.data_root, "pb", paper.doc)), "desktop")
     assert "as it was before" not in page.get(f"/review/pb/{paper.doc}/not-mine").text  # it would have to be checked again
+
+
+def test_a_name_in_a_quoted_line_is_masked_in_a_paper_that_comes_back(rfx):  # noqa: F811
+    """The lines Review quotes from the page, and the boxes filled in from one, are masked in the kept files too."""
+    root, doc = rfx.data_root, _id(rfx, "letterhead")
+    rfx.doc, path = doc, review.staging_path(root, "pa", doc)
+    line = {"page": 1, "about": "medicine", "line": "Samplezole 5 mg from Dr Quennell Osterby", "missing": "Samplezole"}
+    path.write_text(not_mine._dump(json.loads(path.read_text(encoding="utf-8")) | {
+        "unread_medicines": [line], "unread_lines": [{"page": 1, "id": 123456, "line": "Osterby 4.2 mmol/L"}],
+        "allergy_lines": [{"table": "med_mentions", "index": 0, "word": "no", "line": "No allergies, Quennell Osterby"}]}), encoding="utf-8")
+    not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+    review.mask_and_rescrub(root, "pa", "Quennell Osterby", "names", "desktop")
+    assert not any(b"Osterby" in raw for raw in _bytes(rfx).values())
+    not_mine.put_back(root, "pa", doc, "desktop")
+    back = json.loads(path.read_text(encoding="utf-8"))
+    assert back["unread_medicines"] == [{"page": 1, "about": "medicine"}] and back["masked"] == 1

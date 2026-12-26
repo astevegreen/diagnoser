@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from diagnoser.serve import banner_links
+from diagnoser.serve.page_words import page_words
 
 TASK_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 TASK_ACTIONS = frozenset({"inventory", "extract", "import", "refs", "backup", "reading-test"})
@@ -34,10 +35,13 @@ class TaskState:
     error: str = ""
     next_href: str = ""  # where the task page sends the owner next, with its label (serve/results.py)
     next_label: str = ""
+    ended: str = ""  # what the run came to, where "3 of 3 files done" would count files that were only tried
     cancel_event: threading.Event = field(default_factory=threading.Event)
     started_at: float = field(default_factory=time.monotonic)
 
     def progress_text(self) -> str:
+        if self.ended:
+            return self.ended
         if self.unit == "percent":
             return f"{self.done}% done"
         if self.total == 0:  # nothing counted yet, or it ended before there was anything to count
@@ -47,7 +51,7 @@ class TaskState:
 
     def to_dict(self, redact_fn: Callable[[str], str] | None = None) -> dict[str, Any]:
         def _red(text: str) -> str:
-            return redact_fn(text) if (redact_fn is not None and text) else text
+            return page_words(redact_fn(text) if (redact_fn is not None and text) else text)
 
         return {
             "task_id": self.task_id,
@@ -105,8 +109,10 @@ def update_progress(state: Any, task_id: str, done: int, total: int) -> None:
     state.touch()
 
 
-def finish_task(state: Any, task_id: str, *, status: str, summary: str = "", error: str = "", next_step: tuple[str, str] | None = None) -> None:
-    """`next_step`: (address, label) of the page to go on to, when how it ended decides that."""
+def finish_task(state: Any, task_id: str, *, status: str, summary: str = "", error: str = "", next_step: tuple[str, str] | None = None,
+                papers: tuple[int, int] | None = None) -> None:
+    """`next_step`: (address, label) of the page to go on to, when how it ended decides that. `papers`: how many were read, and
+    of how many, for a run that reads them: the page then counts those, not the files it tried."""
     with state._lock:
         task = state.tasks.get(task_id)
         if task is not None:
@@ -115,7 +121,10 @@ def finish_task(state: Any, task_id: str, *, status: str, summary: str = "", err
             task.error = error
             if next_step is not None:
                 task.next_href, task.next_label = next_step
-            if status == "completed" and task.total > 0 and task.done < task.total:
+            if papers is not None and papers[1]:
+                task.done, task.total = papers
+                task.ended = f"{papers[0]} of {papers[1]} paper{'' if papers[1] == 1 else 's'} read"
+            elif status == "completed" and task.total > 0 and task.done < task.total:
                 task.done = task.total
     state.touch()
 

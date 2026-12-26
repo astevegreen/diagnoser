@@ -104,6 +104,7 @@ def test_a_reopened_tabular_document_gets_the_full_screen(fx):
     assert (after["tabular_full"], len(after["labs"])) == (True, 15)
     page = client.get(f"/review/pa/{later}").text
     assert "Full table review" in page and "10-row spot check" not in page
+    assert "The app can miss an allergy. Compare the allergies with the paper yourself." in page
     drops = [a["name"] for tag, a in _controls(page, "pa", later) if a.get("type") == "checkbox"]
     assert drops == [f"lab-{i}-drop" for i in range(15)]
 

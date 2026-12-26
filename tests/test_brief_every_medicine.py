@@ -22,7 +22,7 @@ from diagnoser.rebuild import run_rebuild
 
 # How often, as the log holds it, and the words the brief must have for it.
 OFTEN = [(None, ""), ({"per_day": 1}, "once a day"), ({"per_day": 2}, "twice a day"), ({"per_day": 4}, "four times a day"), ({"per_day": 5}, "5 times a day"),
-         ({"per_day": 1.5}, "1.5 times a day"), ({"every_days": 2}, "every other day"), ({"every_days": 7}, "once a week"), ({"every_days": 28}, "every 28 days"),
+         ({"per_day": 1.5}, "1.5 times a day"), ({"every_days": 2}, "every other day"), ({"every_days": 7}, "once a week"), ({"every_days": 28}, "every four weeks"), ({"every_days": 14}, "every two weeks"), ({"every_days": 30}, "once a month"), ({"every_days": 10}, "every 10 days"),
          ({"prn": True}, "as needed"), ({"once": True}, "once")]
 AMOUNTS = [(None, ""), (1, "1"), (0.5, "0.5"), (112.5, "112.5"), (100, "100"), (1200000, "1200000"), (1234567.5, "1234567.5"), (0.00005, "0.00005")]
 

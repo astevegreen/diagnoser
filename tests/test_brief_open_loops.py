@@ -49,14 +49,14 @@ def test_a_panels_count_and_the_reports_date_print_beside_the_loop(fx):
     assert got == {"Repeat the lipid panel.": {"doc_id": REPORT, "doc_date": "2025-08-01", "holds": "lipid panel: 1 of 4 tests", "checked": True},
                    "Bring the old letters.": None}
     html = brief.render_html(made)
-    assert "Repeat the lipid panel.<br><small>A later report may answer this: 2025-08-01 (lipid panel: 1 of 4 tests)</small>" in html
+    assert "Repeat the lipid panel.<br><small>A later report may answer this: 1 Aug 2025 (lipid panel: 1 of 4 tests)</small>" in html
     assert "Bring the old letters.</td>" in html
 
 
 def test_a_plain_test_name_gets_the_line_with_no_panel_accepted(fx):
     _ask(fx, "Recheck ferritin.", results=[_lab("Ferritin", "2276-4")])
     run_rebuild(fx.ctx, fx.cfg)
-    assert "A later report may answer this: 2025-08-01 (1 result)" in brief.render_html(_answers(fx)[0])
+    assert "A later report may answer this: 1 Aug 2025 (1 result)" in brief.render_html(_answers(fx)[0])
 
 
 def test_a_report_with_nothing_coded_is_never_said_to_answer(fx):
@@ -64,7 +64,7 @@ def test_a_report_with_nothing_coded_is_never_said_to_answer(fx):
     panels.accept(fx.data_root, ["pa", "pb"], "desktop", LIPID)
     run_rebuild(fx.ctx, fx.cfg)
     html = brief.render_html(_answers(fx)[0])
-    assert "couldn't be checked for this: 2025-08-01 (lipid panel: some results have no code yet)" in html.replace("&#39;", "'")
+    assert "couldn't be checked for this: 1 Aug 2025 (lipid panel: some results have no code yet)" in html.replace("&#39;", "'")
     assert "may answer this" not in html and "0 of 4" not in html
 
 

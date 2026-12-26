@@ -14,7 +14,7 @@
 {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
 
 {% if model is none %}
-<section><p class="banner warn">This machine has no config yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
+<section><p class="banner warn">This machine has no config yet. Ask the person who set this up to finish it.</p></section>
 {% else %}
 
 {% if model.inbox_labs %}
@@ -32,7 +32,7 @@
 {% if model.wearable_inbox %}
 <section id="wearable-inbox">
   <h2>Wearable files waiting in inbox/</h2>
-  <p class="muted">A file is imported by <a href="/setup#step-import_rebuild">Import inbox &amp; Garmin on Setup</a> (terminal: <code>uv run diagnoser import</code>) once exactly one confirmed mapping matches its header row, or once you pick one where several match. Ask an agent to propose a mapping from the header (<code>uv run diagnoser source headers</code>), then confirm it here.</p>
+  <p class="muted">A file is imported by <a href="/setup#step-import_rebuild">Import inbox &amp; Garmin on Setup</a> once exactly one confirmed mapping matches its header row, or once you pick one where several match. Ask an agent to propose a mapping from the header, then confirm it here.</p>
   <div class="scroll">
   <table>
     <tr><th>File</th><th>Header row</th><th>Matches</th></tr>

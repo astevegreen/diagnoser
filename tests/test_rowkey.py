@@ -1,7 +1,6 @@
 """Row keys (rowkey.py): an owner decision names a row by its content and follows it through drops and corrections."""
 
 import json
-import re
 import sqlite3
 
 import pytest
@@ -451,12 +450,14 @@ def test_a_medication_answer_by_position_applies_as_before_and_holds_rows_in_pla
         _drop(mfx, "med_mentions", 0)
 
 
-def test_the_medications_page_sends_the_key_and_a_form_from_before_the_rows_moved_is_refused(mfx):
+def test_a_papers_line_is_asked_on_its_own_page_and_a_form_from_before_the_rows_moved_is_refused(mfx):
     """The 40 mg form was shown at position 1; after a drop and a rebuild that position holds 60 mg."""
     client = TestClient(create_app(ServeState(ctx=mfx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
     page = client.get("/medications").text
     key = f"dose_mismatch:{DOC}:1:{ITEM}"
-    (row_key,) = re.findall(rf'name="key" value="{key}"><input type="hidden" name="row_key" value="([^"]+)"', page)
+    assert key not in page and f'href="/review/pa/{DOC}/medicines"' in page
+    (row_key,) = [r["row_key"] for r in reconcile.open_rows(mfx.ctx.cache_db, mfx.data_root, "pa") if r["key"] == key]
+    assert row_key
     _drop(mfx, "med_mentions", 0)
     run_rebuild(mfx.ctx, mfx.cfg)
     form = {"action": "reconcile_dismiss", "key": key, "reason": "x"}

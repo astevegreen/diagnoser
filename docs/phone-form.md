@@ -38,7 +38,7 @@ There is one Form per profile (owner, 1 Dec 2026), so each person's Issue and It
    | Other item (type it) | Short answer | |
    | Dose amount | Short answer, number validation | |
    | Dose unit | Short answer | e.g. mg, IU |
-   | Frequency | Dropdown | `Once a day`, `Twice a day`, `Three times a day`, `Four times a day`, `Every other day`, `Once a week`, `As needed`, `Once` |
+   | Frequency | Dropdown | `Once a day`, `Twice a day`, `Three times a day`, `Four times a day`, `Every other day`, `Once a week`, `Every two weeks`, `Every four weeks`, `Once a month`, `As needed`, `Once` |
    | Date | Date | leave empty for today |
    | Reason | Short answer | why started, or why stopped |
    | Stopped because of a side effect | Multiple choice | `Yes`, `No` |

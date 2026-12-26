@@ -120,8 +120,8 @@ def test_the_page_shows_label_and_refs_and_nothing_else(bfx):
     html = brief.render_html(_assemble(bfx))
     part = html.split('id="possibilities"', 1)[1].split("</section>", 1)[0]
     assert "<th>Possibility</th><th>For</th><th>Against</th>" in part and 'class="slot"' not in part
-    assert '<td class="full">Synthetic newer possibility</td><td class="full">lab A1; symptom; PubMed 99000001</td>' in part
-    assert '<td class="full">imaging A1; PubMed 99000002</td>' in part
+    assert '<td>Synthetic newer possibility</td><td>lab A1; symptom; PubMed 99000001</td>' in part
+    assert '<td>imaging A1; PubMed 99000002</td>' in part
     assert RATIONALE not in html and NOTE not in html and "Synthetic proposed one" not in html
 
 

@@ -63,7 +63,7 @@ def test_a_stop_and_the_start_made_to_repair_it_go_together(fx, client, log):
     _post(client, action="start", item_id=ITEM, date="2026-03-02", dose_amount="40", dose_unit="mg")
     lines = [p.read_text(encoding="utf-8") for p in sorted((log / "events" / "pa").rglob("*.jsonl"))]
     page = client.get("/medications?profile=pa").text
-    assert "Stop, 2026-03-01" in page and "Also takes back what was entered after it: start, 2026-03-02." in page
+    assert "Stop, 1 Mar 2026" in page and "Also takes back what was entered after it: start, 2 Mar 2026." in page
     r = _back(client, log, regimen.STOPPED)
     assert r.status_code == 303 and "msg=med_entry_undone" in r.headers["location"]
     after = medications.load(log, "pa")

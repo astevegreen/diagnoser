@@ -9,6 +9,7 @@ from conftest import confirm_settings
 from test_brief import TODAY, _ev, _fake_pdf, _lab, _log, _profiles, _verified
 
 from diagnoser import agent_scrub, brief, brief_agent, regimen
+from diagnoser.dates import day_words
 from diagnoser.errors import UserError
 from diagnoser.fixtures import ADDRESS, EMAIL, MRN, OWNER, PHONE, SPOUSE, SSN, write_demo_history
 from diagnoser.rebuild import run_rebuild
@@ -187,7 +188,7 @@ def test_drafted_questions_reach_the_next_brief(bfx, run, monkeypatch):
     assert [r["text"] for r in section["rows"]] == QUESTIONS and section["placeholder"] is False
     path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", section["drafted"])
     html = (path.parent / brief.HTML).read_text(encoding="utf-8")
-    assert n["questions"] == 3 and f"drafted {section['drafted']}" in html
+    assert n["questions"] == 3 and f"drafted {day_words(section['drafted'])}" in html
     assert [html.index(q) for q in QUESTIONS] == sorted(html.index(q) for q in QUESTIONS)
     # The other profile's brief never takes them.
     assert brief_agent.latest(bfx.data_root, "pb", TODAY) is None

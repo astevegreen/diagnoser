@@ -2,7 +2,7 @@
 {% if undo %}
 <form method="post" action="/review/{{ undo }}/restore" class="undo-bar" aria-label="Undo the dismissal">
   <span>Dismissed by mistake?</span>
-  <button type="submit" class="secondary">Undo</button>
+  <button type="submit" class="secondary undo">Undo</button>
 </form>
 {% endif %}
 {% if ruled %}<p class="banner ok">The document you just verified says something was ruled out. <a href="/review/{{ ruled }}/rows">Add it to your Ruled out list</a> if you agree.</p>{% endif %}

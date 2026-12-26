@@ -33,6 +33,7 @@ stop the run on a rejected key (401, 403) or a used-up quota (429).
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -72,7 +73,9 @@ class RejectedReply(UserError):
 # ---- Gemini's failures, by status code ------------------------------------------------
 
 KEY_CODES = (401, 403)  # the key is wrong, revoked or not allowed this model: every call would fail
-QUOTA_CODE = 429  # the quota is used up: every call would fail until it resets
+_KEY_WORDS = re.compile(r"API_KEY_INVALID|api key (?:not valid|expired)", re.IGNORECASE)  # a key Gemini doesn't know gets a 400, told by its words
+QUOTA_CODE = 429  # the quota is used up, for a minute or for the day: every call would fail until it resets
+TIMEOUT_CODE = 504  # the time ran out at Gemini's end: a timeout like any other, and never sent again
 RETRY_CODES = (500, 503)  # Gemini's own trouble: worth another attempt
 ATTEMPTS = 3  # a call that gets 500 or 503 is sent at most this many times in all
 RETRY_DELAYS = (5.0, 15.0)  # seconds before the second and the third attempt
@@ -87,6 +90,7 @@ QUOTA_REACHED = "quota reached"
 UNAVAILABLE = "Gemini unavailable, try later"
 TIMED_OUT = "Gemini didn't answer in time; not sent again, as it may have finished and been billed; run it again by doc_id"
 UNREACHABLE = "Gemini unreachable (network); try later"
+CUT_OFF = "the connection to Gemini broke off; not sent again, as it may have finished and been billed; run it again by doc_id"
 
 
 class GeminiError(UserError):
@@ -108,7 +112,7 @@ class GeminiError(UserError):
 
     @property
     def unavailable(self) -> bool:
-        """Gemini's own trouble (500/503 after the retries, a timeout, the network): three in a row stop the run."""
+        """Gemini's own trouble (500/503 after the retries, a timeout or 504, the network): three in a row stop the run."""
         return self.kind in (UNAVAILABLE, "timeout", "network")
 
 
@@ -125,12 +129,9 @@ def timeout_seconds(request: "TranscribeRequest") -> int:
     return min(TIMEOUT_MAX, TIMEOUT_BASE + TIMEOUT_PER_PAGE * units)
 
 
-def _is_timeout(exc: BaseException) -> bool:
-    return any(c.__name__ == "TimeoutException" and c.__module__.startswith("httpx") for c in type(exc).__mro__)
-
-
-def _is_connect_error(exc: BaseException) -> bool:
-    return any(c.__name__ == "ConnectError" and c.__module__.startswith("httpx") for c in type(exc).__mro__)
+def _is_httpx(exc: BaseException, name: str) -> bool:
+    """Whether it is httpx's exception of that name, or a kind of it."""
+    return any(c.__name__ == name and c.__module__.startswith("httpx") for c in type(exc).__mro__)
 
 
 def gemini_error(exc: BaseException, tries: int = 1) -> GeminiError | None:
@@ -139,17 +140,21 @@ def gemini_error(exc: BaseException, tries: int = 1) -> GeminiError | None:
 
     if isinstance(exc, errors.APIError):
         code = exc.code if isinstance(exc.code, int) else None
-        if code in KEY_CODES:
+        if code in KEY_CODES or (code == 400 and _KEY_WORDS.search(str(exc))):
             return GeminiError(f"Gemini: {KEY_REJECTED} (HTTP {code})", KEY_REJECTED, code)
         if code == QUOTA_CODE:
             return GeminiError(f"Gemini: {QUOTA_REACHED} (HTTP {code})", QUOTA_REACHED, code)
         if code in RETRY_CODES:
             return GeminiError(f"{UNAVAILABLE} (HTTP {code}, {tries} tries)", UNAVAILABLE, code)
+        if code == TIMEOUT_CODE:
+            return GeminiError(TIMED_OUT, "timeout", code)
         return GeminiError(f"Gemini refused the request (HTTP {code}); run it again by doc_id", "request", code)
-    if _is_timeout(exc):
+    if _is_httpx(exc, "TimeoutException"):
         return GeminiError(TIMED_OUT, "timeout")
-    if _is_connect_error(exc):
+    if _is_httpx(exc, "ConnectError"):  # nothing was sent
         return GeminiError(UNREACHABLE, "network")
+    if _is_httpx(exc, "TransportError"):  # cut off while sending or while waiting for the reply
+        return GeminiError(CUT_OFF, "network")
     return None
 
 
@@ -299,7 +304,7 @@ class GeminiTranscriber:
     def _send(self, request: TranscribeRequest):
         """One call, tried again only on HTTP 500 or 503; any API or network failure becomes a `GeminiError`.
 
-        A timeout is never tried again: Gemini may have finished the request and billed it."""
+        A timeout or a connection that broke off is never tried again: Gemini may have finished the request and billed it."""
         client = self._get_client()
         contents = self.contents(request)
         config = self.config(request.text is not None, timeout_seconds(request))

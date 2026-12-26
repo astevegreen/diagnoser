@@ -21,6 +21,7 @@ import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from diagnoser import normalize
 from diagnoser.body_scans import _unit
 from diagnoser.checks import _MINUS
 from diagnoser.measured_chart import Line, Point, draw
@@ -202,7 +203,7 @@ _POINT_THREE = re.compile(rf"{_SIGNS}[1-9]\d{{0,2}}\.\d{{3}}\s*")
 
 def _printed(r) -> str:
     """The value and its unit as printed; a value in words ("not detected") has no use for the column's unit."""
-    value = r["value_raw"] or r["value_text"] or ("" if r["value_num"] is None else f"{r['value_num']:.15g}")
+    value = r["value_raw"] or r["value_text"] or ("" if r["value_num"] is None else normalize.number_words(r['value_num']))
     return f"{value} {r['unit_raw']}" if r["unit_raw"] and re.search(r"\d", value) else value
 
 

@@ -81,6 +81,7 @@ ROWS = [
     {"day": "2025-03-14", "value_std": 5.6, "comparator": None, "ref_low_std": 4.0, "ref_high_std": 5.6, "analyte_raw": "Synthetic A1c",
      "unit_std": "%", "doc_id": "d000000000000004", "source_kind": "text", "doc_type": "note", "authored_by": "self"},
 ]
+ROWS = [r | {"loinc": "4548-4", "unit_raw": "%", "value_raw": str(r["value_std"]), "value_num": r["value_std"]} for r in ROWS]
 PERIOD = {"name_entered": "Synthetic item", "dose_amount": 10.0, "dose_unit": "mg", "start_date": "2023-06", "start_precision": "month",
           "stop_date": None, "stop_precision": None, "start_bounds": ("2023-06-01", "2023-06-30"), "stop_bounds": None,
           "planned_ranges": None, "rxcui_ingredients": "[]"}

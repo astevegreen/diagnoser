@@ -18,7 +18,7 @@
   {% if g.mark == "open" %}<button type="submit" name="status" value="asked" class="secondary">Asked for it</button>{% endif %}
   <button type="submit" name="status" value="not_needed" class="secondary">Not needed</button>
   {% endif %}
-  {% if g.mark != "open" %}<button type="submit" name="status" value="open" class="ghost">Undo</button>{% endif %}
+  {% if g.mark != "open" %}<button type="submit" name="status" value="open" class="ghost undo">Undo</button>{% endif %}
 </form>
 {%- endmacro %}
 <section id="not-found">

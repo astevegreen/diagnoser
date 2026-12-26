@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% from "_paper_line.html" import words, place, compare, entry %}
+{% block title %}Medicines on this paper · Diagnoser{% endblock %}
+{# One answer to a paper's medicine line: its form, then what will change (paper_medicines.py). #}
+{% block body %}
+{% set titles = {"now": "I take this now", "change": "My dose changed", "stop": "I stopped this", "listed": "It’s already on my list"} %}
+{% macro which(legend, hint="") -%}
+<fieldset class="pick"><legend>{{ legend }}</legend>
+  {% if hint %}<p class="muted hint">{{ hint }}</p>{% endif %}
+  {% if do == "now" %}<label class="checkbox-row"><input type="radio" name="item_id" value="new" required{% if typed.item_id == "new" %} checked{% endif %}> <span>No, it is new on my list</span></label>{% endif %}
+  {% for heading, entries in groups %}
+  {% if heading and groups | length > 1 %}<p class="muted">{{ heading }}</p>{% endif %}
+  {% for e in entries %}
+  <label class="checkbox-row"><input type="radio" name="item_id" value="{{ e.item_id }}" required{% if typed.item_id == e.item_id %} checked{% endif %}{% if e.waits %} disabled{% endif %}> <span>{% if do == "now" %}Yes: {% endif %}{{ entry(e, day) }}</span></label>
+  {% endfor %}
+  {% endfor %}
+</fieldset>
+{%- endmacro %}
+{% macro when(legend, hint="", unknown=false) -%}
+<fieldset class="pick"><legend>{{ legend }}</legend>
+  {% if hint %}<p class="muted hint">{{ hint }}</p>{% endif %}
+  {% if paper_day %}<label class="checkbox-row"><input type="radio" name="day" value="paper"{% if typed.day == "paper" %} checked{% endif %}> <span>{{ day(paper_day) }}, the date on the paper</span></label>{% endif %}
+  {% if step.today != paper_day %}<label class="checkbox-row"><input type="radio" name="day" value="today"{% if typed.day == "today" %} checked{% endif %}> <span>Today, {{ day(step.today) }}</span></label>{% endif %}
+  {% if unknown %}<label class="checkbox-row"><input type="radio" name="day" value="unknown"{% if typed.day == "unknown" %} checked{% endif %}> <span>I don’t know</span></label>{% endif %}
+  <label class="checkbox-row"><input type="radio" name="day" value="other"{% if typed.day == "other" %} checked{% endif %}> <span>Another day:</span></label>
+  <div class="date-pair"><input type="date" name="date" value="{{ typed.date }}" aria-label="The other day"> <span class="muted">or only a month or year</span> <input type="text" name="date_partial" size="10" value="{{ typed.date_partial }}" placeholder="YYYY-MM / YYYY" aria-label="Only a month or year"></div>
+</fieldset>
+{%- endmacro %}
+{% macro dose() -%}
+<fieldset><legend>How much, and how often?</legend>
+  <p>As read from the paper: {{ words(line) }}</p>
+  <p class="muted hint" id="dose-hint">{% if typed.dose_amount %}Check the amount below against the paper.{% else %}Type the amount you take each time.{% endif %} If you take two 500 mg tablets each time, that is 1000 mg.</p>
+  <div class="pair">
+    <div class="form-group"><label for="dose_amount">Amount each time</label><input id="dose_amount" name="dose_amount" inputmode="decimal" size="8" value="{{ typed.dose_amount }}" aria-describedby="dose-hint"></div>
+    <div class="form-group"><label for="dose_unit">Unit (mg, mL, tablets)</label><input id="dose_unit" name="dose_unit" size="8" value="{{ typed.dose_unit }}"></div>
+  </div>
+  <div class="form-group"><label for="frequency">How often</label>
+    <select id="frequency" name="frequency" required>
+      <option value="">Pick one</option>
+      {% for f in frequencies %}<option value="{{ f }}"{% if typed.frequency == f %} selected{% endif %}>{{ f | capitalize }}</option>{% endfor %}
+      <option value="{{ not_sure }}"{% if typed.frequency == not_sure %} selected{% endif %}>{{ not_sure | capitalize }}</option>
+    </select></div>
+  <div class="form-group"><label for="frequency_text">Anything more for your list, such as “with food” (optional)</label><input id="frequency_text" name="frequency_text" size="28" value="{{ typed.frequency_text }}"></div>
+</fieldset>
+{%- endmacro %}
+<header class="page-head">
+  {% if not made %}<p><a href="{{ home }}">← Medicines on this paper</a></p>{% endif %}
+  <h1>{% if made %}Is this right?{% else %}{{ titles[do] }}{% endif %}</h1>
+  <p class="page-lede">{% if made %}Nothing is saved until you press the button that says what will change.{% elif do == "listed" %}Pick which one it is. Your list stays as it is.{% else %}Fill in what you know. You see what will change before it is saved.{% endif %}</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if error %}<p class="banner fail" role="alert">{{ error_prefix }}{{ error | linked }}.</p>{% endif %}
+{% macro paper_line() -%}
+<section id="paper-line">
+  <h2>As read from the paper</h2>
+  <p>{{ words(line) }}</p>
+  <p>{{ place(line, where) }}{% if line.day %} <span class="muted">The paper is of {{ day(line.day) }}.</span>{% endif %}</p>
+  {{ compare(line, beside[line.id], paper.kind, profile, made) }}
+</section>
+{%- endmacro %}
+{% if not made %}{{ paper_line() }}{% endif %}
+{% if made %}{# the button comes first: at a large zoom the picture would push it off the screen #}
+<section id="check">
+  <h2>What will change</h2>
+  <dl class="change">{% for k, v in made.rows %}<div><dt>{{ k }}</dt><dd>{{ v }}</dd></div>{% endfor %}</dl>
+  {% for n in made.notes %}<p class="banner info">{{ n }}</p>{% endfor %}
+  <form method="post" action="{{ home }}/{{ line.id }}">
+    {% for k, v in typed.items() if k not in ("step", "shown") %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    <input type="hidden" name="shown" value="{{ made.shown }}">
+    <ul class="answer-list">
+      <li><button type="submit" name="step" value="save" class="big">{{ made.says }}</button></li>
+      <li><button type="submit" name="step" value="edit" class="secondary big">Go back and change it</button></li>
+    </ul>
+  </form>
+  <p><a href="{{ home }}">Don’t save this</a></p>
+</section>
+{{ paper_line() }}
+{% elif do == "listed" %}
+<section id="answer">
+  <h2>Which one is it?</h2>
+  {% for heading, entries in groups %}
+  {% if groups | length > 1 and heading %}<h3>{{ heading }}</h3>{% endif %}
+  <ul class="answer-list">{% for e in entries %}
+    <li><form method="post" action="{{ home }}/{{ line.id }}"><input type="hidden" name="do" value="listed"><input type="hidden" name="seen" value="{{ line.seen }}"><input type="hidden" name="item_id" value="{{ e.item_id }}"><input type="hidden" name="shown" value="{{ step.one_press(line, "listed", e.item_id) }}">
+      <button type="submit" class="secondary big">It is {{ entry_text(e) }}{% if not e.open %} ({{ e.when }}){% endif %}</button></form></li>
+  {% endfor %}</ul>
+  {% endfor %}
+  <p><a href="{{ home }}">Go back</a></p>
+</section>
+{% else %}
+<section id="answer">
+  <h2>{{ {"now": "For your list", "change": "The new dose", "stop": "The stop"}[do] }}</h2>
+  <form method="post" action="{{ home }}/{{ line.id }}">
+    <input type="hidden" name="do" value="{{ do }}"><input type="hidden" name="seen" value="{{ line.seen }}">
+    {% if do == "now" %}
+    {% if groups %}{{ which("Is it one you took before?", "Your list has a name like this one that you don’t take now.") }}{% endif %}
+    <div class="form-group"><label for="name">Name for your list</label><input id="name" name="name" size="28" value="{{ typed.name }}"{% if not groups %} required{% endif %} aria-describedby="name-hint">
+      <span class="muted hint" id="name-hint">As read from the paper. The medicine’s name alone is enough.{% if groups %} One you took before keeps its own name.{% endif %}</span></div>
+    <div class="form-group"><label for="item_kind">What kind is it?</label>
+      <select id="item_kind" name="item_kind"{% if not groups %} required{% endif %}><option value="">Pick one</option>{% for k, label in kinds.items() %}<option value="{{ k }}"{% if typed.item_kind == k %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div class="form-group"><label for="form_route">Tablet, cream, patch or other form (optional)</label><input id="form_route" name="form_route" size="20" value="{{ typed.form_route }}"></div>
+    {{ dose() }}
+    {{ when("When did you start?", "The paper’s date may not be the day you started.", true) }}
+    <div class="form-group"><label for="reason">Why you take it (optional)</label><input id="reason" name="reason" size="28" value="{{ typed.reason }}"></div>
+    <p>Not started yet, or waiting for the pharmacy? <a href="{{ home }}">Go back and leave this line for later</a>. It waits here until you start. If you know the days, <a href="/medications?profile={{ profile }}#add">add it on Medications</a> with its planned dates instead.</p>
+    {% elif do == "change" %}
+    {{ which("Which medicine on your list?") }}
+    {{ dose() }}
+    {{ when("From which day?", "The paper’s date may not be the day your dose changed.") }}
+    {% elif do == "stop" %}
+    {{ which("Which medicine on your list did you stop?") }}
+    {{ when("Which was the first day without it?", "If your last dose was on the 4th, that is the 5th. The paper’s date may not be the day you stopped.") }}
+    <div class="form-group"><label for="stop_reason">Why you stopped (optional)</label><input id="stop_reason" name="stop_reason" size="28" value="{{ typed.stop_reason }}"></div>
+    <label class="checkbox-row"><input type="checkbox" name="side_effect" value="yes"{% if typed.side_effect %} checked{% endif %}> <span>I stopped because of a side effect</span></label>
+    {% endif %}
+    <div class="form-actions">
+      <button type="submit" name="step" value="check" class="big">Next: see what will change</button>
+      <a href="{{ home }}">Go back without saving</a>
+    </div>
+  </form>
+</section>
+{% endif %}
+{% endblock %}
