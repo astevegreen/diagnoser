@@ -73,7 +73,7 @@ GOLDEN_BRIEF = {
                                 "cite": "A1"}],
                               negatives=_section([{"match_label": "Synthetic negative", "stated_at": "2025-02-01", "cite": "A1"}])),
         # Not what `assemble` gives now (W-31 fills the section): this pins how a brief saved before W-31, with the
-        # section still a placeholder, renders, so the empty box stays as it was.
+        # section still a placeholder, renders: without the section, as any empty one is (owner, 26 Dec 2026).
         "possibilities": _section([], placeholder=True),
         "questions": _section([{"text": "Is a repeat worth it?"}, {"text": "When is the next check?"}], drafted="2026-11-20"),
         "open_loops": _section([{"text": "Repeat the synthetic panel.", "due_by": "2025-06-14", "cite": "A1"}]),
@@ -179,7 +179,7 @@ def test_the_printed_page_is_what_it_was_but_for_the_ranges_line(case, ready, mo
     """The golden: the printed page as main rendered it, with "Ranges: as printed by each lab" added to the labs
     heading, that heading now "Abnormal labs" (it was "Abnormal or drifting labs"), "Open loops" now "Still to be done", dates with the month
     as a word and a wider Earlier column to hold them, the differences with the papers in plain words, the questions first instead of before the
-    open loops, no empty box for the possibilities, blank lines apart, the
+    open loops, no empty possibilities section, blank lines apart, the
     person's token only where the name isn't printed, and nothing else, whether or not the owner's words are in. What each cell looks like is in
     `test_brief_nothing_cut.py`, so the style block isn't part of it, nor the class that some cells had while others were one line."""
     if ready:
