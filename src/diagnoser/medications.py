@@ -197,13 +197,12 @@ def _ingredients(form: dict, name: str) -> list[str]:
 def new_item(root: Path, profile: str, form: dict, own_alias: str | None = None) -> tuple[dict, list[str | None]]:
     """The `regimen_item_added` event of an add form, and the text typed in it (for `_refuse_identifiers`).
 
-    A name that is a saved phone alias is refused: the alias wins over an item's name, so what the phone logs for
-    the new item would go to the other one. `own_alias` is the alias the caller is about to point at the new item."""
+    A name that is a saved phone alias is refused: the person said that the phone means another item by it. `own_alias` is the alias the caller is about to point at the new item."""
     from diagnoser import phone
 
     name = _text(form, "name", "give the item a name")
     if phone.fold(name) != own_alias and phone._Items(root).alias(profile, name):
-        raise UserError("that name is a saved phone alias of another item; change or remove the alias on the Phone queue page first")
+        raise UserError("the phone already uses that name for another medicine; change or remove it on the Phone queue page first")
     kind = form.get("item_kind")
     if kind not in regimen.KINDS:
         raise UserError("pick what kind of item it is")
@@ -296,7 +295,8 @@ def _taking_now(form: dict) -> dict:
     if now not in (None, "yes", "past", "no"):
         raise UserError("say whether you are taking it now")
     today = date.today().isoformat()
-    if now in ("past", "no") and any(r["from"] <= today <= r["to"] for r in _ranges(form)):
+    stopped = resolve_date_form(form, "stop_date") and regimen.bounds(*_date(form, "stop_date", "today"))[1] < today
+    if now in ("past", "no") and not stopped and any(r["from"] <= today <= r["to"] for r in _ranges(form)):
         raise UserError("you said you don't take it now, but the planned dates include today; change one of the two")
     if now == "past" and not resolve_date_form(form, "stop_date"):
         return form | {"stop_unknown": "yes"}
@@ -496,7 +496,7 @@ def _rename(root: Path, profile: str, form: dict, machine: str, log: regimen.Log
         raise UserError("another item on the list already has that name")
     alias = phone._Items(root).alias(profile, name)
     if alias and alias != item["item_id"]:
-        raise UserError("that name is a saved phone alias of another item; change or remove the alias on the Phone queue page first")
+        raise UserError("the phone already uses that name for another medicine; change or remove it on the Phone queue page first")
     _refuse_identifiers(root, [name])
     own = [phone.fold(i["name"]) for i in item["rxcui_ingredients"]] in ([], [phone.fold(item["name_entered"])])
     _write(root, log, profile, machine, [events.new(regimen.RENAMED, item_id=item["item_id"], name=name, **({"ingredients": [name]} if own else {}))])
@@ -626,7 +626,7 @@ def _dose_text(p: dict) -> str:
     if freq:
         f = json.loads(freq) if isinstance(freq, str) else freq
         label = next((k for k, v in FREQUENCIES.items() if v and {kk: vv for kk, vv in f.items() if kk != "text"} == v), "")
-        parts.append(", ".join(x for x in (label, f.get("text")) if x))
+        parts.append(", ".join(x for x in (label, "" if str(f.get("text") or "").casefold() == label else f.get("text")) if x))
     return " ".join(parts) or "dose not given"
 
 

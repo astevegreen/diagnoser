@@ -537,7 +537,7 @@ def test_reconcile_confirm_refuses_saved_phone_alias_name(pfx, run):
     phone.save_alias(pfx.data_root, "pa", "Vitamin D3", IBU)
     before = events.read(pfx.data_root, regimen.EVENT_KINDS, "pa")
     r = _post(_client(pfx), ADD | {"key": key})
-    assert r.status_code == 422 and "saved phone alias" in r.text
+    assert r.status_code == 422 and "already uses that name" in r.text
     assert events.read(pfx.data_root, regimen.EVENT_KINDS, "pa") == before and _answers(pfx) == []
 
 

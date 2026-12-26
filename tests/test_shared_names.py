@@ -4,13 +4,14 @@ Every medicine here is made up or generic."""
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import types
 from contextlib import closing
 
 import pytest
 from fastapi.testclient import TestClient
-from test_medicine_entries import FAM, MET, _client, _item, _log, _put, _rename
+from test_medicine_entries import FAM, MET, _client, _item, _log, _put, _rename, _text
 from test_phone import _drop
 
 from diagnoser import dsld, events, issues, labels, phone, phone_queue, rebuild, reconcile, regimen, rxnorm, share_check, signals, trends
@@ -45,7 +46,18 @@ def _confirmed(fx):
 
 
 def _waiting(fx):
-    return [(r["name"], r["shared"]) for r in phone_queue.queue(fx.data_root, "pa")]
+    """The names the page offers a pick for."""
+    return [r["name"] for r in phone_queue.queue(fx.data_root, "pa")]
+
+
+def _own_rows(fx):
+    """(what it says, its names, the entries it fits) of each answer the person settles by hand."""
+    return [(r["said"], r["names"], r["entries"]) for r in phone_queue.page_model(fx.data_root, "pa")["answers"]]
+
+
+def _correct(fx, item, name, ts="2026-06-01T09:00:00Z"):
+    """A correction made before the answers of November were sent (`_rename` makes one now, after them)."""
+    _put(fx, regimen.RENAMED, ts, item_id=item, name=name, ingredients=[name])
 
 
 def _post(page, **form):
@@ -57,15 +69,15 @@ def test_an_answer_about_a_name_two_entries_have_waits_for_the_person(fx, change
     for item in (MET, FAM):
         _item(fx, item, "Lisinopril", start=None if change == "start" else "2026-01-05")
     assert _answer(fx, change, "lisinopril").queued == 1
-    assert _from_phone(fx) == [] and _waiting(fx) == [("lisinopril", True)]
+    assert _from_phone(fx) == [] and _waiting(fx) == [] and len(_own_rows(fx)) == 1
 
 
 @pytest.mark.parametrize("change", list(ASKED))
 @pytest.mark.parametrize("corrected,kept", [(FAM, MET), (MET, FAM)])
-def test_an_answer_goes_to_the_entry_that_has_the_name_now(fx, page, change, corrected, kept):
+def test_an_answer_goes_to_the_entry_that_has_the_name_now(fx, change, corrected, kept):
     for item in (MET, FAM):
         _item(fx, item, "Lisinopril", start=None if change == "start" else "2026-01-05")
-    assert _rename(page, corrected, "Losartan").status_code == 303
+    _correct(fx, corrected, "Losartan")
     assert _answer(fx, change, "Lisinopril").queued == 0
     assert _answer(fx, change, "Losartan", rid="r-902").queued == 0
     assert _from_phone(fx) == [(phone.CHANGES[change], kept), (phone.CHANGES[change], corrected)]
@@ -79,13 +91,13 @@ def test_a_form_that_still_shows_the_old_name_finds_the_one_entry_that_had_it(fx
     assert _from_phone(fx) == [(phone.CHANGES[change], MET)]
 
 
-def test_an_old_name_that_two_entries_had_waits_for_the_person(fx, page):
+def test_an_old_name_that_two_entries_had_waits_for_the_person(fx):
     _item(fx, MET, "Lisinopril")
     _item(fx, FAM, "Lisinopril")
-    _rename(page, MET, "Losartan")
-    _rename(page, FAM, "Valsartan")
+    _correct(fx, MET, "Losartan")
+    _correct(fx, FAM, "Valsartan")
     assert _answer(fx, "stop", "Lisinopril").queued == 1
-    assert _from_phone(fx) == [] and _waiting(fx) == [("Lisinopril", False)]
+    assert _from_phone(fx) == [] and _waiting(fx) == ["Lisinopril"]
 
 
 def test_a_name_corrected_and_put_back_is_the_entrys_name_again(fx, page):
@@ -110,17 +122,17 @@ def test_a_list_with_a_name_two_entries_have_is_never_recorded_as_one(fx, page):
     _item(fx, FAM, "Magnesium")
     assert _list(fx, "Magnesium", "Magnesium").queued == 1
     r = _post(page, action="map", key="magnesium", item_id=MET)
-    assert r.status_code == 422 and "confirm the list on the Medications page" in r.text
+    assert r.status_code == 422
     assert _confirmed(fx) == [] and phone.load_aliases(fx.data_root) == {}
     r = _post(page, action="add", key="magnesium", name="Zinc", item_kind="vitamin")
     assert r.status_code == 422 and len(_log(fx).items) == 2  # nothing is added for it either
-    assert _post(page, action="dismiss", key="magnesium").status_code == 303 and _waiting(fx) == []
+    assert _post(page, action="dismiss", key="magnesium").headers["location"].endswith("msg=unchanged") and len(_own_rows(fx)) == 1
 
 
 def test_a_list_from_an_old_form_ticks_one_name_twice_and_waits(fx, page):
     _item(fx, MET, "Magnesium")
     _item(fx, FAM, "Magnesium")
-    _rename(page, FAM, "Magnesium glycinate")
+    _correct(fx, FAM, "Magnesium glycinate")
     assert _list(fx, "Magnesium", "Magnesium").queued == 1  # the Form showed both by the old name
     assert _post(page, action="map", key="magnesium", item_id=MET).status_code == 422
     assert _confirmed(fx) == []
@@ -134,17 +146,156 @@ def test_a_list_whose_old_and_new_name_mean_one_entry_waits(fx, page):
     assert _list(fx, "Lisinopril", "Losartan").queued == 1 and _confirmed(fx) == []
 
 
-def test_a_pick_for_a_shared_name_counts_once_and_saves_no_alias(fx, page):
+def test_each_answer_about_a_shared_name_has_its_own_row_and_its_own_done(fx, page):
     _item(fx, MET, "Lisinopril", dose=10)
     _item(fx, FAM, "Lisinopril", dose=50, stop="2026-02-01")
-    _answer(fx, "stop", "Lisinopril", day="2026-01-20")
+    _item(fx, ZINC, "Zinc")
+    _drop(fx, "r-a1", section="med_change", answers={"change": "stop", "item": "Lisinopril", "date": "2026-01-20", "reason": "a dry cough", "side_effect": True})
+    _drop(fx, "r-a2", section="med_change", ts="2026-11-21T14:30:00Z", answers={"change": "dose", "item": "Lisinopril", "date": "2026-01-21",
+                                                                             "dose_amount": "400", "dose_unit": "mg", "frequency": "Once a day"})
+    _drop(fx, "r-a3", section="med_change", ts="2026-11-22T14:30:00Z", answers={"change": "start", "item": "Lisinopril"})
+    _drop(fx, "r-a4", section="confirm_list", ts="2026-01-22T14:30:00Z", answers={"confirmed_items": ["Lisinopril", "Zinc"]})
+    assert phone.run_import(fx.data_root, "desktop").queued == 4
+    both = ["Lisinopril (10 mg, since 5 Jan 2026)", "Lisinopril (50 mg, since 5 Jan 2026, stopped 1 Feb 2026)"]
+    assert sorted(_own_rows(fx)) == sorted([
+        ("Stop, 20 Jan 2026", ["Lisinopril"], both), ("Dose 400 mg, once a day, 21 Jan 2026", ["Lisinopril"], both),
+        ("Start, 22 Nov 2026", ["Lisinopril"], both), ("The list of what you take, 22 Jan 2026", ["Lisinopril", "Zinc"], both)])
     shown = page.get("/phone?profile=pa").text
-    assert "More than one item on the log has this name" in shown and "Save the alias" not in shown
-    assert "Lisinopril (10 mg, since 2026-01-05)" in shown and "Lisinopril (50 mg, since 2026-01-05, stopped 2026-02-01)" in shown
-    r = _post(page, action="map", key="lisinopril", item_id=MET)
-    assert r.status_code == 303 and r.headers["location"].endswith("msg=phone_mapped_once")
-    assert "a later answer that fits more than one of them waits here too" in page.get(r.headers["location"]).text
-    assert _from_phone(fx) == [(regimen.STOPPED, MET)] and phone.load_aliases(fx.data_root) == {}
+    section = shown.split('<section id="answers">')[1].split("</section>")[0]
+    text = _text(section)
+    for words in (*both, "Stop, 20 Jan 2026", "Reason: a dry cough", "It was a side effect", "Ticked: Lisinopril, Zinc", "Answers to settle yourself: 4"):
+        assert words in text
+    assert "<select" not in section and section.count('href="/medications?profile=pa"') == 5 and section.count("Done, remove this</button>") == 4
+    assert _waiting(fx) == [] and "No name from the phone is waiting" in text + _text(shown)
+    (stop,) = [r["id"] for r in phone_queue.page_model(fx.data_root, "pa")["answers"] if r["said"].startswith("Stop")]
+    r = _post(page, action="done", entry=stop)
+    assert r.headers["location"].endswith("msg=phone_done") and "changed nothing on your medication list" in page.get(r.headers["location"]).text
+    assert len(_own_rows(fx)) == 3 and "Stop, 20 Jan 2026" not in str(_own_rows(fx))
+    assert [ev["entries"] for _p, ev in events.read(fx.data_root, (phone_queue.DISMISSED,))] == [[stop]]
+    assert _post(page, action="done", entry=stop).headers["location"].endswith("msg=unchanged")
+    assert _from_phone(fx) == [] and _confirmed(fx) == [] and phone.load_aliases(fx.data_root) == {}
+
+
+def test_the_page_speaks_plainly(fx, page):
+    """In its introduction and wherever it shows medicines, with something in every section."""
+    _item(fx, MET, "Lisinopril", freq={"text": "Once a day", "per_day": 1})
+    _item(fx, FAM, "Lisinopril")
+    _item(fx, ZINC, "Zinc")
+    phone.save_alias(fx.data_root, "pa", "Lisinopril", ZINC)
+    phone.save_alias(fx.data_root, "pa", "Zn", ZINC)
+    _answer(fx, "stop", "Lisinopril")
+    _answer(fx, "stop", "Zindle", rid="r-z1")
+    shown = page.get("/phone?profile=pa").text
+    assert "Lisinopril (500 mg once a day, since 5 Jan 2026)" in _text(shown)  # the frequency once
+    parts = [shown.split("<h1")[1].split("<section")[0], *(shown.split(f'<section id="{s}">')[1].split("</section>")[0] for s in ("answers", "waiting", "aliases"))]
+    from diagnoser.serve import app
+
+    parts += [app.MESSAGES[k][1] for k in ("phone_mapped", "phone_mapped_once", "phone_added", "phone_done", "phone_dismissed",
+                                           "phone_alias_changed", "phone_alias_removed")]
+    for part in parts:
+        assert not re.search(r"\b(alias(es)?|log|logged|imports?|imported)\b", _text(part), re.I), _text(part)
+
+
+def test_correcting_one_name_never_turns_the_other_entrys_answers_around(fx, page):
+    """Two "Lisinopril", an answer waits, one is corrected to "Losartan": there is no pick that could save a wrong name."""
+    _item(fx, MET, "Lisinopril", dose=10)
+    _item(fx, FAM, "Lisinopril", dose=50)
+    _answer(fx, "dose", "Lisinopril")
+    assert _rename(page, FAM, "Losartan").status_code == 303
+    assert _own_rows(fx) == [("Dose 20 mg, 20 Nov 2026", ["Lisinopril"],
+                              ["Lisinopril (10 mg, since 5 Jan 2026)", "Losartan (50 mg, since 5 Jan 2026), Lisinopril before its name was corrected"])]
+    assert _post(page, action="map", key="lisinopril", item_id=FAM).status_code == 422
+    assert _post(page, action="add", key="lisinopril", name="Candesartan", item_kind="rx").status_code == 422
+    assert phone.load_aliases(fx.data_root) == {} and len(_log(fx).items) == 2 and len(_own_rows(fx)) == 1
+    assert phone._Items(fx.data_root).resolve("pa", "Lisinopril", "stop", "2027-01-01", "2027-01-01T09:00:00Z") == MET  # a later answer
+
+
+@pytest.mark.parametrize("change", ["stop", "dose"])
+def test_an_answer_sent_while_two_had_the_name_waits_after_a_correction(fx, page, change):
+    _item(fx, MET, "Lisinopril")
+    _item(fx, FAM, "Lisinopril")
+    _rename(page, FAM, "Losartan")  # before the import, after the phone sent it
+    assert _answer(fx, change, "Lisinopril").queued == 1 and _from_phone(fx) == [] and len(_own_rows(fx)) == 1
+
+
+def test_an_answer_settled_by_hand_never_gets_a_pick_afterwards(fx, page):
+    _item(fx, MET, "Lisinopril")
+    _item(fx, FAM, "Lisinopril")
+    _answer(fx, "stop", "Lisinopril")
+    r = page.post("/medications/pa", data={"action": "stop", "item_id": FAM, "date": "2026-11-20"}, headers={"Origin": str(page.base_url)})
+    assert r.status_code == 303  # now one of them alone was on the list that day
+    assert _waiting(fx) == [] and len(_own_rows(fx)) == 1
+
+
+def test_a_correction_doesnt_hold_a_list_sent_after_it(fx):
+    _item(fx, MET, "Magnesium")
+    _item(fx, FAM, "Magnesium")
+    _correct(fx, FAM, "Magnesium glycinate")
+    assert _list(fx, "Magnesium").queued == 0 and _confirmed(fx) == [[MET]]  # the other was left unticked
+
+
+def test_an_entry_stopped_on_an_unknown_day_before_the_answer_counts_as_stopped(fx):
+    _item(fx, MET, "Magnesium")
+    _put(fx, regimen.STOPPED, "2026-03-01T09:00:00Z", item_id=MET, date=None, precision="unknown")
+    _item(fx, FAM, "Magnesium", start="2026-03-10")
+    items = phone._Items(fx.data_root)
+    assert items.resolve("pa", "Magnesium", "stop", "2026-02-20", "2026-02-20T09:00:00Z") == MET  # sent before the stop was saved
+    assert _list(fx, "Magnesium").queued == 0 and _confirmed(fx) == [[FAM]]
+    assert _answer(fx, "stop", "Magnesium").queued == 0 and _from_phone(fx) == [(regimen.STOPPED, FAM)]
+
+
+def test_an_answer_both_computers_imported_is_one_row_and_one_done(fx, page):
+    _item(fx, MET, "Magnesium")
+    _item(fx, FAM, "Magnesium")
+    _answer(fx, "stop", "Magnesium")
+    ((_p, ev),) = events.read(fx.data_root, (phone_queue.UNMATCHED,))
+    events.append(fx.data_root, "pa", "laptop", ev | {"id": "ev-00000000000000f1"})
+    ((row,),) = (phone_queue.page_model(fx.data_root, "pa")["answers"],)
+    assert _post(page, action="done", entry=row["id"]).status_code == 303 and _own_rows(fx) == [] and _waiting(fx) == []
+
+
+def test_the_page_counts_the_answers_wherever_it_counts_what_waits(fx, page):
+    from diagnoser.serve import upkeep
+
+    _item(fx, MET, "Magnesium")
+    _item(fx, FAM, "Magnesium")
+    _answer(fx, "stop", "Magnesium")
+    found = page.post("/search", data={"q": "zindle", "profile": "pa"}, headers={"Origin": str(page.base_url)})
+    assert "1 phone entry waits for you" in _text(found.text)
+    status = upkeep._phone(None, fx.cfg)
+    assert status.level == upkeep.WAITING and "1 for" in status.text
+
+
+def test_one_entry_per_name_never_waits(fx):
+    """Two entries of their own names, one of them corrected and one with a name from the phone."""
+    _item(fx, MET, "Lisinopril")
+    _item(fx, FAM, "Magnesiun")
+    _correct(fx, FAM, "Magnesium")
+    phone.save_alias(fx.data_root, "pa", "Mag", FAM)
+    for n, name in enumerate(("Lisinopril", "magnesium", "Mag", "Magnesiun")):
+        assert _answer(fx, "dose", name, rid=f"r-b{n}", day=f"2026-11-{10 + n}", sent=f"2026-11-{10 + n}").queued == 0
+        assert _list(fx, *dict.fromkeys(["Lisinopril", name if n else "Magnesium"]), rid=f"r-c{n}").queued == 0
+    assert _own_rows(fx) == [] and _waiting(fx) == [] and len(_from_phone(fx)) == 4 and _confirmed(fx) == [[MET, FAM]] * 4
+
+
+@pytest.mark.parametrize("change", [*ASKED, "list"])
+def test_no_answer_disappears(fx, page, change):
+    """Whatever the names were and became, an answer is on the medication list or on the page."""
+    for n, (first, second, later) in enumerate((("A", "A", None), ("A", "A", "B"), ("A", "B", "A2"), ("A", "B", None))):
+        one, two = f"it-00000000000001{n}1", f"it-00000000000001{n}2"
+        for item, name in ((one, first), (two, second)):
+            _item(fx, item, f"{name}{n}zin", start=None if change == "start" else "2026-01-05")
+        if later:
+            _rename(page, two, f"{later}{n}zin")
+        for name in ("A", "B", "C"):
+            rid = f"r-{n}{name}"
+            if change == "list":
+                _list(fx, f"{name}{n}zin", rid=rid)
+            else:
+                _answer(fx, change, f"{name}{n}zin", rid=rid)
+            saved = [ev for _p, ev in events.read(fx.data_root, (*phone.CHANGES.values(), regimen.CONFIRMED)) if ev.get("response_id") == rid]
+            waits = f"{name}{n}zin" in _waiting(fx) or any(f"{name}{n}zin" in names for _said, names, _fits in _own_rows(fx))
+            assert (len(saved) == 1) != waits, (n, name)
 
 
 def _stopped_and_current(fx):
@@ -218,8 +369,7 @@ def test_one_tick_for_two_waits_even_after_one_name_was_corrected(fx, page):
     _item(fx, FAM, "Magnesium")
     _rename(page, FAM, "Zinc")
     assert _list(fx, "Magnesium").queued == 1 and _confirmed(fx) == []
-    assert _post(page, action="map", key="magnesium", item_id=MET).status_code == 422
-    assert _list(fx, "Magnesium", "Zinc", rid="r-904").queued == 0 and _confirmed(fx) == [[MET, FAM]]
+    assert _post(page, action="map", key="magnesium", item_id=MET).status_code == 422 and len(_own_rows(fx)) == 1
 
 
 def test_the_form_gets_each_choice_once(fx):
@@ -240,16 +390,17 @@ def test_the_form_gets_each_choice_once(fx):
 def test_a_saved_alias_doesnt_settle_a_name_two_entries_have(fx, page):
     _item(fx, MET, "Lisinopril")
     _item(fx, FAM, "Lisinopril")
-    phone.save_alias(fx.data_root, "pa", "Lisinopril", MET)
+    phone.save_alias(fx.data_root, "pa", "Lisinopril", ZINC)
+    _item(fx, ZINC, "Zinc")
     assert _answer(fx, "stop", "Lisinopril").queued == 1 and _from_phone(fx) == []
-    assert "not used: another log item has this name too" in page.get("/phone?profile=pa").text
+    assert "not used: a medicine on your list has this name itself" in page.get("/phone?profile=pa").text
 
 
 def test_a_waiting_name_that_entries_only_had_before_may_be_added(fx, page):
     _item(fx, MET, "Lisinopril")
     _item(fx, FAM, "Lisinopril")
-    _rename(page, MET, "Losartan")
-    _rename(page, FAM, "Valsartan")
+    _correct(fx, MET, "Losartan")
+    _correct(fx, FAM, "Valsartan")
     _answer(fx, "start", "Lisinopril")
     assert _post(page, action="add", key="lisinopril", name="Lisinopril", item_kind="rx").status_code == 303
     log = _log(fx)

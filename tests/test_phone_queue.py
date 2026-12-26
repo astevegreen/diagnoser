@@ -63,8 +63,8 @@ def test_an_unmatched_entry_shows_with_its_name_and_count(fx):
     _queue_start(fx, rid="r-102", name="mag glycinate ")
     r = _client(fx).get("/phone")
     assert r.status_code == 200 and "<script" not in r.text.lower()
-    assert "Mag glycinate" in r.text and "2 entries waiting" in r.text
-    assert phone_queue.queue(fx.data_root, "pa") == [{"key": "mag glycinate", "name": "Mag glycinate", "count": 2, "mappable": True, "shared": False}]
+    assert "Mag glycinate" in r.text and "2 answers waiting" in r.text
+    assert phone_queue.queue(fx.data_root, "pa") == [{"key": "mag glycinate", "name": "Mag glycinate", "count": 2, "mappable": True}]
     listed = _client(fx).get("/records").text
     assert 'href="/phone"' in listed or 'href="/phone?' in listed
 
@@ -142,7 +142,7 @@ def test_an_entry_that_would_unseat_a_later_log_entry_is_refused(fx):
     _queue_start(fx)  # a start on 2026-11-18, sent on 2026-11-20: the start typed on the 22nd would then be a second start
     before = _all_events(fx)
     r = _post(_client(fx), {"action": "map", "key": "mag glycinate", "item_id": ITEM})
-    assert r.status_code == 422 and "later entry" in r.text
+    assert r.status_code == 422 and "saved later" in r.text
     assert _all_events(fx) == before and _aliases(fx) == {}
 
 
@@ -358,7 +358,7 @@ def test_adding_a_new_item_puts_it_and_its_entries_on_the_log(fx):
                         "dose_unit": "mg", "date": "2026-11-25"}, ts="2026-11-25T08:00:00Z")
     _import(fx)
     c = _client(fx)
-    assert "Add it as a new item" in c.get("/phone").text  # with no item on the log yet
+    assert "Add it as a new medicine or supplement" in c.get("/phone").text  # with no item on the log yet
     r = _post(c, NEW)
     assert r.headers["location"] == "/phone?profile=pa&msg=phone_added"
     [(_, added)] = events.read(fx.data_root, (regimen.ADDED,))
@@ -368,7 +368,7 @@ def test_adding_a_new_item_puts_it_and_its_entries_on_the_log(fx):
     conn = sqlite3.connect(":memory:")
     counts = build(conn, fx.data_root)
     assert (counts["regimen_periods"], counts["regimen_events_skipped"]) == (2, 0)
-    assert "Item added" in c.get(r.headers["location"]).text
+    assert "Added to your medicines, with what the phone sent about it" in c.get(r.headers["location"]).text
     _drop(fx, "r-202", {"change": "stop", "item": "Mag glycinate"}, ts="2026-11-28T08:00:00Z")
     assert _import(fx).queued == 0
 
@@ -398,7 +398,7 @@ def test_adding_a_name_already_on_the_log_is_refused(fx):
     _queue_start(fx)
     before = _all_events(fx)
     r = _post(_client(fx), NEW | {"name": "vitamin d3"})
-    assert r.status_code == 422 and "already on this profile" in r.text
+    assert r.status_code == 422 and "already on this person&#39;s list" in r.text
     assert _all_events(fx) == before and _aliases(fx) == {}
 
 
@@ -451,21 +451,26 @@ def _alias(fx, name="mag glycinate", item=ITEM, profile="pa"):
     phone.save_alias(fx.data_root, profile, name, item)
 
 
-def test_an_alias_wins_over_a_log_name_for_queued_and_later_entries(fx):
+def test_a_pick_against_an_entrys_own_name_settles_what_waits_and_no_later_answer(fx):
     _item(fx)
     _queue_start(fx)  # queued while nothing on the log had the name
     _item(fx, item=FISH, name="Mag glycinate")
     _drop(fx, "r-301", {"change": "start", "item": "Mag glycinate", "date": "2026-11-18"}, ts="2026-11-21T08:00:00Z")
-    _import(fx)  # no alias yet: the log name is the match
+    _import(fx)
     assert [ev["item_id"] for _p, ev in events.read(fx.data_root, (regimen.STARTED,))] == [FISH]
     c = _client(fx)
-    assert _post(c, {"action": "map", "key": "mag glycinate", "item_id": ITEM}).status_code == 303
+    r = _post(c, {"action": "map", "key": "mag glycinate", "item_id": ITEM})
+    assert r.headers["location"].endswith("msg=phone_mapped_once") and _aliases(fx) == {}
+    assert "goes to that one" in c.get(r.headers["location"]).text
+    _alias(fx)  # and one saved by an earlier version isn't used
     _drop(fx, "r-302", {"change": "dose", "item": "Mag glycinate", "dose_amount": "400", "date": "2026-11-25"}, ts="2026-11-25T08:00:00Z")
     _import(fx)
     assert [ev["item_id"] for _p, ev in events.read(fx.data_root, (regimen.STARTED,))] == [ITEM, FISH]  # the queued one
     [(_, changed)] = events.read(fx.data_root, (regimen.CHANGED,))
-    assert changed["item_id"] == ITEM  # and the later one
-    assert "wins over the log item Mag glycinate" in c.get("/phone").text
+    assert changed["item_id"] == FISH  # the later one, by its own name
+    assert "not used: a medicine on your list has this name itself" in c.get("/phone").text
+    r = _post(c, {"action": "alias_change", "key": "mag glycinate", "item_id": "it-0a1b2c3e"})
+    assert r.status_code == 422
 
 
 def test_an_alias_to_an_item_off_the_log_is_passed_over(fx):
@@ -475,7 +480,7 @@ def test_an_alias_to_an_item_off_the_log_is_passed_over(fx):
     _alias(fx, "ferrous", FISH)  # pb's item, under pa
     items = phone._Items(fx.data_root)
     assert items.resolve("pa", "Vitamin D3") == ITEM and items.resolve("pa", "ferrous") is None
-    assert "passed over" in _client(fx).get("/phone").text
+    assert "on this person's list, so it isn't used" in _client(fx).get("/phone").text
 
 
 def test_the_aliases_are_listed_changed_and_removed(fx):
@@ -495,7 +500,7 @@ def test_the_aliases_are_listed_changed_and_removed(fx):
     assert _post(c, remove).headers["location"].endswith("msg=phone_alias_removed")
     assert _post(c, remove).headers["location"].endswith("msg=unchanged")
     assert _aliases(fx) == {"pa": {}, "pb": {"ferrous": "it-77cc66dd"}}
-    assert "No aliases saved" in c.get("/phone").text
+    assert "No name is saved for this person" in c.get("/phone").text
     log = [(ev["alias"], ev["was"], ev.get("item_id")) for _p, ev in events.read(fx.data_root, (phone_queue.ALIAS_CHANGED,))]
     assert log == [("mag glycinate", ITEM, FISH), ("mag glycinate", FISH, None)]
 
@@ -548,9 +553,9 @@ def test_a_new_item_may_not_take_a_name_that_is_another_items_alias(fx):
     c = _client(fx)
     before = _all_events(fx)
     r = _post(c, NEW | {"name": "Magnesium"})
-    assert r.status_code == 422 and "saved phone alias" in r.text
+    assert r.status_code == 422 and "already uses that name" in r.text
     r = c.post("/medications/pa", data={"action": "add", "name": "Magnesium", "item_kind": "vitamin"}, headers=POST)
-    assert r.status_code == 422 and "saved phone alias" in r.text
+    assert r.status_code == 422 and "already uses that name" in r.text
     assert _all_events(fx) == before and _aliases(fx) == {"pa": {"magnesium": ITEM}}
 
 
