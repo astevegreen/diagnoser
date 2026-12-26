@@ -218,6 +218,8 @@ MESSAGES = {
     "rec_updated": ("ok", "Your medicine list is updated, and the question is answered."),
     "rec_dismissed": ("ok", "Your list stays as it is, and the question is answered."),
     "rec_undone": ("ok", "Answer taken back. Your list is as it was before it, and the question is open again."),
+    "rec_undo_late": ("warn", "You took that answer back before, and have answered the question again since. Your later answer stands."),
+    "rec_undo_refused": ("warn", "That answer can't be undone: something was logged on that medicine, or your list was confirmed, after it. Correct the medicine on Medications."),
     "med_renamed": ("ok", "Name saved. Its history, dates and links stay with it."),
     "rec_confirmed": ("ok", "Confirmed: it is on the log, marked as taken from your records, and the suggestion is answered."),
     "units_iu_named": ("ok", "Saved: units and IU now count as the same for that ingredient, so its doses that differed only by them match."),
@@ -1505,6 +1507,8 @@ def create_app(state: ServeState) -> FastAPI:
         asked = _medicine_questions(cfg, profile, doc_id)
         # `later` counts the questions left for later: they stay first in the order, and no name goes in the address
         if later < 0 or later >= len(asked):
+            if error and form and form.get("action") == "reconcile_undo":
+                msg = "rec_undo_refused"  # no question is left to say it on
             onward = _after_verify(cfg, profile, doc_id, msg if msg in MESSAGES else was)
             if _given_answer(msg, took):  # the last answer's Undo goes along
                 onward += f"&took={took}&paper={profile}/{doc_id}"

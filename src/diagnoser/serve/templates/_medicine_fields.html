@@ -57,31 +57,28 @@
 </div>
 {%- endmacro %}
 {% macro question_dose(uid, q, chips) -%}
-{% if q.own_words %}<p class="muted">The paper’s own words: “{{ q.own_words }}”.{% if not q.pre.dose_amount %} That can be read more than one way, so the dose is left for you to fill in.{% endif %}{% if q.often_unsaid %} It doesn’t say plainly how often{% if q.list_often %}; your list says {{ q.list_often }}{% endif %}. Pick how often you take it.{% endif %}</p>
+{% if q.own_words %}<p class="muted">The paper’s own words: “{{ q.own_words }}”.{% if not q.pre.dose_amount %} {{ "The dose is left for you to fill in." if q.asked else "That can be read more than one way, so the dose is left for you to fill in." }}{% endif %}{% if q.often_unsaid %} It doesn’t say plainly how often{% if q.list_often %}; your list says {{ q.list_often }}{% endif %}. Pick how often you take it.{% endif %}</p>
 {% elif q.often_unsaid %}<p class="muted">The paper {% if not q.pre.dose_amount %}gives no dose{% else %}doesn’t say how often{% endif %}. Fill in what you take; left empty, your list says so.</p>{% endif %}
 {{ dose_fields(uid, q.pre.dose_amount, q.pre.dose_unit, q.pre.frequency, chips=chips) }}
 {%- endmacro %}
-{# One question (medquestions.py) and its answers. `later` is the address of "Decide later", or empty where the question
-   simply stays. `uid` can't be the key: that can hold spaces, which split aria-describedby. #}
-{% macro question_body(q, uid, action, later="", chips=true) -%}
-<p>{{ q.text }}{% if q.ask %} <strong>{{ q.ask }}</strong>{% endif %}</p>
-{% if q.doc_id %}<p class="muted"><a href="/review/{{ profile }}/{{ q.doc_id }}/rows">See what this paper says</a></p>{% endif %}
-{% if q.kind in ("change", "stop", "again", "start", "earlier") %}
+{# The forms a question's answers are typed in. In a question that asks which of several things is right, `q` is one of its
+   choices and `q.asked` is "choose". #}
+{% macro update_form(q, uid, action, chips) -%}
 <form method="post" action="{{ action }}">
-  <input type="hidden" name="action" value="reconcile_update"><input type="hidden" name="asked" value="{{ q.kind }}">{{ row_ids(q) }}
-  <fieldset><legend>If yes, check this first</legend>
+  <input type="hidden" name="action" value="reconcile_update"><input type="hidden" name="asked" value="{{ q.asked or q.kind }}">{% if q.asked %}<input type="hidden" name="choice" value="{{ q.kind }}">{% endif %}{{ row_ids(q) }}
+  <fieldset><legend>{{ "Check this first" if q.asked else "If yes, check this first" }}</legend>
     {% if q.picks %}
     <div class="form-group">
       <label for="{{ uid }}-pick">Which one on your list <span aria-hidden="true">*</span></label>
       <select id="{{ uid }}-pick" name="item_id" required aria-describedby="{{ uid }}-pick-hint"><option value="">Choose one</option>{% for e in q.picks %}<option value="{{ e.item_id }}"{% if e.item_id == q.pre.item_id %} selected{% endif %}>{{ e.name }} ({{ e.dose }})</option>{% endfor %}</select>
-      <span class="muted hint" id="{{ uid }}-pick-hint">The paper doesn’t settle this. Only the one you choose is changed.</span>
+      <span class="muted hint" id="{{ uid }}-pick-hint">The paper doesn’t say which. Only the one you choose is changed.</span>
     </div>
     {% endif %}
     {% if q.kind == "change" %}
     {{ question_dose(uid, q, chips) }}
-    {{ question_date(uid, q, "Taken at this dose since", "This is the paper’s date. Change it if you began this dose on another day; a month (YYYY-MM) or a year is enough.") }}
+    {{ question_date(uid, q, "Taken at this dose since", ("This is the paper’s date. Change it if you began this dose on another day; a month" if q.pre.date else "A month") ~ " (YYYY-MM) or a year is enough.") }}
     {% elif q.kind == "stop" %}
-    {{ question_date(uid, q, "Date you stopped", stop_day_hint() ~ " Filled in with the paper’s date: change it if you stopped on another day. A month (YYYY-MM) or a year is enough.") }}
+    {{ question_date(uid, q, "Date you stopped", stop_day_hint() ~ (" Filled in with the paper’s date: change it if you stopped on another day." if q.pre.date else "") ~ " A month (YYYY-MM) or a year is enough.") }}
     <div class="form-group">
       <label for="{{ uid }}-stop_reason">Why you stopped (optional)</label>
       <input id="{{ uid }}-stop_reason" name="stop_reason" size="24" value="{{ q.pre.stop_reason }}">
@@ -93,29 +90,14 @@
     {{ question_dose(uid, q, chips) }}
     {{ question_date(uid, q, "Taken since" if q.kind == "start" else "Taken again since", "Filled in with the paper’s date: change it if it was another day." if q.pre.date else "The paper doesn’t say. Leave it empty if you don’t know; a month (YYYY-MM) or a year is enough.") }}
     {% endif %}
-    <button type="submit">Yes, update my list</button>
+    <button type="submit">{{ "Update my list" if q.asked else "Yes, update my list" }}</button>
   </fieldset>
 </form>
-{% elif q.kind in ("new", "past") or q.linkable %}
-{% if q.match or all_items %}
+{%- endmacro %}
+{% macro add_form(q, uid, action, chips) -%}
 <form method="post" action="{{ action }}">
-  <input type="hidden" name="action" value="reconcile_link">{{ row_ids(q) }}
-  <fieldset><legend>Is it one you already have, under another name?</legend>
-    {% if q.match %}<p class="muted">It may be the same as the one picked here. If so, choose it instead of adding it twice.</p>{% endif %}
-    <div class="form-group">
-      <label for="{{ uid }}-link-item_id">The same medicine on your list</label>
-      <select id="{{ uid }}-link-item_id" name="item_id" required>{% if not q.match %}<option value="">Choose one</option>{% endif %}{% for it in all_items %}<option value="{{ it.item_id }}"{% if it.item_id == q.match %} selected{% endif %}>{{ it.name_entered }}</option>{% endfor %}</select>
-    </div>
-    <button type="submit" class="secondary">Yes, it is this one</button>
-  </fieldset>
-</form>
-{% endif %}
-{% if q.linkable %}
-<p class="muted">{{ q.why }} <a href="/medications?profile={{ profile }}#add">Add it on Medications</a>.</p>
-{% else %}
-<form method="post" action="{{ action }}">
-  <input type="hidden" name="action" value="reconcile_add">{{ row_ids(q) }}{% if q.kind == "past" %}<input type="hidden" name="taking_now" value="past">{% endif %}
-  <fieldset><legend>If yes, check this first</legend>
+  <input type="hidden" name="action" value="reconcile_add">{% if q.asked %}<input type="hidden" name="choice" value="{{ q.kind }}">{% endif %}{{ row_ids(q) }}{% if q.kind == "past" %}<input type="hidden" name="taking_now" value="past">{% endif %}
+  <fieldset><legend>{{ "Check this first" if q.asked else "If yes, check this first" }}</legend>
     <div class="form-group">
       <label for="{{ uid }}-name">Medication or supplement name <span aria-hidden="true">*</span></label>
       <input id="{{ uid }}-name" name="name" size="24" value="{{ q.pre.name }}" required>
@@ -143,12 +125,47 @@
     {{ stop_fields(uid) }}
     </details>
     {% endif %}
-    <button type="submit">Yes, update my list</button>
+    <button type="submit">{{ "Update my list" if q.asked else "Yes, update my list" }}</button>
+  </fieldset>
+</form>
+{%- endmacro %}
+{% macro link_form(q, uid, action) -%}
+{% if q.match or all_items %}
+<form method="post" action="{{ action }}">
+  <input type="hidden" name="action" value="reconcile_link">{{ row_ids(q) }}
+  <fieldset><legend>Is it one you already have, under another name?</legend>
+    {% if q.match %}<p class="muted">It may be the same as the one picked here. If so, choose it instead of adding it twice.</p>{% endif %}
+    <div class="form-group">
+      <label for="{{ uid }}-link-item_id">The same medicine on your list</label>
+      <select id="{{ uid }}-link-item_id" name="item_id" required>{% if not q.match %}<option value="">Choose one</option>{% endif %}{% for it in all_items %}<option value="{{ it.item_id }}"{% if it.item_id == q.match %} selected{% endif %}>{{ it.name_entered }}</option>{% endfor %}</select>
+    </div>
+    <button type="submit" class="secondary">Yes, it is this one</button>
   </fieldset>
 </form>
 {% endif %}
+{%- endmacro %}
+{# One question (medquestions.py) and its answers. `later` is the address of "Decide later", or empty where the question
+   simply stays. `uid` can't be the key: that can hold spaces, which split aria-describedby. #}
+{% macro question_body(q, uid, action, later="", chips=true) -%}
+<p>{{ q.text }}{% if q.ask %} <strong>{{ q.ask }}</strong>{% endif %}</p>
+{% if q.doc_id %}<p class="muted"><a href="/review/{{ profile }}/{{ q.doc_id }}/rows">See what this paper says</a></p>{% endif %}
+{% if q.kind in ("change", "stop", "again", "start", "earlier") %}
+{{ update_form(q, uid, action, chips) }}
+{% elif q.kind in ("new", "past") %}
+{{ link_form(q, uid, action) }}
+{{ add_form(q, uid, action, chips) }}
+{% elif q.kind == "choose" %}
+<p class="muted">{{ q.why }} Open the one that is right.</p>
+{% for c in q.choices if c.kind != "link" or all_items %}
+<details class="more-fields"{% if c.open %} open{% endif %}>
+  <summary>{{ c.label }}</summary>
+  {% if c.kind == "link" %}{{ link_form(c, uid ~ "-" ~ c.kind, action) }}
+  {% elif c.kind in ("new", "past") %}{{ add_form(c, uid ~ "-" ~ c.kind, action, chips) }}
+  {% else %}{{ update_form(c, uid ~ "-" ~ c.kind, action, chips) }}{% endif %}
+</details>
+{% endfor %}
 {% elif q.kind == "keep" and q.item_id %}
-<p class="muted">{{ q.why or "One answer here can’t settle this, because it is about an earlier time." }} If your list is wrong, <a href="/medications?profile={{ profile }}#med-{{ q.item_id }}">correct it on Medications</a>.</p>
+<p class="muted">One answer here can’t settle this, because it is about an earlier time. If your list is wrong, <a href="/medications?profile={{ profile }}#med-{{ q.item_id }}">correct it on Medications</a>.</p>
 {% endif %}
 <form method="post" action="{{ action }}">
   <input type="hidden" name="action" value="reconcile_dismiss">{{ row_ids(q) }}
@@ -160,7 +177,7 @@
   </div>
   </details>
   <div class="form-actions">
-    <button type="submit" class="secondary">{% if q.kind == "unnamed" %}Keep it on my list{% elif q.ask %}No, keep my list{% else %}Keep my list as it is{% endif %}</button>
+    <button type="submit" class="secondary">{% if q.kind == "unnamed" %}Keep it on my list{% elif q.kind == "choose" %}No change: keep my list{% elif q.ask %}No, keep my list{% else %}Keep my list as it is{% endif %}</button>
     {% if later %}<a class="btn-link secondary" href="{{ later }}">Decide later</a>{% else %}<span class="muted">To decide later, leave this: it stays here and on Home.</span>{% endif %}
   </div>
 </form>

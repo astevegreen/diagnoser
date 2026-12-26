@@ -158,7 +158,7 @@
     <button type="submit" class="secondary">Save lookup setting</button>
   </form>
   {% for t in twins %}<p class="banner warn">One phone answer ({{ t.what }}) is logged for both {{ t.names | join(" and ") }}. Both entries are kept. If one is wrong, {{ t.how }} below; this note goes once you do.</p>{% endfor %}
-  {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} among the saved entries didn't fit the log and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
+  {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} among the saved entries didn't fit the log and {{ 'is' if skipped == 1 else 'are' }} left out{% if left_out %}: check {{ left_out | join(", ") }}{% endif %}.</p>{% endif %}
   {% if not_started %}<p class="dash-note warn">On your list, but not marked as taken: {% for it in not_started %}<a href="#med-{{ it.item_id }}">{{ it.name_entered }}</a>{% if not loop.last %}, {% endif %}{% endfor %}. If you take {{ "it" if not_started | length == 1 else "one of them" }} now, say so there before you confirm the list.</p>{% endif %}
   {% if current %}
   <form id="confirm" method="post" action="/medications/{{ profile }}" {{ tour("med-confirm") }}>
@@ -252,7 +252,7 @@
   {% for r in reconcile %}
   <details class="issue"{% if loop.first %} open{% endif %}>
     {% if r.kind != "proposed" %}
-    <summary><strong>{{ r.title }}</strong>: {{ {"change": "is this your dose?", "stop": "have you stopped it?", "again": "are you taking it again?", "start": "do you take it now?", "earlier": "did you start it earlier?", "new": "not on your list", "past": "not on your list", "keep": "your list says something else", "unnamed": "not in your checked papers"}[r.kind] }}{% if r.doc_date %} <span class="muted">(paper of {{ r.doc_date }})</span>{% endif %}</summary>
+    <summary><strong>{{ r.title }}</strong>: {{ {"change": "is this your dose?", "stop": "have you stopped it?", "again": "are you taking it again?", "start": "do you take it now?", "earlier": "did you start it earlier?", "new": "not on your list", "past": "not on your list", "choose": "what is right?", "keep": "your list says something else", "unnamed": "not in your checked papers"}[r.kind] }}{% if r.doc_date %} <span class="muted">(paper of {{ r.doc_date }})</span>{% endif %}</summary>
     {{ question_body(r, "ask-" ~ loop.index, "/medications/" ~ profile) }}
     {% else %}
     <summary><strong>{{ r.label }}</strong>: {{ r.prefill.name }} <span class="muted">({{ kinds.get(r.prefill.item_kind, r.prefill.item_kind) }}{% if r.prefill.dose_amount %}, {{ r.prefill.dose_amount }}{% if r.prefill.dose_unit %} {{ r.prefill.dose_unit }}{% endif %}{% endif %}, from {{ r.prefill.date or "date unknown" }}{% if r.prefill.stop_date %} until {{ r.prefill.stop_date }}{% endif %}{% if r.prefill.doc_id %}, read from <code>{{ r.prefill.doc_id }}</code>{% endif %})</span></summary>

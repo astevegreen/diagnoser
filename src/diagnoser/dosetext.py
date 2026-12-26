@@ -382,6 +382,7 @@ _BARE_IN_NAME = re.compile(rf"([^\W\d_]{{5,}})\s+(?P<n>{_NUM})", re.IGNORECASE)
 _NUMBERED = frozenset({
     "omega", "tylenol", "vitamin", "factor", "coenzyme", "ubiquinol", "lactobacillus", "polysorbate",
     "prevnar", "prevenar", "pneumovax", "vaxneuvance", "capvaxive", "synflorix", "pneumococcal", "gardasil", "cervarix", "silgard",
+    "humulin", "novolin", "humalog", "novolog", "fluzone", "boostrix", "centrum",
     "papillomavirus", "meningococcal", "vaccine", "valent", "conjugate", "polysaccharide", "strain", "serotype", "interferon", "interleukin",
 })
 
@@ -406,6 +407,12 @@ def split_name(name: str) -> tuple[str, str, str]:
     if bare and bare[1].casefold() not in _NUMBERED:
         return bare[1], _number(bare["n"]), ""
     return text, "", ""
+
+
+def base_unit(unit: str | None) -> str | None:
+    """A log entry's unit as `read` gives one: "mcg" and "g" are both "mg"; None when it has none."""
+    unit = (unit or "").casefold().strip(" .") or None
+    return _UNITS.get(unit, (unit,))[0]
 
 
 def _number(text: str) -> str:
@@ -434,6 +441,8 @@ def stated(dose: str | None, sig: str | None = None) -> tuple[str, str]:
         base, factor, _kind = _UNITS[m["unit"].casefold()]
         if not m["more"] and base == unit and abs(float(_number(m["n"])) * factor - values[0]) < 1e-9 * max(1.0, values[0]):
             return _number(m["n"]), m["unit"]
+    if unit in {base for base, _f in _STRENGTHS} or re.search(rf"(?:{_NUM})\s*[/-]\s*(?:{_NUM})", dose or "") and unit is None:
+        return "", ""  # worked out ("500 mg, two tablets"), or one of several ("875-125"): not what it says
     return f"{values[0]:.10g}", unit or ""
 
 
@@ -444,6 +453,18 @@ _SAID = [(re.compile(rf"\b(?:{words}){_A_DAY}"), {"per_day": n}) for n, words in
         (r"\bb\.?i\.?d\b\.?", {"per_day": 2}), (r"\bt\.?i\.?d\b\.?", {"per_day": 3}), (r"\bq\.?i\.?d\b\.?", {"per_day": 4}),
         (r"\bevery\s+other\s+day\b", {"every_days": 2}), (r"\bonce\s+(?:a|per|each|every)?\s*week(?:ly)?\b", {"every_days": 7}),
         (r"\bas\s+needed\b|\bp\.?r\.?n\b\.?", {"prn": True}))]
+_RATE = [(re.compile(r"(?<![\w./-])([1-6])\s*(?:x|times)\s*(?:/|a|per|each|every)?\s*(?:day|daily)\b"), int),
+         (re.compile(r"\b(?:every|q)\s*(4|6|8|12|24)\s*-?\s*(?:hours?|hrs?|h)\b"), lambda n: 24 // int(n))]
+
+
+def rate(*texts: str | None) -> int | None:
+    """How many times a day a text likely means ("every 12 hours", "2x daily") where `often` leaves it unsaid. Only good for
+    asking: never filled in."""
+    t = " ; ".join(re.sub(r"[\u2010-\u2015\u2212]", "-", x.casefold()) for x in texts if x)
+    found = {to(m[1]) for pattern, to in _RATE for m in pattern.finditer(t)}
+    return found.pop() if len(found) == 1 else None
+
+
 # What may stand beside those words without changing them. Anything else ("not more than", "1-", "or", "for 10 days") leaves
 # how often unsaid: a list of what is harmless can't miss a wording nobody thought of, as a list of what isn't would.
 _AMOUNT_TAKEN = re.compile(rf"(?<![\w./-]){_SPAN}\s*-?\s*(?:{_STRENGTH}|{_FORM})|\b(?:one|two|three|four|half|an?)\s+(?:an?\s+)?{_FORM}")

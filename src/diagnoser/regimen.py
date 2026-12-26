@@ -343,6 +343,7 @@ class Log:
         self.plans: dict[int, tuple[tuple[str, str], ...]] = {}  # course -> its planned (first, last) days
         self.courses = 0
         self.skipped = 0
+        self.left_out: set[str] = set()  # the items those entries name
         self.files_skipped = 0  # event files that couldn't be opened, so the log may lack entries (`events.read_counted`)
 
     def apply(self, profile, ev: dict) -> None:
@@ -351,6 +352,7 @@ class Log:
             self._apply(profile, ev)
         except Skip:
             self.skipped += 1
+            self.left_out.add(str(ev.get("item_id")))
 
     def copy(self) -> Log:
         """A copy to try entries on; the original doesn't change."""
@@ -361,7 +363,7 @@ class Log:
         trial.open = {k: same.get(id(v)) or dict(v) for k, v in self.open.items()}
         trial.confirmed = dict(self.confirmed)
         trial.plans, trial.courses, trial.skipped = dict(self.plans), self.courses, self.skipped
-        trial.files_skipped = self.files_skipped
+        trial.files_skipped, trial.left_out = self.files_skipped, set(self.left_out)
         return trial
 
     def check(self, profile, ev: dict) -> None:

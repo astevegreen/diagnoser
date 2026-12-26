@@ -33,17 +33,18 @@ A strength typed into an item's name is set aside for matching ("Examplestatin
 20 mg", "examplestatin 10"), so a record's other dose of it is a question about
 that item, never a second one to add. Of several items that match a mention
 equally well, its dose tells which is meant; when it can't, the row holds each
-of them (`picks`) and the person says which. A name an item had before it was
+of them (`about`) and the person says which. A name an item had before it was
 corrected counts only when no item matches by what it is called now.
 
-**All of a record's lines on one medicine are weighed together** (`_weigh`), so
-a record asks one question a medicine at most: a dose stopped beside another
-dose listed is a change, and an old strength stopped beside the one on the log
-is no question. When its lines don't fit together, or a dose is one the log had
-before under an ended item, the row is `unclear` and the page offers no Yes.
-Only the newest record that speaks about a thing is asked about; an older one
-is history (a start before the log's is asked about whatever its date).
-`detail` holds what the row's question is made of.
+**A record is asked about plainly, or left to the person** (`_weigh`). When all it says of a medicine plainly means one
+change to one entry, the row is a question with a Yes: a dose stopped beside another dose of the same name listed is a
+change, and an old strength stopped beside the one on the log is no question. In every other case the row is `unclear`:
+the page quotes the lines and the person says which it is. So it is when lines don't fit together, when doses have no unit
+in common, when a line fits several entries, and when the record's name isn't quite the entry's (`_Profile.find`): another
+salt, release form, combination or number may be another medicine. A record that names both has two medicines, each asked
+about on its own.
+A newer record puts an older question aside only when it speaks plainly about the same entry (a start before the log's
+is asked about whatever its date), or says the very same. `detail` holds what the row's question is made of.
 
 A mention matches an item when its folded name was linked to the item by an
 answer, or the item's own name appears in it as whole words ("Examplestatin
@@ -189,9 +190,30 @@ SALT_FORM_WORDS = frozenset({"potassium", "sodium", "calcium", "magnesium", "hyd
                              "succinate", "tartrate", "citrate", "sulfate", "er", "xr", "sr"})
 
 
+# Of those, the salts: "Levothyroxine sodium" and "Levothyroxine" may be one medicine, "Bupropion XL" and "Bupropion" are two.
+_SALTS = SALT_FORM_WORDS - {"er", "xr", "sr"} | {"mesylate", "fumarate", "acetate", "bitartrate"}
+_RELEASE = frozenset({"er", "xr", "sr", "xl", "la", "cr", "cd", "dr", "ec", "ir", "odt", "extended", "delayed", "sustained", "release"})
+_ELEMENTS = frozenset({"vitamin", "calcium", "magnesium", "potassium", "sodium", "zinc", "iron", "ferrous"})  # what comes beside one is no salt
+_SAYS_NOTHING = frozenset({"hcl", "hydrochloride", "tablet", "tablets", "tab", "tabs", "capsule", "capsules", "cap", "caps", "oral"})
+
+
 def plain_name(name: str) -> str:
     """A medicine's name without a strength typed into it."""
     return dosetext.split_name(name)[0]
+
+
+def product(name: str) -> frozenset[str]:
+    """The words that make a medicine's name the one it is: without its strength, or what no list tells apart by."""
+    words = frozenset(_words(plain_name(name)).split())
+    return words - _SAYS_NOTHING or words
+
+
+def _kin(a: frozenset[str], b: frozenset[str]) -> str:
+    """How two names stand: the "same", "kin" when only one of them gives a salt, else "near"."""
+    if a == b:
+        return "same"
+    more, base = a ^ b, a & b
+    return "kin" if (a < b or b < a) and base and more <= _SALTS and not base & _ELEMENTS else "near"
 
 
 def dose_said(name: str, dose_raw: str | None, sig_raw: str | None = None) -> str | None:
@@ -228,9 +250,9 @@ class _Profile:
         self.token = token
         self.aliases = aliases  # folded mention name -> item_id
         # the same name with another strength is the same medicine: an answer about "Brandex 40 mg" is one about Brandex
-        self.plain_aliases: dict[str, set[str]] = {}
+        self.plain_aliases: dict[frozenset[str], set[str]] = {}
         for name, item_id in aliases.items():
-            self.plain_aliases.setdefault(fold(plain_name(name)), set()).add(item_id)
+            self.plain_aliases.setdefault(product(name), set()).add(item_id)
         self.items: dict[str, dict] = {}
         earlier = _names_given(conn)
         for item_id, name, kind, raw in conn.execute(
@@ -244,31 +266,54 @@ class _Profile:
             self.items[item_id] = {
                 "id": item_id, "kind": kind, "name": name, "names": names, "former": [w for w in former if w not in names],
                 "name_dose": f"{amount} {unit}" if amount and unit else None, "held": held or [(_core(name), None)],
+                "products": [product(name)], "parts": frozenset().union(*(product(i["name"]) for i in ings if isinstance(i.get("name"), str))),
                 "periods": [], "iu_same": _iu_same(_iu_names(name, ings), units_iu or {}),
             }
         for p in regimen._periods(conn, token):
             self.items[p["item_id"]]["periods"].append(p)
 
     def matches(self, name: str, rxcui: str | None) -> list[str]:
-        """The items a mention may name, several when its name doesn't tell them apart (one medicine in two strengths): a
-        link first, then the items that account for the most of the mention's terms (own name and ingredients). An item matches by its own name, or when each of its ingredients is in the
-        mention (by whole words or a shared RxCUI). A name it had before it was corrected counts only when no item
-        matches by what it is called now: that name may be another item's by now."""
+        """The items a mention may name (`find`)."""
+        return sorted(self.find(name, rxcui))
+
+    def find(self, name: str, rxcui: str | None) -> dict[str, str]:
+        """The items a mention may name, each with how its name stands to the mention's: "same", "kin" (one of them gives a
+        salt, or a shared RxCUI alone ties them) or "near" (there is a word in one that may make it another medicine).
+        Several when its name doesn't tell them apart (one medicine in two strengths).
+
+        A link comes first. An item matches by its own name, or when each of its ingredients is in the mention (by whole
+        words or a shared RxCUI), or when the mention's words are all in its name; of those only near, the ones that account
+        for the most of the mention's terms. A name it had before it was corrected counts only when no item matches by what it is called now:
+        that name may be another item's by now."""
         linked = self.aliases.get(fold(name))
         if linked in self.items:
-            return [linked]
-        words = _words(name)
+            return {linked: "same"}
+        words, own = _words(name), product(name)
         for called in ("names", "former"):
-            hits = []
+            hits: dict[str, tuple[str, int]] = {}
             for item_id, it in self.items.items():
                 name_hit = next((n for n in it[called] if n in words), None)
+                by_word = [w for w, _cui in it["held"] if w in words]
                 found = [w for w, cui in it["held"] if w in words or (rxcui and cui == rxcui)]
+                names = [product(n) for n in it[called]]
                 if name_hit or len(found) == len(it["held"]):
-                    count = len({*found, *([name_hit] if name_hit else [])})
-                    hits.append((-count, item_id))
+                    hows = [_kin(own, n) for n in names]
+                    if len(found) == len(it["held"]) and not (it["products"][0] ^ own) & _RELEASE:
+                        # said by its ingredients; a release form in the item's name is no ingredient, so the names above say
+                        hows.append(_kin(own - {"and", "with", "plus"}, it["parts"] - {"and", "with", "plus"}) if len(by_word) == len(found) else "kin")
+                    how = min(hows, key=("same", "kin", "near").index)
+                    hits[item_id] = how, len({*found, *([name_hit] if name_hit else [])})
+                elif any(own < n for n in names):
+                    hits[item_id] = min((_kin(own, n) for n in names), key=("same", "kin", "near").index), 0
+            sure = {i: how for i, (how, _n) in hits.items() if how != "near"}
+            if sure:
+                return sure
+            if linked := self.plain_aliases.get(own, set()) & set(self.items):
+                return dict.fromkeys(sorted(linked), "same")
             if hits:
-                return sorted(item_id for rank, item_id in hits if rank == min(hits)[0])
-        return sorted(self.plain_aliases.get(fold(plain_name(name)), set()) & set(self.items))
+                most = max(n for _how, n in hits.values())
+                return {i: how for i, (how, n) in hits.items() if n == most}
+        return dict.fromkeys(sorted(self.plain_aliases.get(own, set()) & set(self.items)), "same")
 
 
 def _often(p: dict) -> dict | None:
@@ -294,7 +339,8 @@ def _conflicts(item: dict, m: dict) -> tuple[str, int | None] | None:
     if m["context"] in TAKEN:
         # a paper of the very day a dose changed, or a medicine stopped, may still tell of the dose before
         until = [p for p in periods if p["stop_bounds"] and p["stop_bounds"][1] == day]
-        if not may and not until:
+        dose = dosetext.read(m["dose_raw"])
+        if not may and (not until or (dose and any(p["dose_amount"] is not None for p in until) and not _bears(until, dose, item.get("iu_same", False)))):
             return "date_conflict", (periods[-1]["period_id"] if periods else None)
         got = dosetext.read(m["dose_raw"])
         dosed = [p for p in may if p["dose_amount"] is not None]
@@ -304,6 +350,8 @@ def _conflicts(item: dict, m: dict) -> tuple[str, int | None] | None:
             return None
         if got is not None and dosed and not agree:
             return "dose_mismatch", dosed[0]["period_id"]
+        if m.get("rate") and agree and all((_often(p) or {}).get("per_day") not in (None, m["rate"]) for p in agree):
+            return "dose_mismatch", agree[0]["period_id"]
         often = dosetext.often(m["dose_raw"], m.get("sig_raw")) if agree else None
         if often and all(_often(p) not in (None, often) for p in agree):
             return "dose_mismatch", agree[0]["period_id"]
@@ -347,30 +395,25 @@ def _told_apart(a: dict, b: dict) -> bool:
     return None not in (a["often"], b["often"]) and a["often"] != b["often"]
 
 
-def _claim_id(kind: str, lead: dict) -> str:
-    """What a line says, as an answer keeps it: a digest, so that no text of a paper goes into an event."""
+def _claim_id(kind: str, lead: dict, lines: list[dict] = ()) -> str:
+    """What a line says, or (an unclear paper) all its lines, as an answer keeps it: a digest, so that no text of a paper goes into an event."""
     said = [kind]
-    if kind == "dose":
-        dose = sorted(repr((tuple(v), u)) for v, u in lead["got"]) if lead["got"] else fold(lead["dose_raw"] or "")
-        said += [str(dose), str(lead["often"])]
+    if kind in ("dose", "choose"):
+        for x in lines or [lead]:
+            dose = sorted(repr((tuple(v), u)) for v, u in x["got"]) if x["got"] else fold(x["dose_raw"] or "")
+            said += [str(dose), str(x["often"])] + ([" ".join(sorted(x["product"])), x["context"]] if kind == "choose" else [])
     return f"{kind}:{hashlib.sha256(chr(0).join(said).encode()).hexdigest()[:16]}"
 
 
-def _paper(lines: list[dict]) -> tuple[list[dict], list[dict], list[dict], bool]:
-    """(the lines that have the medicine as taken, those that have it as stopped, the stops of an old dose beside a new one,
-    whether the paper says both of the same thing in a way that can't be settled), from all a paper says about one medicine."""
-    stops = [x for x in lines if x["context"] == "stopped"]
-    # a list that still names what the same paper says was stopped is the list as it was
-    taken = [x for x in lines if x["context"] in TAKEN and not (
-        x["context"] == "med_list" and any(s["got"] and x["got"] and _share(s["got"], x["got"]) for s in stops))]
-    doses = [x for x in taken if x["got"]]
-    old = [s for s in stops if s["got"] and doses and not any(_share(s["got"], x["got"]) for x in doses)]
-    live = [s for s in stops if s not in old]
-    if taken and live:
-        if all(x["context"] == "med_list" for x in taken):
-            return [], live, old, False
-        return taken, live, old, True
-    return taken, live, old, False
+def _units(got: list | None) -> set:
+    return {u for _v, u in got or []}
+
+
+def _of_one_kind(item: dict, got: list, day: str) -> bool:
+    """Whether a paper's dose and the ones an item has on a day can be compared: they have a unit in common, or one gives none."""
+    doses = [p for p in item["periods"] if p["dose_amount"] is not None and regimen._may_overlap(p, day, day)] or [
+        p for p in item["periods"][-1:] if p["dose_amount"] is not None]
+    return not doses or not got or None in _units(got) or any(dosetext.base_unit(p["dose_unit"]) in {None, *_units(got)} for p in doses)
 
 
 def _lead_taken(taken: list[dict]) -> list[dict]:
@@ -379,95 +422,140 @@ def _lead_taken(taken: list[dict]) -> list[dict]:
     return [x for x in dosed if x["context"] != "med_list"] or dosed or taken
 
 
-def _weigh(items: dict[str, dict], lines: list[dict]) -> tuple[list[dict], set[tuple[str, str]]]:
-    """(the questions, what it speaks to) of all that one paper says about one medicine on the list, weighed together, so
-    that it asks one thing and its answer never makes it ask the opposite.
+def _sorted_out(lines: list[dict]) -> tuple[list[dict], list[dict], list[dict], bool]:
+    """(the lines that have a medicine as taken, those that have it as stopped, the stops of an old strength beside a new one,
+    whether they can't be told: a stopped dose and a taken one with no unit in common)."""
+    stops = [x for x in lines if x["context"] == "stopped"]
+    # a list that still names what the same paper says was stopped is the list as it was
+    taken = [x for x in lines if x["context"] in TAKEN and not (
+        x["context"] == "med_list" and any(s["product"] == x["product"] and s["got"] and x["got"] and _share(s["got"], x["got"]) for s in stops))]
+    doses = [x for x in taken if x["got"]]
+    apart = [s for s in stops if s["got"] and doses and not any(_share(s["got"], x["got"]) for x in doses)]
+    old = [s for s in apart if all(x["product"] == s["product"] and _units(x["got"]) & _units(s["got"]) for x in doses)]
+    return taken, [s for s in stops if s not in old], old, len(old) < len(apart)
 
-    A question has a `lead` line, a `kind` with its `period`, and the entry it is about: `item` when the paper points to
-    exactly one, else `picks`, the entries the person picks from. `unclear` means that what the paper says isn't one
-    change, so there is no yes to give. What the paper speaks to is (item, "dose" or "taken"): an older paper isn't asked about it."""
-    day = lines[0]["doc_date"]
-    if not day or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
-        return [], set()
-    everything = sorted({i for x in lines for i in x["items"]})
-    taken, stops, old, both = _paper(lines)
+
+class _Unclear(Exception):
+    """What a paper says of a medicine isn't plainly one change to one entry."""
+
+
+def _changes(items: dict[str, dict], lines: list[dict], day: str) -> tuple[list[tuple[dict, str, list[dict]]], set[tuple[str, str]]]:
+    """([(the line that says it, the one entry it changes, the lines it settles)], what the paper speaks plainly to), from all
+    one paper says of one medicine. Raises `_Unclear` unless every line plainly means one such change, or what the list has.
+
+    What it speaks to is (item, "dose" or "taken"): an older paper isn't asked about it."""
+    if any(how == "near" for x in lines for how in x["items"].values()):
+        raise _Unclear
+    taken, stops, old, untold = _sorted_out(lines)
+    if untold:
+        raise _Unclear
     speaks: set[tuple[str, str]] = set()
 
-    def ask(lead: dict, kind: str, period, item: str | None, picks=(), unclear=False, settles=None) -> dict:
-        at = [item] if item else list(picks)
-        began = min((p["start_bounds"][0] for p in items[at[0]]["periods"]), default=None)
-        what = "stopped" if lead["context"] == "stopped" else "dose" if kind == "dose_mismatch" else "earlier" if began and day < began else "taken"
-        return {"lead": lead, "kind": kind, "period": period, "item": at[0], "picks": [] if item else list(picks), "unclear": unclear,
-                "about": at, "what": what, "settles": settles or lines, "lines": lines}
+    def off(x: dict) -> dict[str, tuple]:
+        return {i: c for i in x["items"] if (c := _conflicts(items[i], x | {"doc_date": day}))}
 
-    if both:
-        speaks |= {(i, topic) for i in everything for topic in ("dose", "taken")}
-        for x in (*_lead_taken(taken), *stops):
-            hit = {i: c for i in x["items"] if (c := _conflicts(items[i], x))}
-            if len(hit) == len(x["items"]) or (x["context"] == "stopped" and hit):
-                first = min(hit)
-                return [ask(x, *hit[first], first, unclear=True)], speaks
-        return [], speaks
-
+    if taken and stops:
+        if any(x["context"] != "med_list" or len(off(x)) == len(x["items"]) for x in taken):
+            raise _Unclear
+        taken = []  # a list as it was before the stop
+    out: list[tuple[dict, str, list[dict]]] = []
     if taken:
         leads = _lead_taken(taken)
-        off = []
+        wrong = [x for x in leads if len(off(x)) == len(x["items"])]
         for x in leads:
-            hits = {i: _conflicts(items[i], x) for i in x["items"]}
-            fine = [i for i, c in hits.items() if c is None]
-            speaks |= {(i, topic) for i in fine or x["items"] for topic in (("dose", "taken") if x["got"] else ("taken",))}
-            if not fine:
-                off.append((x, hits))
-        if off:
-            x, hits = off[0]
+            fine = [i for i in x["items"] if i not in off(x)]
+            sure = fine if len(x["items"]) == 1 else [i for i in fine if _has_dose(items[i], x, day)]
+            if len(sure) == 1 and len(fine) == 1 or len(sure) == 1 and x["got"]:
+                speaks |= {(sure[0], topic) for topic in (("dose", "taken") if x["got"] else ("taken",))}
+        if wrong:
+            x = wrong[0]
+            if x["loose"] or (x["rate"] and len(off(x | {"rate": None})) < len(x["items"])) or any(_told_apart(x, y) for y in leads):
+                raise _Unclear
             on = [i for i in x["items"] if any(regimen._may_overlap(p, day, day) for p in items[i]["periods"])]
-            if any(_told_apart(x, y) for y in leads if y is not x):
-                at = (on or x["items"])[0]
-                return [ask(x, *hits[at], at, unclear=True)], speaks
             if on and any(_has_dose(items[i], x) for i in x["items"] if i not in on):
-                return [ask(x, *hits[on[0]], on[0], unclear=True)], speaks  # an entry that ended had this dose: again, or a change?
-            among = on or x["items"]
+                raise _Unclear  # an entry that ended had this dose: again, or a change?
+            among = on or list(x["items"])
             has = [i for i in among if _has_dose(items[i], x, day if on else None)]
             one = among[0] if len(among) == 1 else has[0] if len(has) == 1 else None
-            return [ask(x, *hits[one or among[0]], one, among)], speaks
+            if one is None or x["items"][one] != "same" or not _of_one_kind(items[one], x["got"], day):
+                raise _Unclear
+            if any(not _has_dose(items[one], y) for y in (*old, *(y for y in taken if y["got"] and _told_apart(x, y))) if not undosed(items[one])):
+                raise _Unclear  # its old strength isn't the one on the list
+            return [(x, one, lines)], {(one, "dose"), (one, "taken")}
         stops = [s for s in old if sum(_has_dose(items[i], s, day) for i in s["items"]) == 1]  # beside the dose that agrees, another entry's own
+        out = [(s, next(i for i in s["items"] if _has_dose(items[i], s, day)), [s]) for s in stops]
+        out = [(s, i, mine) for s, i, mine in out if i in off(s)]
+    else:
+        for s in stops:
+            entries, running = list(s["items"]), off(s)
+            has = [i for i in running if _has_dose(items[i], s, day)]
+            if s["got"] and len(has) == 1:
+                one = has[0]
+            elif not running or (s["got"] and not has and any(_has_dose(items[i], s) for i in entries)):
+                one = None  # stopped on the list too, or a dose the list has as past
+            elif len(entries) > 1 or s["items"][entries[0]] != "same" or s["got"] and not (undosed(items[entries[0]]) and not items[entries[0]]["name_dose"]):
+                raise _Unclear
+            else:
+                one = entries[0]
+            if one:
+                # another strength's stop is a question of its own; the same one said twice isn't
+                out.append((s, one, [x for x in lines if x is s or x["context"] != "stopped" or not (x["got"] and s["got"]) or _share(x["got"], s["got"])]))
+                speaks |= {(one, "dose"), (one, "taken")}
+            elif len(entries) == 1:
+                speaks |= {(entries[0], "dose"), (entries[0], "taken")}
+    once: dict[str, tuple[dict, str, list[dict]]] = {}
+    for s, one, mine in out:
+        once.setdefault(one, (s, one, mine))
+    return list(once.values()), speaks
 
-    out: list[dict] = []
-    for s in stops:
-        speaks |= {(i, topic) for i in s["items"] for topic in ("dose", "taken")} if not taken else set()
-        hits = {i: c for i in s["items"] if (c := _conflicts(items[i], s))}
-        if taken:
-            hits = {i: c for i, c in hits.items() if _has_dose(items[i], s, day)}
-        if not hits:
-            continue
-        has = [i for i in hits if _has_dose(items[i], s, day)]
-        if s["got"] and not has:
-            if any(_has_dose(items[i], s) for i in s["items"]):
-                continue  # a dose the list has as past: the two agree
-            alone = [i for i in hits if len(hits) == 1 and undosed(items[i]) and not items[i]["name_dose"]]
-            one, among = (alone[0] if alone else None), sorted(hits)
-        else:
-            among = has or sorted(hits)
-            one = among[0] if len(among) == 1 else None
-        if any(set(q["about"]) & set(among) for q in out):
-            continue  # one question about an entry at a time
-        # another strength's stop is a question of its own; the same one said twice isn't
-        mine = [x for x in lines if x is s or x["context"] != "stopped" or not (x["got"] and s["got"]) or _share(x["got"], s["got"])]
-        out.append(ask(s, *hits[one or among[0]], one, among, settles=mine))
-    return out, speaks
+
+def _weigh(items: dict[str, dict], lines: list[dict]) -> tuple[list[dict], set[tuple[str, str]]]:
+    """(the questions, what the paper speaks plainly to) of all that one paper says about one medicine on the list.
+
+    A question has a `lead` line, a `kind` with its `period`, and the entry it is `about`. An `unclear` one, which has no Yes,
+    is about every entry the paper may mean, and speaks to none of them."""
+    given = lines[0]["doc_date"] or ""
+    dated = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", given))
+    day = given if dated else "9999-12-31"  # a paper with no day is held against the list as it stands, and never answered with a yes
+    try:
+        plain, speaks = _changes(items, lines, day)
+        if plain and not dated:
+            raise _Unclear
+        out = []
+        for x, one, settles in plain:
+            kind, period = _conflicts(items[one], x | {"doc_date": day})
+            began = min((p["start_bounds"][0] for p in items[one]["periods"]), default=None)
+            what = "stopped" if x["context"] == "stopped" else "dose" if kind == "dose_mismatch" else "earlier" if began and day < began else "taken"
+            out.append({"lead": x, "kind": kind, "period": period, "about": [one], "unclear": False, "what": what, "settles": settles, "lines": lines})
+        return out, speaks if dated else set()
+    except _Unclear:
+        about = sorted({i for x in lines for i in x["items"]})
+        taken, stops, _old, _untold = _sorted_out(lines)
+        lead = (_lead_taken(taken) or stops or lines)[0]
+        near = any(how == "near" for x in lines for how in x["items"].values())
+        kind, period = (None if near else _conflicts(items[about[0]], lead | {"doc_date": day})) or ("date_conflict", None)
+        return [{"lead": lead, "kind": kind, "period": period, "about": about, "unclear": True, "what": "choose", "settles": lines, "lines": lines}], set()
 
 
 def _by_medicine(lines: list[dict]) -> list[list[dict]]:
-    """One paper's lines, those about one medicine together: they may name one item, or have one name that the list lacks."""
+    """One paper's lines, those about one medicine together: they have one name, or their names are both one entry's (a
+    brand and its ingredient). A name near an entry's that the paper names beside it is another medicine, not on the list."""
+    theirs = {i: {x["product"] for x in lines if x["items"].get(i) == "same"} for x in lines for i in x["items"]}
     groups: list[tuple[set, list[dict]]] = []
     for x in lines:
-        about = set(x["items"]) or {("name", x["plain"])}
+        if x["items"] and all(how == "near" and theirs[i] for i, how in x["items"].items()):
+            x = x | {"items": {}}
+        about = {("name", x["product"]), *(i for i, how in x["items"].items() if how == "same" and x["product"])}
         mine = [g for g in groups if g[0] & about]
         for g in mine:
             groups.remove(g)
             about |= g[0]
         groups.append((about, sorted([y for g in mine for y in g[1]] + [x], key=lambda y: y["n"])))
-    return [g[1] for g in groups]
+    out = []
+    for _about, group in groups:
+        found = {i: how for y in group for i, how in y["items"].items()}
+        out.append([y if y["items"] else y | {"items": found} for y in group])
+    return out
 
 
 def _given(evs: list[dict]) -> tuple[set[tuple[str, str]], list[dict]]:
@@ -515,11 +603,13 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
         if log is None or context == "allergy":
             continue
         dose = dose_said(name, dose_raw, sig_raw)
-        found = log.matches(name, rxcui)
+        found = log.find(name, rxcui)
+        bare = None if dose else dosetext.split_name(name)[1]  # "Lisinopril 10": likely its strength, but not said to be
         named.update(found)
         papers.setdefault((pid, doc_id), []).append({
-            "mid": mid, "doc_id": doc_id, "n": n, "doc_date": doc_date, "name": name, "plain": fold(plain_name(name)), "dose_raw": dose, "sig_raw": sig_raw,
-            "context": context, "items": found, "got": dosetext.read(dose), "often": dosetext.often(dose_raw, sig_raw), "row_key": row_keys.get((doc_id, n))})
+            "mid": mid, "doc_id": doc_id, "n": n, "doc_date": doc_date, "name": name, "product": product(name), "dose_raw": dose, "sig_raw": sig_raw,
+            "context": context, "items": found, "got": dosetext.read(dose or bare), "loose": bool(bare),
+            "rate": None if dosetext.often(dose_raw, sig_raw) else dosetext.rate(dose_raw, sig_raw), "often": dosetext.often(dose_raw, sig_raw), "row_key": row_keys.get((doc_id, n))})
 
     asked: list[tuple[int, str, dict]] = []  # (profile_id, the paper's date, a question)
     unlogged: dict[tuple, tuple] = {}  # (profile_id, a name that isn't on the list) -> the question its latest paper makes
@@ -530,41 +620,47 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
                 questions, speaks = _weigh(logs[pid].items, group)
                 asked += [(pid, group[0]["doc_date"], q) for q in questions]
                 for at in speaks:
-                    latest[at] = max(latest.get(at, ""), group[0]["doc_date"])
+                    latest[at] = max(latest.get(at, ""), group[0]["doc_date"])  # only a dated paper speaks
                 continue
-            taken, stops, _old, both = _paper(group)
+            taken, stops, _old, untold = _sorted_out(group)
             leads = _lead_taken(taken) or stops or group
-            unlogged[pid, group[0]["plain"]] = (leads[0], group, both or any(_told_apart(leads[0], x) for x in leads))
+            both = bool(stops) and any(x["context"] != "med_list" or x["got"] for x in taken)
+            unlogged[pid, group[0]["product"]] = (leads[0], group, untold or both or any(_told_apart(leads[0], x) for x in leads))
     given = {pid: _given(evs) for pid, evs in said.items()}
+    newest = {(pid, _claim(q), tuple(q["about"])): q["lead"]["doc_id"] for pid, _day, q in asked}  # papers come in date order
 
     def detail(lines: list[dict], settles: list[dict], claim: str, about: list[str], **more) -> str:
         return json.dumps({"lines": [x["mid"] for x in lines], "settles": [x["mid"] for x in settles], "claim": claim, "about": about,
                            **{k: v for k, v in more.items() if v}}, sort_keys=True)
 
     for pid, day, q in asked:
-        lead, kind = q["lead"], q["kind"]
-        key = f"{kind}:{lead['doc_id']}:{lead['n']}:{q['item']}"
-        claim = _claim_id(q["what"], lead)
+        lead, kind, day = q["lead"], q["kind"], day or ""
+        key = f"{kind}:{lead['doc_id']}:{lead['n']}:{q['about'][0]}"
+        claim = _claim(q)
         settled, kept = given.get(pid, (set(), []))
         newer = False
         if (pid, key) not in answers:
             if (lead["doc_id"], lead["row_key"]) in settled:
                 continue
-            topic = "dose" if q["what"] == "dose" else "taken"
-            if q["what"] != "earlier" and all(latest.get((i, topic), "") > day for i in q["about"]):
-                continue  # a newer paper speaks to it: what this one says is about a time before that
+            if q["what"] != "earlier" and newest[pid, claim, tuple(q["about"])] != lead["doc_id"]:
+                continue  # a newer paper says the very same
+            topics = {"dose": ("dose",), "choose": ("dose", "taken")}.get(q["what"], ("taken",))
+            near = any(how == "near" for x in q["lines"] for how in x["items"].values())  # maybe a medicine that no paper on the entry speaks to
+            if day and q["what"] != "earlier" and not near and all(latest.get((i, t), "") > day for i in q["about"] for t in topics):
+                continue  # a newer paper speaks plainly to it: what this one says is about a time before that
             same = [ev["doc_date"] for ev in kept if ev["claim"] == claim and set(ev.get("about") or ()) & set(q["about"])]
             if same and day <= max(same):
                 continue
             newer = bool(same)
         rows.append((kind, key, pid, lead["mid"], q["period"],
-                     detail(q["lines"], q["settles"], claim, q["about"], picks=q["picks"], unclear=q["unclear"], newer=newer)))
-    for (pid, plain), (lead, group, unclear) in unlogged.items():
+                     detail(q["lines"], q["settles"], claim, q["about"], near=q["unclear"] and any(how == "near" for x in q["lines"] for how in x["items"].values()),
+                            unclear=q["unclear"], newer=newer)))
+    for (pid, called), (lead, group, unclear) in unlogged.items():
         token = logs[pid].token
         key = f"unlogged_mention:{token}:{fold(lead['name'])}"
         claim = "unlogged"
         _settled, kept = given.get(pid, (set(), []))
-        same = [ev for ev in kept if ev["claim"] == claim and _unlogged_name(ev.get("key"), token) == plain]
+        same = [ev for ev in kept if ev["claim"] == claim and _unlogged_name(ev.get("key"), token) == called]
         newer = bool(same) and (lead["doc_date"] or "") > max(ev["doc_date"] for ev in same)
         if same and not newer and (pid, key) not in answers:
             answers[pid, key] = same[-1]
@@ -601,9 +697,13 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
     return {"reconcile_open": n_open, "reconcile_resolved": n_done}
 
 
-def _unlogged_name(key, token: str) -> str | None:
+def _claim(q: dict) -> str:
+    return _claim_id(q["what"], q["lead"], q["lines"] if q["unclear"] else ())
+
+
+def _unlogged_name(key, token: str) -> frozenset[str] | None:
     parts = key.split(":", 2) if isinstance(key, str) else []
-    return fold(plain_name(parts[2])) if len(parts) == 3 and parts[:2] == ["unlogged_mention", token] else None
+    return product(parts[2]) if len(parts) == 3 and parts[:2] == ["unlogged_mention", token] else None
 
 
 # ---- the page ----------------------------------------------------------------------
@@ -621,7 +721,7 @@ _LABELS = {
 def _detail(raw: str | None) -> dict:
     """What `apply` kept of a row for its question: the paper's lines, the entries to pick from, and what an answer settles."""
     got = json.loads(raw) if raw else {}
-    return {"lines": [], "settles": [], "picks": [], "about": [], "seen": [], "claim": None, "unclear": False, "newer": False} | got
+    return {"lines": [], "settles": [], "about": [], "seen": [], "claim": None, "unclear": False, "near": False, "newer": False} | got
 
 
 def open_rows_conn(conn: sqlite3.Connection, root: Path, profile: str) -> list[dict]:
@@ -672,7 +772,7 @@ def open_rows_conn(conn: sqlite3.Connection, root: Path, profile: str) -> list[d
         at = _mention(row["key"])
         row["row_key"] = keys.get(at[1:3]) if at else None
         about = wanted[row["key"]]
-        row |= {k: about[k] for k in ("picks", "unclear", "newer", "claim", "about")}
+        row |= {k: about[k] for k in ("unclear", "near", "newer", "claim", "about")}
         row["lines"] = [lines[m] for m in about["lines"] if m in lines]
         row["settles"] = [[x["doc_id"], k] for m in about["settles"] if (x := lines.get(m)) and (k := keys.get((x["doc_id"], x["n"])))]
         answered = {names(ev.get("key"), ev.get("row_key")) for ev in said if ev.get("id") not in about["seen"]}
@@ -687,11 +787,11 @@ def open_rows_conn(conn: sqlite3.Connection, root: Path, profile: str) -> list[d
                     periods.setdefault(p["item_id"], []).append(p)
             item = {"periods": periods.get(row["item_id"], []), "iu_same": True}
             mention = {k: row[k] for k in ("doc_date", "sig_raw", "context")} | {"dose_raw": dose_said(row["name_raw"] or "", row["dose_raw"], row["sig_raw"])}
-            if _conflicts(item, mention) is None:
+            if _conflicts(item, mention) is None and _conflicts(item | {"iu_same": False}, mention):
                 iu_names = _iu_names(row["name_entered"], json.loads(row["rxcui_ingredients"] or "[]"))
                 row["units_iu"] = [n for n in iu_names if fold(n) not in named]
                 row["units_iu_several"] = len(iu_names) > 1
-                if not row["units_iu"]:
+                if not row["units_iu"] and not row["unclear"]:
                     continue  # every ingredient named since the last rebuild: the doses match now
         if row["kind"] == "proposed":
             try:
