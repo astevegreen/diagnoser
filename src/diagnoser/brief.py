@@ -39,16 +39,16 @@ Three steps, each its own function so tests can run them apart:
      carry no free text, so the text and page are read from `follow_ups`.
      Without a hook, `assemble` reads the table itself.
 
-   Each section is capped (`LIMITS`); what is left out is counted. Every row that came from a document page cites it, and the
+   Each section but the allergies is capped (`LIMITS`); what is left out is counted. Every recorded allergy is listed, whole:
+   its name, each different reaction and severity, and how many papers record it (`_merged`). Every row that came from a document page cites it, and the
    cited pages are numbered A1, A2, ... in the order the brief cites them. A row of a text or tabular document cites its
    lines under one label per document ("A3, lines 12-14"), and the label's entry in `cited` lists every run of lines
    the brief cites from it.
 2. **`render_html`** fills the Jinja template (autoescape on). The page has a
    CSP allowing no requests, and print CSS for one Letter page whose content
-   also fits A4. A medication's name and dose, a lab's flag, an allergy that
-   isn't confirmed (so its mark always shows) and an issue's history line wrap
-   and are never cut off; the other cells are one line, cut
-   with an ellipsis.
+   also fits A4. A medication's name and dose, a lab's flag, everything of an allergy
+   and an issue's history line wrap and are never cut off; the other cells are
+   one line, cut with an ellipsis.
 3. **`html_to_pdf`** prints it with headless Microsoft Edge, in a throwaway
    browser profile, and **`append_pages`** appends the cited original pages
    with PyMuPDF, found the way the review screen finds them (the inventory,
@@ -60,8 +60,9 @@ Three steps, each its own function so tests can run them apart:
 **One page:** wrapped doses and flags make the page's height depend on the text, so
 `render` prints it, counts the pages, and while there are two or more prints
 again at the next step of `FITS`: smaller type first, then fewer rows, the
-medications last. A dose so long that no step holds it stays whole, on a
-second page, and the count in the summary says so.
+medications last. No step takes away an allergy. Allergies or a dose that no
+step holds stay whole, on as many pages as they need, and the count in the
+summary says so.
 
 **Two range views** (`trends.VIEWS`, PLAN §6.5 M6). `printed`, the default, lists each lab result against the range
 printed with it, as the brief always has. `set` shows the owner's set range instead, from the verdicts `rebuild`
@@ -109,12 +110,12 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from diagnoser import allergy_log, allergy_words, history_form, issues
+from diagnoser import allergy_log, allergy_words, history_form, ideas, issues
 from diagnoser.agent_scrub import birth_date
 from diagnoser.checks import outside
 from diagnoser.dates import local_day
 from diagnoser.errors import UserError
-from diagnoser.layout import PROFILE
+from diagnoser.layout import PROFILE, iter_files
 from diagnoser.normalize import analyte_key, specimen_key
 from diagnoser.paths import atomic_write_bytes, atomic_write_text, tmp_name
 from diagnoser.place import place
@@ -137,19 +138,18 @@ TITLES = {
 COMPUTED_FLAG = "computed: outside printed range"
 # Every history answer an issue can have: no body system asks more questions than this.
 HISTORY_ALL = max(len(history_form.questions_for(k)) for k in (None, *history_form.BY_KEY))
-# Rows shown per section (allergies and negatives share theirs), so the brief stays one page; `history` is the
+# Rows shown per section, so the brief stays one page where it can. Allergies have no cap, here or in `FITS`. `history` is the
 # answers shown under each issue, the first ones in the Issues page's order.
 # `possibility_refs` is the refs shown on each side (for, against) of one open possibility.
-LIMITS = {"issues": 4, "history": HISTORY_ALL, "labs": 8, "medications": 10, "stopped": 5, "allergies": 5, "negatives": 5, "possibilities": 4,
+LIMITS = {"issues": 4, "history": HISTORY_ALL, "labs": 8, "medications": 10, "stopped": 5, "negatives": 5, "possibilities": 4,
           "possibility_refs": 4, "open_loops": 5}
 # What `render` tries in turn until the brief prints on one page: (type size in points, caps that replace `LIMITS`').
 _FEWER = {"issues": 3, "history": 12, "labs": 6, "stopped": 3, "negatives": 4, "possibilities": 3, "possibility_refs": 3,
           "open_loops": 3}
-_FEWEST = {"issues": 2, "history": 6, "labs": 4, "stopped": 0, "allergies": 3, "negatives": 3, "possibilities": 2, "possibility_refs": 2,
+_FEWEST = {"issues": 2, "history": 6, "labs": 4, "stopped": 0, "negatives": 3, "possibilities": 2, "possibility_refs": 2,
            "open_loops": 2}
 FITS: tuple[tuple[float, dict[str, int]], ...] = (
-    (8, {}), (7.5, {}), (7, {}), (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST | {"stopped": 2, "allergies": 5}),
-    (6.5, _FEWEST | {"allergies": 5}), (6.5, _FEWEST),  # no allergy is cut while a stopped medicine is listed
+    (8, {}), (7.5, {}), (7, {}), (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST | {"stopped": 2}), (6.5, _FEWEST),
     (6.5, _FEWEST | {"medications": 7}), (6.5, _FEWEST | {"medications": 4}),
 )
 # The longest possibility label the brief prints: a model-written label has no length limit (`differential_record`),
@@ -646,27 +646,14 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
 
 
 def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int], said: allergy_log.Standing | None = None) -> dict:
-    """The stated allergies, then the ones only suspected, so the row limit never hides a stated one behind them. One that
-    a document states and another only suspects is stated.
+    """Every recorded allergy: the stated ones, then those only suspected (`_recorded`), one row for each allergen (`_merged`).
 
     `said` is what the person says on the page, from the event files, which stands in for the cache's copy of it.
     `none_known` is the day they said there are none, and only while nothing at all is recorded (`Standing.nka`)."""
-    certainty = "a.certainty" if _has_column(conn, "allergies", "certainty") else "NULL"  # a cache from before it
-    rows = _rows(
-        conn,
-        f"""SELECT a.substance, {certainty} AS certainty, a.rxcui, a.reaction, a.severity, a.basis, a.doc_id, a.page, a.line, a.line_end, d.authored_by
-           FROM allergies a LEFT JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
-           WHERE p.token = ?{"" if said is None else " AND a.doc_id IS NOT NULL"} ORDER BY {certainty} IS NOT NULL, a.substance COLLATE NOCASE, a.id""",
-        (profile,),
-    )
+    rows = _recorded(conn, profile, said is None)
     if said is not None:
-        added = [dict.fromkeys(("certainty", "rxcui", "severity", "doc_id", "page", "line", "line_end", "authored_by"))
-                 | {"substance": a["substance"], "reaction": a["reaction"], "basis": "self"} for a in said.added]
-        rows = sorted([*rows, *added], key=lambda r: (r["certainty"] is not None, r["substance"].casefold()))
-    rows = [r for r in rows if not (r["doc_id"] and allergy_words.says_none(r["substance"]))]  # "No known allergies" on a paper is no allergy
-    stated = {k for r in rows if not r["certainty"] for k in _allergen(r)}
-    rows = [r for r in rows if not (r["certainty"] and _allergen(r) & stated)]
-    out = _section(rows, limits["allergies"])
+        rows += _listed([{"substance": a["substance"], "reaction": a["reaction"], "basis": "self"} for a in said.added])
+    out = _section(_merged(rows, cites), None)
     out["none_known"] = said.none["date"] if said is not None and said.nka and not rows else None
     out["instead"] = MAY_BE_ONE if said is not None and (said.recorded or said.waiting or said.mentions) else NOT_RECORDED
     negatives = []
@@ -680,16 +667,89 @@ def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: di
             (profile,),
         )
     neg = _section(negatives, limits["negatives"], available=_has_table(conn, "exclusions"))
-    for row in [*out["rows"], *neg["rows"]]:
+    for row in neg["rows"]:
         row["cite"] = cites.label(row)
     out["negatives"] = neg
     return out
 
 
-def _allergen(row: dict) -> set[str]:
-    """What makes two allergy rows one allergen: its name's words, or its RxCUI."""
-    name = " ".join(re.findall(r"\w+", row["substance"].casefold()))
-    return {name, *([f"rxcui {row['rxcui']}"] if row["rxcui"] else [])}
+_ALLERGY_ROW = ("substance", "certainty", "rxcui", "reaction", "severity", "basis", "doc_id", "page", "line", "line_end", "authored_by")
+_BASES = ("test", "clinician", "self")  # the strongest first
+
+
+def _recorded(conn: sqlite3.Connection, profile: str, own: bool = False) -> list[dict]:
+    """Every allergy the documents in the cache record: their allergy lists, and, as suspected ones, a medicine marked as an
+    allergy and a condition that is one ("Allergy to penicillin"). With `own`, also the cache's copy of those the person added."""
+    certainty = "a.certainty" if _has_column(conn, "allergies", "certainty") else "NULL"  # a cache from before it
+    at = "a.doc_id, a.page, a.line, a.line_end, d.authored_by"
+    rows = _rows(conn, f"""SELECT a.substance, {certainty} AS certainty, a.rxcui, a.reaction, a.severity, a.basis, {at}
+                           FROM allergies a LEFT JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+                           WHERE p.token = ?{"" if own else " AND a.doc_id IS NOT NULL"} ORDER BY a.id""", (profile,))
+    if _has_table(conn, "record_med_mentions"):
+        rows += [r | {"certainty": ideas.SUSPECTED} for r in _rows(
+            conn, f"""SELECT a.name_raw AS substance, a.rxcui, a.sig_raw AS reaction, {at} FROM record_med_mentions a
+                      JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id) WHERE p.token = ? AND a.context = 'allergy' ORDER BY a.id""", (profile,))]
+    rows += [{k: v for k, v in r.items() if k != "icd10"} | {"certainty": ideas.SUSPECTED} for r in _rows(
+        conn, f"""SELECT a.label AS substance, a.icd10, {at} FROM conditions a LEFT JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+                  WHERE p.token = ? AND a.doc_id IS NOT NULL ORDER BY a.id""", (profile,))
+        if allergy_words.condition_names(r["substance"], r["icd10"])]
+    return _listed(rows)
+
+
+def _listed(rows: list[dict]) -> list[dict]:
+    """The rows that record an allergy. A "No known allergies" isn't one, unless a reaction stands beside it: that is an
+    allergy without a name, to check."""
+    out = []
+    for r in rows:
+        r = dict.fromkeys(_ALLERGY_ROW) | r
+        if allergy_words.says_none(r["substance"]):
+            if allergy_words.no_reaction(r["reaction"]):
+                continue
+            r |= {"substance": allergy_words.UNNAMED, "certainty": ideas.SUSPECTED, "rxcui": None}
+        out.append(r)
+    return out
+
+
+def _same(text: str | None) -> str:
+    return " ".join((text or "").split()).casefold()
+
+
+def _merged(rows: list[dict], cites: _Cites | None = None) -> list[dict]:
+    """One row for each allergen, the stated ones first. Two rows are one allergen only when their names are the same but
+    for case and spaces, or their RxCUIs are. A merged row keeps every different name, reaction and severity, the strongest
+    basis and the number of papers, and cites the papers that those came from. What only a suspected row says of an
+    allergen that another states is marked as not confirmed."""
+    groups: list[tuple[set[str], list[dict]]] = []
+    for r in rows:
+        name = _same(r["substance"])
+        keys = {f"{name}\n{_same(r['reaction'])}" if name == allergy_words.UNNAMED else name, *([f"\nrxcui {r['rxcui']}"] if r["rxcui"] else [])}
+        found = [g for g in groups if g[0] & keys]
+        groups = [g for g in groups if g not in found] + [(keys.union(*(g[0] for g in found)), [*(x for g in found for x in g[1]), r])]
+    out = []
+    for _keys, group in groups:
+        group.sort(key=lambda r: (r["certainty"] is not None, _same(r["substance"])))  # stable: else in the order they were read
+        lead, told = group[0], []  # `told`: the rows that add something
+        row = {k: lead[k] for k in _ALLERGY_ROW}
+        for key in ("substance", "reaction", "severity"):
+            parts: dict[str, str] = {}
+            for r in group:
+                if (same := _same(r[key])) and same not in parts:
+                    parts[same] = r[key].strip() + (" (not confirmed)" if key != "substance" and r["certainty"] and not lead["certainty"] else "")
+                    if not any(r is t for t in told):
+                        told.append(r)
+            if key == "substance" and (named := [n for n in parts.values() if not n.startswith(allergy_words.UNNAMED)]):
+                row[key] = "; ".join(named)
+            else:
+                row[key] = "; ".join(parts.values()) or None
+        firm = [r["basis"] for r in group if r["certainty"] == lead["certainty"] and r["basis"]]
+        row["basis"] = min(firm, key=lambda b: _BASES.index(b) if b in _BASES else len(_BASES), default=None)
+        row["rxcui"] = next((r["rxcui"] for r in group if r["rxcui"]), None)
+        row["papers"] = len({r["doc_id"] for r in group if r["doc_id"]})
+        out.append((row, told))
+    out.sort(key=lambda x: (x[0]["certainty"] is not None, x[0]["substance"].casefold()))
+    for row, told in out if cites is not None else ():
+        row["cite"] = "; ".join(dict.fromkeys(filter(None, map(cites.label, told)))) or None
+    return [row for row, _told in out]
 
 
 def _ref_key(e: dict) -> tuple:
@@ -1209,10 +1269,18 @@ def export_dir(root: Path, profile: str, day: str) -> Path:
 
 
 def paper_allergies(conn: sqlite3.Connection, profile: str) -> list[str]:
-    """What the documents in the cache record an allergy to. A paper's "No known allergies" isn't one."""
-    return [x[0] for x in conn.execute(
-        "SELECT DISTINCT substance FROM allergies JOIN profiles USING (profile_id) WHERE token = ? AND doc_id IS NOT NULL ORDER BY substance",
-        (profile,)) if not allergy_words.says_none(x[0])]
+    """What the documents in the cache record an allergy to, as the brief lists it."""
+    return [r["substance"] + (" (not confirmed)" if r["certainty"] else "") for r in _merged(_recorded(conn, profile))]
+
+
+def papers_behind(conn: sqlite3.Connection, root: Path, cache_db: Path, profile: str) -> bool:
+    """Whether a checked or imported document was added, changed or taken away since the cache was made. By the files' names
+    and times alone, so nothing is opened."""
+    held = {d for (d,) in conn.execute(
+        "SELECT doc_id FROM documents JOIN profiles USING (profile_id) WHERE token = ? AND status = 'verified'", (profile,))}
+    files = {p.stem: p.stat().st_mtime for rel, p in iter_files(root / "verified" / profile) if rel.endswith(".json") and "/" not in rel}
+    made, now = cache_db.stat().st_mtime, time.time()
+    return files.keys() != held or any(made < at <= now for at in files.values())
 
 
 def allergies_now(root: Path, cache_db: Path, profile: str) -> tuple[allergy_log.Standing, list[str]]:
@@ -1268,6 +1336,7 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
                         open_rec, hidden, view, agents, said)
         if stale_ok:  # the preview's banner; never saved, as only `render` writes `brief.json` and it never passes this
             made["range_stale"] = stale
+            made["papers_behind"] = papers_behind(conn, root, cache_db, profile)
         return made
     finally:
         conn.close()

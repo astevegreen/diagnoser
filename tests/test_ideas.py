@@ -485,7 +485,7 @@ def test_a_suspected_allergy_prints_marked_and_after_the_stated_ones(shelf):
 @pytest.mark.skipif(brief.find_edge() is None, reason="needs Microsoft Edge")
 @pytest.mark.slow
 def test_the_mark_prints_whole_beside_a_long_name_on_one_page_with_edge(shelf):
-    names = [f"Synthetic {i} hydrochloride with an unusually long printed name" for i in range(brief.LIMITS["allergies"])]
+    names = [f"Synthetic {i} hydrochloride with an unusually long printed name" for i in range(5)]
     _allergies(shelf, [{"substance": n, "certainty": "suspected", "reaction": "rash and swelling of the hands"} for n in names])
     path, n = brief.render(shelf.fx.cfg, shelf.fx.ctx.cache_db, "pa", TODAY)
     with pymupdf.open(path) as doc:
@@ -497,15 +497,16 @@ def test_the_mark_prints_whole_beside_a_long_name_on_one_page_with_edge(shelf):
 
 def test_one_stated_in_one_document_and_suspected_in_another_shows_as_stated(shelf):
     maybe = {"certainty": "suspected"}
-    rows, _ = _allergies(shelf, [{"substance": "tree-nuts"} | maybe, {"substance": "Amoxi", "rxcui": "990"} | maybe, {"substance": "Latex"} | maybe],
+    rows, _ = _allergies(shelf, [{"substance": " tree  nuts"} | maybe, {"substance": "tree-nuts"} | maybe, {"substance": "Amoxi", "rxcui": "990"} | maybe, {"substance": "Latex"} | maybe],
                          [{"substance": "Tree nuts"}, {"substance": "Amoxicillin", "rxcui": "990"}])
-    assert rows == [("Amoxicillin", None), ("Tree nuts", None), ("Latex", "suspected")]
+    # One by its code, one by its name; a name spelled another way stays apart.
+    assert rows == [("Amoxicillin; Amoxi", None), ("Tree nuts", None), ("Latex", "suspected"), ("tree-nuts", "suspected")]
 
 
-def test_the_row_limit_drops_suspected_allergies_first(shelf):
-    n = brief.LIMITS["allergies"]
+def test_the_stated_allergies_come_first_and_none_is_left_out(shelf):
+    n = 9
     rows, _ = _allergies(shelf, [{"substance": f"A{i}", "certainty": "suspected"} for i in range(n)] + [{"substance": f"Z{i}"} for i in range(n)])
-    assert all(c is None for _, c in rows[:n])
+    assert len(rows) == 2 * n and all(c is None for _, c in rows[:n])
 
 
 # ---- FHIR ------------------------------------------------------------------------------------------------------------

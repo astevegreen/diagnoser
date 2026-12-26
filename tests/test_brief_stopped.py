@@ -81,11 +81,6 @@ def test_one_current_under_another_name_is_matched_by_its_ingredients_codes(fx):
     assert sorted(r["name"] for r in stopped) == ["Bbb combined", "Ccc 10 mg tablet"]
 
 
-def test_no_allergy_is_cut_while_a_stopped_medicine_is_listed():
-    for caps in (brief.LIMITS | extra for _, extra in brief.FITS):
-        assert caps["allergies"] == brief.LIMITS["allergies"] or caps["stopped"] == 0
-
-
 def test_one_never_taken_is_left_out(fx):
     _ev(fx, regimen.ADDED, "2026-01-01T09:00:00Z", item_id="it-00000000000000d1", name="Aaa never", item_kind="rx")
     item = "it-00000000000000d2"  # stopped on the very day it was to begin

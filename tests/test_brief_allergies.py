@@ -80,7 +80,7 @@ def test_an_allergy_the_person_adds_ends_the_answer_for_good(afx):
     _act(afx, "none")
     _act(afx, "add", substance="Synthetic latex", reaction="rash")
     html = _printed(afx, rebuild=False)
-    assert "<td>Synthetic latex</td><td>rash</td>" in html and "NKA" not in html
+    assert '<td class="full">Synthetic latex</td><td class="full">rash</td>' in html and "NKA" not in html
     assert _printed(afx).count("Synthetic latex") == 1  # not twice once the cache holds it too
     with pytest.raises(UserError, match="is on the list"):
         _act(afx, "none")
@@ -140,7 +140,8 @@ def test_a_paper_waiting_in_review_that_names_an_allergy_holds_nka(afx, record):
 def test_a_medicine_a_verified_paper_names_as_an_allergy_holds_nka(afx):
     _act(afx, "none")
     _verified(afx, DOC, med_mentions=[{"name_raw": "Examplecillin", "context": "allergy", "page": 1}])
-    assert NOT_RECORDED in _printed(afx)
+    html = _printed(afx)
+    assert "Examplecillin (not confirmed)" in html and "NKA" not in html
 
 
 @pytest.mark.parametrize("where", ["verified", "staging", "events"])
@@ -458,7 +459,7 @@ def test_a_condition_with_a_code_and_no_words_counts_as_not_read(fx, coding, old
     ({"code": {"text": "No known allergies"}, "reaction": [{"manifestation": [{"coding": [{"system": "http://snomed.info/sct", "code": "39579001"}]}]}]}, "39579001"),
     ({"code": {"text": "NKA", "coding": [{"system": fhir.RXNORM, "code": "7980"}]}}, "7980"),
     ({"code": {"coding": [{"system": "http://snomed.info/sct", "code": "716186003", "display": "No known allergies"}, {"system": fhir.RXNORM, "code": "7980", "display": "Latex"}]}}, "Latex"),
-    ({"code": {"coding": [{"system": "http://snomed.info/sct", "code": "716186003", "display": "No known allergies"}, {"system": "urn:x", "code": "q1"}]}}, "q1"),
+    ({"code": {"coding": [{"system": "http://snomed.info/sct", "code": "716186003", "display": "No known allergies"}, {"system": "urn:x", "code": "q1", "display": "Latex"}]}}, "Latex"),
 ])
 def test_what_stands_beside_a_no_known_allergies_code_is_an_allergy_to_check(fx, more, word, old):
     _act(fx, "none")

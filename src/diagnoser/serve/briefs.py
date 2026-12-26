@@ -10,10 +10,11 @@ served under `PREVIEW_CSP`: it has inline styles, and one script of ours (the Pr
 button) checked by its hash. A brief's pages are
 drawn as images from its `brief.pdf`, so the page shows exactly what was
 printed and the strict policy stays as it is (`brief.html` has inline styles,
-which that policy refuses). Two questions are asked here, and on the preview while
-unanswered: "Any allergies?" (`allergy_log`) and, of the questions saved on an
-earlier day, "Still want to ask these?" (`brief_agent.answer_earlier`); Save as
-PDF waits for the second. The PDF itself opens from a link. The name and
+which that policy refuses). Allergies are added and taken off here (`allergy_log`);
+"Any allergies?" and its "No known allergies" are asked only once
+`allergy_log.NKA_PRINTS` is on, which it isn't. Of the questions saved on an earlier
+day this page and the preview ask "Still want to ask these?"
+(`brief_agent.answer_earlier`), and Save as PDF waits for the answers. The PDF itself opens from a link. The name and
 date of birth are on it, as on every page of the owner's own here.
 """
 

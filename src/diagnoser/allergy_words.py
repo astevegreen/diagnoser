@@ -48,6 +48,30 @@ _NONE_TYPED = _NONE_UNDER | {
     "n/a", "na", "none at all", "nkda", "nkda (no known drug allergies)", "no known drug allergies (nkda)", "no known drug allergies", "no known drug allergy",
     "no drug allergies", "no known medication allergies", "no known medicine allergies", "no known food allergies", "no known environmental allergies",
     "no known drug or food allergies", "no known food or drug allergies"}
+# The same for denials that are told in more words, each of them out of a closed list, so that a name never is one: "No known
+# allergies except penicillin", "No penicillin" and "No other known allergies" don't match.
+_KIND = r"(?:drugs?|medications?|medicines?|medical|foods?|environmental|environment|latex|seasonal|insects?|animals?|contrast|pollens?)"
+_KINDS = rf"{_KIND}(?:(?:,? (?:and|or) |, ?| ?/ ?){_KIND})*"
+_NOUN = r"(?:allerg(?:y|ies|ens?|ic reactions?)|adrs?|adverse (?:drug )?reactions?)"
+_NOUNS = rf"(?:{_KINDS} )?{_NOUN}(?:(?: and | or | ?/ ?)(?:{_KINDS} )?{_NOUN})*"
+_KNOWN = r"(?:(?:known|active|current|documented|reported|recorded) )*"
+_WHO = r"(?:(?:(?:the )?(?:patient|pt|client)|i) )?"
+_TO = rf"(?: to (?:any )?(?:{_KINDS}|anything))?"
+_TAIL = (r"(?: (?:known|reported|documented|recorded|noted|listed|identified|on file|on record|at all|known to me|(?:that )?i know of|that i'?m aware of))?"
+         r"(?: at this time)?")
+_DENIAL = re.compile("|".join((
+    rf"{_WHO}(?:(?:has|have|reports?|states?) )?(?:no|nil|zero|without|not any) {_KNOWN}{_NOUNS}{_TO}{_TAIL}",
+    rf"{_WHO}den(?:y|ies|ied)(?: any)?(?: {_KNOWN}{_NOUNS})?{_TO}{_TAIL}",
+    rf"{_WHO}(?:(?:is|am) )?not (?:known to be )?allergic{_TO}{_TAIL}",
+    rf"(?:none|nil|no|nothing|nada|zero|not any){_TAIL}",
+    r"not (?:on file|recorded|documented|listed|reported|applicable)",
+    rf"no information (?:about|on) {_KNOWN}{_NOUNS}",
+    r"nk[dfme]?a|n/?a|-+|sin alergias(?: conocidas)?|ninguna",
+)))
+_KIND_OF_CODE = re.compile(r"\s*\((?:situation|finding|disorder)\)$")  # SNOMED CT's, after a name
+_DENIAL_MAX = 200  # a denial is short; anything longer is read by the person
+_NO_REACTION = frozenset({"no reaction", "no reactions", "no known reaction", "no known reactions", "unknown"})
+UNNAMED = "unnamed allergy"
 # The titles of a note that can stand next to "Allergies: none" without going on from it. Any other title next to it may.
 _ORDINARY = frozenset({
     "assessment", "plan", "assessment and plan", "assessment & plan", "impression", "history of present illness", "past medical history", "past history",
@@ -98,8 +122,37 @@ def _plain(text) -> str:
 
 
 def says_none(name) -> bool:
-    """Whether what stands where an allergy's name goes says there is none ("No known allergies")."""
-    return _plain(name) in _NONE_TYPED
+    """Whether the whole of what stands where an allergy's name goes says there is none ("No known allergies"). Anything
+    beside the denial makes it no denial: hiding an allergy is worse than printing a denial."""
+    said = _plain(name)
+    if said in _NONE_TYPED:
+        return True
+    if not said or len(said) > _DENIAL_MAX:
+        return False
+    said = _KIND_OF_CODE.sub("", said.replace("\u2019", "'"))
+    said = re.sub(r"^(?:known )?allerg(?:y|ies): ?(?=\S)", "", said)
+    if re.fullmatch(r"(?:[a-z]\. ?)+[a-z]", said):  # "N.K.A."
+        said = re.sub(r"\W", "", said)
+    if _is_denial(said):
+        return True
+    pieces = [p for piece in re.split(r"[()\[\];,/]| - | [\u2013\u2014] |\. ", said) if (p := _plain(piece))]
+    return len(pieces) > 1 and all(map(_is_denial, pieces))  # "No known allergies (NKA)"
+
+
+def _is_denial(said: str) -> bool:
+    return said in _NONE_TYPED or any(_DENIAL.fullmatch(s) for s in (said, re.sub(r"(?<=[a-z])[-_](?=[a-z])", " ", said)))
+
+
+def no_reaction(text) -> bool:
+    """Whether what stands where a reaction goes says nothing of one."""
+    return not _plain(text) or _plain(text) in _NO_REACTION or says_none(text)
+
+
+def condition_names(label: str, icd10=None) -> bool:
+    """Whether a condition is an allergy recorded among the conditions ("Allergy to penicillin"). Wider than what counts as
+    `hard`: "Penicillin allergy without anaphylaxis" is one, though it holds a "without"."""
+    said = re.sub(r"\bnon[-\s]?allerg\w*", " ", label, flags=re.IGNORECASE)
+    return not says_none(label) and (is_allergy_code(icd10) or _ALLERGY.search(said) is not None)
 
 
 def is_allergy_code(code) -> bool:

@@ -87,7 +87,7 @@ def test_adding_and_removing_work_as_before_and_the_answer_comes_back_with_the_s
     ident = allergy_log.standing(fx.data_root, "pa").added[0]["id"]
     client.post("/briefs/pa/allergies", data={"action": "remove", "allergy": ident}, headers=POST)
     assert NOT_RECORDED in client.get("/briefs/pa/preview").text and "Put back" in client.get("/briefs?profile=pa").text
-    with pytest.raises(UserError, match="type what the allergy is to"):
+    with pytest.raises(UserError, match="leave the list empty"):
         _act(fx, "add", substance="none")
     monkeypatch.setattr(allergy_log, "NKA_PRINTS", True)
     assert allergy_log.standing(fx.data_root, "pa").asks  # adding one ended it, on or off
