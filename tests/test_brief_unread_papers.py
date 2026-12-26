@@ -62,7 +62,7 @@ def test_unread_and_unchecked_papers_are_counted_above_the_results(fx):
     before = papers_left.waiting(fx.cfg, "pa")
     assert before["unread"] > 1 and before["new_files"] == 0 and not before["unreachable"]
     said = _box(_brief(fx))
-    line = f"{before['unread']} papers in the folder haven't been read yet, so any results in them aren't on this page."
+    line = f"{before['unread']} papers in the folder haven't been read yet, so anything in them, such as a result, a medicine or an allergy, isn't on this page."
     assert said.index(line) < said.index(NONE_YET)
     stage_review_demo(fx)
     after = papers_left.waiting(fx.cfg, "pa")
@@ -99,11 +99,19 @@ def test_without_the_folders_the_brief_says_that_it_does_not_know(fx):
     assert "isn't known here" in _box(brief.current(fx.data_root, fx.ctx.cache_db, "pa", DAY))
 
 
-@pytest.mark.parametrize(("n", "words"), [(1, "1 paper in the folder hasn't been read yet, so any results in it aren't"),
-                                          (2, "2 papers in the folder haven't been read yet, so any results in them aren't")])
+@pytest.mark.parametrize(("n", "words"), [(1, "1 paper in the folder hasn't been read yet, so anything in it, such as a result, a medicine or an allergy, isn't on this page."),
+                                          (2, "2 papers in the folder haven't been read yet, so anything in them, such as a result, a medicine or an allergy, isn't on this page.")])
 def test_one_and_many(n, words):
     assert papers_left.lines(papers_left.UNKNOWN | {"known": True, "unread": n})[0].startswith(words)
     assert papers_left.lines(papers_left.UNKNOWN | {"known": True}) == []
+
+
+@pytest.mark.parametrize(("left", "line"), [
+    ({"known": False}, "Whether other papers still wait to be read isn't known here, so anything in them, such as a result, a medicine or an allergy, may be missing from this page."),
+    ({"unsorted": 1}, "1 file in the folder waits for an answer (whose it is, or whether a picture is a paper), so anything in it, such as a result, a medicine or an allergy, isn't on this page."),
+    ({"new_files": 2}, "2 files were added or changed since the folder was last looked through, so anything in them, such as a result, a medicine or an allergy, may be missing from this page.")])
+def test_the_other_lines_name_what_may_be_missing_too(left, line):
+    assert papers_left.lines(papers_left.UNKNOWN | {"known": True} | left) == [line]
 
 
 def test_checked_results_inside_their_range_say_what_they_cover(fx):

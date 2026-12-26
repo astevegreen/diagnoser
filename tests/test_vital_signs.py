@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import confirm_settings
-from diagnoser import (brief, dates, differential_record, events, evidence, home_readings, normalize, possibilities, query, range_drafts, set_ranges, trends,
+from diagnoser import (brief, dates, differential_record, events, evidence, home_readings, issues, normalize, possibilities, query, range_drafts, set_ranges, trends,
                        vital_signs)
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, write_demo_visit
@@ -266,6 +266,72 @@ def test_a_typed_reading_shows_at_once_beside_the_documents_home_readings(fx):
     chart = c.get("/trends/pa/vital/blood-pressure-home.html")
     assert chart.status_code == 200 and "typed on the page" in chart.text
     assert "'unsafe-inline'" not in chart.headers["content-security-policy"].split("style-src")[0]
+
+
+PREGNANCY = "Diagnoser doesn't judge blood pressure in pregnancy. Ask your doctor or midwife about this reading."
+
+
+def _issue(fx, title, onset=None, profile="pa", closed=False):
+    ev = events.new("issue_reported", issue_id="is-00000001", issue=title, onset=onset)
+    events.append(fx.data_root, profile, "desktop", ev)
+    if closed:
+        events.append(fx.data_root, profile, "desktop", events.new("issue_closed", issue_id="is-00000001"))
+
+
+def _said_after(fx, form=BP):
+    c = _client(fx)
+    r = _post(c, form)
+    assert r.status_code == 303
+    page = _text(c.get(r.headers["location"]).text)
+    assert "Reading saved" in page
+    return PREGNANCY in page
+
+
+@pytest.mark.parametrize("numbers", [{}, {"systolic": "165", "diastolic": "112"}, {"systolic": "92", "diastolic": "55"}])
+def test_in_pregnancy_the_owners_sentence_follows_every_blood_pressure_whatever_the_numbers(fx, numbers):
+    _issue(fx, "Pregnancy", "2024-02")
+    assert home_readings.IN_PREGNANCY == PREGNANCY and _said_after(fx, BP | numbers)
+
+
+def test_the_pregnancy_sentence_belongs_to_that_reading_and_person(fx):
+    _issue(fx, "Pregnant, 26 weeks", profile="pb")
+    assert not _said_after(fx)
+    _issue(fx, "Pregnant, 26 weeks")
+    assert not _said_after(fx, WEIGHT)
+    assert PREGNANCY not in _text(_client(fx).get("/trends?profile=pa").text)
+
+
+@pytest.mark.parametrize("title, onset, closed, said", [
+    ("Second pregnancy", None, False, True), ("Nausea in pregnancy", "2024", False, True), ("PREGNANCY", "2024-05-02", False, True),
+    ("Nausea in pregnancy", "2024-05-03", False, True), ("Pregnancy", None, True, False),
+    *((t, None, False, True) for t in (
+        "Pregnant after IVF", "Pregnant again after miscarriage", "Pregnant, planned c-section", "Second pregnancy, previous c-section", "Pregnancy, last trimester",
+        "Pregnancy (last period 1 May)", "Pregnant, not sleeping", "Pregnancy with a history of high blood pressure", "High blood pressure since getting pregnant",
+        "Pregnant after a lost pregnancy", "Positive pregnancy test", "Pregnancy test positive",
+        "High blood pressure before pregnancy", "Diabetes since before my pregnancy",
+        "Pregnancy test negative last month, positive now", "Planning pregnancy leave", "No pregnancy diabetes", "Pregnancy loss of appetite",
+        "Pregnancy ended up on bed rest", "Back pain since pregnancy", "Heartburn since pregnancy began", "Vomiting after pregnancy began", "Heartburn since second pregnancy", "Rash since early pregnancy",
+        "Pregnancy test confirmed", "Pregnancy test: yes", "Confirmed by pregnancy test", "No pregnancy complications so far", "Happy to be pregnant",
+        "Hard to be pregnant with asthma", "Planning pregnancy care", "Last pregnancy, due May", "Anemia since becoming pregnant", "Tired after my second pregnancy")),
+    *((t, None, False, False) for t in (
+        "Not pregnant", "Not yet pregnant", "Wants to get pregnant", "Trouble getting pregnant", "Planning a pregnancy", "Pregnancy test negative", "Pregnancy loss",
+        "Terminated pregnancy", "Miscarriage of pregnancy", "Wife pregnant", "Not currently pregnant",
+        "Never been pregnant", "Not a pregnancy", "No pregnancy", "Trying for a second pregnancy", "Hoping for another pregnancy", "Birth control to prevent pregnancy",
+        "Was pregnant in 2019", "Pregnancy, ended in miscarriage", "Back pain since my last pregnancy", "Can\u2019t get pregnant", "No longer pregnant")),
+    ("Trying to get pregnant", None, False, False), ("Hoping to be pregnant", None, False, False), ("History of ectopic pregnancy", None, False, False),
+    ("Lost pregnancy", None, False, False), ("Isn\u2019t pregnant", None, False, False), ("High blood pressure", None, False, False),
+])
+def test_only_an_active_issue_that_says_the_person_is_pregnant_brings_the_sentence(fx, title, onset, closed, said):
+    _issue(fx, title, onset, closed=closed)
+    assert _said_after(fx) is said
+
+
+def test_issues_that_cannot_be_read_still_leave_the_reading_saved(fx, monkeypatch):
+    def fail(*a, **k):
+        raise OSError("synthetic")
+
+    monkeypatch.setattr(issues, "load", fail)
+    assert not _said_after(fx)
 
 
 def test_a_typed_reading_needs_no_rebuild_and_no_cache(fx, monkeypatch):

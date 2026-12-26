@@ -12,7 +12,9 @@ reading shows at once; the charts (vital_signs.py) take them beside the document
 
 An entry this version can't read (another version may have written it) is counted, never guessed at.
 
-A value is refused only when it can't be a reading. Whether one is medically unusual is never looked at or mentioned.
+A value is refused only when it can't be a reading. Whether one is medically unusual is never looked at or mentioned. After a blood
+pressure is saved for someone who is pregnant, the page says in the owner's words that nothing judges it (`IN_PREGNANCY`): after
+every one, whatever the numbers. They are taken as pregnant when an active issue of theirs says so in its title (`_PREGNANT`).
 
 What agents see (owner, 23 Dec 2026): the readings on the list, in `query` (the `home_readings` table) and `context`,
 each marked `typed_by` `owner`, the device text through `agent_device`. The table holds no removed reading, and `query`
@@ -281,6 +283,32 @@ def _choice(form: dict, key: str, choices: tuple[str, ...], label: str) -> str |
     if v and v not in choices:
         raise UserError(f"pick the {label} from the list")
     return v or None
+
+
+IN_PREGNANCY = "Diagnoser doesn't judge blood pressure in pregnancy. Ask your doctor or midwife about this reading."  # the owner's words, 26 Dec 2026
+_PREGNANT = re.compile(r"\bpregnan(?:t|cy)\b", re.IGNORECASE)
+# The parts of a title that name a pregnancy hoped for, over, ruled out or somebody else's. They are taken out before the title is
+# read, so "Pregnant after a lost pregnancy" still counts, and so does any title this doesn't know: the sentence judges nothing.
+_AN = r"(?:(?:an?|the|my|another|first|second|third|ectopic)\s+)*"
+_NOT_NOW = re.compile(
+    r"\b(?:not|non|never|isn't|wasn't)[\s-]+(?:(?:yet|currently|been|an?)\s+)*pregnan\w*|\bno\s+longer\s+pregnant"
+    r"|\bno\s+(?:current\s+)?pregnancy\b(?!\s+\w)"
+    r"|\b(?:hop\w+|plan\w*|try|tries|trying|want\w*|wish\w*|unable|trouble|difficulty|problems?|can't)\s+(?:to\s+)?(?:get|getting|be|become|becoming|fall|falling)\s+pregnant"
+    rf"|\b(?:hop\w+|try|trying|wish\w*)\s+for\s+{_AN}pregnancy|\bplanning\s+(?:for\s+)?{_AN}pregnancy\b(?!\s+\w)"
+    rf"|\b(?:history\s+of|past|previous|prior|former|lost|terminated|failed|ectopic|miscarriage\s+of|termination\s+of|prevent\w*|avoid\w*)[\s-]+"
+    rf"{_AN}pregnanc(?:y|ies)|\b(?:since|after)\s+(?:my\s+|the\s+)?last\s+pregnancy"
+    r"|\bpregnancy\s+test\b(?=.*negative)(?!.*positive)|\bnegative\s+pregnancy\s+test"
+    r"|\bpregnancy(?:\s+(?:loss(?!\s+of)|lost|terminated|prevention)|,?\s+ended(?!\s+up))|\bwas\s+pregnant"
+    r"|\b(?:wife|partner|girlfriend|daughter|sister|mother|friend)(?:'s|\s+is|\s+was)?\s+pregnan\w*", re.IGNORECASE)
+
+
+def in_pregnancy(root: Path, profile: str, reading: Reading) -> bool:
+    """Whether the reading is a blood pressure of someone with an active issue that says they are pregnant. Its onset isn't looked
+    at: it can be the day a sickness in the pregnancy began."""
+    if reading.sign.key != "blood-pressure":
+        return False
+    return any(i["status"] == "active" and _PREGNANT.search(_NOT_NOW.sub(" ", i["title"].replace("\u2019", "'")))
+               for i in issues.load(root, profile).issues.values())
 
 
 def reading_event(root: Path, form: dict, now: datetime | None = None) -> dict:

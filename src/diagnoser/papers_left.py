@@ -69,18 +69,18 @@ def lines(papers: dict | None) -> list[str]:
     if papers is None:
         return []
     if not papers["known"]:
-        return ["Whether other papers still wait to be read isn't known here, so results may be missing from this page."]
+        return ["Whether other papers still wait to be read isn't known here, so anything in them, such as a result, a medicine or an allergy, may be missing from this page."]
     out = []
     if n := papers["unread"]:
-        out.append(f"{n} paper{_s(n)} in the folder {_have(n)}n't been read yet, so any results in {_it(n)} aren't on this page.")
+        out.append(f"{n} paper{_s(n)} in the folder {_have(n)}n't been read yet, so {_anything(n)} isn't on this page.")
     if n := papers["unchecked"]:
-        out.append(f"{n} paper{_s(n)} {'was' if n == 1 else 'were'} read but not checked yet, so results in {_it(n)} may be missing from this page.")
+        out.append(f"{n} paper{_s(n)} {'was' if n == 1 else 'were'} read but not checked yet, so {_anything(n)} may be missing from this page.")
     if n := papers["unsorted"]:
         out.append(f"{n} file{_s(n)} in the folder {'waits' if n == 1 else 'wait'} for an answer (whose {'it is' if n == 1 else 'they are'}, "
-                   f"or whether a picture is a paper), so any results in {_it(n)} aren't on this page.")
+                   f"or whether a picture is a paper), so {_anything(n)} isn't on this page.")
     if n := papers["new_files"]:
         out.append(f"{n} file{_s(n)} {'was' if n == 1 else 'were'} added or changed since the folder was last looked through, "
-                   f"so any results in {_it(n)} may be missing from this page.")
+                   f"so {_anything(n)} may be missing from this page.")
     if papers["unreachable"]:
         out.append("A papers folder, or part of it, couldn't be opened when this was made, so more papers may be waiting than it says here.")
     return out
@@ -90,8 +90,9 @@ def _s(n: int) -> str:
     return "" if n == 1 else "s"
 
 
-def _it(n: int) -> str:
-    return "it" if n == 1 else "them"
+def _anything(n: int) -> str:
+    """The owner's words (26 Dec 2026): a paper can name more than results."""
+    return f"anything in {'it' if n == 1 else 'them'}, such as a result, a medicine or an allergy,"
 
 
 def _have(n: int) -> str:

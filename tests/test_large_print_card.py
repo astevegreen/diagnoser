@@ -203,8 +203,8 @@ def test_papers_still_waiting_are_said_on_paper(fx, monkeypatch):
     monkeypatch.setattr(papers_left, "waiting", lambda cfg, profile: dict(waiting))
     run_rebuild(fx.ctx, fx.cfg)
     said = _printed(_card(_client(fx)))
-    assert "2 papers in the folder haven't been read yet, so any results in them aren't on this page." in said
-    assert "1 paper was read but not checked yet, so results in it may be missing from this page." in said
+    assert "2 papers in the folder haven't been read yet, so anything in them, such as a result, a medicine or an allergy, isn't on this page." in said
+    assert "1 paper was read but not checked yet, so anything in it, such as a result, a medicine or an allergy, may be missing from this page." in said
 
 
 def test_unchecked_differences_are_said_on_paper(fx):
