@@ -516,6 +516,25 @@ def _reaction(text, severity=None, **more):
     return {"manifestation": [{"text": text}], **({"severity": severity} if severity else {}), **more}
 
 
+@pytest.mark.parametrize(("more", "reaction", "severity"), [
+    ({"note": [{"text": "went into shock"}], "reaction": [_reaction("rash", "mild", note=[{"text": "then shock"}])]}, "rash; then shock; went into shock", "mild"),
+    ({"reaction": [_reaction("rash", "mild", note=[{"text": "then shock"}]), _reaction("wheeze", "severe")]}, "rash, then shock (mild); wheeze (severe)", None),
+    ({"note": [{"text": "word " * 200 + "end"}]}, "word " * 200 + "end", None),
+    ({"note": {"text": "one note, no list"}}, "one note, no list", None),
+    ({"criticality": "high", "reaction": [_reaction("rash", "mild")]}, "rash; criticality: high", "mild"),
+    ({"criticality": "high", "reaction": [_reaction("rash", "mild"), _reaction("wheeze", "severe")]}, "rash (mild); wheeze (severe); criticality: high", None),
+    ({"criticality": "low", "reaction": [_reaction("rash", "mild")]}, "rash", "mild"),
+])
+def test_notes_and_a_high_criticality_are_kept_beside_a_named_allergy(more, reaction, severity):
+    row = _allergy_row(code={"text": "Penicillin"}, **more)
+    assert (row["substance"], row.get("reaction"), row.get("severity"), row.get("certainty")) == ("Penicillin", reaction, severity, None)
+
+
+def test_a_denial_gains_nothing_by_a_criticality():
+    row = _allergy_row(code={"text": "No known allergies"}, criticality="high", reaction=[{"severity": "mild"}])
+    assert "reaction" not in row and row["substance"] == "No known allergies"
+
+
 @pytest.mark.parametrize(("reactions", "reaction", "severity"), [
     ([_reaction("hives", "mild"), _reaction("anaphylaxis", "severe")], "hives (mild); anaphylaxis (severe)", None),
     ([_reaction("hives"), _reaction("anaphylaxis", "severe")], "hives; anaphylaxis (severe)", None),
@@ -537,6 +556,11 @@ def test_each_severity_stays_beside_its_own_reaction_and_no_reaction_is_lost(rea
     ({"text": "Penicillin", "coding": [{"system": fhir.RXNORM, "code": "7980"}]}, [{"coding": [{"system": fhir.RXNORM, "code": "7980"}]}], "Penicillin"),
     ({"text": "Drug allergy"}, [{"coding": [{"system": fhir.RXNORM, "code": "7980"}]}], "Drug allergy; RxNorm 7980"),
     ({"coding": [{"system": "urn:x", "code": "q1"}]}, [{"text": "Penicillin"}], "Penicillin; code q1"),
+    ({"text": "Drug allergy", "coding": [{"system": fhir.RXNORM, "code": "7980", "display": "Penicillin G"}]}, [], "Drug allergy; Penicillin G"),
+    ({"text": "Penicillin", "coding": [{"system": "urn:x", "code": "9", "display": "Allergy to penicillin (disorder)"}]}, [], "Penicillin"),
+    ({"text": "Penicillin", "coding": [{"system": "urn:x", "code": "9", "display": "Penicillin G"}]}, [], "Penicillin; Penicillin G"),
+    ({"text": "Drug allergy", "coding": [{"system": fhir.RXNORM, "code": "7980"}]}, [{"coding": [{"system": fhir.RXNORM, "code": "7980"}]}], "Drug allergy; RxNorm 7980"),
+    ({"coding": [{"system": fhir.RXNORM, "code": "7980"}]}, [{"coding": [{"system": "urn:x", "code": "LATEX"}]}], "unnamed allergy (RxNorm 7980); code LATEX"),
     ({"text": " ", "coding": [{"system": fhir.RXNORM, "code": "7980", "display": " Penicillin "}]}, [], "Penicillin"),
     ({"text": "  "}, [{"text": " "}], "unnamed allergy"),
 ])

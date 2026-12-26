@@ -115,10 +115,26 @@ def test_the_same_allergen_in_several_papers_is_one_row_that_keeps_every_differe
             [{"substance": "Penicillin"}])
     latex, penicillin = _rows(afx)
     assert (latex["substance"], latex["reaction"], latex["severity"], latex["basis"], latex["papers"], latex["certainty"]) == (
-        "Latex", "Rash; anaphylaxis; wheeze (not confirmed)", "mild; severe", "test", 4, None)
+        "Latex", "Rash (mild); anaphylaxis (severe); wheeze (not confirmed)", None, "test", 4, None)
     assert len(latex["cite"].split("; ")) == 3  # a paper that adds nothing isn't cited
     assert penicillin["substance"] == "Penicillin"
     assert "test, 4 papers</td>" in brief.render_html(brief.current(afx.data_root, afx.ctx.cache_db, "pa", DAY))
+
+
+@pytest.mark.parametrize(("rows", "reaction", "severity"), [
+    ([("hives", "mild"), ("anaphylaxis", "severe")], "hives (mild); anaphylaxis (severe)", None),
+    ([("hives", "mild"), ("anaphylaxis", None)], "hives (mild); anaphylaxis", None),
+    ([("hives", "mild"), (None, "severe")], "hives (mild); severity: severe", None),
+    ([("hives (mild); anaphylaxis (severe)", None), (None, "severe")], "hives (mild); anaphylaxis (severe); severity: severe", None),
+    ([("hives; wheeze", "mild"), ("shock", "severe")], "hives; wheeze (all mild); shock (severe)", None),
+    ([("hives", "mild"), ("Hives", "severe")], "hives (mild); Hives (severe)", None),
+    ([("hives", "severe"), ("wheeze", "severe"), ("hives", None), (None, None)], "hives; wheeze", "severe"),
+    ([(None, "mild"), (None, None)], None, "mild"),
+])
+def test_a_merged_rows_severities_stand_beside_their_own_reactions(afx, rows, reaction, severity):  # noqa: F811
+    _papers(afx, *([{"substance": "Latex"} | {k: v for k, v in (("reaction", r), ("severity", s)) if v}] for r, s in rows))
+    (latex,) = _rows(afx)
+    assert (latex["reaction"], latex["severity"]) == (reaction, severity)
 
 
 def test_a_shared_code_merges_and_keeps_both_names_and_anything_less_stays_apart(afx):  # noqa: F811
