@@ -89,8 +89,8 @@ GOLDEN_CASES = {
 # (length, sha256) of the printed page as origin/main rendered GOLDEN_BRIEF before the set view (e945d6d), with the allergies as they
 # print since 25 Dec 2026 (the whole width, every cell wrapped, the negatives in a line below): the golden.
 GOLDEN = {
-    "everything, 8pt": (6303, "fea22cf632549fff1b42b342b6ceea1b772f58bf45d3ce29726b0300b9e11927"),
-    "fewest, 6.5pt, no identity": (5806, "96151fa9c8f189bf938cc4c7535b29cf7814a536bf2712e3de3237360e30a6f1"),
+    "everything, 8pt": (6361, "996557af73fe68cf12956be585a680f3f7cc0c07f1fc69e5e5006d4f0d8b2dba"),
+    "fewest, 6.5pt, no identity": (5864, "6e823317a4072e637d1a5a33caa49d20829784353f20bda52b0ab25a8e6fd403"),
 }
 
 

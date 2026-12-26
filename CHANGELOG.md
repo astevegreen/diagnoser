@@ -12,7 +12,8 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 - **Doctor briefs say more about medicines and allergies:**
   - The brief lists every allergy in your records and every one you add under Allergies on **Briefs**, with its whole name and reaction, or says they aren't recorded. With many, it runs to another page. The same allergy from several papers is one line that says how many. A medicine or a condition that a paper records as an allergy is listed too, marked "(not confirmed)".
   - **Check the allergies if you imported a FHIR file before this version.** An older version could leave out an allergy that the file gives only by a code, or beside "No known allergies", and importing the same file again doesn't add it. Compare the Allergies on the brief with the list your clinic or its portal shows, and add what is missing under Allergies on **Briefs**.
-  - After an import, the preview says it is out of date until you run Update database.
+  - **Every medicine you take now is on the brief**, with its whole name, dose and how often. It used to stop at 10, and at 4 on a full page. The other sections give way first, and each says how many it leaves out; a brief that needs a second page anyway keeps them at their normal length.
+  - After an import, the preview says it is out of date and Save as PDF is refused, until you run Update database.
   - **Medicines you stopped in the last 6 months** are listed with the day you stopped.
   - **Questions kept from an earlier visit** come with "Still want to ask these?", so an old question isn't printed without your say.
   - Update every computer: an older version doesn't know the allergies you add there.

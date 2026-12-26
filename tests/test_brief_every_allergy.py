@@ -81,8 +81,8 @@ def test_every_recorded_allergy_and_reaction_is_printed_whatever_else_the_brief_
                 assert _flat(r["reaction"]) in text
 
 
-def test_no_step_that_fits_the_page_caps_the_allergies():
-    assert not any("allergies" in caps for caps in (brief.LIMITS, *(extra for _size, extra in brief.FITS)))
+def test_no_step_that_fits_the_page_caps_the_allergies_or_the_medicines():
+    assert not any(caps.keys() & {"allergies", "medications"} for caps in (brief.LIMITS, *(extra for _size, extra in brief.FITS)))
 
 
 @NEEDS_EDGE
@@ -103,7 +103,7 @@ def test_the_pdf_holds_every_allergy_whole_with_edge(afx, n):  # noqa: F811
         assert f"name{i:02d}end" in text and f"reaction{i:02d}end" in text
     assert text.count(_flat("collapsed after a while,")) == 30 and all(pages)
     saved = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))["sections"]
-    assert len(saved["medications"]["rows"]) == brief.FITS[-1][1]["medications"] or counts["brief_pages"] == 1  # the rest gave way first
+    assert len(saved["labs"]["rows"]) == brief.LIMITS["labs"] or counts["brief_pages"] == 1  # nothing is cut for a page it can't save
 
 
 # ---- which rows are one ---------------------------------------------------------------------------------------------
