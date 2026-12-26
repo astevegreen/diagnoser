@@ -73,7 +73,7 @@ GOLDEN_BRIEF = {
                                 "cite": "A1"}],
                               negatives=_section([{"match_label": "Synthetic negative", "stated_at": "2025-02-01", "cite": "A1"}])),
         # Not what `assemble` gives now (W-31 fills the section): this pins how a brief saved before W-31, with the
-        # section still a placeholder, renders, so the empty box stays as it was.
+        # section still a placeholder, renders: without the section, as any empty one is (owner, 26 Dec 2026).
         "possibilities": _section([], placeholder=True),
         "questions": _section([{"text": "Is a repeat worth it?"}, {"text": "When is the next check?"}], drafted="2026-11-20"),
         "open_loops": _section([{"text": "Repeat the synthetic panel.", "due_by": "2025-06-14", "cite": "A1"}]),
@@ -90,8 +90,8 @@ GOLDEN_CASES = {
 # (length, sha256) of the printed page as origin/main rendered GOLDEN_BRIEF before the set view (e945d6d), with the allergies as they
 # print since 25 Dec 2026 (the whole width, the negatives in a line below), less its style block and the cells' class: the golden.
 GOLDEN = {
-    "everything, 8pt": (3746, "65611e640d46b060aac1673d248d8c80038c3b9bc1c9d846bd2eb7bf27427a92"),
-    "fewest, 6.5pt, no identity": (3243, "e610034c84a353702e5ab77d6fa76f1180b7890fa29d2ae55e03e31e76026739"),
+    "everything, 8pt": (3488, "f3014c9d44175aee967f473dd8733c447c6c06be0845352d3fd331e872388c36"),
+    "fewest, 6.5pt, no identity": (3006, "ab669907c766918814ced6431dbe61ba293ecb549a4f3945e6ee202ca5b13ef8"),
 }
 
 
@@ -178,7 +178,8 @@ def page(fx) -> TestClient:
 def test_the_printed_page_is_what_it_was_but_for_the_ranges_line(case, ready, monkeypatch):
     """The golden: the printed page as main rendered it, with "Ranges: as printed by each lab" added to the labs
     heading, that heading now "Abnormal labs" (it was "Abnormal or drifting labs"), "Open loops" now "Still to be done", dates with the month
-    as a word and a wider Earlier column to hold them, the differences with the papers in plain words, the
+    as a word and a wider Earlier column to hold them, the differences with the papers in plain words, the questions first instead of before the
+    open loops, no empty possibilities section, blank lines apart, the
     person's token only where the name isn't printed, and nothing else, whether or not the owner's words are in. What each cell looks like is in
     `test_brief_nothing_cut.py`, so the style block isn't part of it, nor the class that some cells had while others were one line."""
     if ready:
@@ -199,6 +200,9 @@ def test_the_printed_page_is_what_it_was_but_for_the_ranges_line(case, ready, mo
         assert "profile pa" not in was
         was = was.replace("</div>\n</header>", " &middot; profile pa</div>\n</header>", 1)
     was = re.sub(r"<style>.*?</style>", "", was, flags=re.S)
+    if questions := re.search(r'<section id="questions">.*?</section>\n', was, re.S):
+        was = was.replace(questions[0], "", 1).replace('<section id="open_loops">', questions[0] + '<section id="open_loops">', 1)
+    was = re.sub(r"\s*\n\s*", "\n", was)
     assert (len(was), hashlib.sha256(was.encode("utf-8")).hexdigest()) == GOLDEN[case]
 
 

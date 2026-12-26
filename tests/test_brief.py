@@ -292,8 +292,10 @@ def test_an_empty_profile_renders(fx, monkeypatch):
     b = _assemble(fx, "pb")
     assert all(not b["sections"][k]["rows"] for k in brief.SECTIONS) and b["cited"] == []
     html = brief.render_html(b)
-    for title in brief.TITLES.values():
-        assert title in html
+    for name, title in brief.TITLES.items():  # a heading with nothing under it isn't printed (owner, 26 Dec 2026)
+        assert (f"<h2>{title}" in html) is (name not in brief.HIDDEN_WHEN_EMPTY), name
+    assert "Test-confirmed negatives</h3>" not in html and "&mdash;</div>" not in html
+    assert "Allergies: not recorded" in html and brief.NO_MEDICINES in html.replace("&#39;", "'")
     monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
     path, n = brief.render(fx.cfg, fx.ctx.cache_db, "pb", TODAY)
     assert (n["brief_pages"], n["appended"], n["not_found"]) == (1, 0, 0)

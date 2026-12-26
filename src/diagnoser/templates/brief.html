@@ -31,7 +31,6 @@ th { font-weight: 600; color: #333; }
 .empty { color: #666; padding: 0 1mm; }
 .more { color: #444; font-style: italic; padding: 0 1mm; }
 .line { margin: 0.4mm 0; padding: 0 1mm; overflow-wrap: anywhere; }
-.slot { height: 10mm; border: 0.4pt dashed #999; }
 h2 small { font-weight: 400; color: #444; }
 ol { margin: 0.4mm 0; padding: 0 1mm 0 6mm; }
 li { overflow-wrap: anywhere; }
@@ -93,6 +92,9 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   </div>
   <p class="printed" role="status" data-printed hidden>The print window should be open. Nothing there? Press Print again.</p>
   <span class="note">This is today's summary as it would print. Save as PDF puts copies of the pages it cites from your papers after it, so that PDF can be longer, and keeps it under Briefs. Print (or Ctrl+P) prints the summary only.</span>
+  {% if left_empty %}
+  <span class="note" data-left-empty>Nothing to print yet under: {{ left_empty | join("; ") }}. A heading with nothing under it is left out.</span>
+  {% endif %}
   {% if brief.papers_behind %}
   <span class="note stale" role="status"><b>This preview is out of date.</b> Papers were added or changed since the database was last updated, so an allergy or a result may be missing here, and Save as PDF is refused. Run Update database on <a href="/setup">Setup</a>, then update the preview. If that update fails, the message it shows there says what to put right first.</span>
   {% endif %}
@@ -117,7 +119,34 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <div class="meta">Prepared by the patient &middot; not medical advice &middot; {{ brief.generated | day_words }}{% if not who.name %} &middot; profile {{ brief.profile }}{% endif %}</div>
 </header>
 
-{% if "issues" not in hidden %}
+{# What the person wants to ask stands first, then their issues (owner, 26 Dec 2026). A section with nothing in it isn't printed,
+   except the labs, the medicines and the allergies, which say in words what is missing. #}
+{% if "questions" not in hidden %}
+{% set sec = s.questions %}
+{% if sec.rows %}
+<section id="questions">
+  <h2>{{ brief.titles.questions }}{% if sec.drafted %} <small>drafted {{ sec.drafted | day_words }}</small>{% endif %}</h2>
+  <ol>{% for r in sec.rows %}<li>{{ r.text }}</li>{% endfor %}</ol>
+</section>
+{% elif preview and not preview.earlier %}
+<p class="empty no-print">Type your own questions on the <a href="/briefs?profile={{ brief.profile }}#questions">Briefs page</a> before printing. They print first.</p>
+{% endif %}
+  {% if preview and preview.earlier %}
+  <div class="ask no-print">
+    <p><b>Still want to ask these?</b> They are from an earlier day. Only the ones you keep print.</p>
+    <form method="post" action="/briefs/{{ brief.profile }}/questions"><input type="hidden" name="action" value="earlier">{{ came_from() }}
+      {% for q in preview.earlier %}
+      <fieldset><legend>{{ q.text }} ({{ "drafted by an AI tool on" if q.ai else "yours, from" }} {{ q.day | day_words }})</legend>
+        <label><input type="radio" name="q-{{ q.key }}" value="keep" required> Keep</label>
+        <label><input type="radio" name="q-{{ q.key }}" value="remove"> Remove</label></fieldset>
+      {% endfor %}
+      <button type="submit">Save answers</button>
+    </form>
+  </div>
+  {% endif %}
+{% endif %}
+
+{% if "issues" not in hidden and s.issues.rows %}
 {% set sec = s.issues %}
 <section id="issues">
   <h2>{{ brief.titles.issues }}</h2>
@@ -218,7 +247,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <h2>{{ brief.titles.allergies }}</h2>
   {# Listed ones take the whole width, every cell wraps and none is left out, so the section may go on to another page. The
      negatives are then a wrapped line below them, which leaves the allergies the room. #}
-  <div{% if not sec.rows %} class="two"{% endif %}>
+  <div{% if not sec.rows and sec.negatives.rows %} class="two"{% endif %}>
     <div>
       {% if not sec.rows %}{# never a bare dash, which reads as "none" (owner, 25 Dec 2026) #}
       <h3>Allergies: {{ sec.instead }}</h3>
@@ -251,16 +280,14 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
       {% set neg = sec.negatives %}
       {% if sec.rows and neg.rows %}
       <p class="line"><b>Test-confirmed negatives:</b> {% for r in neg.rows %}{{ r.match_label }} ({{ [r.stated_at | local_day | day_words, r.cite] | select | join(", ") }}){{ "; " if not loop.last }}{% endfor %}{% if neg.more %}; <i>+{{ neg.more }} more not shown</i>{% endif %}</p>
-      {% else %}
+      {% elif neg.rows %}
       <h3>Test-confirmed negatives</h3>
-      {% if neg.rows %}
       <table>{{ cols([60, 28, 12]) }}
         <tr><th>Ruled out</th><th>Stated</th><th>Page</th></tr>
         {% for r in neg.rows %}
         <tr><td>{{ r.match_label }}</td><td>{{ r.stated_at | local_day | day_words }}</td><td>{{ r.cite or "" }}</td></tr>
         {% endfor %}
       </table>
-      {% endif %}
       {{ tail(neg) }}
       {% endif %}
     </div>
@@ -268,10 +295,10 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 </section>
 {% endif %}
 
-{% if "possibilities" not in hidden %}
+{% if "possibilities" not in hidden and s.possibilities.rows %}
 {% set sec = s.possibilities %}
 {# Each open possibility's label and the refs cited for and against it: citations only, never the model's reasoning
-   (owner, 12 Dec 2026). A brief saved before this section was filled has only its placeholder, the empty box. #}
+   (owner, 12 Dec 2026). #}
 <section id="possibilities">
   <h2>{{ brief.titles.possibilities }}</h2>
   {% if sec.rows %}
@@ -282,41 +309,11 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
     {% endfor %}
   </table>
   {% endif %}
-  {% if sec.placeholder %}
-  <div class="slot"></div>
-  {% else %}
   {{ tail(sec) }}
-  {% endif %}
 </section>
 {% endif %}
 
-{% if "questions" not in hidden %}
-{% set sec = s.questions %}
-<section id="questions">
-  <h2>{{ brief.titles.questions }}{% if sec.drafted %} <small>drafted {{ sec.drafted | day_words }}</small>{% endif %}</h2>
-  {% if sec.rows %}
-  <ol>{% for r in sec.rows %}<li>{{ r.text }}</li>{% endfor %}</ol>
-  {% else %}
-  <div class="slot"></div>
-  {% if preview and not preview.earlier %}<p class="empty no-print">Type your own questions on the <a href="/briefs?profile={{ brief.profile }}#questions">Briefs page</a> before printing.</p>{% endif %}
-  {% endif %}
-  {% if preview and preview.earlier %}
-  <div class="ask no-print">
-    <p><b>Still want to ask these?</b> They are from an earlier day. Only the ones you keep print.</p>
-    <form method="post" action="/briefs/{{ brief.profile }}/questions"><input type="hidden" name="action" value="earlier">{{ came_from() }}
-      {% for q in preview.earlier %}
-      <fieldset><legend>{{ q.text }} ({{ "drafted by an AI tool on" if q.ai else "yours, from" }} {{ q.day | day_words }})</legend>
-        <label><input type="radio" name="q-{{ q.key }}" value="keep" required> Keep</label>
-        <label><input type="radio" name="q-{{ q.key }}" value="remove"> Remove</label></fieldset>
-      {% endfor %}
-      <button type="submit">Save answers</button>
-    </form>
-  </div>
-  {% endif %}
-</section>
-{% endif %}
-
-{% if "open_loops" not in hidden %}
+{% if "open_loops" not in hidden and s.open_loops.rows %}
 {% set sec = s.open_loops %}
 <section id="open_loops">
   <h2>{{ brief.titles.open_loops }}</h2>

@@ -54,6 +54,14 @@ def test_the_page_renders_for_each_profile(fx):
     assert 'href="/medications"' in home or 'href="/medications?' in home
 
 
+def test_the_page_says_that_it_does_not_check_medicines_together(fx):
+    c = _client(fx)
+    said = "Diagnoser doesn’t check whether medicines go together. Ask a pharmacist."  # owner, 26 Dec 2026
+    page = c.get("/medications?profile=pa").text
+    assert page.count(said) == 1 and page.index(said) < page.index('id="current"')
+    assert said in c.get("/medications?profile=pb").text  # with an empty list too
+
+
 def test_add_and_start_in_one_step(fx):
     c = _client(fx)
     r = _add(c, date="2026-01-05", dose_amount="20", dose_unit="mg", frequency="once a day", frequency_text="at night", reason="lipids")

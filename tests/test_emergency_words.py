@@ -21,15 +21,19 @@ WORDS = ("If something is new and sudden, such as chest pressure, severe trouble
 
 
 def _said(html):
-    return re.findall(r'<p class="banner warn emergency">(.*?)</p>', html)
+    return re.findall(r'<p class="banner warn emergency(?: large)?">(.*?)</p>', html)
 
 
 def test_every_place_carries_the_same_words(fx):
     c = TestClient(create_app(ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
     briefs, home = c.get("/briefs?profile=pa").text, c.get("/?profile=pa").text
-    assert _said(briefs) == [WORDS] and _said(home) == [WORDS]
+    assert _said(briefs) == [WORDS] and _said(home) == [WORDS, WORDS]
     assert briefs.index(WORDS) < briefs.index('id="brief-questions-input"')
-    assert home.index(WORDS) < home.index('id="home-note-text"')
+    note = home.index('id="home-quick-note"')
+    assert note < home.rindex(WORDS) < home.index('id="home-note-text"')
+    # In large type before anything else on the first page, and nowhere else (owner, 26 Dec 2026).
+    large = '<p class="banner warn emergency large">'
+    assert home.count(large) == 1 and home.index("<h1>") < home.index(large) < home.index("<h2") and large not in briefs
     page = c.get("/issues?profile=pa").text
     assert _said(page) == [WORDS] and page.index('id="add"') < page.index(WORDS)  # no issue yet: the new-issue form's
     c.post("/issues/pa", data={"action": "create", "title": "Knee ache"}, headers={"Origin": ORIGIN})
