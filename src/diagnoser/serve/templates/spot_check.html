@@ -19,7 +19,7 @@
 {% for d in waiting %}
 <section id="doc-{{ d.doc_id }}">
   <h2><code>{{ d.doc_id }}</code></h2>
-  <p class="muted">{{ d.profile | person(nav) }}{% if d.doc_date %} · {{ d.doc_date }}{% endif %} · {{ d.rows }} of {{ d.total }} row(s) sampled</p>
+  <p class="muted">Profile <code>{{ d.profile }}</code>{% if d.doc_date %} · {{ d.doc_date }}{% endif %} · {{ d.rows }} of {{ d.total }} row(s) sampled</p>
   {% if d.reopened %}<p class="banner warn">This document is open for a correction. Verify <a href="/review/{{ d.profile }}/{{ d.doc_id }}">the correction</a> first; its new version then gets its own sample.</p>{% endif %}
   {% for t in d.tables %}
   <h3>{{ t.heading }}, {{ t.rows | length }} of {{ t.of }}</h3>
@@ -49,7 +49,7 @@
 {% if done %}
 <section>
   <h2>Checked</h2>
-  <ul>{% for d in done %}<li><code>{{ d.doc_id }}</code>, {{ d.profile | person(nav) }}{% if d.doc_date %}, {{ d.doc_date }}{% endif %}: checked {{ d.at }}</li>{% endfor %}</ul>
+  <ul>{% for d in done %}<li><code>{{ d.doc_id }}</code>, profile <code>{{ d.profile }}</code>{% if d.doc_date %}, {{ d.doc_date }}{% endif %}: checked {{ d.at }}</li>{% endfor %}</ul>
 </section>
 {% endif %}
 {% endblock %}
