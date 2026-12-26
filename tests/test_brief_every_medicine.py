@@ -136,7 +136,7 @@ def test_no_brief_is_saved_while_papers_changed_since_the_database(afx, monkeypa
     for change in _changes(afx):
         change()
         for view in ("printed", "set"):
-            with pytest.raises(UserError, match="papers were added, changed or taken away.*Update database on Setup"):
+            with pytest.raises(UserError, match="papers were added, changed or taken away.*Update database on Setup.*If that update fails, the message it shows there says"):
                 brief.render(afx.cfg, afx.ctx.cache_db, "pa", DAY, view=view)
         assert not folder.exists()
         time.sleep(0.1)
@@ -151,7 +151,8 @@ def test_the_page_and_the_command_say_what_to_press_and_save_nothing(page, run, 
     confirm_settings(fx)
     run_rebuild(fx.ctx, fx.cfg)
     next(_changes(fx))()
-    assert "Save as PDF is refused" in client.get("/briefs/pa/preview").text
+    preview = client.get("/briefs/pa/preview").text
+    assert "Save as PDF is refused" in preview and "If that update fails, the message it shows there says" in preview
     r = client.post("/briefs/pa/render", data={}, headers=POST)
     assert r.status_code == 422 and "couldn&#39;t be saved" in r.text and "papers were added" in r.text and "Update database on Setup</a>" in r.text
     code, _out, err = run(fx.ctx, "brief", "render", "pa")

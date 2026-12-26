@@ -40,7 +40,8 @@ Three steps, each its own function so tests can run them apart:
      Without a hook, `assemble` reads the table itself.
 
    Each section but the current medicines and the allergies is capped (`LIMITS`); what is left out is counted. Every
-   current medicine is listed with its whole name, dose and how often (`_dose`). Every recorded allergy is listed, whole:
+   current medicine is listed with its whole name, dose and how often (`_dose`), and so is, apart from them, every one with
+   planned dates to come and none today. Every recorded allergy is listed, whole:
    its name, each different reaction and severity, and how many papers record it (`_merged`). Every row that came from a document page cites it, and the
    cited pages are numbered A1, A2, ... in the order the brief cites them. A row of a text or tabular document cites its
    lines under one label per document ("A3, lines 12-14"), and the label's entry in `cited` lists every run of lines
@@ -61,7 +62,7 @@ Three steps, each its own function so tests can run them apart:
 **One page:** wrapped doses and flags make the page's height depend on the text, so
 `render` prints it, counts the pages, and while there are two or more prints
 again at the next step of `FITS`: smaller type first, then fewer rows of the
-other sections. No step takes away a current medicine or an allergy. When they
+other sections. No step takes away a current or planned medicine or an allergy. When they
 need a second page anyway, the last step gives the other sections their normal
 rows and type back, and the count in the summary says how many pages it is.
 
@@ -207,7 +208,8 @@ SET_STALE = ("the database doesn't hold every set-range decision yet, or a birth
 PANELS_STALE = ("the database doesn't hold every panel decision yet, so an open loop could name the wrong report; run Update "
                 "database on Setup (or `uv run diagnoser rebuild`) and try again")
 PAPERS_STALE = ("papers were added, changed or taken away since the database was last updated, so an allergy or a result could be "
-                "missing or out of date; run Update database on Setup (or `uv run diagnoser rebuild`) and try again")
+                "missing or out of date; run Update database on Setup (or `uv run diagnoser rebuild`) and try again. If that update "
+                "fails, the message it shows there says what to put right first")
 
 # The open-loops source, in the shape of M5's scanner (`followups.open_loops`): (cache connection,
 # profile token, today, closed (doc_id, row) pairs) -> [{"doc_id", "row", "due_by", ...}, ...]; an entry's
@@ -587,19 +589,21 @@ def _dose(p: dict) -> str:
 
 def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int], open_reconciliation: int | None = None,
                  today: str | None = None) -> dict:
-    """The current medications: open periods, and a planned course only inside its planned dates (`regimen.current`).
-    Every one is listed, whatever the `limits`, which cut only the stopped ones."""
+    """The current medications, and apart from them, as `planned`, those with planned dates to come and none today: each item
+    once, with the dose the Medications page shows (`regimen.standings`). Every one is listed, whatever the `limits`, which
+    cut only the stopped ones."""
     from diagnoser import regimen
 
     if not _has_table(conn, "regimen_periods"):
         return _section([], None, available=False) | {"open_reconciliation": 0}
     today = today or date.today().isoformat()
-    current = [p for p in regimen._periods(conn, profile) if regimen.current(p, today)]
-    current.sort(key=lambda p: (p["name_entered"] or "").casefold())
+    items = sorted(regimen.standings(conn, profile, today), key=lambda i: (i["name_entered"] or "").casefold())
     # `until`: a planned course's last day in the range it is in today; None without a plan, or when a logged stop ends it first.
-    rows = [{"name": p["name_entered"], "kind": p["kind"], "dose": _dose(p), "since": p["start_date"] or "date unknown",
-             "until": regimen.planned_last_day(p)} for p in current]
+    rows = [{"name": i["name_entered"], "kind": i["kind"], "dose": _dose(p), "since": p["start_date"] or "date unknown",
+             "until": regimen.planned_last_day(p)} for i in items if i["state"] == "current" for p in [i["piece"]]]
     out = _section(rows, None)
+    out["planned"] = _section([{"name": i["name_entered"], "kind": i["kind"], "dose": _dose(i["dose"]) if i["dose"] else "dose not given",
+                                "next": i["piece"]["start_date"] if i["piece"] else None} for i in items if i["state"] == "planned"], None)
     n = open_reconciliation or 0
     if open_reconciliation is None and _has_table(conn, "reconciliation_items"):
         (n,) = conn.execute(
@@ -621,7 +625,7 @@ def _months_before(day: str, months: int) -> str:
 def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
     """The medicines stopped in the last `STOPPED_MONTHS` months, latest first, each by its last course.
 
-    None that is current again, under its own entry, another of the same name, or one with the same ingredients by their
+    None that is current again or planned, under its own entry, another of the same name, or one with the same ingredients by their
     RxNorm codes (or typed names) and the same known form: when that isn't sure, both are listed; none between two planned ranges, which
     isn't stopped; and none never taken, which has no period. A stop known to its month or year counts when it may fall in
     those months, and one with no date only when the medicine was started in them. The reason is the log's own."""
@@ -639,7 +643,8 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
         listed = json.loads(p["rxcui_ingredients"] or "[]") or [{"name": p["name_entered"]}]
         return frozenset(f"rxcui {i['rxcui']}" if i.get("rxcui") else " ".join(str(i.get("name") or "").split()).casefold() for i in listed)
 
-    now = [ps[0] for ps in items.values() if any(regimen.current(p, today) for p in ps)]
+    states = {i["item_id"]: i["state"] for i in regimen.standings(conn, profile, today)}
+    now = [ps[0] for item_id, ps in items.items() if states.get(item_id) == "current"]
 
     def again(p: dict) -> bool:
         return any(named(p) == named(c) or (made_of(p) == made_of(c) and p["form_route"] and c["form_route"]
@@ -647,13 +652,13 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
                    for c in now)
 
     found: dict[str, tuple[str, dict]] = {}
-    for ps in items.values():
+    for item_id, ps in items.items():
+        if states.get(item_id) == "planned":
+            continue
         ended = [p for p in ps if p["stop_bounds"] and p["stop_bounds"][0] <= today and p["start_bounds"][0] <= today]
         if not ended or again(ps[0]):
             continue
         last = ended[-1]
-        if last["planned_ranges"] and any(p["planned_ranges"] == last["planned_ranges"] and p["start_bounds"][0] > today for p in ps):
-            continue
         dated = last["stop_precision"] != "unknown"
         if (last["stop_bounds"][1] if dated else last["start_bounds"][0]) < since:
             continue
@@ -725,12 +730,19 @@ def _listed(rows: list[dict]) -> list[dict]:
     out = []
     for r in rows:
         r = dict.fromkeys(_ALLERGY_ROW) | r
+        if not _shows(r["substance"]):
+            r |= {"substance": allergy_words.UNNAMED}
         if allergy_words.says_none(r["substance"]):
             if allergy_words.no_reaction(r["reaction"]):
                 continue
             r |= {"substance": allergy_words.UNNAMED, "certainty": ideas.SUSPECTED, "rxcui": None}
         out.append(r)
     return out
+
+
+def _shows(text: str | None) -> bool:
+    """Whether anything of it can be seen in print."""
+    return any(c.isprintable() and not c.isspace() for c in text or "")
 
 
 def _same(text: str | None) -> str:
@@ -967,6 +979,7 @@ def counts(brief: dict) -> dict[str, int]:
         "issues": len(s["issues"]["rows"]) + s["issues"]["more"],
         "labs": len(s["labs"]["rows"]) + s["labs"]["more"],
         "medications": len(s["medications"]["rows"]) + s["medications"]["more"],
+        "planned": len(s["medications"].get("planned", {}).get("rows", [])),
         "stopped": len(s["medications"].get("stopped", {}).get("rows", [])) + s["medications"].get("stopped", {}).get("more", 0),
         "allergies": len(s["allergies"]["rows"]) + s["allergies"]["more"],
         "negatives": len(s["allergies"]["negatives"]["rows"]) + s["allergies"]["negatives"]["more"],

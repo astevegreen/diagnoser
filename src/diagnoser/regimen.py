@@ -664,13 +664,33 @@ _PERIOD_COLS = (
 )
 
 
-def apply(conn: sqlite3.Connection) -> dict[str, int]:
-    """Fill the regimen tables from the events in the cache."""
+def _cached_log(conn: sqlite3.Connection) -> Log:
+    """The log as the cache holds its events; its profiles are the cache's ids."""
     rows = conn.execute(
         f"SELECT profile_id, payload FROM events WHERE kind IN ({', '.join('?' * len(EVENT_KINDS))}) ORDER BY ts, day, machine, seq, id",
         EVENT_KINDS,
     ).fetchall()
-    log = replay([(pid, json.loads(payload)) for pid, payload in rows])
+    return replay([(r[0], json.loads(r[1])) for r in rows])
+
+
+def standings(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
+    """How each of a profile's items stands on `today`, as `Log.state` says it, so that a list of what is taken now has one
+    row for an item, the one the Medications page shows: [{"item_id", "name_entered", "kind", "state", "piece", "dose"}].
+    `dose` is the period to read the dose from: the piece, or the open period when a planned course has no next piece."""
+    found = conn.execute("SELECT profile_id FROM profiles WHERE token = ?", (profile,)).fetchone()
+    log = _cached_log(conn)
+    out = []
+    for item_id, it in log.items.items():
+        if found is not None and it["profile"] == found[0]:
+            state, piece = log.state(item_id, today)
+            out.append({"item_id": item_id, "name_entered": it["name_entered"], "kind": it["kind"], "state": state, "piece": piece,
+                        "dose": piece or log.open.get(item_id)})
+    return out
+
+
+def apply(conn: sqlite3.Connection) -> dict[str, int]:
+    """Fill the regimen tables from the events in the cache."""
+    log = _cached_log(conn)
     for item_id in sorted(log.items):
         it = log.items[item_id]
         conn.execute(
@@ -729,7 +749,8 @@ def _may_overlap(p: dict, first: str, last: str) -> bool:
 
 def current(p: dict, today: str) -> bool:
     """Whether a period counts as current on `today`: an open one, or a piece of a planned course that may be active
-    today (one the plan ended, or that starts later, isn't). A cache row or a `Log.effective()` piece.
+    today (one the plan ended, or that starts later, isn't). A cache row or a `Log.effective()` piece. With a date
+    known only to its month or year, two doses of one item can both count: a list of items takes `standings`.
 
     A logged stop counts from its earliest day, so one surely after today (logged before the page and the phone
     refused such a date) leaves the period current until then, as `context` reads it ("active"). A period that a

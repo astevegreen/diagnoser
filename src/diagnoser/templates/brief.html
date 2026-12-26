@@ -92,7 +92,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   </form>
   <span class="note">This is today's brief as it would print. Save as PDF adds the cited pages after it and keeps a copy under Briefs; Print (or Ctrl+P) prints this page only.</span>
   {% if brief.papers_behind %}
-  <span class="note stale" role="status"><b>This preview is out of date.</b> Papers were added or changed since the database was last updated, so an allergy or a result may be missing here, and Save as PDF is refused. Run Update database on <a href="/setup">Setup</a>, then update the preview.</span>
+  <span class="note stale" role="status"><b>This preview is out of date.</b> Papers were added or changed since the database was last updated, so an allergy or a result may be missing here, and Save as PDF is refused. Run Update database on <a href="/setup">Setup</a>, then update the preview. If that update fails, the message it shows there says what to put right first.</span>
   {% endif %}
   {% if brief.range_stale %}
   <span class="note stale" role="status">The database doesn't hold every set-range decision yet, or a birth date or sex changed since, so the set ranges here may be out of date, and Save as PDF is refused in this view. Run Update database on <a href="/setup">Setup</a>, then update the preview.</span>
@@ -169,6 +169,15 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   </table>
   {% endif %}
   {{ tail(sec) }}
+  {% if sec.planned and sec.planned.rows %}
+  <h3>Planned, not taken today</h3>
+  <table>{{ cols([39, 9, 37, 15]) }}
+    <thead><tr><th>Name</th><th>Kind</th><th>Dose</th><th>Next from</th></tr></thead>
+    {% for r in sec.planned.rows %}
+    <tr><td class="full">{{ r.name }}</td><td>{{ r.kind }}</td><td class="full">{{ r.dose }}</td><td>{{ r.next or "date not known" }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
   {% if sec.stopped and (sec.stopped.rows or sec.stopped.more) %}
   <h3>Stopped in the last 6 months, no longer taken</h3>
   {% if sec.stopped.rows %}
