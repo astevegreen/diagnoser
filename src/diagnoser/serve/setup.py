@@ -381,7 +381,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         return _run_action(request, setup_page.run_rebuild_action, action="rebuild")
 
     @router.get("/setup/run/extract")
-    def setup_extract_preview(request: Request, file_type: str = "all", batch_limit: str = "", text_as_note: str | None = None, msg: str = ""):
+    def setup_extract_preview(request: Request, file_type: str = "all", batch_limit: str = "", text_as_note: str | None = None, msg: str = "",
+                              look: str = ""):
         cfg = load(state)
         if cfg is None or cfg.data_root is None:
             return RedirectResponse("/setup?msg=noconfig", status_code=303)
@@ -396,6 +397,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             chosen_limit = None
         chosen_note = text_as_note == "1" if text_as_note is not None else not has_key  # the box's default
         plan = batch = nothing = waits = send_again = again_plan = None
+        again_mark = ""
         copies: dict = {"flagged": [], "apart": []}
         authors: dict | None = None
         try:
@@ -418,6 +420,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             if preview.refused:
                 again_ids, send_again = setup_page.select_extract_candidates(cfg, file_type=setup_page.SEND_AGAIN)
                 again_plan = setup_page.extract_plan(cfg, again_ids, text_as_note=False, model=transcribe.DEFAULT_MODEL)
+                again_mark = setup_page.again_mark(state, cfg, again_ids)
             error = None
             error_fixes: list[setup_page.FixAction] = []
         except UserError as exc:
@@ -445,6 +448,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             waits=waits,
             send_again=send_again,
             again_plan=again_plan,
+            again_mark=again_mark,
+            look_again=look == "again",
             unusable=setup_page.UNUSABLE,
             folder_names={token: path.name for token, path in cfg.raw_roots.items()},
             names=dict(_profiles(cfg.data_root)),
@@ -473,6 +478,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         shown_second_model: str = Form(""),
         shown_files: str | None = Form(None),
         shown_batch: str = Form(""),
+        shown_mark: str = Form(""),
     ):
         local_note = text_as_note == "1"
 
@@ -481,7 +487,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             return setup_page.run_extract_action(
                 s, c, text_as_note=local_note, file_type=file_type, batch_limit=limit,
                 confirm_pages=setup_page.parse_confirm_pages(confirm_pages),
-                shown=setup_page.parse_shown(shown_pages, shown_second_model, shown_files, shown_batch),
+                shown=setup_page.parse_shown(shown_pages, shown_second_model, shown_files, shown_batch, shown_mark),
             )
 
         return _run_action(request, _do, action="extract")
@@ -809,7 +815,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         batch_limit_raw = str(form.get("batch_limit") or "")
         text_as_note = str(form.get("text_as_note") or "") == "1" and file_type != setup_page.SEND_AGAIN
         confirm_pages = setup_page.parse_confirm_pages(str(form.get("confirm_pages") or ""))
-        shown = setup_page.parse_shown(form.get("shown_pages"), form.get("shown_second_model"), form.get("shown_files"), form.get("shown_batch"))
+        shown = setup_page.parse_shown(form.get("shown_pages"), form.get("shown_second_model"), form.get("shown_files"), form.get("shown_batch"),
+                                       form.get("shown_mark"))
         backup_dest = str(form.get("backup_dest") or "")
 
         cfg = load(state)
@@ -882,6 +889,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 tr = cli.make_transcriber() if needs_gemini else None
                 if isinstance(tr, transcribe.GeminiTranscriber) and tr._client is None and not keystore.has_gemini_key():
                     raise UserError("no Gemini API key is stored; add one under AI reader key on Setup")
+                if file_type == setup_page.SEND_AGAIN:
+                    setup_page.check_again(state, cfg, doc_ids, shown)
                 setup_page.check_extract_pages(  # refused here, before the task starts, so the page shows it at once
                     cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages,
                     model=transcribe.DEFAULT_MODEL, file_type=file_type, batch_limit=limit, shown=shown,
@@ -923,6 +932,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 is_fixtures=(state.mode == "fixtures"),
             )
             return _err(403, plain, fixes)
+        except setup_page.NotAllRead as exc:
+            state.run_lock.release()
+            return _err(422, redact(str(exc)), [exc.fix])
         except UserError as exc:
             state.run_lock.release()
             plain, fixes = setup_page.explain_error(

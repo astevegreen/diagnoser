@@ -136,6 +136,8 @@ SECOND_PASS_HINT = (
 )
 # The second reading sends its pages at the highest image level (owner, 8 Dec 2026); the first keeps the default.
 SECOND_PASS_RESOLUTION = "MEDIA_RESOLUTION_ULTRA_HIGH"
+ALREADY_VERIFIED = "already verified"
+ALREADY_STAGED = "already staged; name it to extract again"
 UNDECIDED_PICTURE = "a picture you haven't decided on; say on the Inventory page whether it is a document"
 DECLINED_PICTURE = "a picture marked as not a document on the Inventory page"
 EXTRACTABLE = (DIGITAL, SCAN, SCAN_TEXT, "mixed")
@@ -176,6 +178,11 @@ class ExtractReport:
     unread: dict[str, int] = field(default_factory=dict)  # of `skipped`, the reasons of documents it had set out to read
     unanswered: dict[str, int] = field(default_factory=dict)  # the kinds of Gemini failure met (`GeminiError.kind`) -> documents
     left: int = 0  # documents the stop left unread (a key or quota stop counts the one it hit); they wait for the next run
+
+    @property
+    def elsewhere(self) -> int:
+        """Of the documents the run set out to read, those that had been read by the time it came to them: on another computer."""
+        return self.unread.get(ALREADY_VERIFIED, 0) + self.unread.get(ALREADY_STAGED, 0)
 
     def rows_read(self) -> str:
         """`12 lab row(s)`, and the other kinds of result there are any of."""
@@ -1439,11 +1446,11 @@ class Batch:
             return "not in the inventory"
         if self.reading is None:
             if any((root / "verified").glob(f"*/{doc_id}.json")):
-                return "already verified"
+                return ALREADY_VERIFIED
             if self.named and has_open_reading(root, doc_id):
                 return "results read from its note wait on Review; verify them or set the reading aside there"
         if not self.named and is_staged(root, doc_id):
-            return "already staged; name it to extract again"
+            return ALREADY_STAGED
         if entry.kind == IMAGE and not entry.is_document and not entry.missing:
             return UNDECIDED_PICTURE if entry.undecided_picture else DECLINED_PICTURE
         if entry.problem == TOO_LARGE and not entry.missing:
@@ -1685,8 +1692,15 @@ def run_extract(
     logged: set[tuple[str, int | None]] = set()  # one traceback per kind of Gemini error, not one per document
 
     def waiting(after: int) -> int:
-        """The documents after `after` that the loop would have gone on to read: what a stop leaves for the next run."""
-        return sum(1 for d in to_read[after + 1:] if skip_reason(d) is None)
+        """The documents after `after` that the loop would have gone on to read: what a stop leaves for the next run.
+        The others are skipped with their reason, as the loop would have done."""
+        left = 0
+        for d in to_read[after + 1:]:
+            if (reason := skip_reason(d)) is None:
+                left += 1
+            else:
+                rep.skip(d, reason)
+        return left
 
     for idx, doc_id in enumerate(to_read):
         if cancel is not None and cancel.is_set():
