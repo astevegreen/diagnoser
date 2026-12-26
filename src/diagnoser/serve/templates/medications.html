@@ -297,6 +297,7 @@
       </fieldset>
     </form>
     {{ rename_form(c.item) }}
+    {% if take_back %}<p class="muted">Was the last start or dose change a mistake? <a href="#mistakes">Take it back</a>.</p>{% endif %}
     {{ fix_start_form(c.item.item_id, c.course_start) }}
     {{ plan_form(c.item.item_id, c.plan, "Planned dates" if c.plan else "Planned dates (optional)") }}
   </details>
@@ -454,15 +455,15 @@
 
 <section id="past" class="past-meds">
   <h2>Past medications</h2>
-  {% if not_started or stopped %}
+  {% if startable %}
   <div id="start">
     <h3>Start again, or for the first time</h3>
     <p class="muted">Stopped medications you took in the past, or items added without a start date yet.</p>
-    {% for it in not_started + stopped %}
+    {% for it in startable %}
     {% set s_uid = "start-" ~ it.item_id %}
     <form id="med-{{ it.item_id }}" method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="start"><input type="hidden" name="item_id" value="{{ it.item_id }}">
-      <fieldset><legend>{{ it.name_entered }}{% if it.item_id in ended %} <span class="muted">(planned dates ended {{ ended[it.item_id].last | day_words }})</span>{% elif it.item_id in never_taken %} <span class="muted">(stopped before any planned day: never taken)</span>{% elif it in stopped %} <span class="muted">(stopped earlier — past medication)</span>{% else %} <span class="muted">(on your list, but not marked as taken)</span>{% endif %}</legend>
+      <fieldset><legend>{{ it.name_entered }}{% if it.item_id in ended %} <span class="muted">(planned dates ended {{ ended[it.item_id].last | day_words }})</span>{% elif it.item_id in never_taken %} <span class="muted">(stopped before any planned day: never taken)</span>{% elif it in stopped %} <span class="muted">(stopped earlier — past medication)</span>{% elif it in withdrawn %} <span class="muted">(its start was taken back, so it counts as never taken)</span>{% else %} <span class="muted">(on your list, but not marked as taken)</span>{% endif %}</legend>
         <div class="form-group">
           <label for="{{ s_uid }}-date">When did you start?</label>
           {{ date_pair(s_uid, "date", today if it in stopped else "", hint_id=s_uid ~ "-date-hint") }}
@@ -496,6 +497,7 @@
     </form>
     {% endif %}
     {% if it.item_id in ended %}{{ plan_form(it.item_id, ended[it.item_id].plan, "Or extend its planned dates (" ~ plan_text(ended[it.item_id].plan) ~ ")") }}{% endif %}
+    {% if it in stopped and take_back %}<p class="muted">Was the stop of {{ it.name_entered }}, or its start, a mistake? <a href="#mistakes">Take it back</a>.</p>{% endif %}
     <details class="med-card">
       <summary>{{ it.name_entered }}: correct its name</summary>
       {{ rename_form(it) }}
@@ -527,6 +529,29 @@
     <p class="muted">Nothing logged yet.</p>
     {% endif %}
   </div>
+  {% if take_back %}
+  <div id="mistakes">
+    <h3>Entered something by mistake?</h3>
+    <p class="muted">Take back a start, a dose change or a stop that was never right, and the time before it runs on as if it had never been entered. If a medicine really was stopped or changed, use the forms above instead.</p>
+    {% for m in take_back %}
+    <details>
+      <summary>{{ m.name }}: take an entry back</summary>
+      <ul class="dash-list">
+        {% for r in m.rows %}
+        <li>
+          <span><strong>{{ r.said[:1] | upper }}{{ r.said[1:] }}</strong>{% if r.with %}<br><span class="muted">Also takes back what was entered after it: {{ r.with | join("; ") }}.</span>{% endif %}{% if r.plan %}<br><span class="muted">Planned dates that go with it: {{ plan_text(r.plan) }}.</span>{% endif %}</span>
+          <form method="post" action="/medications/{{ profile }}" class="inline">
+            <input type="hidden" name="action" value="take_back"><input type="hidden" name="item_id" value="{{ m.item_id }}">
+            <input type="hidden" name="entry_id" value="{{ r.id }}"><input type="hidden" name="newest" value="{{ m.newest }}">
+            <button type="submit" class="secondary undo" aria-label="That {{ r.kind }} of {{ m.name }} was a mistake">That was a mistake</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endfor %}
+  </div>
+  {% endif %}
 </section>
 {% endif %}
 {% endblock %}

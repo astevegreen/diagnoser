@@ -300,7 +300,8 @@ def test_a_folder_is_added_to_a_list_over_several_lines_or_to_none(fx, written):
     path.write_text(f'# kept\n[profiles.pa]\ndisplay_name = "A"\n{written}emails = ["a@example.org"]\n\n[profiles.pb]\ndisplay_name = "B"\n', encoding="utf-8")
     setup_page.give_folder(fx.data_root, fx.cfg, "pb1", ["pa"])
     text = path.read_text(encoding="utf-8")
-    assert inventory.root_owners(fx.data_root) == ({"pa1": ["pa"], "x[1]": ["pa"]} if written else {}) | {"pb1": ["pa"]}
+    # Nobody but "pa" was ticked for pb1. Whose papers the other two hold was never said, and "pb" has no folder.
+    assert inventory.root_owners(fx.data_root) == ({"pa1": ["pa", "pb"], "x[1]": ["pa", "pb"]} if written else {}) | {"pb1": ["pa"]}
     assert text.startswith("# kept\n") and 'emails = ["a@example.org"]' in text and text.endswith('[profiles.pb]\ndisplay_name = "B"\n')
 
 

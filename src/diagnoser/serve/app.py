@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from diagnoser.serve.tasks import TaskState
 
 from fastapi import FastAPI, Form, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
@@ -130,6 +131,7 @@ _env.filters["tour_rich"] = _tour.rich
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 SCRIPT_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
+_LISTS_STAY = "A medicine or an issue that you entered from a paper stays on the first person's lists: if it isn't theirs, take it off there."
 MESSAGES = {
     "confirmed": ("ok", "Confirmed. AI tools you use on this computer can now read your records through Diagnoser, with what is on your privacy lists hidden."),
     "agent_not_used": ("ok", "Saved: you don't use Claude or Antigravity on this computer. AI tools can't read your records through Diagnoser until you confirm the two settings."),
@@ -139,6 +141,13 @@ MESSAGES = {
     "noconfig": ("warn", "This computer isn't set up yet. Ask the person who set this up to finish it."),
     "reextracted": ("ok", "Re-extracted under the current mapping; check the rows below."),
     "assigned": ("ok", "Saved. Your answers are kept when Diagnoser looks in your folders again."),
+    "papers_moved": ("ok", "Saved. A paper that was read already has left the lists, charts and briefs it was in, and waits on Review to be checked under the other person. " + _LISTS_STAY + " To undo the move, pick the first person here again. Until the other person has checked the paper, it goes back as it was; after that, it waits to be checked again."),
+    "papers_back": ("ok", "Saved. The papers are back with the person who had them before, as they were."),
+    "papers_mixed": ("ok", "Saved. A paper that came from the person you picked is back with them as it was. Any other that was read already waits on Review to be checked under them. " + _LISTS_STAY),
+    "papers_partly": ("warn", "Some papers were moved, but not all. One that came with a health-record file, has results waiting to be checked, or is in the other person's records already stays where it is, and so does one whose file couldn't be written just now. Look at the list below. A paper that was moved after it was read waits on Review to be checked under the other person. " + _LISTS_STAY),
+    "papers_stay": ("warn", "No paper could be moved. One that came with a health-record file, has results waiting to be checked, or is in the other person's records already stays where it is, and so does one whose file couldn't be written just now. Open it on Review to see why, or try again."),
+    "papers_unpicked": ("warn", "Nothing changed: tick the papers first, then pick whose they are."),
+    "papers_failed": ("fail", "A file couldn't be written, so not every paper was moved. Look at the list below, then try again."),
     "folder_saved": ("ok", "Saved. Papers in that folder now belong to who you said."),
     "folder_unpicked": ("warn", "Nothing was saved: tick whose papers are in that folder."),
     "folder_failed": ("fail", "Whose papers are in that folder couldn't be saved. Try again, or add the person on Setup and pick the folder there."),
@@ -158,6 +167,9 @@ MESSAGES = {
     "verified": ("ok", "Verified and saved. Here is the next one."),
     "dismissed": ("ok", "Dismissed from the review queue. The original file was left untouched."),
     "reading_set_aside": ("ok", "The reading is set aside: the note is as it was. Reading it again is free."),
+    "not_mine": ("ok", "Taken out of these records, with everything read from it. The original file is untouched. A medicine or an issue that you entered from it yourself stays on their lists."),
+    "filed_under": ("ok", "Taken out of these records and filed under the other person, where it waits on Review to be checked. " + _LISTS_STAY + " To undo that later, open the paper under the other person and choose This paper isn't mine."),
+    "put_back": ("ok", "Put back: the paper, and everything read from it, is in these records again."),
     "restored": ("ok", "Restored: the document is back in the review queue, with any draft you had."),
     "checkin_removed": ("ok", "Check-in removed. Its entry stays in the saved entries, marked removed."),
     "checkin_restored": ("ok", "Check-in brought back."),
@@ -213,6 +225,7 @@ MESSAGES = {
     "med_start_corrected_past": ("ok", "Start date saved. The history still shows a planned first day, because an item with planned dates counts only inside them."),
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
     "med_stop_undone": ("ok", "Undone: it is on the current list again, as if it had never been stopped."),
+    "med_entry_undone": ("ok", "Taken back. The history, the brief and what an AI helper sees now read as if it had never been entered."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
     "med_confirmed": ("ok", "Current list confirmed for today."),
     "auto_lookup_on": ("ok", "Automatic medication name lookup is on. After you save a medication, the names still waiting for everyone here are looked up in the background. Only medicine and ingredient names go to RxNav, openFDA and NIH's DSLD, with no person named."),
@@ -269,7 +282,7 @@ MESSAGES |= paper_medicines.MESSAGES
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
     for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-              "med_renamed", "med_stop_undone", "rec_confirmed", "paper_added", "phone_mapped", "phone_mapped_once", "phone_added")
+              "med_renamed", "med_stop_undone", "med_entry_undone", "rec_confirmed", "paper_added", "phone_mapped", "phone_mapped_once", "phone_added")
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _PICTURE_FIELD = re.compile(rf"pic-({DOC_ID})")
@@ -447,6 +460,9 @@ class ServeState:
         return self.clock() - self.last_activity > self.idle_seconds
 
 
+_UNDOABLE = ("dismissed", "not_mine", "filed_under")
+
+
 def _undo_doc(raw: str) -> str:
     """A `profile/doc_id` to offer Undo for, from the query string; anything else is dropped."""
     return raw if _REVIEW_DOC.fullmatch(raw or "") else ""
@@ -559,7 +575,7 @@ def _canonical_get_path(path: str) -> str:
         base = path[: -len("/cancel")]
         tid = base.rsplit("/", 1)[-1]
         return base if re.fullmatch(r"[0-9a-f]{16}", tid) else "/setup"
-    if path.startswith("/review/") and (path.endswith("/dismiss") or path.endswith("/reopen") or path.endswith("/mask") or path.endswith("/set-aside")):
+    if path.startswith("/review/") and (path.endswith("/dismiss") or path.endswith("/reopen") or path.endswith("/mask") or path.endswith("/set-aside") or path.endswith("/not-mine")):
         return "/review"
     if path in PROFILE_SCOPED_PATHS:  # a page of its own under another one, as /trends/microbiome
         return path
@@ -821,7 +837,7 @@ def inventory_model(cfg, *, listings: bool = True) -> dict:
             "e": e,
             "profile": profile,
             "kinds": inventory.kinds_brief(e),
-            "choices": owners.get(e.root, []) if len(owners.get(e.root, [])) >= 2 else [],
+            "choices": [*owners.get(e.root, [])] if len(owners.get(e.root, [])) >= 2 else [],
             "web_asset": pages.is_web_asset(e.kind, e.format),
         })
     rows.sort(key=lambda r: (r["profile"] or "", r["e"].root, r["e"].path))
@@ -860,6 +876,11 @@ def inventory_model(cfg, *, listings: bool = True) -> dict:
         "folders": inventory.folder_summary(inv, owners),
         "mixed": long_texts.one_a_file([r for r in doc_rows if r["choices"] and (r["e"].kind != pages.IMAGE or r["e"].is_document)]),
         "pending": len(inventory.needs_profile(inv, owners)),
+        "one_listed": [
+            {"root": tok, "name": cfg.raw_roots[tok].name if tok in cfg.raw_roots else tok, "person": who,
+             "others": [t for t in owners[tok] if t != who]}
+            for tok, who in sorted(owners.nobody_said.items()) if any(r["e"].root == tok and r["profile"] is None for r in doc_rows)
+        ],
         "unowned": [
             {"root": tok, "name": cfg.raw_roots[tok].name if tok in cfg.raw_roots else tok, "files": n}
             for tok, n in inventory.unowned_folders(inv, owners).items()
@@ -1277,12 +1298,64 @@ def create_app(state: ServeState) -> FastAPI:
         return None
 
     @app.get("/inventory")
-    async def inventory_page(request: Request, msg: str = ""):
+    def inventory_page(request: Request, msg: str = "", move: str = ""):
         cfg = _load(state)
-        model = {"mode": state.mode, "cfg": cfg, "inv": None}
+        model = {"mode": state.mode, "cfg": cfg, "inv": None, "picked": move}
         if cfg is not None and cfg.data_root:
-            model["inv"] = inventory_model(cfg)
-        return _render("inventory.html", message=MESSAGES.get(msg), next_step=next_for_papers(cfg) if msg in ("assigned", "pictures_saved", "folder_saved") else None, nav=build_nav_context(state, request, cfg), **model)
+            from diagnoser import whose_peek
+
+            inv = model["inv"] = inventory_model(cfg)
+            if not inv.get("error"):
+                model["printed"] = whose_peek.look(cfg, [r["e"] for r in inv["mixed"] if r["profile"] is None])
+        return _render("inventory.html", message=MESSAGES.get(msg), next_step=next_for_papers(cfg) if msg in ("assigned", "papers_moved", "papers_back", "papers_mixed", "papers_partly", "pictures_saved", "folder_saved") else None, nav=build_nav_context(state, request, cfg), **model)
+
+    def give_papers(cfg, choices: dict[str, str], picked: bool = False) -> str:
+        """Whose papers are, as the person said it on Inventory. Returns the message to show."""
+        from diagnoser import not_mine, verifylock
+
+        done = not_mine.give(cfg.data_root, choices, cfg.machine_id, picked=picked, failed=state.log)
+        if done.moved or done.back:  # whatever happened to the others
+            verifylock.hold(cfg.data_root, cfg.machine_id)
+            _auto_rebuild(state, cfg)
+        if done.refused:
+            return "papers_partly" if done.changed else "papers_stay"
+        if done.moved:
+            return "papers_moved" if not done.back else "papers_mixed"
+        return "papers_back" if done.back else "assigned" if done.changed else "unchanged"
+
+    @app.post("/inventory/move")
+    async def move_papers(request: Request):
+        """Papers of the "Every file" list to another person, read or not."""
+        form = await request.form(max_fields=MAX_FIELDS)
+        cfg = _load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/inventory?msg=noconfig", status_code=303)
+        picked = [v for v in form.getlist("pick") if isinstance(v, str)]
+        to = str(form.get("to") or "")
+        if not picked or not to:
+            return RedirectResponse("/inventory?msg=papers_unpicked#files", status_code=303)
+        try:
+            msg = await run_in_threadpool(give_papers, cfg, dict.fromkeys(picked, to), True)
+        except (UserError, OSError) as exc:
+            state.log(exc)
+            msg = "papers_failed"
+        return RedirectResponse(f"/inventory?msg={msg}", status_code=303)
+
+    @app.post("/inventory/one-persons")
+    async def one_persons_folder(request: Request):
+        """A folder that one person listed holds nobody else's papers: its papers aren't asked about."""
+        from diagnoser import setup_page
+
+        form = await request.form()
+        cfg = _load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/inventory?msg=noconfig", status_code=303)
+        try:
+            setup_page.one_persons_folder(cfg.data_root, str(form.get("root") or ""))
+        except (UserError, OSError) as exc:
+            state.log(exc)
+            return RedirectResponse("/inventory?msg=folder_failed", status_code=303)
+        return RedirectResponse("/inventory?msg=folder_saved", status_code=303)
 
     @app.post("/inventory/assign")
     async def assign_profiles(request: Request):
@@ -1292,16 +1365,21 @@ def create_app(state: ServeState) -> FastAPI:
         cfg = _load(state)
         if cfg is None or cfg.data_root is None:
             return RedirectResponse("/inventory?msg=noconfig", status_code=303)
+        rest = str(form.get("rest") or "")  # whose the papers are that no answer of their own was given for
         choices: dict[str, str | None] = {}
         for key, value in form.multi_items():
             m = _DOC_FIELD.fullmatch(key)
             if m and isinstance(value, str):
-                choices[m.group(1)] = value or None
+                choices[m.group(1)] = value or rest or None
         try:
-            changed = inventory.assign_profiles(cfg.data_root, choices)
+            cleared = inventory.assign_profiles(cfg.data_root, {d: None for d, who in choices.items() if who is None})
+            msg = await run_in_threadpool(give_papers, cfg, {d: who for d, who in choices.items() if who is not None})
         except UserError:
             return RedirectResponse("/inventory", status_code=303)
-        return RedirectResponse(f"/inventory?msg={'assigned' if changed else 'unchanged'}", status_code=303)
+        except OSError as exc:
+            state.log(exc)
+            return RedirectResponse("/inventory?msg=papers_failed", status_code=303)
+        return RedirectResponse(f"/inventory?msg={'assigned' if cleared and msg == 'unchanged' else msg}", status_code=303)
 
     @app.post("/inventory/whose-folder")
     async def whose_folder(request: Request):
@@ -1423,7 +1501,7 @@ def create_app(state: ServeState) -> FastAPI:
                 nav=nav,
                 dismissed=dismissed,
                 local_notes=local_notes,
-                undo=_undo_doc(undo) if msg == "dismissed" else "",
+                undo=_undo_doc(undo) if msg in _UNDOABLE else "",
                 ruled=_undo_doc(ruled),
             )
         return _render(
@@ -1440,7 +1518,7 @@ def create_app(state: ServeState) -> FastAPI:
             nav=nav,
             dismissed=dismissed,
             local_notes=local_notes,
-            undo=_undo_doc(undo) if msg == "dismissed" else "",
+            undo=_undo_doc(undo) if msg in _UNDOABLE else "",
             ruled=_undo_doc(ruled),
         )
 
@@ -1451,7 +1529,7 @@ def create_app(state: ServeState) -> FastAPI:
         cfg = _load(state)
         q = review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)) if cfg is not None and cfg.data_root else []
         suffix = f"?msg={msg}" if msg in MESSAGES else ""
-        if suffix and msg == "dismissed" and _undo_doc(undo):
+        if suffix and msg in _UNDOABLE and _undo_doc(undo):
             suffix += f"&undo={undo}"
         if suffix and _undo_doc(ruled):
             suffix += f"&ruled={ruled}"
@@ -1480,7 +1558,7 @@ def create_app(state: ServeState) -> FastAPI:
             lock=lock,
             reextract=setup_page.reextract_state(cfg.data_root, profile, doc_id),
             nav=build_nav_context(state, request, cfg, profile),
-            undo=_undo_doc(undo) if msg == "dismissed" else "",
+            undo=_undo_doc(undo) if msg in _UNDOABLE else "",
             ruled=_undo_doc(ruled),
             show_all=view == "all",
             **model,
@@ -1510,6 +1588,9 @@ def create_app(state: ServeState) -> FastAPI:
                 return refused(exc)
         verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
+            if action == "verify" and form.get("whose") == "other":
+                review.save_draft(cfg.data_root, profile, doc_id, form)
+                return RedirectResponse(f"/review/{profile}/{doc_id}/not-mine", status_code=303)
             if action == "verify":
                 ev = review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id, cfg=cfg)
                 try:  # the author the owner just confirmed is the one a later send goes by
@@ -1789,13 +1870,17 @@ def create_app(state: ServeState) -> FastAPI:
 
     @app.post("/review/{profile}/{doc_id}/restore")
     async def review_restore(profile: str, doc_id: str, request: Request):
-        from diagnoser import review
+        from diagnoser import not_mine, review
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
             return RedirectResponse("/review", status_code=303)
+        counts = False
         try:
-            review.restore(cfg.data_root, profile, doc_id, cfg.machine_id)
+            if not_mine.is_away(cfg.data_root, profile, doc_id):
+                counts = not_mine.put_back(cfg.data_root, profile, doc_id, cfg.machine_id)
+            else:
+                review.restore(cfg.data_root, profile, doc_id, cfg.machine_id)
         except (UserError, OSError) as exc:
             if isinstance(exc, OSError):
                 state.log(exc)
@@ -1816,7 +1901,7 @@ def create_app(state: ServeState) -> FastAPI:
                 undo="",
             )
         _auto_rebuild(state, cfg)
-        return RedirectResponse(f"/review/{profile}/{doc_id}?msg=restored", status_code=303)
+        return RedirectResponse(f"/review/{profile}/{doc_id}{'/rows?msg=put_back' if counts else '?msg=restored'}", status_code=303)
 
     @app.post("/review/{profile}/{doc_id}/reopen")
     async def review_reopen(profile: str, doc_id: str):
@@ -2778,7 +2863,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(backup_router(state, _render, _load))
     app.include_router(share_router(state, _render, _load))
 
-    from diagnoser.serve import briefs, genome, missing, panels, possibilities, ranges, results, safety, search, spotcheck, timelines
+    from diagnoser.serve import briefs, genome, missing, panels, possibilities, ranges, results, safety, search, spotcheck, timelines, whose
 
     app.include_router(briefs.router(state))
     app.include_router(possibilities.router(state))
@@ -2794,6 +2879,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(upkeep.router(state))
     app.include_router(safety.router(state))
     app.include_router(search.router(state))
+    app.include_router(whose.router(state))
 
     @app.get("/static/plotly-{digest}.min.js")
     async def plotly_js(digest: str):

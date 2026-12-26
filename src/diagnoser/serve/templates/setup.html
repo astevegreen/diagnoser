@@ -297,6 +297,7 @@
           {% if cfg and cfg.raw_roots %}
           <fieldset class="setup-fieldset nested">
             <legend>Which records folders hold their records?</legend>
+            <p class="muted hint">Tick a folder even if it holds somebody else's papers too: Diagnoser then asks whose each paper is. If you tick none, it asks the same for a folder that only one other person has.</p>
             {% for tok in cfg.raw_roots | sort %}
             <div class="form-group checkbox-row">
               <input type="checkbox" id="add-root-{{ tok }}" name="raw_roots" value="{{ tok }}">

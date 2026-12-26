@@ -815,7 +815,7 @@ From the second combined batch (25 Dec 2026):
 - [ ] **Checking a backup without restoring it still needs a typed command** (technical). `backup --check` could be offered on the page; the first half of Restore a backup already does the same check.
 - [ ] **Try a restore from a USB disk and into a data folder in Google Drive** (technical). Crashes, locked files and unreadable folders were only simulated.
 - [ ] **Take the fixed Pillow once there is one** (technical, low). An open alert says a crafted TIFF can crash a program that divides with `ImageMath`; 13.0.0 is the newest and has no fix. Nothing here or in the installed packages uses `ImageMath`.
-- [ ] **A paper moved to another person while it is being read** (technical, low) is still filed under the first one: `extract` works the person out at the file's turn. Check it again before `stage`.
+- [ ] **A paper moved to another person while it is being read** (technical, low) is still filed under the first one: `extract` works the person out at the file's turn. Check it again before `stage`. Since 26 Dec 2026 it can be moved again afterwards, with "This paper isn't mine" or on Inventory.
 - [ ] **Unticking "store locally as notes" on an open page** (technical, low) isn't compared with what the page showed, so the notes named there are sent. The hint says so. Refusing when the tick went from on to off would close it.
 - [ ] **`profiles.toml` edited by hand** (technical, low): a section header other than exactly `[profiles.pa]` is refused when a folder is given to that person, and the message suggests adding them again. It should name the header instead.
 - [ ] **A few layouts can still show a piece of a listed address or name in Review's list of lines that weren't read** (technical, low): one whose other parts are more than three printed rows away or on another page, one printed with a part missing or spelled otherwise than listed (a usual street abbreviation is known), a word cut without a hyphen where the text has fewer than four digits, the second half of a word cut with a hyphen when the text is listed only after the reading, and an unlisted phone number or street wrapped over two rows.
@@ -947,3 +947,21 @@ Technical, no owner decision needed:
 - [ ] **The tour card and the "needs you" counts are still there months later**, and the paragraph on drug lookups stands above the medicine list.
 - [ ] **The Extra large text size was back to Normal at a later visit.** It may be kept per browser; not checked.
 - [ ] **"Already read on another computer"** (`setup_page.py`) is also said when the command line on the same computer read the paper. "Already read in the meantime" is true in both cases.
+
+## From wrong papers and mistakes (`fix/wrong-person-and-undo`, 26 Dec 2026)
+
+- [ ] **Papers read before the name check have none** (technical, small). Only those read from now on are compared with the name and birth date; an older paper with a relative's name says nothing, but is no longer read automatically once its date order is known. Papers with text of their own could be looked at again on this computer, at no cost, and listed once.
+- [ ] **A scan is looked at only after it was sent** (technical). Reading its first page on this computer beforehand would name it in time, at some seconds a paper.
+- [ ] **The name check needs a full name on the privacy list** (technical, small). With only a first name there, the birth date alone is compared. Setup could ask for the full name when a person is added.
+- [ ] **A brief saved before a paper or a medicine entry was taken back keeps what it printed** (technical, small). It was true when it was made. Its page could say that something in it has been taken back since.
+- [ ] **Medicines and issues entered from a paper that is moved stay where they are** (technical). The page says so; it doesn't list which ones. It could, from the document each entry names.
+- [ ] **A power cut between the two last writes of an undo** (technical, very small window) leaves the paper back in place without its event. The next move or undo writes one.
+- [ ] **A paper that came in a health-record (FHIR) file can't be taken out on its own** (technical). The file is one person's as a whole; its rows can be dropped.
+- [ ] **A medicine's planned dates and a corrected start date can't be taken back with "That was a mistake"** (technical, small). Each has its own form that sets them again.
+- [ ] **An AI tool's suggestion whose save was cut short, then taken back** (technical, rare). Confirming the suggestion again says "it is on the log", though its start was taken back. `medications._write_answer` should leave out entries that were taken back, as a paper's medicine line does (`paper_medicines._standing`).
+- [ ] **The phone Form still offers a medicine whose only start was taken back** (technical, small). `phone.current_items` lists every item without a period, as it does one that was never started; it could leave out those in `Log.withdrawn`.
+- [ ] **A part of a long text that was never read stays with the first person when the read parts move** (technical, small). A move changes only parts that have a staging or a verified file, so a part read later is read for whoever the folder says. `take_out` could carry the unread parts' person over on Inventory.
+- [ ] **A medicine whose start was taken back is offered as "one you took before"** (wording, low) when a paper's line is answered with "I take this now".
+- [ ] **A typed value isn't questioned on a scan whose reading was in doubt, or in a correction of one** (technical, known limit). There is no text to hold it against.
+- [ ] **One damaged file blocks "Put it back" for a whole text** (technical, small). The page says to let Google Drive finish; if waiting doesn't help, it could name which file and what to do (`not_mine.put_back`).
+- [ ] **A paid AI reply can be lost when a move is undone** (technical, rare). When the other person's file held only a kept reply, putting the paper back deletes it with that copy, so a new reading would be paid for again. No record is lost (`not_mine.take_out`).
