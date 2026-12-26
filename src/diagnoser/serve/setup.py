@@ -395,8 +395,10 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         plan = batch = nothing = waits = None
         copies: dict = {"flagged": [], "apart": []}
         authors: dict | None = None
+        doubts: dict[str, list[str]] = {}
         try:
             preview = setup_page.preview_extract(cfg)
+            doubts = setup_page.whose_doubts(cfg, preview)
             copies = setup_page.new_copy_rows(cfg)
             authors = _authors(cfg)
             doc_ids, batch = setup_page.select_extract_candidates(
@@ -433,6 +435,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             waits=waits,
             folder_names={token: path.name for token, path in cfg.raw_roots.items()},
             names=dict(_profiles(cfg.data_root)),
+            doubts=doubts,
             no_person=setup_page.NO_PERSON,
             nobodys_folder=setup_page.NOBODYS_FOLDER,
             author_reasons=[setup_page.SENDING_SKIPS[r] for r in sending.WAITING],

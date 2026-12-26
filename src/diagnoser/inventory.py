@@ -323,17 +323,50 @@ class Inventory:
 # ---- profiles ------------------------------------------------------------------
 
 
-def root_owners(data_root: Path) -> dict[str, list[str]]:
-    """raw root token -> the profiles that list it in private/profiles.toml."""
+ONE_PERSONS = "own_folders"  # in a person's profile: the folders of theirs that hold nobody else's papers
+
+
+class Owners(dict):
+    """raw root token -> the profiles whose papers may be in it.
+
+    `nobody_said`: the folders that only one person listed while somebody else of the household has no folder at all, as
+    when a daughter adds her father without one and herself with the folder that holds both their papers. Each new paper
+    there is asked about, as in a folder two people list, until somebody says that it holds one person's papers only.
+    A paper already read stays with the person whose records hold it, whoever is added later (`holder`)."""
+
+    def __init__(self, data_root: Path | None = None):
+        super().__init__()
+        self.nobody_said: dict[str, str] = {}  # the folder -> the one person who listed it
+        self._data_root, self._files, self._held = data_root, None, {}
+
+    def holder(self, doc_id: str) -> str | None:
+        """The person whose records hold a document already read."""
+        if self._data_root is None:
+            return None
+        if self._files is None:
+            self._files = [(kind, {p.stem: p for p in sorted((self._data_root / kind).glob("*/*.json"))}) for kind in ("verified", "staging")]
+        if doc_id not in self._held:
+            at = next(((kind, files[doc_id]) for kind, files in self._files if doc_id in files), None)
+            self._held[doc_id] = at[1].parent.name if at and (at[0] == "verified" or _has_record(at[1])) else None
+        return self._held[doc_id]
+
+
+def root_owners(data_root: Path) -> Owners:
+    """raw root token -> the profiles that list it in private/profiles.toml, and those who may have papers there too."""
     path = data_root / "private" / "profiles.toml"
+    owners = Owners(data_root)
     if not path.exists():
-        return {}
-    owners: dict[str, list[str]] = {}
+        return owners
     try:
         profiles = tomllib.loads(path.read_text(encoding="utf-8")).get("profiles", {})
         for token in sorted(profiles):
             for r in profiles[token].get("raw_roots", []):
                 owners.setdefault(str(r), []).append(token)
+        folderless = [t for t in sorted(profiles) if not profiles[t].get("raw_roots")]
+        for r, people in owners.items():
+            if folderless and len(people) == 1 and r not in profiles[people[0]].get(ONE_PERSONS, []):
+                owners.nobody_said[r] = people[0]
+                people += folderless
     except tomllib.TOMLDecodeError:
         raise UserError("private/profiles.toml isn't valid TOML") from None
     except UnicodeDecodeError:
@@ -344,11 +377,13 @@ def root_owners(data_root: Path) -> dict[str, list[str]]:
 
 
 def profile_of(e: Entry, owners: dict[str, list[str]]) -> str | None:
-    """The owner's choice where there is one, else the raw root's only profile."""
+    """The owner's choice where there is one, else the raw root's only profile, else whoever's records hold it already."""
     if e.profile:
         return e.profile
     o = owners.get(e.root, [])
-    return o[0] if len(o) == 1 else None
+    if len(o) == 1:
+        return o[0]
+    return owners.holder(e.doc_id) if isinstance(owners, Owners) and o else None
 
 
 # ---- the scan ------------------------------------------------------------------
@@ -652,6 +687,13 @@ def _flag_new_copies(
             e.kept_apart = found[0]
         elif found:
             e.new_copy_of = found[0]
+
+
+def _has_record(path: Path) -> bool:
+    try:
+        return "record" in json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def is_read(data_root: Path, doc_id: str) -> bool:

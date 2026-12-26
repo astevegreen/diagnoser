@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "_doc.html" import doc_ref %}
+{% block title %}This paper isn't mine · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/review">← Review</a></p>
+  <h1>This paper isn't mine</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if error %}<p class="banner fail" role="alert">Nothing was changed: {{ error | linked }}.</p>{% endif %}
+{% if closed %}
+<p><a href="/review">Back to Review</a></p>
+{% else %}
+<section>
+  <p>{{ doc_ref(doc_id, doc_type, doc_date) }}{% if away %} is already out of {{ me }}'s records. You can still file it under someone else.{% else %} is in {{ me }}'s records now.{% endif %}</p>
+  {% if parts > 1 %}<p>It is one of {{ parts }} parts of a long text. All of them go together.</p>{% endif %}
+  {% if not away %}
+  <h2>What happens</h2>
+  <ul>
+    <li>The paper and everything read from it leave {{ me }}'s lists, charts, briefs and what an AI helper can see.</li>
+    <li>The original file stays where it is, unchanged.</li>
+    <li>You can undo this: on the Review page, under Recently dismissed. A paper filed under someone else is filed back the same way.</li>
+  </ul>
+  {% if saved %}<p class="muted">What you added to a list yourself, such as a medicine or an issue, stays there. For a medicine, use "That was a mistake" on the <a href="/medications?profile={{ profile }}">Medications page</a>. A brief you already saved or handed over still shows what it showed.</p>{% endif %}
+  {% endif %}
+  <form method="post" action="/review/{{ profile }}/{{ doc_id }}/not-mine">
+    {% if others %}
+    <fieldset>
+      <legend>Whose is it?</legend>
+      {% if not away %}<p><label class="checkbox-row"><input type="radio" name="to" value=""{% if not (picked if picked is not none else likely) %} checked{% endif %}> Nobody's here. Just take it out.</label></p>{% endif %}
+      {% for token, name in others %}
+      <p><label class="checkbox-row"><input type="radio" name="to" value="{{ token }}" required{% if (picked if picked is not none else likely) == token %} checked{% endif %}> It's {{ name }}'s. {% if came_from == token %}Put it back there, as it was.{% else %}File it there; it waits on Review to be checked again.{% endif %}</label></p>
+      {% endfor %}
+    </fieldset>
+    {% elif away %}
+    <p>There is nobody else in this household to file it under.</p>
+    {% endif %}
+    {% if others or not away %}<button type="submit">{% if away %}File it{% else %}Take it out of {{ me }}'s records{% endif %}</button>{% endif %}
+    <a href="{% if checked or away %}/review{% else %}/review/{{ profile }}/{{ doc_id }}{% endif %}" class="btn-link secondary">Leave it as it is</a>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

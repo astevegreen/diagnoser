@@ -46,8 +46,9 @@
   {% for f in files %}
   <tr>
     <td><span class="path">{{ f.name }}</span>{% if f.parts > 1 %} <span class="muted">a long text, {{ f.parts }} parts</span>{% endif %}
-      {%- if f.assumed and f.author %}<br><span class="muted">Written by: {{ authors.labels[f.author] }}, assumed from your answer for this folder. <a href="#change-authors">Change<span class="visually-hidden"> who wrote {{ f.name }}</span></a></span>{% endif %}</td>
-    {% if names | length > 1 %}<td>{{ names.get(f.profile) or f.profile }}</td>{% endif %}
+      {%- if f.assumed and f.author %}<br><span class="muted">Written by: {{ authors.labels[f.author] }}, assumed from your answer for this folder. <a href="#change-authors">Change<span class="visually-hidden"> who wrote {{ f.name }}</span></a></span>{% endif %}
+      {%- if f.doc_id in doubts %}<br><span class="whose-doubt"><strong>Look first:</strong> {{ doubts[f.doc_id] | join(" ") }}</span>{% endif %}</td>
+    {% if names | length > 1 %}<td>{{ names.get(f.profile) or f.profile }}<br><a href="/inventory?move={{ f.doc_id }}#picked">Not theirs?<span class="visually-hidden"> Say whose {{ f.name }} is</span></a></td>{% endif %}
     <td>{% if f.checked and not (f.kind == "text" and chosen_note) %}Sent to Gemini: {{ sheets(f) }}, as you checked it
       {%- elif f.kind == "pdf" %}Sent to Gemini: {{ sheets(f) }}, as {{ "it is" if f.pages == 1 else "they are" }}
       {%- elif f.kind == "text" %}{% if chosen_note %}Kept on this computer as a note, unless you untick the box below{% else %}Sent to Gemini with listed names masked, unless you tick the box below{% endif %}
@@ -189,6 +190,10 @@
   {% if listed | length > 12 %}
   <details><summary>And {{ listed | length - 12 }} more file(s)</summary>{{ file_table(listed[12:]) }}</details>
   {% endif %}
+  {% endif %}
+
+  {% if doubts %}
+  <p id="whose-doubts" class="banner warn"><strong>{{ doubts | length }} paper(s) may be somebody else's.</strong> Look at the name on {{ "it" if doubts | length == 1 else "them" }} before you send {{ "it" if doubts | length == 1 else "them" }}: what was sent can't be taken back. If a paper isn't {% if names | length > 1 %}theirs, press "Not theirs?" beside it{% else %}yours, take the file out of your papers folder, then press Add new papers again{% endif %}. If it is, go on: this is only a reminder, and Review asks once more.</p>
   {% endif %}
 
   {% if preview.uses_gemini_count %}

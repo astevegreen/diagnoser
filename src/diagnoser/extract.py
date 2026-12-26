@@ -94,7 +94,7 @@ from pathlib import Path
 from diagnoser.config import EXTRACT_PAGE_CEILING
 from diagnoser.checks import (EVENTS, Check, check_dates, check_events, check_family, check_flags, check_homes, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, check_doubts,
                               check_skin_allergies, check_wrong_person, comparator, page_dates, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number, unread_result_rows)
-from diagnoser import cultures, date_order, doclines, family, ideas, left_out, questionnaires, sending, textdoc
+from diagnoser import cultures, date_order, doclines, family, ideas, left_out, questionnaires, sending, textdoc, whose_paper
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, is_iso_day, read_event_date
 from diagnoser.errors import UserError
@@ -522,7 +522,8 @@ def stage(
     } | ({"quality": quality} if quality else {})
     blanked = blank_identity_rows(full_record, scrub)
     checks = [*checks, *blanked]
-    for k in ("date_reads", "date_order", "unread_rows", "unread_lines"):  # of the reading before this one
+    # Of the reading before this one, with where it was put then.
+    for k in ("date_reads", "date_order", "unread_rows", "unread_lines", "wrong_person", whose_paper.FIELD, "not_mine", "moved_from"):
         staging.pop(k, None)
     if extra.get("date_order") is None:
         extra.pop("date_order", None)
@@ -867,10 +868,7 @@ def extract_document(
         extra["unread_rows"] = unread
     if len(candidates) >= 2:
         extra["candidate_dates"] = candidates
-    wrong = _wrong_person(root, profile, "\n".join(all_lines))
-    if wrong:
-        extra["wrong_person"] = wrong
-        rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
+    wrong = _whose(root, profile, all_lines, extra, rep, scan=bool(read.scans))
     if read.scans:
         extra["ocr_engine"] = f"{getattr(engine, 'name', 'ocr')} {engine.version()}"
     if poor:
@@ -980,6 +978,23 @@ def _wrong_person(root: Path, profile: str, text: str) -> list[str]:
     return check_wrong_person(text, profile, load_identities(root / "private" / "identities.json"))
 
 
+def _whose(root: Path, profile: str, lines: list[str], extra: dict, rep: ExtractReport, *, scan: bool = False) -> list[str]:
+    """Put into `extra` what the page says about whose it is (whose_paper.py), and count it. Returns something when it
+    may be somebody else's, so that nothing of it is read automatically."""
+    found = whose_paper.look(lines, profile, whose_paper.people(root), scan=scan)
+    wrong = [] if found.own else _wrong_person(root, profile, "\n".join(lines))
+    if block := found.staged():
+        if not found.like and whose_paper.known(root, profile, found.key):  # said to be theirs on an earlier paper
+            extra[whose_paper.FIELD] = block | {"said": whose_paper.MINE}
+            return []
+        extra[whose_paper.FIELD] = block
+    if wrong:
+        extra["wrong_person"] = wrong
+    if wrong or found.why:
+        rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
+    return [*wrong, *found.why]
+
+
 def extract_tabular_document(path: Path, entry, profile: str, root: Path, scrub: Scrubber, rep: ExtractReport) -> None:
     """A CSV or TSV lab export matched to a `labs` mapping of its own profile (route A, never sent to Gemini)."""
     from diagnoser import sources
@@ -1048,10 +1063,7 @@ def extract_pages_as_note(
         record["doc_date"] = detected
     extra: dict = {"ocr_engine": f"{getattr(engine, 'name', 'ocr')} {engine.version()}"} if scans else {}
     extra["date_order"] = date_order.work_out(root, profile, entry.doc_id, raw_texts)
-    wrong = _wrong_person(root, profile, "\n".join(raw_texts))
-    if wrong:
-        extra["wrong_person"] = wrong
-        rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
+    _whose(root, profile, raw_texts, extra, rep, scan=bool(scans))
     found = stage(
         root / "staging" / profile / f"{entry.doc_id}.json", doc_id=entry.doc_id, profile=profile, sha256=entry.sha256,
         source_kind=entry.source_kind or DIGITAL, pages=entry.pages or len(entry.page_kinds), record=record, checks=[],
@@ -1070,7 +1082,8 @@ def extract_text_as_note(
     read = textdoc.read_entry(path, entry)
     lines, encoding = read.lines, read.encoding
     order = date_order.work_out(root, profile, entry.doc_id, lines)
-    wrong = _wrong_person(root, profile, "\n".join(lines))
+    whose: dict = {}
+    _whose(root, profile, lines, whose, rep)
     converter = textdoc.converter_version(entry.format)
     # A converter's mark inside a listed name, or a part's cut through one, hides it from the scrubber.
     if entry.format in doclines.VERSIONS or entry.author in PERSONAL or entry.part:
@@ -1084,10 +1097,7 @@ def extract_text_as_note(
     if detected:
         record["doc_date"] = detected
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
-    extra = {"converter": converter, "encoding": encoding, "uncited_lines": [], "date_order": order}
-    if wrong:
-        extra["wrong_person"] = wrong
-        rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
+    extra = {"converter": converter, "encoding": encoding, "uncited_lines": [], "date_order": order} | whose
     found = stage(
         staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=TEXT, pages=None,
         record=record, checks=[], scrub=scrub, extra=extra, lines=len(lines),
@@ -1134,7 +1144,6 @@ def extract_text_document(
     cleared = sending.require(entry, path, personal)
     read = textdoc.read_entry(path, entry)
     lines, encoding = read.lines, read.encoding
-    wrong = _wrong_person(root, profile, "\n".join(lines))
     masked = list(cleared.lines) if cleared else textdoc.masked_entry(path, entry, masker)
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
     request = replace(_text_request(entry, masked, cleared), before=partial(sending.recheck, root, entry, path, held))
@@ -1143,9 +1152,7 @@ def extract_text_document(
     order = date_order.work_out(root, profile, entry.doc_id, lines, ex, scrub(ex.facility))
     found, uncited = textdoc.check_text(rows, masked, day_first=date_order.day_first(order))
     extra = {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited, "speaker_marks": ideas.shows_speakers(masked), "date_order": order}
-    if wrong:
-        extra["wrong_person"] = wrong
-        rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
+    _whose(root, profile, lines, extra, rep)
     reads = []
     rec = to_record(ex, scrub, reads, order) | _authored(entry)
     extra["date_reads"] = reads

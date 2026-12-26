@@ -82,7 +82,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, measured_fields, parse_range, signed_number, to_number
-from diagnoser import cultures, date_order, doclines, family, ideas, left_out, markdown_view, measurements, pictures, questionnaires, rowkey
+from diagnoser import cultures, date_order, doclines, family, ideas, left_out, markdown_view, measurements, pictures, questionnaires, rowkey, whose_paper
 from diagnoser.dates import date_precision, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
@@ -1446,7 +1446,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "unread_rows": [u for u in staging.get("unread_rows") or [] if u.get("page") not in {x["page"] for x in unread_lines}],
         "doc_checks": ([here_waiting["_date_doubt_said"]] if doubt else [])
         + [DOC_CHECK_LABELS[k] for k in DOC_CHECK_LABELS if any(c.get("kind") == k for c in staging.get("checks") or [])],
-        "wrong_person": staging.get("wrong_person") or [],
+        "whose": _whose(root, profile, staging, typed),
         "second_notes": second_notes,
         "candidate_dates": _shown_candidate_dates(staging, labs, others),
         "date_order": date_order.shown(staging, said_order),
@@ -1472,6 +1472,17 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "next": q[here + 1] if 0 <= here < len(q) - 1 else None,
         "progress": progress_counts(root, auto_read=auto_read),
     }
+
+
+def _whose(root: Path, profile: str, staging: dict, typed: dict | None) -> dict | None:
+    """The notice that a paper may be somebody else's, or None. `said`: what was picked on a page that wasn't saved."""
+    from diagnoser import not_mine
+
+    if (found := whose_paper.asks(root, profile, staging)) is None:
+        return None
+    names = not_mine.household(root)
+    me = names.get(profile, profile)
+    return {"me": me, "several": len(names) > 1, "says": whose_paper.words(found, me, names), "said": (typed or {}).get("whose", "")}
 
 
 def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
@@ -1533,7 +1544,7 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "pages": 1, "lines": 0, "tabular_full": False, "mapping": None,
         "page_images": False, "text_lines": None, "rendered_markdown": None, "source_issue": None,
         "redacted_count": 0,
-        "uncited_lines": [], "unread_lines": [], "unread_rows": [], "doc_checks": [], "wrong_person": [], "candidate_dates": [], "encoding": None,
+        "uncited_lines": [], "unread_lines": [], "unread_rows": [], "doc_checks": [], "whose": None, "candidate_dates": [], "encoding": None,
         "labs": labs, "first_check": None, "flagged": 0, "total_rows": len(labs) + sum(len(g["rows"]) for g in others),
         "folded": {}, "folded_total": 0, "focused_review": False, "focus": None,
         # Posted again as they came, so a row nobody checked doesn't become checked on the way through this page.
@@ -2425,6 +2436,9 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
             raise UserError("after this page was opened, it became unsure whether this document's dates are month first or day first, so nothing was "
                             "verified; what you typed is kept as a draft. The page below is up to date and shows every row: check each date, then "
                             "verify. If you can't see the rows, reload the page")
+    asked = whose_paper.asks(root, profile, staging)
+    if asked and form.get("whose") != whose_paper.MINE:
+        raise UserError(whose_paper.SAY_FIRST)
     target = verified_path(root, profile, doc_id)
     reopened = staging.get("status") == REOPENED
     revising_auto = False
@@ -2477,7 +2491,7 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     is_rev = reopened or revising_auto
     event = {
         "id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_revised" if is_rev else "document_verified",
-        "doc_id": doc_id, "revision": revision, "edits": _edits(_prefilled(staged), rec),
+        "doc_id": doc_id, "revision": revision, "edits": _edits(_prefilled(staged), rec), **({"whose": whose_paper.MINE} if asked else {}),
     }
     if not reopened:
         # Dates in the wrong order are errors the checks missed, unless the document was held for its order.
@@ -2501,7 +2515,7 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
             atomic_write_text(target, before)
         raise
     left_out = {t: {i for i in range(len(staging["record"].get(t) or [])) if _leaves(form, _tables()[t][0], i)} for t in _DAY_FIELDS}
-    staging = staged | date_order.settled(staging, rec, left_out) | {"status": "verified", "verified_at": now}
+    staging = staged | date_order.settled(staging, rec, left_out) | {"status": "verified", "verified_at": now} | ({whose_paper.FIELD: whose_paper.answered(staged)} if asked else {})
     for k in ("review", "reopened", "reading", "unread_lines"):  # the lines aren't listed again, and no later masking reads this file
         staging.pop(k, None)
     try:
@@ -2655,6 +2669,8 @@ def restore(root: Path, profile: str, doc_id: str, machine: str, now: str | None
         raise UserError(f"document {doc_id} isn't staged") from None
     if not isinstance(staging, dict) or "record" not in staging or staging.get("status") != "skipped":
         raise UserError("that document isn't dismissed; reload the page")
+    if staging.get("not_mine"):
+        raise UserError("that paper was taken out as somebody else's; use Put it back")
     if verified_path(root, profile, doc_id).exists():
         raise UserError("this document is already verified")
     before = path.read_text(encoding="utf-8")
@@ -2700,7 +2716,7 @@ def dismissed_items(root: Path, limit: int = DISMISSED_SHOWN) -> list[dict]:
             "doc_id": doc_id,
             "filename": e.name if (e := inv.entries.get(doc_id)) and e.path else doc_id,
             "doc_date": normalize_valid_compact_date(str(rec.get("doc_date") or "").strip()) or "",
-            "dismissed_at": str(data.get("dismissed_at") or ""),
+            "dismissed_at": str(data.get("dismissed_at") or ""), "not_mine": bool(data.get("not_mine")),
         })
     out.sort(key=lambda d: (d["dismissed_at"], d["profile"], d["doc_id"]), reverse=True)
     return out[:limit]

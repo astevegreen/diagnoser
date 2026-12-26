@@ -34,9 +34,10 @@ from diagnoser import (
     inventory,
     issues,
     keystore,
-    normalize,
     layout,
     medications,
+    normalize,
+    not_mine,
     pages,
     phone,
     rebuild,
@@ -49,6 +50,8 @@ from diagnoser import (
     textdoc,
     transcribe,
     trends,
+    whose_paper,
+    whose_peek,
 )
 from diagnoser.config import (
     EXTRACT_PAGE_CEILING, SECOND_MODEL_RE, ConfigError, Context, MachineConfig, same_model, validate_exclude_pattern,
@@ -1494,14 +1497,47 @@ def give_folder(root: Path, cfg: MachineConfig, folder: str, people: list[str]) 
         now = profiles[p].get("raw_roots", [])
         want[p] = [*(r for r in (now if isinstance(now, list) else []) if isinstance(r, str)), folder]
         _set_list(lines, p, "raw_roots", want[p], "\n")
+    added = {p: {"raw_roots": want[p]} for p in people}
+    if len(people) == 1:  # one person was ticked and nobody else: that is the word that only their papers go in there
+        now = profiles[people[0]].get(inventory.ONE_PERSONS, [])
+        own = [*(r for r in (now if isinstance(now, list) else []) if isinstance(r, str)), folder]
+        _set_list(lines, people[0], inventory.ONE_PERSONS, own, "\n")
+        added[people[0]][inventory.ONE_PERSONS] = own
     new_text = "".join(lines)
     try:
         after = tomllib.loads(new_text)["profiles"]
     except (tomllib.TOMLDecodeError, KeyError):
         after = None
-    if after != {p: (v | {"raw_roots": want[p]} if p in want else v) for p, v in profiles.items()}:
+    if after != {p: (v | added.get(p, {})) for p, v in profiles.items()}:
         raise UserError("The new profile settings were not valid; nothing was saved.")
     atomic_write_text(path, new_text)
+
+
+def one_persons_folder(root: Path, folder: str) -> str:
+    """Say that a papers folder holds nobody's papers but those of the one person who listed it, so that its papers aren't
+    asked about one by one (`inventory.Owners.nobody_said`). Returns whose it is."""
+    path = root / "private" / "profiles.toml"
+    owner = inventory.root_owners(root).nobody_said.get(folder)
+    if owner is None:
+        raise UserError("Whose papers are in that folder is already settled.")
+    try:
+        text = path.read_bytes().decode("utf-8")
+        profiles = tomllib.loads(text)["profiles"]
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, KeyError):
+        raise UserError("Your profile settings file couldn't be read.") from None
+    now = profiles[owner].get(inventory.ONE_PERSONS, [])
+    want = [*(r for r in (now if isinstance(now, list) else []) if isinstance(r, str)), folder]
+    lines = text.replace("\r\n", "\n").splitlines(keepends=True)
+    _set_list(lines, owner, inventory.ONE_PERSONS, want, "\n")
+    new_text = "".join(lines)
+    try:
+        after = tomllib.loads(new_text)["profiles"]
+    except (tomllib.TOMLDecodeError, KeyError):
+        after = None
+    if after != {p: (v | {inventory.ONE_PERSONS: want} if p == owner else v) for p, v in profiles.items()}:
+        raise UserError("The new profile settings were not valid; nothing was saved.")
+    atomic_write_text(path, new_text)
+    return owner
 
 
 def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
@@ -1998,6 +2034,25 @@ def select_extract_candidates(
         ceiling=ceiling,
     )
     return [item[0] for item in filtered], batch_preview
+
+
+def whose_doubts(cfg: MachineConfig, preview: ExtractPreview) -> dict[str, list[str]]:
+    """doc_id -> why a paper that is ready to read may not be the person's it is down as, in plain words. Looked up on this
+    computer, before anything is sent, for the papers with text of their own (whose_peek.py)."""
+    if cfg.data_root is None or not preview.files:
+        return {}
+    known = whose_paper.people(cfg.data_root)
+    inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
+    names = not_mine.household(cfg.data_root)
+    found = whose_peek.look(cfg, [inv.entries[f.doc_id] for f in preview.files if f.doc_id in inv.entries], known)
+    out = {}
+    for f in preview.files:
+        peek = found.get(f.doc_id)
+        if peek is not None and (block := (peek.doubt or {}).get(f.profile)) is not None:
+            if not block["like"] and whose_paper.known(cfg.data_root, f.profile, block["key"]):
+                continue  # the same name was said to be theirs on an earlier paper
+            out[f.doc_id] = whose_paper.words(block, names.get(f.profile, f.profile), names)
+    return out
 
 
 NO_PERSON = "nobody has said whose they are"

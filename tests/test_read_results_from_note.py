@@ -503,7 +503,7 @@ def test_the_two_profiles_stay_apart(fx, monkeypatch):
     owners = inventory.root_owners(fx.data_root)
     root = next(r for r in fx.cfg.raw_roots if owners.get(r) == ["pb"])
     a = Doc(fx, monkeypatch)
-    b = Doc(fx, monkeypatch, root=root, profile="pb", name="other.md", text=TEXT.replace("38", "39"))
+    b = Doc(fx, monkeypatch, root=root, profile="pb", name="other.md", text=TEXT.replace("38", "39").replace(fixtures.OWNER, fixtures.SPOUSE))
     a.verify()
     b.verify()
     wrong = b.client.post(f"/review/pa/{b.id}/results", data={"confirm_pages": "1", "author": "provider"}, headers=POST)
