@@ -134,10 +134,10 @@ from diagnoser.trust import mark
 TEMPLATES = Path(__file__).resolve().parent / "templates"
 # In the order they print: what the person wants to ask, then their issues (owner, 26 Dec 2026).
 SECTIONS = ("questions", "issues", "labs", "medications", "allergies", "possibilities", "open_loops")
-# Printed only with something in them (owner, 26 Dec 2026). The others say in words what is missing.
 # What the person's diaries counted (diaries.py). Not one of `SECTIONS`: agents see nothing of a diary, so it goes from the event files
 # straight into the page (`render_html`) and never into the brief `assemble` makes, which `brief.json` keeps and `brief show` prints.
 DIARIES = "diaries"
+# Printed only with something in them (owner, 26 Dec 2026). The others say in words what is missing.
 HIDDEN_WHEN_EMPTY = ("questions", "issues", "possibilities", "open_loops")
 TITLES = {
     "questions": "Questions",
@@ -210,7 +210,7 @@ SET_FLAG_WORDS: dict[str, str] = {
     "within": "within set range", "above": "above set range", "below": "below set range",
     "not_outside": "can't tell from this result",
 }
-FOR_AGENTS = "for_agents"  # where a saved set-view `brief.json` holds the version `brief show` prints
+FOR_AGENTS = "for_agents"  # where a saved `brief.json` holds the version `brief show` prints
 # Which latest results the set view lists (9b.7, the owner's). "printed", until the owner says: the results the printed
 # view lists (the lab flagged them, or they fall outside the printed range). "set": those outside the set range (above
 # or below it) and, where the lab's printed range stands, those the printed view lists. "either": both.
@@ -1605,7 +1605,7 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
            hidden: tuple[str, ...] = (), view: str = "printed") -> tuple[Path, dict[str, int]]:
     """Assemble, render and save the brief with its appendix, less the `hidden` sections, its labs in the range `view`.
     Returns the PDF's path and counts. A second brief on the same day replaces the first, and its `brief.json` records
-    the view it was made in (`range_view`) and how many pages come before the appendix (`brief_pages`). In the set view it also holds the brief as agents may see it (`FOR_AGENTS`),
+    the view it was made in (`range_view`) and how many pages come before the appendix (`brief_pages`). It also holds the brief as agents may see it (`FOR_AGENTS`),
     the only part of it `brief show` prints. Refuses, with nothing written, while papers changed since the cache was made
     (`papers_behind`), as `current` does for a late log entry."""
     from diagnoser.pdflib import pymupdf
@@ -1615,7 +1615,6 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
     today = today or date.today().isoformat()
     folder = export_dir(cfg.data_root, profile, today)
     who = identity(cfg.data_root, profile)  # into the HTML only: brief.json stays without it
-    extra = {}
     if (conn := open_cache(cache_db)) is not None:  # with none, `current` says so
         try:
             if papers_behind(conn, cfg.data_root, cache_db, profile):
@@ -1624,8 +1623,9 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
             conn.close()
     left = papers_left.waiting(cfg, profile)
     said, _papers = allergies_now(cfg.data_root, cache_db, profile)
-    if view == "set":  # at the full caps: the step that fits the owner's page follows the owner's verdicts
-        extra = {FOR_AGENTS: current(cfg.data_root, cache_db, profile, today, open_loops, None, hidden, view, agents=True, said=said, papers=left)}
+    # In both views and at the full caps: the step that fits the owner's page follows the owner's verdicts and what the diaries
+    # print, so its cuts would tell an agent of either.
+    extra = {FOR_AGENTS: current(cfg.data_root, cache_db, profile, today, open_loops, None, hidden, view, agents=True, said=said, papers=left)}
     kept = None if DIARIES in hidden_sections(hidden) else diaries.for_brief(cfg.data_root, profile, today)
     html = None
     for size, limits in FITS:

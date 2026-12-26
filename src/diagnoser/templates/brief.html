@@ -296,7 +296,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 </section>
 {% endif %}
 
-{% if kept.rows %}
+{% if kept.rows or kept.unread %}
 <section id="diaries">
   <h2>Diaries <small>counted from the patient's own entries</small></h2>
   {% for d in kept.rows %}

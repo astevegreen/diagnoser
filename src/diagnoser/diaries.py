@@ -116,9 +116,9 @@ HEADACHE = Diary(
                                                ("back", "Back of the head"), ("all", "All over"))),
         Field("signs", "What came with it", TICKS, short="Came with it", options=(("nausea", "Nausea or vomiting"), ("light", "Light bothered me"), ("sound", "Sound bothered me"),
                                                          ("sight", "Changes in sight"), ("throbbing", "Throbbing"))),
-        Field("taken", "What you took for it", TEXT),
+        Field("taken", "What you took for it", TEXT, short="box for what you took"),
         Field("helped", "Did it help?", CHOICE, (("yes", "Yes"), ("some", "A little"), ("no", "No"), ("unsure", "Not sure"))),
-        Field("before", "What came before it", TEXT, hint="such as poor sleep, a missed meal or your period"),
+        Field("before", "What came before it", TEXT, short="box for what came before", hint="such as poor sleep, a missed meal or your period"),
         Field("notes", "Notes", TEXT),
     ),
     chart="worst",
@@ -492,7 +492,7 @@ def entry_fields(root: Path, diary: Diary, form: dict, now: datetime | None = No
     if until is not None and not _order(at, until):
         raise UserError("the end is before the start. Check both dates and times")
     answers = [a for f in diary.fields if (a := _answer(f, form)) is not None]
-    issues._clean(root, {a["q"].lower(): a["a"] for a in answers if diary.by_key[a["k"]].kind == TEXT})
+    issues._clean(root, {f.short or f.label.lower(): a["a"] for a in answers if (f := diary.by_key[a["k"]]).kind == TEXT})
     return {"diary": diary.key, "at": at, "until": until, "answers": answers}
 
 

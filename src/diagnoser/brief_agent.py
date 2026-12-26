@@ -111,8 +111,9 @@ def show(root: Path, cache_db: Path, profile: str, day: str | None = None, today
 
     With `cfg` it counts the papers whose results aren't in it yet (`papers_left.waiting`): counts alone, no file's name.
     In the set view the verdicts are `set_ranges.for_agents`', never the stored ones: on a test with a pregnancy or
-    menopause range those would tell an agent the period's dates. A saved set-view brief holds the owner's verdicts, so
-    only the agents' version `render` saved beside them (`brief.FOR_AGENTS`) is printed; without one it is refused."""
+    menopause range those would tell an agent the period's dates. A saved brief holds the owner's verdicts, and rows cut to
+    fit the owner's page, so only the agents' version `render` saved beside them (`brief.FOR_AGENTS`) is printed; a set-view
+    one without it is refused, and a printed-view one without it is from before diaries and prints as it is."""
     scrub = for_agents(root)
     brief.check_profile(profile)
     if day is not None and view is not None:

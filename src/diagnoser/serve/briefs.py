@@ -226,7 +226,7 @@ def router(state) -> APIRouter:
             profiles=[t for t, _ in _profiles(base)],
             profile=profile,
             days=days(base, profile) if base else [],
-            sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS] + ([(brief.DIARIES, "Diaries")] if base and profile and _kept(base, profile)["rows"] else []),
+            sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS] + ([(brief.DIARIES, "Diaries")] if base and profile and any(_kept(base, profile).values()) else []),
             offer_set=brief.set_view_ready(),
             may_be_one=brief.MAY_BE_ONE,
             papers_said=papers_left.lines(papers_left.waiting(cfg, profile)) if base and profile else [],
@@ -313,7 +313,7 @@ def router(state) -> APIRouter:
                              stale_ok=True, said=now["allergy"], papers=papers_left.waiting(cfg, profile))
         kept = _kept(cfg.data_root, profile)
         html = brief.render_html(made, brief.identity(cfg.data_root, profile), kept=None if brief.DIARIES in hidden else kept, preview={
-            "diaries": bool(kept["rows"]),
+            "diaries": any(kept.values()),
             "script_sri": preview_js()[1],
             "earlier": brief_agent.for_page(cfg.data_root, profile, date.today().isoformat())["waiting"],
         } | now)

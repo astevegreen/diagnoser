@@ -242,7 +242,7 @@ def test_render_takes_open_loops_from_the_scanner(bfx, monkeypatch):
 
     monkeypatch.setattr(followups, "open_loops", spy)
     path, _ = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
-    assert calls == [("pa", TODAY)]
+    assert calls == [("pa", TODAY)] * 2  # for the agents' version and for the page
     rows = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))["sections"]["open_loops"]["rows"]
     # The scanner's entries hold no text; the text and page are read from the follow-up rows.
     assert [(r["text"], r["page"], r["cite"]) for r in rows] == [

@@ -3,11 +3,12 @@
 import json
 import re
 from datetime import date, datetime, timedelta, timezone
+from html import unescape
 
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import brief, dates, diaries, diary_chart, events, evidence, issue_timeline, issues, query
+from diagnoser import brief, brief_agent, dates, diaries, diary_chart, events, evidence, issue_timeline, issues, query
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER
 from diagnoser.rebuild import run_rebuild
@@ -209,7 +210,7 @@ def test_the_page_saves_undoes_corrects_and_keeps_what_was_typed(fx):
 def test_an_identifier_is_refused_and_never_shown_again(fx):
     c = _client(fx)
     r = c.post("/diaries/pa/bowel", data={"action": "save", "at_date": _ago(1), "f:notes": f"with {OWNER}", "f:type": "3"}, headers=POST)
-    assert r.status_code == 422 and f"with {OWNER}" not in r.text and not diaries.load(fx.data_root, "pa").entries
+    assert r.status_code == 422 and f"with {OWNER}" not in r.text and "identifier is in the notes" in r.text and not diaries.load(fx.data_root, "pa").entries
 
 
 def test_no_address_reaches_another_person_or_a_diary_that_is_not_there(fx):
@@ -296,6 +297,47 @@ def test_the_saved_brief_prints_it_and_its_json_does_not_hold_it(fx, monkeypatch
     assert "bowel movement on" not in (pdf.parent / brief.HTML).read_text(encoding="utf-8")
     assert "diar" not in (pdf.parent / brief.INPUT).read_text(encoding="utf-8").lower()
     assert "diar" not in json.dumps(brief.current(fx.data_root, fx.ctx.cache_db, "pa")).lower()
+
+
+def test_a_diary_that_fills_the_page_changes_nothing_in_the_brief_agents_read(fx, monkeypatch):
+    """The page's rows are cut until it fits, and a diary takes up room: the agents' version has the rows of the full page."""
+    from diagnoser.pdflib import pymupdf
+
+    printed, rows = [], []
+
+    def by_room(html_path):  # two pages with a diary on it, until the last step
+        text = html_path.read_text(encoding="utf-8")
+        printed.append(text)
+        with pymupdf.open() as doc:
+            for _ in range(2 if 'id="diaries"' in text else 1):
+                doc.new_page()
+            return doc.tobytes()
+
+    monkeypatch.setattr(brief, "_printed", by_room)
+    monkeypatch.setattr(brief, "FITS", ((8, {}), (6.5, {"labs": 0, "open_loops": 0})))
+    today = datetime.now(dates.LOCAL_ZONE).date().isoformat()
+
+    def shown(**kw):
+        printed.clear()
+        brief.render(fx.cfg, fx.ctx.cache_db, "pa", today, **kw)
+        saved = json.loads((brief.export_dir(fx.data_root, "pa", today) / brief.INPUT).read_text(encoding="utf-8"))
+        rows.append(sum(len(saved["sections"][n]["rows"]) for n in ("labs", "open_loops")))
+        return brief_agent.show(fx.data_root, fx.ctx.cache_db, "pa", today)
+
+    run_rebuild(fx.ctx, fx.cfg)
+    before = shown()
+    assert len(printed) == 1
+    _save(fx, BOWEL, STOOL | {"at_date": [_ago(5)]})
+    run_rebuild(fx.ctx, fx.cfg)
+    assert shown() == before and len(printed) == 2 and rows[1] < rows[0]  # the page lost rows to the diary, and agents can't tell
+    assert shown(hidden=("diaries",)) == before
+
+
+def test_entries_that_cannot_be_read_are_said_on_the_brief_without_any_other(fx):
+    events.append(fx.data_root, "pa", "laptop", events.new(diaries.LOGGED, diary="tomorrow's", at=_ago(1)))
+    run_rebuild(fx.ctx, fx.cfg)
+    page = unescape(_client(fx).get("/briefs/pa/preview").text)
+    assert "1 diary entry couldn't be read and isn't counted" in page and 'value="diaries"' in page
 
 
 def _one_page(_html):
