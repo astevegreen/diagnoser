@@ -477,8 +477,8 @@ def test_one_stated_in_one_document_and_suspected_in_another_shows_as_stated(she
     maybe = {"certainty": "suspected"}
     rows, _ = _allergies(shelf, [{"substance": " tree  nuts"} | maybe, {"substance": "tree-nuts"} | maybe, {"substance": "Amoxi", "rxcui": "990"} | maybe, {"substance": "Latex"} | maybe],
                          [{"substance": "Tree nuts"}, {"substance": "Amoxicillin", "rxcui": "990"}])
-    # One by its code, one by its name; a name spelled another way stays apart.
-    assert rows == [("Amoxicillin; Amoxi", None), ("Tree nuts", None), ("Latex", "suspected"), ("tree-nuts", "suspected")]
+    # The same name is one line, as stated; another name with the same code keeps its own line beside it.
+    assert rows == [("Amoxicillin", None), ("Amoxi", "suspected"), ("Tree nuts", None), ("Latex", "suspected"), ("tree-nuts", "suspected")]
 
 
 def test_the_stated_allergies_come_first_and_none_is_left_out(shelf):
