@@ -40,27 +40,30 @@ The forms:
   confirmed (an unticked item stays on the log until it is stopped). The page
   sends what it showed of each item (`shown`: the item, dose and start), and
   a list that has changed since is refused;
-- **reconcile:** each open row of the reconciliation queue (`reconcile.py`,
-  as of the last `rebuild`) is answered here: add the mentioned medication to
-  the log, link the mention to a log item, or dismiss the row with a reason.
-  Each answer is a `reconciliation_answered` event; the row leaves the page
-  at once and is marked resolved by the next `rebuild`;
+- **a paper's medicine lines** are compared with the list on their own page
+  (`paper_medicines.py`), which this one leads to. It writes through
+  `_write_answer`;
+- **reconcile:** the other open rows of the reconciliation queue
+  (`reconcile.py`, as of the last `rebuild`) are answered here: a dose that
+  differs by units against IU alone, a prescription no record names, and an
+  agent's proposal. Each can be dismissed with a reason, a
+  `reconciliation_answered` event; the row leaves the page at once and is
+  marked resolved by the next `rebuild`;
 - **confirm a proposal:** an agent's `regimen propose` row carries the add
   and start forms, filled in from the proposal (name, kind, ingredients,
   dose, start and stop). Nothing is written until the owner submits; what
   they submit, edited or not, is written as the add and start forms write it
   (and a stop when a stop date is given), the start marked
   `source=reconciled`, then the `confirm` answer. When the proposal names an
-  item already on the log, the start form on that item comes first, as a
-  record's mention offers a link before a new item. A second submit of the
-  same form writes nothing;
+  item already on the log, the start form on that item comes first. A second
+  submit of the same form writes nothing;
 - **units against IU:** a dose question that differs by units against IU
   alone offers "Units and IU are the same for <ingredient>", one per
   ingredient of the item not yet named. Each is a `reconciliation_units_iu`
   event (reconcile.py); the list of names below the questions has an undo
   for each. A second submit of the same naming writes nothing.
 
-Adding from a mention and confirming a proposal write one batch, the answer
+Answering a paper's line and confirming a proposal write one batch, the answer
 last, each log event carrying `reconciles: <key>`. A retry after a write that
 failed part-way finds them and writes only the rest, never a second item: what
 the first try wrote stands, whatever the retry's fields say. A retry that names
@@ -303,7 +306,7 @@ def _taking_now(form: dict) -> dict:
     return form
 
 
-def _add_events(root: Path, profile: str, form: dict, source: str) -> tuple[list[dict], list[str | None]]:
+def _add_events(root: Path, profile: str, form: dict) -> tuple[list[dict], list[str | None]]:
     """An add form's events (the item; its start when a date, dose, planned range or stop is given; its planned
     ranges; its stop), and the text typed in it. With planned ranges and no start date, it starts on the first
     planned day; with only a stop, its start is unknown."""
@@ -321,7 +324,7 @@ def _add_events(root: Path, profile: str, form: dict, source: str) -> tuple[list
         if precision == "unknown" and ranges:
             day, precision = ranges[0]["from"], "day"
         reason = _text(form, "reason")
-        evs.append(events.new(regimen.STARTED, item_id=added["item_id"], date=day, precision=precision, reason=reason, source=source, **dose))
+        evs.append(events.new(regimen.STARTED, item_id=added["item_id"], date=day, precision=precision, reason=reason, source="self", **dose))
         typed += [reason, *_dose_typed(dose)]
         stop, why = _stop_events(form, evs[-1])
         if ranges:
@@ -331,8 +334,10 @@ def _add_events(root: Path, profile: str, form: dict, source: str) -> tuple[list
     return evs, typed
 
 
-def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key: str, action: str, evs: list[dict]) -> None:
-    """Write the log events that answer `key`, then the answer, as one checked batch.
+def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key: str, action: str, evs: list[dict],
+                  extra: dict | None = None, also: Callable[[str], list[dict]] | None = None, stuck: str = "") -> None:
+    """Write the log events that answer `key`, then the answer (with any `extra` fields), as one checked batch; before the answer,
+    what `also` gives for the item it went to. `stuck` is said, with the item's `{name}`, when an earlier try went to another item.
 
     Each event is its own append, so a failure can leave only some of them: the ones already written for this key
     name the item, and the retry adds the rest to it. What the owner has logged on the item since stands: then only
@@ -348,7 +353,8 @@ def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key:
         new = evs[0]["kind"] == regimen.ADDED
         same = fold(evs[0]["name"]) == fold(begun) and any(ev["kind"] == regimen.ADDED for ev in done) if new else evs[0]["item_id"] == item_id
         if not same:
-            raise UserError(f"an earlier try at this question already went to {begun}; send it again for that item, "
+            raise UserError(stuck.format(name=begun) if stuck else
+                            f"an earlier try at this question already went to {begun}; send it again for that item, "
                             "or dismiss the question and log the rest with the forms above")
         last = [ev for ev in written if ev.get("item_id") == item_id][-1]
         kinds = {regimen.ADDED, *(ev["kind"] for ev in done)}
@@ -357,7 +363,8 @@ def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key:
         ev["reconciles"] = key  # the replay ignores it; a retry finds the item by it
         if done and done[-1].get("save_id"):
             ev["save_id"] = done[-1]["save_id"]
-    _write(root, log, profile, machine, evs, after=(events.new(reconcile.ANSWERED, key=key, action=action, item_id=item_id),))
+    answer = events.new(reconcile.ANSWERED, key=key, action=action, item_id=item_id, **(extra or {}))
+    _write(root, log, profile, machine, evs, after=(*(also(item_id) if also else ()), answer))
 
 
 def _open_flags(root: Path, profile: str) -> set[str]:
@@ -369,8 +376,8 @@ def _open_flags(root: Path, profile: str) -> set[str]:
 
 # The saves that can raise a red flag: a start, or a change of the days an item was taken. `<key>_flag` is the message then.
 FLAGGED = ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-           "med_renamed", "rec_added", "rec_confirmed", "phone_mapped", "phone_mapped_once", "phone_added")
-_MAY_FLAG = ("add", "start", "fix_start", "plan", "rename", "reconcile_add", "reconcile_confirm")
+           "med_renamed", "rec_confirmed", "paper_added", "phone_mapped", "phone_mapped_once", "phone_added")
+_MAY_FLAG = ("add", "start", "fix_start", "plan", "rename", "reconcile_confirm")
 
 
 def say_flag(root: Path, profile: str, save: Callable[[], str]) -> str:
@@ -390,7 +397,12 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
 def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None) -> str:
     log = load(root, profile)
     action = form.get("action")
-    if action in ("reconcile_add", "reconcile_link", "reconcile_dismiss", "reconcile_confirm"):
+    if action == "papers_leave":
+        from diagnoser import paper_medicines
+
+        shown = {tuple(x.split(":", 1)) for x in str(form.get("lines") or "").split()}
+        return "papers_left" if paper_medicines.leave_all(cache_db, root, profile, machine, shown) else "papers_none"
+    if action in ("reconcile_dismiss", "reconcile_confirm"):
         if log.files_skipped:  # the question may be answered, or the medicine added, in an entry that can't be seen
             raise UserError(f"{events.files_said(log.files_skipped)} just now, so this may be answered already; "
                             "reload the page in a moment, then try again")
@@ -399,7 +411,7 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         return _units_iu(root, profile, form, machine, cache_db)
     if action == "add":
         form = _taking_now(form)
-        evs, typed = _add_events(root, profile, form, "self")
+        evs, typed = _add_events(root, profile, form)
         _refuse_identifiers(root, typed)
         if form.get("taking_now") == "yes":
             trial = log.copy()
@@ -510,9 +522,9 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
     row = next((r for r in reconcile.open_rows(cache_db, root, profile) if r["key"] == key), None)
     action = form["action"]
     if row is None:
-        sent = {"reconcile_confirm": ("confirm", "rec_confirmed"), "reconcile_add": ("add", "rec_added")}.get(action)
-        if sent and any(ev.get("key") == key and ev.get("action") == sent[0] for _, ev in events.read(root, (reconcile.ANSWERED,), profile)):
-            return sent[1]  # the same form sent twice: saved the first time, nothing more is written
+        if action == "reconcile_confirm" and any(ev.get("key") == key and ev.get("action") == "confirm"
+                                                  for _, ev in events.read(root, (reconcile.ANSWERED,), profile)):
+            return "rec_confirmed"  # the same form sent twice: saved the first time, nothing more is written
         raise UserError("that question is no longer open; reload the page")
     if (form.get("row_key") or None) != row["row_key"]:  # rebuilt since the page was shown: another mention has its key
         raise UserError("that question is no longer open; reload the page")
@@ -521,22 +533,9 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
         _refuse_identifiers(root, [reason])
         reconcile.answer(root, profile, machine, key, "dismiss", reason=reason, ts=_stamps(root, profile, 1)[0], row_key=row["row_key"])
         return "rec_dismissed"
-    if action == "reconcile_confirm":
-        if row["kind"] != "proposed":
-            raise UserError("only an agent's proposal can be confirmed; answer the others with their own forms")
-        return _confirm(root, profile, form, machine, log, key)
-    if row["kind"] != "unlogged_mention":
-        raise UserError("only a medication a record names can be added or linked; confirm a proposal, dismiss the others, or fix the log")
-    if action == "reconcile_link":
-        item_id = str(form.get("item_id") or "")
-        if item_id not in log.items:
-            raise UserError("pick an item from this profile's log")
-        reconcile.answer(root, profile, machine, key, "link", item_id=item_id, ts=_stamps(root, profile, 1)[0])
-        return "rec_linked"
-    evs, typed = _add_events(root, profile, form, "reconciled")
-    _refuse_identifiers(root, typed)
-    _write_answer(root, log, profile, machine, key, "add", evs)
-    return "rec_added"
+    if row["kind"] != "proposed":
+        raise UserError("only an agent's proposal can be confirmed; answer the others with their own forms")
+    return _confirm(root, profile, form, machine, log, key)
 
 
 def _units_iu(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None) -> str:
@@ -641,7 +640,7 @@ def _shown(item_id: str, dose: str, since: str) -> str:
 
 
 def page_model(root: Path, profile: str, today: str | None = None, cache_db: Path | None = None) -> dict:
-    from diagnoser import reconcile
+    from diagnoser import paper_medicines, reconcile
 
     log = load(root, profile)
     today = today or date.today().isoformat()
@@ -697,9 +696,11 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         "twins": _phone_twins(root, profile, items),
         "files_skipped": log.files_skipped, "files_said": events.files_said(log.files_skipped),
         "skipped": log.skipped, "kinds": KIND_LABELS, "frequencies": [k for k in FREQUENCIES if k], "today": today,
-        "reconcile": [_row(r, items, log, today) for r in reconcile.open_rows(cache_db, root, profile)],
+        # a question about a paper's medicine line is asked on that paper's page, but for the naming of units that only this page has
+        "reconcile": [_row(r, items, log, today) for r in reconcile.open_rows(cache_db, root, profile)
+                      if r["kind"] not in reconcile.MENTION_KINDS or r.get("units_iu")],
+        "papers": [p for p in paper_medicines.papers(cache_db, root, profile, log, today) if p.waiting],
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),
-        "all_items": sorted(items.values(), key=lambda v: v["name_entered"].casefold()),
         "typed": {},  # what a refused add form held
         "startable": not_started + stopped, "plan_blank_rows": PLAN_BLANK_ROWS,
     }

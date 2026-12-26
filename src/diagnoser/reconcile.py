@@ -42,9 +42,14 @@ context are left out.
 Changing which item a mention matches changes its row keys: an answer on a row
 the old matching made stays in the events but resolves no row.
 
-**Answers** are `reconciliation_answered` events from the Medications page
-(owner actions, §4.5): `{key, action, item_id?, reason?}`, the action one of
-`add` (a new log item made from the mention, its start marked
+The person sees the first and the two dose and date kinds on their paper's own
+page, line by line (`paper_medicines.py`), not as questions of this queue. An
+answer there answers the row here too, and a row whose line waits for no answer
+is left out (`open_rows_conn`).
+
+**Answers** are `reconciliation_answered` events from the Medications page and
+a paper's medicine lines (owner actions, §4.5): `{key, action, item_id?, reason?}`,
+the action one of `add` (a new log item made from the mention, its start marked
 `source=reconciled`), `link` (the mention is that item: an alias),
 `dismiss` (with a reason), or, for a `proposed` row only, `confirm` (the
 owner saved the proposal, as proposed or edited, as log entries marked
@@ -84,6 +89,7 @@ ANSWERED = "reconciliation_answered"
 UNITS_IU = "reconciliation_units_iu"
 ACTIONS = ("add", "link", "dismiss", "confirm")
 TAKEN = ("med_list", "started", "prescribed")
+MENTION_KINDS = ("unlogged_mention", *regimen.POSITIONAL_KEYS)  # the kinds about one line of a paper
 
 
 def units_iu_named(evs) -> dict[str, str]:
@@ -310,6 +316,18 @@ _LABELS = {
 
 
 def open_rows_conn(conn: sqlite3.Connection, root: Path, profile: str) -> list[dict]:
+    """`queue_rows`, less the rows about a paper's medicine line that waits for no answer (`paper_medicines.py`): one word for
+    word the same as the list, or settled there."""
+    from diagnoser import paper_medicines
+
+    rows = queue_rows(conn, root, profile)
+    if not any(r["kind"] in MENTION_KINDS for r in rows):
+        return rows
+    waiting = paper_medicines.waiting_mentions(conn, root, profile)
+    return [r for r in rows if r["kind"] not in MENTION_KINDS or r["mention_id"] in waiting]
+
+
+def queue_rows(conn: sqlite3.Connection, root: Path, profile: str) -> list[dict]:
     """The profile's open rows on an open cache connection, less any answered since (read from the event files).
 
     A `dose_mismatch` row that differs by units against IU alone carries `units_iu`, the item's ingredients not yet
@@ -322,7 +340,7 @@ def open_rows_conn(conn: sqlite3.Connection, root: Path, profile: str) -> list[d
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
-            """SELECT r.kind, r.key, r.proposal, m.name_raw, m.dose_raw, m.doc_date, m.context, m.doc_id, i.name_entered, i.item_id,
+            """SELECT r.kind, r.key, r.mention_id, r.proposal, m.name_raw, m.dose_raw, m.doc_date, m.context, m.doc_id, i.name_entered, i.item_id,
                       i.rxcui_ingredients
                FROM reconciliation_items r JOIN profiles p USING (profile_id)
                LEFT JOIN record_med_mentions m ON m.id = r.mention_id

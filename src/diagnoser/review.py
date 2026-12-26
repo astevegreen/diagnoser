@@ -3016,7 +3016,6 @@ def row_crop_png(cfg, root: Path, profile: str, doc_id: str, table: str, index: 
 
     `index` is a place in the verified document, or on Review's screen while the document waits there."""
     from diagnoser import trust
-    from diagnoser.pdflib import pymupdf
 
     if table not in _tables():
         raise UserError("unknown table")
@@ -3042,11 +3041,19 @@ def row_crop_png(cfg, root: Path, profile: str, doc_id: str, table: str, index: 
     page_num = row.get("page")
     if not isinstance(page_num, int) or page_num < 1:
         raise UserError("row has no page number")
+    return found_crop_png(cfg, doc_id, (table, index, page_num, row), dpi)
+
+
+def found_crop_png(cfg, doc_id: str, spec: tuple[str, int, int, dict], dpi: int = CROP_DPI) -> bytes:
+    """The PNG band of a row, (table, index, page, row), where its page prints it; raises UserError when that can't be found."""
+    from diagnoser.pdflib import pymupdf
+
+    table, index, page_num, _row = spec
     doc = _open_checked_pdf(cfg, doc_id)
     if doc is None:
         raise UserError(f"document {doc_id}'s file isn't a PDF where the inventory saw it")
     with doc:
-        box = _boxes_in(doc, [(table, index, page_num, row)]).get((table, index))
+        box = _boxes_in(doc, [spec]).get((table, index))
         if box is None:
             raise UserError("that row couldn't be located on the page")
         return doc[page_num - 1].get_pixmap(dpi=dpi, clip=pymupdf.Rect(*box)).tobytes("png")

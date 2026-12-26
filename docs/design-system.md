@@ -143,6 +143,11 @@ One style each, by class, so templates only choose:
 - **Add new papers**: `section.add-papers` at the top of Home once a person exists, and the same button on Review
   (`_add_papers.html`). `.big` (44px at Normal) is for the one button that carries a person to the next step: this one,
   the confirm page's **Yes, read these papers**, and **Start reviewing**. Each page of that path has one clear next button.
+- **A paper's medicines** (`paper_medicines.html`, `paper_medicine_form.html`): `.review.beside-list` puts the lines
+  (two thirds) beside the list. Each line is a `details.issue` with its picture, then `.answer-list`, one full-width `.big`
+  answer per row. No answer looks preferred, since the app has no opinion: none is primary and nothing is preselected.
+  `.paper-words` is what was read, always under "As read from the paper". `fieldset.pick` holds radio rows of at least 44px.
+  `dl.change` shows Now and After above the one primary button, which says the change in full. On Home it is a calm `info` line, never a To do row.
 - **Optional setup steps** are `calm` ("Optional, can wait"), never `warn` or "Next step", and come after new papers and Review.
 - **Loose ends**: `section.loose-ends` on Home, above the cards, for the active person (`serve/loose_ends.py`). It
   speaks about tasks, never about health: one row per health task first (`warn` dot), then a single

@@ -107,6 +107,9 @@
   {% for note in loose.notes %}
   <p class="dash-note info">{{ note }}</p>
   {% endfor %}
+  {% for item in loose.later %}
+  <p class="dash-note info"><span>{{ item.text }} <a href="{{ item.href }}">Open</a></span></p>
+  {% endfor %}
   {% if loose.clear %}
   <p class="muted">Checked {{ loose.checked_at }}: {{ loose.checked | join(", ") }}. This is about tasks, not about health.</p>
   {% endif %}

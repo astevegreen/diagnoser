@@ -289,10 +289,40 @@
   {% endfor %}
 </section>
 
+<section id="paper-medicines">
+  <h2>Medicines your papers name</h2>
+  {% if papers and not files_skipped %}
+  <p>Compare them with your list when you like. Nothing changes until you say so.</p>
+  {% macro paper_row(p) -%}
+  <li><a href="/review/{{ profile }}/{{ p.doc_id }}/medicines">{{ p.doc_type | doc_label(p.day) }}</a> <span class="muted">{{ p.waiting | length }} line{{ "" if p.waiting | length == 1 else "s" }} to answer</span></li>
+  {%- endmacro %}
+  <ul class="med-list">{% for p in papers[:5] %}{{ paper_row(p) }}{% endfor %}</ul>
+  {% if papers | length > 5 %}
+  <details class="more-fields"><summary>{{ papers | length - 5 }} older paper{{ "" if papers | length == 6 else "s" }}</summary>
+    <ul class="med-list">{% for p in papers[5:] %}{{ paper_row(p) }}{% endfor %}</ul>
+  </details>
+  {% endif %}
+  {% if papers | length > 1 %}
+  <details class="more-fields"><summary>Don’t want to go through them all?</summary>
+    <form method="post" action="/medications/{{ profile }}">
+      <input type="hidden" name="action" value="papers_leave">
+      <input type="hidden" name="lines" value="{% for p in papers %}{% for x in p.waiting %}{{ p.doc_id }}:{{ x.id }} {% endfor %}{% endfor %}">
+      <p>If your list is right as it is, settle all {{ papers | length }} papers at once. You can still open a paper’s lines from here before you do.</p>
+      <button type="submit" class="secondary">Leave my list as it is for all {{ papers | length }} papers</button>
+    </form>
+  </details>
+  {% endif %}
+  {% elif files_skipped %}
+  <p class="muted">They can’t be compared with your list until everything opens.</p>
+  {% else %}
+  <p class="muted">Nothing is waiting: every medicine line in your papers is the same as your list, or answered.</p>
+  {% endif %}
+</section>
+
 <section id="reconcile">
   <h2>Differences to sort out</h2>
   {% if reconcile %}
-  <p class="muted">Where the records and the log disagree, as of the last Update database. Answer each one; fixing the log above works too, and the next Update database checks again.</p>
+  <p class="muted">Questions about your list and your records, as of the last Update database. Answer each one; fixing the list above works too, and the next Update database checks again.</p>
   {% for r in reconcile %}
   <details class="issue"{% if loop.first %} open{% endif %}>
     <summary><strong>{{ r.label }}</strong>:
@@ -306,40 +336,6 @@
     {{ confirm_add(r) }}
     {% if startable and not r.match %}{{ confirm_start(r) }}{% endif %}
     {% endif %}
-    {% if r.kind == "unlogged_mention" %}
-    {% set u_uid = "rec-unlogged-" ~ loop.index %}{# not the key: it can hold spaces, which split aria-describedby #}
-    <form method="post" action="/medications/{{ profile }}">
-      <input type="hidden" name="action" value="reconcile_add"><input type="hidden" name="key" value="{{ r.key }}">
-      <fieldset><legend>Add it to the log</legend>
-        <div class="form-group">
-          <label for="{{ u_uid }}-name">Medication or supplement name <span aria-hidden="true">*</span></label>
-          <input id="{{ u_uid }}-name" name="name" size="24" value="{{ r.name_raw }}" required>
-        </div>
-        <div class="form-group">
-          <label for="{{ u_uid }}-item_kind">Type of item</label>
-          <select id="{{ u_uid }}-item_kind" name="item_kind">{% for k, label in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select>
-        </div>
-        <div class="form-group">
-          <label for="{{ u_uid }}-date">When did you start?</label>
-          {{ date_pair(u_uid, "date") }}
-        </div>
-        {{ already_stopped(u_uid, {}) }}
-        <button type="submit" class="secondary">Add</button>
-      </fieldset>
-    </form>
-    {% if all_items %}
-    <form method="post" action="/medications/{{ profile }}">
-      <input type="hidden" name="action" value="reconcile_link"><input type="hidden" name="key" value="{{ r.key }}">
-      <fieldset><legend>It is already on the log as</legend>
-        <div class="form-group">
-          <label for="{{ u_uid }}-link-item_id">Matching item on your log</label>
-          <select id="{{ u_uid }}-link-item_id" name="item_id">{% for it in all_items %}<option value="{{ it.item_id }}">{{ it.name_entered }}</option>{% endfor %}</select>
-        </div>
-        <button type="submit" class="secondary">Link</button>
-      </fieldset>
-    </form>
-    {% endif %}
-    {% endif %}
     {% if r.units_iu %}
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="units_iu_same"><input type="hidden" name="key" value="{{ r.key }}">{% if r.row_key %}<input type="hidden" name="row_key" value="{{ r.row_key }}">{% endif %}
@@ -349,6 +345,7 @@
       </fieldset>
     </form>
     {% endif %}
+    {% if r.doc_id and r.kind != "proposed" %}<p><a href="/review/{{ profile }}/{{ r.doc_id }}/medicines">Compare this paper’s medicines with your list</a> to change the dose instead.</p>{% endif %}
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="reconcile_dismiss"><input type="hidden" name="key" value="{{ r.key }}">{% if r.row_key %}<input type="hidden" name="row_key" value="{{ r.row_key }}">{% endif %}
       <fieldset><legend>Dismiss</legend>

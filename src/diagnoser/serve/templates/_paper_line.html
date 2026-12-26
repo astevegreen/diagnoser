@@ -1,0 +1,36 @@
+{# A paper's medicine line as it was read (paper_medicines.py), what to compare it with, and an entry of the person's list. #}
+{% macro words(x) -%}
+<q class="paper-words">{{ x.name }}{% if x.dose %}, {{ x.dose }}{% endif %}{% if x.sig %}, {{ x.sig }}{% endif %}</q>
+{%- endmacro %}
+{% macro place(x, where) -%}
+{% set at = where(x) %}{% if at %}<span class="muted">Read {{ at }}{% if x.count > 1 %}, {{ x.count }} times{% endif %}.</span>{% elif x.count > 1 %}<span class="muted">Read {{ x.count }} times.</span>{% endif %}
+{%- endmacro %}
+{# The marks and the picture (`it` is paper_meds.beside's), with the words read above it. #}
+{% macro compare(x, it, kind, profile) -%}
+{% if x.marks %}<div class="banner warn"><p>This line was marked on Review:</p><ul>{% for m in x.marks %}<li>{{ m }}</li>{% endfor %}</ul></div>{% endif %}
+{% for p in it.pictures %}
+<figure class="row-crop"><img src="{{ p.src }}" alt="{{ "The part of page" if p.crop else "Page" }} {{ p.page }} this was read from" loading="lazy">
+  <figcaption class="muted">{% if p.crop %}Page {{ p.page }}. <a href="/review/{{ profile }}/{{ x.doc_id }}/page/{{ p.page }}.png">See the whole page</a>{% else %}Page {{ p.page }}. Look for this medicine on it. <a href="{{ p.src }}">Open the page larger</a>{% endif %}</figcaption></figure>
+{% endfor %}
+{% if it.text %}<div class="raw-view"><pre class="numbered">{% for n, line in it.text %}{{ "%4d" | format(n) }}  {{ line | highlight_redacted }}
+{% endfor %}</pre></div>{% endif %}
+{% if it.pictures or it.text %}<p><strong>Compare the two first.</strong> The reading can have a number wrong, miss a part, or take a stop for a start. If they differ, go by {{ "the picture" if it.pictures else "the note" }}.</p>
+{% elif kind == "fhir" %}<p class="muted">This came from a health record file, so there is no page to compare it with.</p>
+{% else %}<p><strong>No picture can be shown here.</strong> Compare this with the paper itself first. The reading can have a number wrong, miss a part, or take a stop for a start.</p>{% endif %}
+{%- endmacro %}
+{% macro entry(e, day) -%}
+<strong>{{ e.name }}</strong>{% if e.form %}, {{ e.form }}{% endif %}{% if e.dose %}, <span class="tabular">{{ e.dose }}</span>{% endif %}, {{ e.when }}{% if e.plan %}. Planned: {% for a, b in e.plan %}{{ a }} to {{ b }}{% if not loop.last %}; {% endif %}{% endfor %}{% endif %}{% if e.waits %}. A {{ "stop" if e.waits[0] == "stop" else "dose change" }} is saved for {{ day(e.waits[1]) }}{% endif %}
+{%- endmacro %}
+{% macro answers(x, step, home) -%}
+<ul class="answer-list">
+  <li><a class="btn-link secondary big" href="{{ home }}/{{ x.id }}?do=now">I take this now</a></li>
+  {% if step.current | selectattr("open") | list %}
+  <li><a class="btn-link secondary big" href="{{ home }}/{{ x.id }}?do=change">My dose changed</a></li>
+  <li><a class="btn-link secondary big" href="{{ home }}/{{ x.id }}?do=stop">I stopped this</a></li>
+  {% endif %}
+  {% if step.entries %}
+  <li><a class="btn-link secondary big" href="{{ home }}/{{ x.id }}?do=listed">It’s already on my list</a></li>
+  {% endif %}
+  <li><form method="post" action="{{ home }}/{{ x.id }}"><input type="hidden" name="do" value="leave"><input type="hidden" name="seen" value="{{ x.seen }}"><button type="submit" class="secondary big">Leave my list as it is</button></form></li>
+</ul>
+{%- endmacro %}
