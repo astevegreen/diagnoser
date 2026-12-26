@@ -1007,6 +1007,7 @@ Technical, no owner decision needed:
 The owner chose one shared base with the bowel and headache diaries first (option 1); the rules are in `PLAN.md` §6 M2b. Later steps, in the agreed order, each a PR of its own:
 
 - [x] **Entry from the phone**, through the Form, as check-ins and medicines already come in (`feat/diaries-phone`). The owner still has to put it on the Forms: `docs/phone-form.md`, **Diaries**.
+- [ ] **One phone entry settled or changed on both computers before they sync** (rare): the first settlement stands, and a correction or removal of the other copy is ignored without a word. `diaries.replay` could look a skipped copy's id up as the one that stands, as `events.once_per_answer` does.
 - [ ] **More diaries:** food and symptoms, cycle (its dates hidden from agents), baby kicks, and Parkinson's by the clock. Each should be a definition and nothing else; the wording of its questions is the owner's (medical).
 - [ ] **Import from a spreadsheet or another app**, with clock times.
 - [ ] **A diary the person makes**, with questions of their own.
