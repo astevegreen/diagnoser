@@ -26,7 +26,14 @@ from playtest.world import SHOWN, World
 
 VIEWPORT = {"width": 1280, "height": 800}
 START_SECONDS = 60
+CLOSE_SECONDS = 5
+SAVE_SECONDS = 15
 REPO = Path(__file__).resolve().parents[1]
+
+# Edge shows a finished download in a window of its own ("Downloads", edge://downloads-hub), which headless Edge can't close.
+EDGE_ARGS = ["--disable-features=msDownloadsHub"]
+_OWN_WINDOWS = ("edge:", "chrome:", "devtools:")  # the browser's own, not the program's: a tester never gets one
+_NEW_WINDOW = "A new window opened in front of the one you were in."
 
 _POINT = {"x": {"type": "integer"}, "y": {"type": "integer"}}
 _NOTE = {"note": {"type": "string", "description": "What you are thinking, in your own words."}}
@@ -91,6 +98,7 @@ class Desk:
         self.pages: list = []
         self.events: list[str] = []  # what a person would notice and the picture doesn't show
         self.hidden: dict[str, list[str]] = {"blocked": [], "errors": [], "desk_errors": []}
+        self.saving = 0  # downloads under way
         self.browser = self.context = self.play = None
         (out / "shots").mkdir(parents=True, exist_ok=True)
 
@@ -137,7 +145,7 @@ class Desk:
         from playwright.sync_api import sync_playwright
 
         self.play = sync_playwright().start()
-        self.browser = self.play.chromium.launch(channel="msedge", headless=True)
+        self.browser = self.play.chromium.launch(channel="msedge", headless=True, args=EDGE_ARGS)
         self.context = self.browser.new_context(viewport=VIEWPORT, accept_downloads=True)
         self.context.add_init_script(_PRINT_JS)
         self.context.route("**/*", self._route)
@@ -156,12 +164,33 @@ class Desk:
 
     def _new_page(self, page) -> None:
         if self.pages:
-            self.events.append("A new window opened in front of the one you were in.")
+            self.events.append(_NEW_WINDOW)
         self.pages.append(page)
         page.on("close", lambda p: self.pages.remove(p) if p in self.pages else None)
         page.on("pageerror", lambda e: self.hidden["errors"].append(str(e)[:300]))
         page.on("dialog", self._dialog)
         page.on("download", self._download)
+
+    def _put_away(self, page) -> None:
+        """Take a window off the screen, whether or not the browser has finished with it."""
+        if page in self.pages:
+            self.pages.remove(page)
+
+    def _shut(self, page) -> None:
+        """Close a window as its X does. A plain `close()` waits for ever on a window the browser won't end, so this waits
+        `CLOSE_SECONDS` and then goes on without it."""
+        try:
+            with page.expect_event("close", timeout=CLOSE_SECONDS * 1000):
+                page.close(run_before_unload=True)
+        except Exception as exc:
+            self.hidden["desk_errors"].append(f"a window didn't close: {type(exc).__name__}: {str(exc)[:200]}")
+        self._put_away(page)
+
+    def _drop_own_windows(self) -> None:
+        for page in [p for p in self.pages if p.url.startswith(_OWN_WINDOWS)]:
+            self._put_away(page)
+            if _NEW_WINDOW in self.events:
+                self.events.remove(_NEW_WINDOW)
 
     def _dialog(self, dialog) -> None:
         self.events.append(f'A pop-up said: "{dialog.message}". You pressed OK.')
@@ -169,8 +198,26 @@ class Desk:
 
     def _download(self, download) -> None:
         name = Path(download.suggested_filename).name
-        download.save_as(self.world.home / "Downloads" / name)
+        self.saving += 1
+        folder, first, n = self.world.home / "Downloads", Path(name), 0
+        while (folder / name).exists():  # a second copy gets a number, as a browser gives it
+            n += 1
+            name = f"{first.stem} ({n}){first.suffix}"
+        try:
+            download.save_as(folder / name)
+        except Exception as exc:
+            self.hidden["desk_errors"].append(f"download: {type(exc).__name__}: {str(exc)[:200]}")
+            self.events.append(f'The download of "{name}" didn\'t finish.')
+            return
+        finally:
+            self.saving -= 1
         self.events.append(f'A file was saved in your Downloads folder: "{name}".')
+
+    def _wait_for_downloads(self) -> None:
+        """Let a download that has begun finish, so its message comes with the press that asked for it."""
+        end = time.monotonic() + SAVE_SECONDS
+        while self.saving and self.pages and time.monotonic() < end:
+            self.pages[0].wait_for_timeout(200)
 
     def close(self) -> None:
         for end in (lambda: self.browser and self.browser.close(), lambda: self.play and self.play.stop()):
@@ -189,6 +236,7 @@ class Desk:
     # ---- what the tester sees --------------------------------------------------------
     def show(self, tool: str, args: dict, before: tuple[int, str] | None = None) -> list[dict]:
         self._open_waiting()
+        self._drop_own_windows()
         self.step += 1
         words = [text(w) for w in self.events]
         self.events = []
@@ -224,8 +272,10 @@ class Desk:
         before = (len(self.pages), self._state(page)["hash"])
         try:
             do(page)
-            if not page.is_closed():
+            if page in self.pages and not page.is_closed():
                 page.wait_for_timeout(400)
+            self._wait_for_downloads()
+            self._drop_own_windows()
             if self.pages:
                 self.pages[-1].wait_for_load_state("load", timeout=15_000)
         except Exception as exc:  # a key name that doesn't exist, a page that closed under the click
@@ -247,6 +297,7 @@ class Desk:
     def do_look(self, args):
         if self.pages:
             self.pages[-1].wait_for_timeout(1000)  # a moment passes
+            self._wait_for_downloads()
         return self.show("look", args)
 
     def do_click(self, args):
@@ -283,7 +334,7 @@ class Desk:
             elif low in _RELOAD:
                 p.reload(wait_until="load")
             elif low in _CLOSE:
-                p.close()
+                self._shut(p)
             elif low == "control+p":
                 self.events.append("The print window opened, and your printer printed this page.")
             elif re.fullmatch(r"alt\+[a-z0-9]", low):
@@ -335,7 +386,7 @@ class Desk:
         return [text("The computer doesn't know how to open that file.")]
 
     def do_close_window(self, args):
-        return self.act("close_window", args, lambda p: p.close())
+        return self.act("close_window", args, self._shut)
 
     def do_open_program(self, args):
         self.start_program()
