@@ -64,13 +64,14 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
-from diagnoser import body_scans, cultures, docname, events, gates, home_readings, markdown_view, microbiome, paper_medicines, score_charts, skipped, test_numbers, verifylock, vital_signs
+from diagnoser import body_scans, cultures, docname, events, gates, home_readings, lab_marks, markdown_view, microbiome, paper_medicines, score_charts, skipped, test_numbers, verifylock, vital_signs
 from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.dates import day_words, is_iso_day, local_day
 from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
 from diagnoser.serve import banner_links, page_words, paper_meds
+from diagnoser.serve import lab_marks as marks_page
 from diagnoser.serve import tour as _tour
 from diagnoser.serve import upkeep
 from diagnoser.serve.dashboard import backup_due
@@ -94,6 +95,7 @@ PROFILE_SCOPED_PATHS = frozenset({
     "/garmin",
     "/genome",
     "/phone",
+    "/lab-marks",
 })
 
 NAV_GROUPS = (
@@ -277,7 +279,7 @@ MESSAGES = {
     "excludes_saved": ("ok", "Folder and pattern exclusions saved."),
     "missing_forgotten": ("ok", "Removed those missing file entries from the inventory."),
 }
-MESSAGES |= paper_medicines.MESSAGES
+MESSAGES |= paper_medicines.MESSAGES | lab_marks.MESSAGES
 # A medication save that raises a red flag says so after its own message (`medications.FLAGGED`).
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
@@ -533,6 +535,7 @@ _POST_ONLY_PREFIXES = (
     ("/issues/", "/issues"),
     ("/medications/", "/medications"),
     ("/phone/", "/phone"),
+    ("/lab-marks/", "/lab-marks"),
     ("/trends/", "/trends"),
     ("/duplicates/", "/duplicates"),
     ("/possibilities/", "/possibilities"),
@@ -1094,6 +1097,7 @@ def create_app(state: ServeState) -> FastAPI:
             genome_samples=samples,
             dash=dash,
             loose=loose,
+            marks=marks_page.home(state, cfg, active, undo if msg == "marks_seen" else "") if not model.get("cfg_error") else None,
             home_note=home_note,
             home_note_error=home_note_error,
             home_note_typed=home_note_typed,
@@ -1465,7 +1469,7 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse(f"/inventory?msg={'missing_forgotten' if removed else 'unchanged'}#missing", status_code=303)
 
     @app.get("/review")
-    async def review_queue_page(request: Request, msg: str = "", undo: str = "", ruled: str = ""):
+    async def review_queue_page(request: Request, msg: str = "", undo: str = "", ruled: str = "", marks: str = ""):
         from diagnoser import note_reading, review
 
         cfg = _load(state)
@@ -1503,6 +1507,7 @@ def create_app(state: ServeState) -> FastAPI:
                 local_notes=local_notes,
                 undo=_undo_doc(undo) if msg in _UNDOABLE else "",
                 ruled=_undo_doc(ruled),
+                marked=marks_page.after_verify(state, cfg, marks),
             )
         return _render(
             "review_done.html",
@@ -1520,10 +1525,11 @@ def create_app(state: ServeState) -> FastAPI:
             local_notes=local_notes,
             undo=_undo_doc(undo) if msg in _UNDOABLE else "",
             ruled=_undo_doc(ruled),
+            marked=marks_page.after_verify(state, cfg, marks),
         )
 
     @app.get("/review/next")
-    async def review_next(msg: str = "", undo: str = "", ruled: str = ""):
+    async def review_next(msg: str = "", undo: str = "", ruled: str = "", marks: str = ""):
         from diagnoser import review
 
         cfg = _load(state)
@@ -1533,12 +1539,14 @@ def create_app(state: ServeState) -> FastAPI:
             suffix += f"&undo={undo}"
         if suffix and _undo_doc(ruled):
             suffix += f"&ruled={ruled}"
+        if suffix and _undo_doc(marks):
+            suffix += f"&marks={marks}"
         if q:
             return RedirectResponse(f"/review/{q[0][0]}/{q[0][1]}{suffix}", status_code=303)
         return RedirectResponse(f"/review{suffix}", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}")
-    async def review_doc(request: Request, profile: str, doc_id: str, msg: str = "", undo: str = "", ruled: str = "", view: str = ""):
+    async def review_doc(request: Request, profile: str, doc_id: str, msg: str = "", undo: str = "", ruled: str = "", marks: str = "", view: str = ""):
         from diagnoser import review, setup_page
 
         cfg = _load(state)
@@ -1560,6 +1568,7 @@ def create_app(state: ServeState) -> FastAPI:
             nav=build_nav_context(state, request, cfg, profile),
             undo=_undo_doc(undo) if msg in _UNDOABLE else "",
             ruled=_undo_doc(ruled),
+            marked=marks_page.after_verify(state, cfg, marks),
             show_all=view == "all",
             **model,
         )
@@ -1607,6 +1616,8 @@ def create_app(state: ServeState) -> FastAPI:
                     target = f"/review?msg={msg_key}"
                 if review.ruled_out(cfg.data_root, profile, doc_id):
                     target += f"&ruled={profile}/{doc_id}"
+                if marks_page.after_verify(state, cfg, f"{profile}/{doc_id}"):
+                    target += f"&marks={profile}/{doc_id}"
                 return RedirectResponse(target, status_code=303)
             if action == "dismiss":
                 review.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""))
@@ -2869,6 +2880,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(possibilities.router(state))
     app.include_router(spotcheck.router(state))
     app.include_router(paper_meds.router(state, _maybe_start_bg_med_lookup))
+    app.include_router(marks_page.router(state))
     app.include_router(results.router(state))
     app.include_router(timelines.router(state))
     app.include_router(genome.router(state))

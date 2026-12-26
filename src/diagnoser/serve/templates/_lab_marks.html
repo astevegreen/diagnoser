@@ -1,0 +1,17 @@
+{# A paper with results the lab marked high or low (lab_marks.py), in the owner's words: Home, and the list behind it. #}
+{% macro marked_paper(p, profile, from="") -%}
+<article class="lab-mark">
+  <div>
+    <h3>{{ p.name }}</h3>
+    <p>{{ p.text }}</p>
+  </div>
+  <div class="lab-mark-actions">
+    <a class="btn-link secondary" href="/review/{{ profile }}/{{ p.doc_id }}/rows" aria-label="See the results: {{ p.name }}">See the results</a>
+    <form method="post" action="/lab-marks/{{ profile }}">
+      <input type="hidden" name="action" value="{{ 'back' if p.seen else 'seen' }}">{% if from %}<input type="hidden" name="from" value="{{ from }}">{% endif %}
+      <input type="hidden" name="paper" value="{{ p.doc_id if p.seen else p.shown }}">
+      <button type="submit" class="secondary" aria-label="{{ 'Put it back on Home' if p.seen else "I've seen this" }}: {{ p.name }}">{{ "Put it back on Home" if p.seen else "I've seen this" }}</button>
+    </form>
+  </div>
+</article>
+{%- endmacro %}
