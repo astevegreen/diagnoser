@@ -836,6 +836,7 @@ Measured on invented papers read right: 3 marks on the 71 playtest papers (61 me
   - a stop said as "DC'd", "taken off", "finished" or "avoid";
   - on a line with several medicines, a second one that is no usual medicine's name and has no strength of its own ("Tylenol and Advil as needed");
   - two forms of one medicine on one line ("Metoprolol succinate 25 mg, metoprolol tartrate 50 mg"), one read with the other's strength: the line is quoted, but the row isn't marked;
+  - (low) a wrong reason on a marked row: `whole` in `check_rows` accepts the form's word anywhere on a line that names the medicine. "Metoprolol tartrate 50 mg daily" with "Continue metoprolol and sumatriptan succinate.", read as "Metoprolol succinate 50 mg", gives the number reason instead of the name reason. The row is still marked and the true line is quoted. Likely cure, not tried: count a line only when the form follows this medicine's name;
   - in a table with a column for each time of day, two columns whose amounts were swapped, and a "twice daily" read where only two of three columns are filled is quoted as not saying which;
   - extra marks: a table with a column for each weekday (a warfarin plan), a "Last given" column, whose time is quoted, "1 AM, 1 PM" in a sentence (taken for the hours), and "Night" as a shift's heading over what was given;
   - "we chose doxycycline" where it was read as started, as "chose" isn't one of the words for it;
