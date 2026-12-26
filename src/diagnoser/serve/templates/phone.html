@@ -72,7 +72,7 @@
 {% if answers %}
 <section id="answers">
   <h2>Answers to settle yourself: {{ answers | length }}</h2>
-  <p class="muted">These fit more than one medicine on your list, so none of them was changed. Make each change on the <a href="/medications?profile={{ profile }}">Medications page</a>, then remove it here. If two medicines have the same name, correct one of the names there, so the next answer finds the right one.</p>
+  <p class="muted">These fit more than one medicine on your list, so none of them was changed. Make each change on the <a href="/medications?profile={{ profile }}">Medications page</a>, then remove it here. Removing an answer doesn't change your medicines. Medications can't take every change to an earlier date: if it refuses one, write it down for your doctor. If two medicines have the same name, correct one of the names there, so the next answer finds the right one.</p>
   {% for a in answers %}
   <div class="maprow">
     <p><strong>{{ a.said }}</strong></p>
