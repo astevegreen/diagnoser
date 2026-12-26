@@ -964,13 +964,18 @@ def check_page(root: Path, profile: str, doc_id: str, form: dict[str, str]) -> N
 
 def refused_screen(root: Path, profile: str, doc_id: str, form: dict[str, str]) -> dict:
     """What a page refused by `RecordChanged` shows: the fields as typed, and in words what they can't hold. On a page
-    from before a masking, the boxes that may hold a piece of a listed text are emptied here too."""
+    from before a masking, the boxes that may hold a piece of a listed text are emptied here too: all that a button filled
+    in, when the list of texts can't be read."""
     try:
         masked = load(root, profile, doc_id).get("masked")
     except UserError:
         masked = 1
     if masked and not form.get("drawn_from", "").endswith(f".{masked}"):
-        form, _pages = _empty_pieces(form, Scrubber.from_identities(root / "private" / "identities.json"))
+        try:
+            listed = Scrubber.from_identities(root / "private" / "identities.json")
+        except UserError:
+            listed = None
+        form, _pages = _empty_pieces(form, listed)
     model, notes = fallback_screen(profile, doc_id, form), []
     ticked = [lab["i"] for lab in model["labs"] if f"lab-{lab['i']}-analyte_raw" not in form]  # a table posts its Drop ticks alone
     if ticked:
@@ -1617,10 +1622,17 @@ def _add_rows(form: dict[str, str], table: str = "measurements") -> dict:
 _MAY_BE_NONE = ("unit_raw", "ref_text")
 
 
+def _emptied(row: dict[str, str]) -> list[str]:
+    """The boxes of an added row that masking emptied. A row marked before the boxes were noted says only that some were, so
+    it may be any that is empty."""
+    if row.get(FILLED) == EMPTIED and not row.get(EMPTIED):
+        return [f for f in _FROM_LINE if row.get(f) == ""]
+    return [f for f in (row.get(EMPTIED) or "").split() if f in _FROM_LINE]
+
+
 def _to_fill(row: dict[str, str]) -> list[str]:
     """The boxes of an added row that masking emptied and nobody has filled in, or ticked as not printed, since."""
-    return [f for f in (row.get(EMPTIED) or "").split()
-            if f in _FROM_LINE and not row.get(f) and not (f in _MAY_BE_NONE and row.get(NONE_PRINTED) == "on")]
+    return [f for f in _emptied(row) if not row.get(f) and not (f in _MAY_BE_NONE and row.get(NONE_PRINTED) == "on")]
 
 
 def _event_adds(form: dict[str, str]) -> list[dict]:
@@ -1663,10 +1675,10 @@ def _added(record: dict, form: dict[str, str], table: str = "measurements") -> l
     return out
 
 
-def _line_key(found: dict) -> str:
-    """Names one of `unread_lines` on the form: a number drawn when the document was read (extract.py), so it says nothing
-    of the line and names no line of another reading."""
-    return str(found.get("id") or "")
+def _keyed_lines(staging: dict) -> dict[str, dict]:
+    """The `unread_lines` by what names them on the form: a number drawn when the document was read (extract.py), so it says
+    nothing of the line and names no line of another reading. One read before there were numbers goes by its position."""
+    return {str(u.get("id") or n): u for n, u in enumerate(staging.get("unread_lines") or []) if isinstance(u, dict)}
 
 
 def _line_table(found: dict) -> tuple[str, dict[str, str]]:
@@ -1679,29 +1691,58 @@ def _line_table(found: dict) -> tuple[str, dict[str, str]]:
     return table, fields | {"at": str(found["page"]), "value_raw": found["value"], "unit_raw": found.get("unit") or "", "ref_text": found.get("range") or ""}
 
 
-def _line_added(found: dict, form: dict[str, str], lines: list[dict]) -> bool:
-    """Whether an added row stands for this one of the `lines`: the row its button filled in, whatever was changed there
-    since, or one typed by hand with its page, name and value. A row filled in from another line stands for that one alone."""
-    table, fields = _line_table(found)
-    same = {f: " ".join(fields[f].split()) for f in ("at", "name", "analyte_raw", "value_raw") if f in fields}
-    keys = {_line_key(u) for u in lines if isinstance(u, dict)}
-    for row in _added_rows(form, table).values():
-        mark = row.get(FILLED)
-        if mark == _line_key(found) if mark in keys else same["value_raw"] and all(row.get(f, "") == v for f, v in same.items()):
-            return True
-    return False
+def _still_its_line(row: dict[str, str], line: str, fields: dict[str, str]) -> bool:
+    """Whether a row filled in from a line still has its name and its value. An empty box is still to fill in. When the line
+    left the value open, a number may belong to either, so whatever the line prints will do: "Vitamin B12" and "450"."""
+    def printed(text: str) -> bool:
+        letters = r"\s*".join(map(re.escape, "".join(text.split())))
+        return re.search(rf"(?<![\w.,]){letters}(?![\w]|[.,]\d)", line, re.IGNORECASE) is not None
+
+    pairs = [(row.get(f) or "", fields[f]) for f in ("name", "analyte_raw", "value_raw") if f in fields]
+    return all(not typed or typed == was or (not fields["value_raw"] and printed(typed)) for typed, was in pairs)
 
 
-def _empty_pieces(draft: dict, listed: Scrubber) -> tuple[dict, list[str]]:
+def _lines_added(lines: dict[str, dict], form: dict[str, str]) -> tuple[set[str], set[str]]:
+    """The keys of the lines an added row stands for, and of those whose own row was typed over with something else. Worked
+    out for all of them at once, so that no row stands for two: first the rows the buttons filled in, then each row left
+    takes one line left with its page, name, value and unit, or without a unit of its own one that has the rest."""
+    added, changed = set(), set()
+    for table in ("lab_results", "measurements"):
+        here = {}
+        for key, found in lines.items():
+            if found.get("line") and (made := _line_table(found))[0] == table:
+                here[key] = {f: " ".join(v.split()) for f, v in made[1].items()}
+        left = []
+        for row in _added_rows(form, table).values():
+            key = row.get(FILLED)
+            if key in here and key not in added and _still_its_line(row, lines[key]["line"], here[key]):
+                added.add(key)
+                continue
+            if key in here:
+                changed.add(key)
+            left.append(row)
+        for own_unit in (True, False):
+            for row in list(left):
+                for key, fields in here.items():
+                    if (key not in added and fields["value_raw"] and (row.get("unit_raw", "") == fields["unit_raw"] if own_unit else not row.get("unit_raw"))
+                            and all(row.get(f, "") == fields[f] for f in ("at", "name", "analyte_raw", "value_raw") if f in fields)):
+                        added.add(key)
+                        left.remove(row)
+                        break
+    return added, changed - added
+
+
+def _empty_pieces(draft: dict, listed: Scrubber | None) -> tuple[dict, list[str]]:
     """The draft with every box that may hold a piece of a newly listed text emptied, and the pages those boxes name: only
     a box `add_line` filled in, since its line was cut out of a row and the rest of the text may be missing. A row typed
-    by hand is masked like any other text. The row keeps which boxes they were, for `_to_fill`."""
+    by hand is masked like any other text. The row keeps which boxes they were, for `_to_fill`.
+    With no list to go by (None), every box the button filled in goes."""
     out, pages = dict(draft), []
     for table in ("lab_results", "measurements"):
         for n, row in _added_rows({k: v for k, v in draft.items() if isinstance(v, str)}, table).items():
-            found = [f for f in _FROM_LINE if row.get(FILLED) and row.get(f) and left_out.holds_piece(row[f], listed)]
+            found = [f for f in _FROM_LINE if row.get(FILLED) and row.get(f) and (listed is None or left_out.holds_piece(row[f], listed))]
             if found:
-                was = [f for f in (row.get(EMPTIED) or "").split() if f in _FROM_LINE and f not in found]
+                was = [f for f in _emptied(row) if f not in found]
                 out |= {f"{ADDED[table]}-{n}-{f}": "" for f in (*found, NONE_PRINTED)} | {f"{ADDED[table]}-{n}-{EMPTIED}": " ".join([*was, *found])}
                 pages.append(row.get("at") or "")
     return out, pages
@@ -1719,20 +1760,21 @@ def _left_out_lines(staging: dict, draft: dict[str, str]) -> list[dict]:
     in front of the person who verified the document."""
     if staging.get("status") == REOPENED and open_reading(staging) is None:
         return []
-    lines = staging.get("unread_lines") or []
-    return [{"page": u.get("page"), "line": u.get("line"), "key": _line_key(u), "added": bool(u.get("line")) and _line_added(u, draft, lines)}
-            for u in lines if isinstance(u, dict)]
+    lines = _keyed_lines(staging)
+    added, changed = _lines_added(lines, draft)
+    return [{"page": u.get("page"), "line": u.get("line"), "key": key, "added": key in added, "changed": key in changed} for key, u in lines.items()]
 
 
 def add_line(root: Path, profile: str, doc_id: str, form: dict[str, str], key: str, now: str | None = None) -> str:
     """Fill an added row in from one of the left-out lines, for the person to check, saved as a draft. Returns its table."""
     staging = _load_for(root, profile, doc_id, form)
-    found = next((u for u in staging.get("unread_lines") or [] if isinstance(u, dict) and u.get("line") and _line_key(u) == key), None)
-    if found is None:
+    lines = _keyed_lines(staging)
+    found = lines.get(key)
+    if not found or not found.get("line"):
         raise UserError("the list of lines changed after this page was opened; what you typed is kept as a draft, so look at the list below")
     table, fields = _line_table(found)
     updated = dict(form)
-    if not _line_added(found, form, staging["unread_lines"]):
+    if key not in _lines_added(lines, form)[0]:
         taken = _added_rows(form, table)
         n = next((n for n in range(ADD_MAX) if n not in taken), None)
         if n is None:

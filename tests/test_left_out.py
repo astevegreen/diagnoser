@@ -6,6 +6,7 @@ from __future__ import annotations
 import html
 import itertools
 import json
+import random
 import re
 import time
 
@@ -576,8 +577,10 @@ def test_one_row_stands_for_one_line(report, lines, order):
         assert report.client().get(f"/review/pa/{report.doc}").text.count('value="add_line-') == len(lines) - count
     first = next(k.removesuffix("from_line") for k, v in {**report.form(), **_adds(report)}.items() if k.endswith("from_line") and v == keys[order[0]])
     name = "name" if first.startswith("meas") else "analyte_raw"
-    report.post(**{**report.form(action="draft"), **_adds(report), f"{first}value_raw": "7", f"{first}{name}": "Typed anew"})  # edited
-    assert added() == set(order)
+    report.post(**{**report.form(action="draft"), **_adds(report), f"{first}value_raw": "7", f"{first}{name}": "Typed anew"})  # typed over
+    assert added() == set(order[1:]) and rows() == len(lines)
+    page = report.client().get(f"/review/pa/{report.doc}").text
+    assert page.count("The row below was changed") == 1 and page.count('value="add_line-') == 1 and f'value="add_line-{keys[order[0]]}"' in page
     report.post(**{**report.form(action="draft"), **{k: "" if k.startswith(first) and not k.endswith("from_line") else v for k, v in {**report.form(), **_adds(report)}.items()}, "action": "draft"})
     assert added() == set(order[1:]) and rows() == len(lines) - 1  # its row was cleared
     report.post(**{**report.form(action=f"add_line-{keys[order[0]]}"), **_adds(report)})
@@ -591,6 +594,117 @@ def test_a_row_typed_by_hand_counts_for_a_line_by_name_and_value(report):
     assert [u["added"] for u in report.screen()["unread_lines"]] == [False, False]
     review.save_draft(report.root, "pa", report.doc, report.form(**typed | {"labadd-1-value_raw": "48"}))
     assert [u["added"] for u in report.screen()["unread_lines"]] == [False, True]
+
+
+def _own_rows(added, lines, rows):
+    """Whether each line shown as added can be given a row of its own that could stand for it."""
+    def fits(key, row):
+        n = lines[key]
+        same = (row["at"], row["analyte_raw"], row["value_raw"]) == (str(n["page"]), n["name"], n["value"]) and row["unit_raw"] in ("", n["unit"])
+        return row.get("from_line") == key or bool(n["value"]) and same
+
+    taken = {}
+
+    def give(key, seen):
+        for i, row in enumerate(rows):
+            if i not in seen and fits(key, row):
+                seen.add(i)
+                if i not in taken or give(taken[i], seen):
+                    taken[i] = key
+                    return True
+        return False
+
+    return all(give(key, set()) for key in added)
+
+
+def test_no_row_ever_stands_for_two_lines():
+    """For any set of alike lines and rows, whatever number a row holds: one of this reading, of another, or none."""
+    rng, some = random.Random(7), 0
+    for _ in range(4000):
+        lines = {}
+        for n in range(rng.randint(1, 5)):
+            name, value, unit = rng.choice(["Neutrophils", "Factor"]), rng.choice(["5", "5", "6", ""]), rng.choice(["%", "K/uL", ""])
+            lines[str(n)] = {"page": rng.choice([1, 1, 2]), "line": f"{name} {value or '5 6'} {unit}", "name": name, "value": value, "unit": unit}
+        rows = [{"at": rng.choice(["1", "1", "2"]), "analyte_raw": rng.choice(["Neutrophils", "Factor"]), "value_raw": rng.choice(["5", "5", "6", ""]),
+                 "unit_raw": rng.choice(["%", "K/uL", ""]), "from_line": rng.choice(["", "", "0", "1", "2", "999999"])} for _ in range(rng.randint(0, 5))]
+        added, changed = review._lines_added(lines, {f"labadd-{i}-{f}": v for i, row in enumerate(rows) for f, v in row.items()})
+        assert len(added) <= len(rows) and not added & changed and _own_rows(added, lines, rows), (lines, rows, added)
+        some += len(added) > 1
+    assert some > 400
+
+
+@pytest.mark.parametrize(("units", "added"), [
+    (["%"], [True, False]), (["K/uL"], [False, True]), ([""], [True, False]), (["", "%"], [True, True]), (["%", "%"], [True, False]), (["g/L", "g/L"], [False, False]),
+])
+def test_a_row_typed_by_hand_takes_one_line_the_one_with_its_unit_first(report, units, added):
+    report.read(printed=[*ROWS[:2], ("Neutrophils", "5", "%"), ("Neutrophils", "5", "K/uL")])
+    typed = {f"labadd-{n}-{f}": v for n, unit in enumerate(units) for f, v in (("at", "1"), ("analyte_raw", "Neutrophils"), ("value_raw", "5"), ("unit_raw", unit))}
+    review.save_draft(report.root, "pa", report.doc, report.form(**typed))
+    assert [u["added"] for u in report.screen()["unread_lines"]] == added
+    assert report.client().get(f"/review/pa/{report.doc}").text.count('value="add_line-') == added.count(False)
+
+
+def test_a_filled_in_row_stands_for_one_line_after_the_paper_is_read_again(report):
+    """With the draft kept, whose row holds a number of the reading before."""
+    report.read(printed=[*ROWS[:2], ("Neutrophils", "5", "%"), ("Neutrophils", "5", "K/uL")])
+    review.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][1]["key"])
+    path = review.staging_path(report.root, "pa", report.doc)
+    again = report.staged()
+    for u in again["unread_lines"]:
+        u["id"] += 5000
+    path.write_text(json.dumps(again), encoding="utf-8")
+    assert [u["added"] for u in report.screen()["unread_lines"]] == [False, True]
+
+
+@pytest.mark.parametrize(("typed", "still"), [
+    ({"value_raw": "450"}, True), ({"analyte_raw": "Vitamin B 12", "value_raw": "450"}, True), ({"analyte_raw": "vitamin B12", "value_raw": "450", "unit_raw": "ng/L"}, True),
+    ({"value_raw": "45"}, False), ({"analyte_raw": "Vitamin B 6", "value_raw": "20"}, False), ({"analyte_raw": "Ferritin"}, False),
+])
+def test_a_row_typed_over_gives_its_line_the_button_back(report, typed, still):
+    """Not one completed with what the line prints, where the line left open which number is the value."""
+    report.read(printed=[*ROWS[:2], ("Vitamin B 12 450 pg/mL",)])
+    key = report.screen()["unread_lines"][0]["key"]
+    review.add_line(report.root, "pa", report.doc, report.form(), key)
+    review.save_draft(report.root, "pa", report.doc, report.form(**{f"labadd-0-{f}": v for f, v in typed.items()}))
+    page = report.client().get(f"/review/pa/{report.doc}").text
+    assert ("Added below" in page, "The row below was changed" in page, f'value="add_line-{key}"' in page) == (still, not still, not still)
+    review.add_line(report.root, "pa", report.doc, report.form(), key)
+    m = report.screen()
+    assert m["lab_adds"]["typed"] == (1 if still else 2) and m["unread_lines"][0]["added"]
+    assert all(m["lab_adds"]["rows"][0][f] == v for f, v in typed.items())  # what was typed over it stays
+
+
+def test_a_changed_value_the_line_prints_plainly_gives_the_button_back(report):
+    report.read(printed=[*ROWS[:2], ("Ferritin", "48", "ng/mL", "30-400")])
+    review.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
+    review.save_draft(report.root, "pa", report.doc, report.form(**{"labadd-0-value_raw": "30"}))
+    (line,) = report.screen()["unread_lines"]
+    assert (line["added"], line["changed"]) == (False, True)
+
+
+def test_a_paper_read_before_the_lines_had_numbers(report):
+    """Each button is its own, and a row that was marked as emptied keeps its warning and what Verify asks."""
+    report.read(printed=[*ROWS[:2], ("Ferritin", "48", "ng/mL"), ("Chloride", "101", "mmol/L", "70-99")])
+    path = review.staging_path(report.root, "pa", report.doc)
+    path.write_text(json.dumps(report.staged() | {"unread_lines": [{k: v for k, v in u.items() if k != "id"} for u in report.staged()["unread_lines"]]}), encoding="utf-8")
+    assert re.findall(r'value="add_line-([^"]*)"', report.client().get(f"/review/pa/{report.doc}").text) == ["0", "1"]
+    assert report.post(**report.form(action="add_line-1")).status_code == 303
+    assert [u["added"] for u in report.screen()["unread_lines"]] == [False, True]
+    report.post(**report.form(action="draft", **{"labadd-0-from_line": "emptied", "labadd-0-ref_text": ""}))
+    sent = report.post(**report.form(action="verify"))
+    text = html.unescape(sent.text)
+    assert sent.status_code == 422 and BANNER in text and "the range may have held part of a text you asked to hide" in text
+    assert report.post(**report.form(action="verify", **{"labadd-0-ref_text": "70-99"})).status_code == 303
+
+
+@pytest.mark.parametrize("listed", ["500000", "500-000", "50/00/00"])
+def test_a_lines_number_is_never_a_listed_text(report, listed, monkeypatch):
+    monkeypatch.setattr(extract.secrets, "randbelow", lambda _n: 400_000)
+    ids = report.root / "private" / "identities.json"
+    data = json.loads(ids.read_text(encoding="utf-8"))
+    data["profiles"]["pa"].setdefault("identifiers", []).append(listed)
+    ids.write_text(json.dumps(data), encoding="utf-8")
+    assert [u["id"] for u in report.read()["unread_lines"]] == [500_001]
 
 
 def test_a_lines_key_says_nothing_of_the_line(report):
@@ -631,6 +745,16 @@ def test_a_page_from_before_the_masking_cant_put_the_piece_back(report, action, 
     assert re.search(r'name="measadd-0-value_raw" value="71"', sent.text) and re.search(r'name="lab-0-value_raw"[^>]*value="92"', sent.text)
     assert report.staged() == kept and report.verified() is None
     assert report.post(**{**report.form(action="draft"), **_adds(report)}).status_code == 303  # the page as it is now
+
+
+def test_a_refused_page_gives_back_what_was_typed_when_the_list_of_texts_is_damaged(report):
+    """Without the list no piece can be told, so every box the button filled in goes, and nothing else."""
+    old = _listed_after(report, "5512 Thistlebury Mews", ("5512 Thistlebury Mews", "Weight 70 kg"))
+    (report.root / "private" / "identities.json").write_text("{bad", encoding="utf-8")
+    hand = {"labadd-0-at": "1", "labadd-0-analyte_raw": "Ferritin", "labadd-0-value_raw": "48"}
+    sent = report.post(**old | hand | {"action": "draft", "lab-0-value_raw": "92"})
+    assert sent.status_code == 409 and "Thistlebury" not in sent.text and 'name="labadd-0-analyte_raw" value="Ferritin"' in sent.text
+    assert re.search(r'name="lab-0-value_raw"[^>]*value="92"', sent.text) and 'name="measadd-0-value_raw" value=""' in sent.text
 
 
 def test_a_text_that_touches_nothing_here_refuses_no_page(report):

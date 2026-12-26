@@ -88,6 +88,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import partial
+from itertools import count
 from pathlib import Path
 
 from diagnoser.config import EXTRACT_PAGE_CEILING
@@ -853,8 +854,10 @@ def extract_document(
     if ex.doc_type in trust.LAB_TYPES or rows:
         lines_left = left_out.left_out_lines(rows, measured, digital, _other_texts(ex), scrub)
     if lines_left:
-        first = secrets.randbelow(900_000) + 100_000  # the button beside a line, and the row it fills in, go by this number
-        extra["unread_lines"] = [found | {"id": first + n} if "line" in found else found for n, found in enumerate(lines_left)]  # quoted on the Review screen only: never in a summary, a log or a verified file
+        # The button beside a line, and the row it fills in, go by a number: any but one that reads as a listed text.
+        numbers = (n for n in count(secrets.randbelow(900_000) + 100_000) if scrub(str(n)) == str(n) and not scrub.survivors(json.dumps({"id": n})))
+        # Quoted on the Review screen only: never in a summary, a log or a verified file.
+        extra["unread_lines"] = [found | {"id": next(numbers)} if "line" in found else found for found in lines_left]
     if order:  # the dates Review offers in either order, for a person who switches it
         turned = {d.iso for ws in read.words.values() for d in page_dates(ws, skip_dates=births, day_first=not day_first)}
         # What these checks went by, should its order be settled later (date_settle.py).
