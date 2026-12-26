@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from test_medicine_entries import FAM, MET, _client, _item, _log, _put, _rename
 from test_phone import _drop
 
-from diagnoser import dsld, events, labels, phone, phone_queue, rebuild, reconcile, regimen, rxnorm, share_check, signals, trends
+from diagnoser import dsld, events, issues, labels, phone, phone_queue, rebuild, reconcile, regimen, rxnorm, share_check, signals, trends
 
 ZINC = "it-00000000000000a3"
 ASKED = {"stop": {}, "dose": {"dose_amount": "20", "dose_unit": "mg"}, "start": {"dose_amount": "20", "dose_unit": "mg"}}
@@ -24,13 +24,14 @@ def page(fx) -> TestClient:
     return _client(fx)
 
 
-def _answer(fx, change, name, rid="r-900"):
-    _drop(fx, rid, section="med_change", answers={"change": change, "item": name} | ASKED[change])
+def _answer(fx, change, name, rid="r-900", day=None, sent="2026-11-20"):
+    _drop(fx, rid, section="med_change", answers={"change": change, "item": name} | ASKED[change] | ({"date": day} if day else {}),
+          ts=f"{sent}T14:30:00Z")
     return phone.run_import(fx.data_root, "desktop")
 
 
-def _list(fx, *names, rid="r-901"):
-    _drop(fx, rid, section="confirm_list", answers={"confirmed_items": list(names)})
+def _list(fx, *names, rid="r-901", day="2026-11-20"):
+    _drop(fx, rid, section="confirm_list", answers={"confirmed_items": list(names)}, ts=f"{day}T14:30:00Z")
     return phone.run_import(fx.data_root, "desktop")
 
 
@@ -136,14 +137,104 @@ def test_a_list_whose_old_and_new_name_mean_one_entry_waits(fx, page):
 def test_a_pick_for_a_shared_name_counts_once_and_saves_no_alias(fx, page):
     _item(fx, MET, "Lisinopril", dose=10)
     _item(fx, FAM, "Lisinopril", dose=50, stop="2026-02-01")
-    _answer(fx, "stop", "Lisinopril")
+    _answer(fx, "stop", "Lisinopril", day="2026-01-20")
     shown = page.get("/phone?profile=pa").text
     assert "More than one item on the log has this name" in shown and "Save the alias" not in shown
     assert "Lisinopril (10 mg, since 2026-01-05)" in shown and "Lisinopril (50 mg, since 2026-01-05, stopped 2026-02-01)" in shown
     r = _post(page, action="map", key="lisinopril", item_id=MET)
     assert r.status_code == 303 and r.headers["location"].endswith("msg=phone_mapped_once")
-    assert "the next answer with it waits here too" in page.get(r.headers["location"]).text
+    assert "a later answer that fits more than one of them waits here too" in page.get(r.headers["location"]).text
     assert _from_phone(fx) == [(regimen.STOPPED, MET)] and phone.load_aliases(fx.data_root) == {}
+
+
+def _stopped_and_current(fx):
+    """The ordinary case: stopped on 1 March, and added again on 10 March as an entry of its own."""
+    _item(fx, MET, "Magnesium")
+    _put(fx, regimen.STOPPED, "2026-03-01T09:00:00Z", item_id=MET, date="2026-03-01", precision="day")
+    _put(fx, regimen.ADDED, "2026-03-10T09:00:00Z", item_id=FAM, name="Magnesium", item_kind="rx", ingredients=["Magnesium"])
+    _put(fx, regimen.STARTED, "2026-03-10T09:00:01Z", item_id=FAM, date="2026-03-10", precision="day", dose_amount=500, dose_unit="mg")
+
+
+@pytest.mark.parametrize("alias", [None, MET, FAM])  # an alias of one of them changes nothing
+@pytest.mark.parametrize("change,day,item", [
+    ("stop", "2026-11-20", FAM), ("dose", "2026-11-20", FAM), ("dose", "2026-02-28", MET), ("dose", "2026-03-11", FAM),
+])
+def test_an_answer_goes_to_the_one_on_the_list_on_its_date(fx, change, day, item, alias):
+    """The answer of 28 February was still in the inbox when the stop and the new entry were logged."""
+    _stopped_and_current(fx)
+    if alias:
+        phone.save_alias(fx.data_root, "pa", "Magnesium", alias)
+    assert _answer(fx, change, "Magnesium", day=day, sent=day).queued == 0
+    assert _from_phone(fx) == [(phone.CHANGES[change], item)]
+
+
+@pytest.mark.parametrize("day", ["2026-03-01", "2026-03-05"])  # the stop is the first day it wasn't taken
+@pytest.mark.parametrize("change", ["stop", "dose"])
+def test_an_answer_dated_when_none_was_on_the_list_waits(fx, change, day):
+    _stopped_and_current(fx)
+    assert _answer(fx, change, "Magnesium", day=day).queued == 1 and _from_phone(fx) == []
+
+
+def test_a_start_waits_when_a_stopped_entry_has_the_name_too(fx):
+    _stopped_and_current(fx)
+    assert _answer(fx, "start", "Magnesium").queued == 1 and _from_phone(fx) == []
+
+
+def test_a_start_of_the_only_entry_of_a_name_restarts_it(fx):
+    _item(fx, MET, "Magnesium", stop="2026-03-01")
+    assert _answer(fx, "start", "Magnesium").queued == 0 and _from_phone(fx) == [(regimen.STARTED, MET)]
+
+
+@pytest.mark.parametrize("day,item", [("2026-02-01", MET), ("2026-11-20", FAM)])
+def test_a_list_means_the_one_on_it_on_its_date(fx, day, item):
+    _stopped_and_current(fx)
+    assert _list(fx, "Magnesium", day=day).queued == 0 and _confirmed(fx) == [[item]]
+
+
+def test_a_stop_date_known_to_the_month_fits_both(fx):
+    _item(fx, MET, "Magnesium")
+    _put(fx, regimen.STOPPED, "2026-01-02T09:00:00Z", item_id=MET, date="2026-03", precision="month")
+    _item(fx, FAM, "Magnesium", start="2026-03-10")
+    assert _list(fx, "Magnesium", day="2026-03-20").queued == 1 and _confirmed(fx) == []
+
+
+@pytest.mark.parametrize("day,item", [("2026-11-20", MET), ("2026-12-05", None)])
+def test_a_planned_entry_counts_on_its_planned_days(fx, day, item):
+    _item(fx, MET, "Magnesium")
+    _item(fx, FAM, "Magnesium", start="2026-12-01")
+    _put(fx, regimen.PLANNED, "2026-01-02T09:00:00Z", item_id=FAM, ranges=[{"from": "2026-12-01", "to": "2026-12-10"}])
+    assert phone._Items(fx.data_root).resolve("pa", "Magnesium", "stop", day) == item
+
+
+def test_a_list_waits_when_one_of_the_name_was_never_started(fx):
+    _item(fx, MET, "Magnesium")
+    _item(fx, FAM, "Magnesium", start=None)  # the Form shows it as well
+    assert _list(fx, "Magnesium").queued == 1 and _confirmed(fx) == []
+
+
+def test_one_tick_for_two_waits_even_after_one_name_was_corrected(fx, page):
+    """The Form showed the name once for both; the correction came before the import."""
+    _item(fx, MET, "Magnesium")
+    _item(fx, FAM, "Magnesium")
+    _rename(page, FAM, "Zinc")
+    assert _list(fx, "Magnesium").queued == 1 and _confirmed(fx) == []
+    assert _post(page, action="map", key="magnesium", item_id=MET).status_code == 422
+    assert _list(fx, "Magnesium", "Zinc", rid="r-904").queued == 0 and _confirmed(fx) == [[MET, FAM]]
+
+
+def test_the_form_gets_each_choice_once(fx):
+    """Google refuses a question that holds a choice twice."""
+    for item, name in ((MET, "Magnesium"), (FAM, " magnesium "), (ZINC, "Zinc"), ("it-00000000000000a4", "Other (type it)")):
+        _put(fx, regimen.ADDED, "2026-01-01T09:00:00Z", item_id=item, name=name, item_kind="rx", ingredients=[name])
+    for n, title in enumerate(("Sore zindle", "sore  Zindle", "Other (type it)")):
+        _put(fx, issues.REPORTED, "2026-01-01T09:00:00Z", issue_id=f"is-00000000000000b{n}", issue=title)
+    data = json.loads(phone.write_choices(fx.data_root).read_text(encoding="utf-8"))
+    assert [phone.fold(i["name"]) for i in data["items"]["pa"]] == ["magnesium", "zinc"]
+    assert [phone.fold(t) for t in data["issues"]["pa"]] == ["sore zindle"]
+    lists = [data["body_systems"], data["checkin"]["signs"]["choices"], *data["checkin"]["choices"].values(),
+             *(v for p in data["checkin"]["profiles"].values() for v in p.values())]
+    for v in lists:
+        assert len({phone.fold(x) for x in v}) == len(v)
 
 
 def test_a_saved_alias_doesnt_settle_a_name_two_entries_have(fx, page):
@@ -151,7 +242,7 @@ def test_a_saved_alias_doesnt_settle_a_name_two_entries_have(fx, page):
     _item(fx, FAM, "Lisinopril")
     phone.save_alias(fx.data_root, "pa", "Lisinopril", MET)
     assert _answer(fx, "stop", "Lisinopril").queued == 1 and _from_phone(fx) == []
-    assert "not used: more than one log item has this name" in page.get("/phone?profile=pa").text
+    assert "not used: another log item has this name too" in page.get("/phone?profile=pa").text
 
 
 def test_a_waiting_name_that_entries_only_had_before_may_be_added(fx, page):

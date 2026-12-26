@@ -38,10 +38,11 @@ new one if any; written before the file, so a retry after a failed write
 records the change twice). Either changes what a name means from then on; entries already
 on the log stay as they are. An alias wins over a log item of the same name
 (`phone._Items.resolve`, the one rule for queued and later entries), and the
-page says where that happens. A name that several log items have now is never
-settled by an alias: a pick writes the entries waiting on it and saves none, so
-the next answer waits too, until one of the names is corrected. A list that
-ticks such a name, or whose ticks mean one item twice, can only be dismissed.
+page says where that happens. An alias never settles a name between several log
+items that have it now: a pick writes the entries waiting on it and saves none,
+so a later answer that fits several waits too, until one of the names is
+corrected. A list whose ticks don't each stand for one item
+(`phone._Items.unclear_list`) can only be dismissed.
 
 A queued entry is open until an event `resolves` it or a `phone_dismissed`
 lists it, or its response is on the log already (both machines imported it), so a second submit of the same form finds nothing open and writes
@@ -106,10 +107,15 @@ def _all_names(ev: dict) -> list[str]:
     return [n for n in raw or [] if isinstance(n, str) and n.strip()]
 
 
+def _means(ev: dict, items: phone._Items, profile: str, name: str) -> str | None:
+    """The item a name on this entry means now, as import would find it."""
+    return items.resolve(profile, name, ev.get("change"), ev.get("date"))
+
+
 def _names(ev: dict, items: phone._Items, profile: str) -> list[str]:
     """The names an entry waits on: those that don't resolve now (all of them if every one does, so it stays listed)."""
     names = _all_names(ev)
-    left = [n for n in names if items.resolve(profile, n) is None]
+    left = [n for n in names if _means(ev, items, profile, n) is None]
     return left or names
 
 
@@ -129,13 +135,13 @@ def queue(root: Path, profile: str) -> list[dict]:
 def _resolved(ev: dict, profile: str, items: phone._Items, key: str, item_id: str) -> dict | None:
     """The event import would write for this entry with `key` mapped to `item_id`; None while a name still matches nothing."""
     def pick(name: str) -> str | None:
-        return item_id if phone.fold(name) == key else items.resolve(profile, name)
+        return item_id if phone.fold(name) == key else _means(ev, items, profile, name)
 
     base = {k: v for k, v in ev.items() if k not in ("id", "ts", "kind", "change", "item_name", "item_names")}
     if ev.get("change") == "confirm_list":
         names = _all_names(ev)
         ids = [pick(n) for n in names]
-        if None in ids or _unclear_list(ev, profile, items, ids):
+        if None in ids or items.unclear_list(profile, names, ids, ev.get("date")):
             return None
         return events.new(regimen.CONFIRMED, ev.get("ts"), **base, items=sorted(ids), resolves=ev["id"])
     kind = phone.CHANGES.get(str(ev.get("change")))
@@ -146,17 +152,13 @@ def _resolved(ev: dict, profile: str, items: phone._Items, key: str, item_id: st
     return events.new(kind, items.after_added(profile, item, str(ev.get("ts"))), **base, item_id=item, resolves=ev["id"])
 
 
-def _unclear_list(ev: dict, profile: str, items: phone._Items, ids: list[str | None]) -> bool:
-    """Whether no pick can settle this list: two of its ticks mean one item, or a ticked name is several items' now."""
-    known = [i for i in ids if i is not None]
-    return len(set(known)) < len(known) or any(len(items.named(profile, n)) > 1 for n in _all_names(ev))
-
-
 def _refuse_unclear(holding: list[dict], batch: list[dict], profile: str, items: phone._Items) -> None:
     """Refuse a pick that would put nothing on the log because only unclear lists wait on the name."""
-    if not batch and holding and all(
-        ev.get("change") == "confirm_list" and _unclear_list(ev, profile, items, [items.resolve(profile, n) for n in _all_names(ev)]) for ev in holding
-    ):
+    def unclear(ev: dict) -> bool:
+        names = _all_names(ev)
+        return ev.get("change") == "confirm_list" and items.unclear_list(profile, names, [_means(ev, items, profile, n) for n in names], ev.get("date"))
+
+    if not batch and holding and all(map(unclear, holding)):
         raise UserError("a name on that list fits more than one item, or two of its names mean the same one, so it can't be confirmed here; "
                         "dismiss it, and confirm the list on the Medications page")
 
@@ -297,14 +299,14 @@ def change_alias(root: Path, profile: str, key: str, item_id: str | None, machin
 
 def aliases(root: Path, profile: str) -> list[dict]:
     """The profile's saved aliases, by name: the item each means, the log item of the same name it wins over, if any,
-    and whether several items have the name (`shared`), so that the alias isn't used."""
+    and whether several items have the name (`shared`), so that an alias of one of them isn't used."""
     log = {k: v["name_entered"] for k, v in medications.load(root, profile).items.items() if v["profile"] == profile}
     items = phone._Items(root)
     out = []
     for key, item_id in sorted(phone.load_aliases(root).get(profile, {}).items()):
         over = next((n for k, n in log.items() if phone.fold(n) == key and k != item_id), None)
         out.append({"key": key, "item_id": item_id, "item_name": log.get(item_id), "over": over if item_id in log else None,
-                    "shared": len(items.named(profile, key)) > 1})
+                    "shared": len(now := items.named(profile, key)) > 1 and item_id in now})
     return out
 
 

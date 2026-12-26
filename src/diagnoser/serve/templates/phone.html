@@ -76,7 +76,7 @@
   {% for w in waiting %}
   <div class="maprow">
     <p><strong>{{ w.name }}</strong> <span class="muted">{{ w.count }} entr{{ 'y' if w.count == 1 else 'ies' }} waiting</span></p>
-    {% if w.shared %}<p class="muted">More than one item on the log has this name. Your pick counts for the entries waiting here only. A list that ticked it can't be settled here: dismiss it, and confirm the list on the Medications page.</p>{% endif %}
+    {% if w.shared %}<p class="muted">More than one item on the log has this name. Your pick counts for the entries waiting here only. A list that ticked it for more than one can't be settled here: dismiss it, and confirm the list on the Medications page.</p>{% endif %}
     {% if w.mappable %}
     {% if items %}
     <form method="post" action="/phone/{{ profile }}">
@@ -113,10 +113,10 @@
 <section id="aliases">
   <h2>Saved aliases</h2>
   {% if aliases %}
-  <p class="muted">What each phone name means for this profile. An alias wins over a log item of the same name, but isn't used while more than one has it. A change or removal counts from the next import on; entries already on the log stay as they are.</p>
+  <p class="muted">What each phone name means for this profile. An alias wins over a log item of the same name, but never picks between items that share the name. A change or removal counts from the next import on; entries already on the log stay as they are.</p>
   {% for a in aliases %}
   <div class="maprow">
-    <p><strong>{{ a.key }}</strong> means {% if a.item_name %}{{ a.item_name }}{% else %}<span class="muted">an item that isn't on this profile's log, so it is passed over</span>{% endif %}{% if a.shared %} <span class="tag warn">not used: more than one log item has this name</span>{% elif a.over %} <span class="tag warn">wins over the log item {{ a.over }}</span>{% endif %}</p>
+    <p><strong>{{ a.key }}</strong> means {% if a.item_name %}{{ a.item_name }}{% else %}<span class="muted">an item that isn't on this profile's log, so it is passed over</span>{% endif %}{% if a.shared %} <span class="tag warn">not used: another log item has this name too</span>{% elif a.over %} <span class="tag warn">wins over the log item {{ a.over }}</span>{% endif %}</p>
     {% if items %}
     <form class="inline" method="post" action="/phone/{{ profile }}">
       <input type="hidden" name="action" value="alias_change"><input type="hidden" name="key" value="{{ a.key }}">

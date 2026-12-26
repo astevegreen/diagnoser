@@ -241,7 +241,7 @@ MESSAGES = {
     "row_dropped": ("ok", "Row dropped; Restore brings it back. It takes effect at the next Update database on Setup."),
     "row_restored": ("ok", "Row restored. It takes effect at the next Update database on Setup."),
     "phone_mapped": ("ok", "Alias saved: the waiting entries are on the log, and the next import matches that name."),
-    "phone_mapped_once": ("ok", "The waiting entries are on the log. More than one item has that name, so the next answer with it waits here too. Correct one of the names on the Medications page to end that."),
+    "phone_mapped_once": ("ok", "The waiting entries are on the log. More than one item has that name, so a later answer that fits more than one of them waits here too. Correct one of the names on the Medications page to end that."),
     "phone_added": ("ok", "Item added: the waiting entries are on the log, and the next import matches that name."),
     "phone_alias_changed": ("ok", "Alias changed: the next import takes that name as the item you picked. Entries already on the log stay as they are."),
     "phone_alias_removed": ("ok", "Alias removed: the next import matches that name to a log item of the same name, or queues it here."),
