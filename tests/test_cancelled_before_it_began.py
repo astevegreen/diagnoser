@@ -142,6 +142,8 @@ def test_a_dose_changed_before_the_first_planned_day_was_never_taken(fx, value):
     _put(fx, regimen.CHANGED, CANCELLED, **_of(value), **_mg(5))
     assert _on_brief(fx)["now"] == ["5 mg"]
     assert [h[0] for h in _history(fx)] == ["5 mg"] and len(_rows(fx)) == 1
+    [row] = brief.current(fx.data_root, fx.ctx.cache_db, "pa", LATER)["sections"]["medications"]["rows"]
+    assert (row["since"], row["taking_since"], row["dose_before"]) == (value or brief.NO_START, None, None)  # as typed, and no dose before it
 
 
 # ---- one that was, or may have been, taken stays so ------------------------------------------------------------------
@@ -195,6 +197,15 @@ def _replayed(**stop):
 def test_an_entry_that_does_not_say_when_it_was_saved_reads_as_it_did(stop):
     log = _replayed(**stop)
     assert len(log.effective()) == len(log.effective(LATER)) == 1 and not log.never_taken(LATER)
+
+
+@pytest.mark.parametrize("value", COARSE)
+def test_a_course_with_a_change_dated_after_it_was_saved_reads_by_its_dates_alone(fx, value):
+    """Its days of saving can't be right: a clock was wrong, or it was logged before the page refused such a date."""
+    _planned(fx)
+    _put(fx, regimen.CHANGED, "2026-11-19", **_of("2026-11-28"), **_mg(50))
+    _stop(fx, value)
+    assert _on_brief(fx)["stopped"] == ["50 mg"] and len(_rows(fx)) == 2
 
 
 @pytest.mark.parametrize(("hours", "saved", "never"), [
