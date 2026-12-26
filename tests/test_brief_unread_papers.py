@@ -192,6 +192,17 @@ def test_a_flag_of_punctuation_a_bound_and_another_unit_never_give_an_all_clear(
     assert said in text and (said.startswith("No test") or "is marked outside" not in text)
 
 
+@pytest.mark.parametrize("many", [0, 6])
+def test_a_range_in_another_unit_never_calls_a_result_outside_it(fx, many):
+    other = {"value_num": 5.5, "ref_low": 70.0, "ref_high": 99.0, "ref_text": "70-99 mg/dL", "unit_raw": "mmol/L"}
+    _verified(fx, "e0000000000000a1", lab_results=[
+        _odd("Glucozin", "5.5", **other), _odd("Flagzin", "5.5", **other, flag="H"), *(_odd(f"Virozin {n}", "Detected", value_text="Detected") for n in range(many))])
+    b = _brief(fx)
+    assert [(r["name"], r["flag"]) for r in b["sections"]["labs"]["rows"]] == [("Flagzin", "H")]
+    want = "7 results have a mark or value that the app can't judge, among them" if many else "1 result has a mark or value that the app can't judge"
+    assert f"{want}: Glucozin 5.5 mmol/L, range 70-99 mg/dL." in _box(b) and "Virozin" not in _box(b)
+
+
 @pytest.mark.parametrize(("value", "comparator", "low", "high", "text", "inside"), [
     (14, None, None, 14, "<14", False), (13.9, None, None, 14, "<14", True), (14, None, None, 14, "<=14", True), (14, None, None, 14, "≤ 14", True),
     (14, None, None, 14, "< or = 14", True), (60, None, 60, None, ">60", False), (60, None, 60, None, "≥60", True), (60, None, 60, None, None, False),

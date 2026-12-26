@@ -369,7 +369,14 @@ def _lab_flag(r: dict, added: bool) -> str:
 
 def _outside(r: dict) -> str | None:
     """"H" or "L" for a result outside the range printed with it (standard units where both are known). A `<` or `>` value counts only
-    when every value it allows is outside, the rule the review screen uses (`checks.outside`)."""
+    when every value it allows is outside, the rule the review screen uses (`checks.outside`). A range in another unit tells nothing."""
+    if range_in_another_unit(r["unit_raw"], r["ref_text"]):
+        return None
+    return _beyond(r)
+
+
+def _beyond(r: dict) -> str | None:
+    """`_outside` by the numbers alone, whatever units stand beside them."""
     v, lo, hi = _bounds(r)
     return None if v is None else outside(v, r["comparator"], lo, hi)
 
@@ -587,7 +594,9 @@ def _unjudged(latest: list[dict]) -> list[str]:
     unsure, bare = [r for r in latest if _judged(r) == "unsure"], sum(_judged(r) == "bare" for r in latest)
     out = []
     if unsure:
-        names = f": {'; '.join(_as_printed(r) for r in unsure)}" if len(unsure) <= UNSURE_NAMED else ""
+        many = len(unsure) > UNSURE_NAMED
+        named = "; ".join(_as_printed(r) for r in unsure if not many or _beyond(r))  # a number past a range in another unit is always named
+        names = f"{', among them' if many else ''}: {named}" if named else ""
         out.append(f"{len(unsure)} result{' has' if len(unsure) == 1 else 's have'} a mark or value that the app can't judge{names}.")
     if bare:
         out.append(f"{bare} test{'' if bare == 1 else 's'} came with no flag and no range to compare with, so this page can't say whether "
@@ -751,34 +760,20 @@ def _never_taken(p: dict) -> bool:
     return bool(p["stop_precision"]) and regimen.bounds(*regimen.said_start(p))[0] >= regimen.bounds(p["stop_date"], p["stop_precision"])[1]
 
 
-def _last_taken(ended: list[dict], today: str) -> dict:
-    """The last of an item's ended periods that may have had a day, among those that led up to its stop without a break. A dose put
-    right, or typed by mistake, on the day of the stop had none, so the row gives the one before it; the last when none had any.
-    Every date lies between the ones typed before and after it, and none after today. Planned pieces aren't in that order."""
-    in_order = not any(p["planned_ranges"] for p in ended)
-    starts, stops = [p["start_bounds"][0] for p in ended], [min(p["stop_bounds"][1], today) for p in ended]
-    for n in range(1, len(ended)) if in_order else ():
-        starts[n] = max(starts[n], starts[n - 1])
-    for n in reversed(range(len(ended) - 1)) if in_order else ():
-        stops[n] = min(stops[n], stops[n + 1])
-    at = len(ended) - 1
-    while starts[at] >= stops[at]:
-        if not at or (ended[at - 1]["stop_date"], ended[at - 1]["stop_precision"]) != (ended[at]["start_date"], ended[at]["start_precision"]):
-            return ended[-1]
-        at -= 1
-    return ended[at]
-
-
 def _surely_taken(run: list[dict], at: int) -> bool:
     """Whether the dose of `run[at]` was surely taken for a day or more, by the last day it can have begun and the first it can have
-    ended. A first dose whose start isn't known counts as long taken; a change with no date may have been put right at once."""
-    first = at
-    while first and _dose(run[first - 1]) == _dose(run[at]):
-        first -= 1
-    day, precision = regimen.said_start(run[first])
-    if precision == "unknown":
-        return not run[first].get("by_change")
-    return regimen.bounds(day, precision)[1] < regimen.bounds(run[at]["stop_date"], run[at]["stop_precision"])[0]
+    ended. A first dose with no start date was taken only if it was saved before that day, and its planned dates had begun by then; a
+    change with no date may have been put right at once."""
+    ended = regimen.bounds(run[at]["stop_date"], run[at]["stop_precision"])[0]
+    while True:
+        p = run[at]
+        if regimen.typed_start(p)[1] == "unknown":
+            sure = not p.get("by_change") and "" < p["saved"] < ended and (p["start_date"] or "") < ended
+        else:
+            sure = regimen.bounds(*regimen.said_start(p))[1] < ended
+        if sure or not at or _dose(run[at - 1]) != _dose(p):
+            return sure
+        at -= 1
 
 
 def _since(piece: dict, earlier: list[dict], today: str) -> dict:
@@ -818,6 +813,12 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
     items: dict[str, list[dict]] = {}
     for p in regimen._periods(conn, profile):
         items.setdefault(p["item_id"], []).append(p)
+    log = regimen._cached_log(conn)
+    pieces: dict[str, list[dict]] = {}  # as they stand today: the cache's rows can't know that no stop is dated ahead
+    for p in log.effective(today):
+        if p["stop_precision"] and p["item_id"] in items:
+            ends = {f"{end}_bounds": regimen.bounds(p[f"{end}_date"], p[f"{end}_precision"]) for end in ("start", "stop")}
+            pieces.setdefault(p["item_id"], []).append(items[p["item_id"]][0] | p | ends)
 
     def named(p: dict) -> str:
         return " ".join((p["name_entered"] or "").split()).casefold()
@@ -838,17 +839,16 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
     for item_id, ps in items.items():
         if states.get(item_id) == "planned":
             continue
-        ended = [p for p in ps if p["stop_bounds"] and p["stop_bounds"][0] <= today and p["start_bounds"][0] <= today]
+        ended = [p for p in pieces.get(item_id, ()) if p["stop_bounds"][0] <= today and p["start_bounds"][0] <= today]
         if not ended or again(ps[0]):
             continue
         last = ended[-1]
-        taken = _last_taken(ended, today)
         dated = last["stop_precision"] != "unknown"
         if (last["stop_bounds"][1] if dated else last["start_bounds"][0]) < since:
             continue
         side = "side effect" if last["stopped_for_side_effect"] else ""
         reason = last["stop_reason"] or ""
-        row = {"name": last["name_entered"], "kind": last["kind"], "dose": _dose(taken),
+        row = {"name": last["name_entered"], "kind": last["kind"], "dose": _dose(log.last_taken(item_id, today, last["course"]) or last),
                "stopped": last["stop_date"], "precision": last["stop_precision"], "last_planned_day": regimen.planned_last_day(last),
                "reason": (f"{reason} (side effect)" if reason and side else reason or side) or None}
         at = min(last["stop_bounds"][1], today)
