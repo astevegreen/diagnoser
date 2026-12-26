@@ -52,11 +52,18 @@ in the inbox for the next run.
 
 Items are named by their label on the Form. The name resolves to an item id
 through `mappings/aliases.json` (`{"<profile>": {"<alias>": "<item_id>"}}`) and
-then the profile's own items (their names, and those they had before a correction): an
-alias the owner saved by hand wins over an item of the same name, for a queued
-entry and for a later import alike. An alias whose item isn't on the profile's
-log is passed over. A name typed under "Other (type it)" resolves the same way.
-A name that matches neither, or "Other" with none typed, is queued as a
+then the profile's own items: an alias the owner saved by hand wins over an
+item of the same name, for a queued entry and for a later import alike. An
+alias whose item isn't on the profile's log is passed over. An item's name now
+wins over one that another item had before a correction; an earlier name counts
+only when no item has it now and one item alone ever had it. Of several items
+that have the name now, a stop, a dose change or a list means the one that was
+on the list on the answer's date, and none when several or none were; a start
+means none, as it may be a restart of the old one. An alias of one of them
+doesn't change that. A name typed
+under "Other (type it)" resolves the same way. A name that matches nothing or
+several items, a list whose ticks don't each mean an item of their own, or
+"Other" with none typed, is queued as a
 `phone_unmatched` event with the response's fields; it changes nothing on its
 own. The Phone queue page (`phone_queue.py`) resolves
 the queue, and saves and removes aliases with `save_alias` and `remove_alias`,
@@ -279,24 +286,73 @@ class _Items:
     """Each profile's item names and aliases, and what the Form showed (form_choices.json)."""
 
     def __init__(self, root: Path):
-        self.names: dict[str, dict[str, str]] = {}
+        self.current: dict[str, dict[str, str]] = {}  # profile -> item -> its name now, folded
+        self.earlier: dict[str, dict[str, set[str]]] = {}  # profile -> a folded name -> the items that ever had it
         self.on_log: dict[str, set[str]] = {}
         self.added: dict[tuple[str, str], str] = {}  # (profile, item) -> when it went on the log
         for profile, ev in events.read(root, (regimen.ADDED, regimen.RENAMED)):
             name, item = ev.get("name"), ev.get("item_id")
-            if isinstance(name, str) and isinstance(item, str):
-                self.names.setdefault(profile, {})[fold(name)] = item  # an earlier name still finds it: a phone may show the old Form
+            if isinstance(name, str) and name.strip() and isinstance(item, str):
+                if (item in self.on_log.get(profile, ())) != (ev["kind"] == regimen.RENAMED):
+                    continue  # as the replay: a correction needs its item first, and an item goes on the log once
+                self.current.setdefault(profile, {})[item] = fold(name)
+                self.earlier.setdefault(profile, {}).setdefault(fold(name), set()).add(item)
                 if ev["kind"] == regimen.RENAMED:
                     continue
                 self.on_log.setdefault(profile, set()).add(item)
                 self.added.setdefault((profile, item), str(ev.get("ts", "")))
         self.aliases = load_aliases(root)
+        self.root = root
 
-    def resolve(self, profile: str, name: str) -> str | None:
+    def resolve(self, profile: str, name: str, change: str | None = None, day: str | None = None) -> str | None:
+        """The one item the name means, or None: an answer is never given to one of several.
+
+        Of several items that have the name now, only the one that `fitting` finds for the answer (its `change` and
+        its `day`) is meant, and an alias of one of them doesn't count: it would send every answer about the others
+        to its item. Else an alias wins, as the owner's own answer, then the item that has the name now. A
+        name nobody has now finds the only item that ever had it: a phone may still show the Form from before a
+        correction."""
         key = fold(name)
         if key == OTHER:
             return None
-        return self.alias(profile, name) or self.names.get(profile, {}).get(key)  # an alias is the owner's own answer, so it wins
+        now = self.named(profile, name)
+        if len(now) > 1:
+            fits, saved = self.fitting(profile, name, change, day), self.alias(profile, name)
+            return None if len(fits) != 1 else saved if saved and saved not in now else fits[0]
+        found = now or self.earlier.get(profile, {}).get(key, ())
+        return self.alias(profile, name) or (next(iter(found)) if len(found) == 1 else None)
+
+    def named(self, profile: str, name: str) -> list[str]:
+        """The items that have this name now."""
+        return [i for i, n in self.current.get(profile, {}).items() if n == fold(name)]
+
+    def fitting(self, profile: str, name: str, change: str | None, day: str | None) -> list[str]:
+        """The items of this name an answer can be about: for a stop, a dose or a list, those on the list on the
+        answer's day (`_listed`); for a start, every one, since only the person knows whether they restart the old one."""
+        now = self.named(profile, name)
+        return self._listed(now, day, change) if change in ("stop", "dose", "confirm_list") and isinstance(day, str) else now
+
+    def _listed(self, items: list[str] | set[str], day: str, change: str) -> list[str]:
+        """Those that may have been taken on `day`, a planned one on its planned days only. A list may also mean one that
+        was never started: the Form shows it. The log is read afresh, as an import adds to it."""
+        log = regimen.replay(events.read(self.root, regimen.EVENT_KINDS))
+        started = {p["item_id"] for p in log.periods}
+        taken = {p["item_id"] for p in log.effective() if regimen.bounds(p["start_date"], p["start_precision"])[0] <= day
+                 and (p["stop_precision"] is None or regimen.bounds(p["stop_date"], p["stop_precision"])[1] > day)}
+        return [i for i in items if i in taken or (change == "confirm_list" and i not in started)]
+
+    def unclear_list(self, profile: str, names: list[str], ids: list[str | None], day: str | None) -> bool:
+        """Whether a list's ticks (`ids`: what each means) don't each stand for one item. The Form shows a name that two
+        items have once, so a tick that fits two, or that an unticked item on the list had until a correction, doesn't."""
+        known = [i for i in ids if i is not None]
+        if len(set(known)) < len(known) or any(len(self.fitting(profile, n, "confirm_list", day)) > 1 for n in names):
+            return True
+        had: set[str] = set()
+        for n in names:
+            ever, saved = self.earlier.get(profile, {}).get(fold(n), set()), self.alias(profile, n)
+            had |= ever if saved is None or saved in ever else set()  # an alias of something else says what the tick means
+        left = [i for i in had if i not in known and i not in {x for n in names for x in self.named(profile, n)}]
+        return bool(left and isinstance(day, str) and self._listed(left, day, "confirm_list"))
 
     def alias(self, profile: str, name: str) -> str | None:
         """The item on the profile's log that the name is a saved alias of, if any."""
@@ -417,10 +473,10 @@ def to_events(resp: dict, items: _Items, scrub: Scrubber, hold: bool = False) ->
         if not isinstance(ticked, list) or not all(isinstance(t, str) for t in ticked):
             raise _Bad("the Form showed no current list for this profile")
         ticked = [t.strip() for t in ticked if t.strip() and t.strip().casefold() != EMPTY_LIST]
-        ids = [items.resolve(resp["profile"], t) for t in ticked]
-        if hold or None in ids:  # the list the responder saw no longer matches the log: the owner sorts it out
+        ids = [items.resolve(resp["profile"], t, "confirm_list", day) for t in ticked]
+        if hold or None in ids or items.unclear_list(resp["profile"], ticked, ids, day):  # the list the responder saw no longer matches the log: the owner sorts it out
             return [events.new("phone_unmatched", ts, **base, change="confirm_list", date=day, item_names=[scrub(t) for t in ticked])]
-        return [events.new("regimen_list_confirmed", ts, **base, date=day, items=sorted(set(ids)))]
+        return [events.new("regimen_list_confirmed", ts, **base, date=day, items=sorted(ids))]
     change = _text(a, "change", True)
     if change not in CHANGES:
         raise _Bad("unknown medication change")
@@ -436,7 +492,7 @@ def to_events(resp: dict, items: _Items, scrub: Scrubber, hold: bool = False) ->
     key = "item"
     if fold(name) == OTHER and (typed := _text(a, "other")):
         key, name = "other", typed
-    item = None if hold else items.resolve(resp["profile"], name)
+    item = None if hold else items.resolve(resp["profile"], name, change, when)
     if item is None:
         shown = _text(_scrubbed({"name": a[key]}, scrub), "name")  # from the whole answer: `name` may be cut inside an identifier
         return [events.new("phone_unmatched", ts, **base, change=change, item_name=shown, **fields)]
@@ -613,6 +669,13 @@ def _own_words(root: Path, tokens: list[str]) -> dict[str, dict[str, list[str]]]
     return {p: v for p, v in active_words(root, keep=lambda w: not scrub.survivors(w, free_text=True)).items() if p in tokens}
 
 
+def _once(rows: list, name=lambda r: r) -> list:
+    """The rows with each name once, as `fold` matches them, and none that is the Form's own "Other (type it)": Google
+    refuses a question that holds a choice twice, and then no list on the Form is refreshed."""
+    seen = {OTHER}
+    return [r for r in rows if (key := fold(name(r))) not in seen and not seen.add(key)]
+
+
 def write_choices(root: Path) -> Path | None:
     """Refresh inbox/form_choices.json for the Form's dropdowns. None, with the file left as it was, while an event file
     can't be opened: the Form's medication list is confirmed from it, and must not lack an item without a word."""
@@ -623,8 +686,8 @@ def write_choices(root: Path) -> Path | None:
     tokens = sorted(t for t in profiles if re.fullmatch(PROFILE, t))
     from diagnoser.issues import active_systems, active_titles
 
-    data = {"version": VERSION, "profiles": tokens, "items": current_items(root),
-            "issues": {p: v for p, v in active_titles(root).items() if p in tokens},
+    data = {"version": VERSION, "profiles": tokens, "items": {p: _once(v, lambda i: i["name"]) for p, v in current_items(root).items()},
+            "issues": {p: _once(v) for p, v in active_titles(root).items() if p in tokens},
             "checkin": checkin_form.choices_payload({p: v for p, v in active_systems(root).items() if p in tokens},
                                                     _own_words(root, tokens)),
             "body_systems": [s.label for s in history_form.SYSTEMS],  # the New issue section's choices

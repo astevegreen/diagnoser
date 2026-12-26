@@ -64,7 +64,7 @@ def test_an_unmatched_entry_shows_with_its_name_and_count(fx):
     r = _client(fx).get("/phone")
     assert r.status_code == 200 and "<script" not in r.text.lower()
     assert "Mag glycinate" in r.text and "2 entries waiting" in r.text
-    assert phone_queue.queue(fx.data_root, "pa") == [{"key": "mag glycinate", "name": "Mag glycinate", "count": 2, "mappable": True}]
+    assert phone_queue.queue(fx.data_root, "pa") == [{"key": "mag glycinate", "name": "Mag glycinate", "count": 2, "mappable": True, "shared": False}]
     listed = _client(fx).get("/records").text
     assert 'href="/phone"' in listed or 'href="/phone?' in listed
 

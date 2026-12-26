@@ -25,7 +25,10 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
   - Update every computer: an older version doesn't know the allergies you add there.
 - **Medications page:**
   - **Correct the name** of an entry. Its history, dates and links stay, and safety rules still know it by the earlier name. Update every computer before you correct a name: an older version doesn't know the correction.
+  - **Two entries with one name:** a stop, dose change or list from the phone goes to the one that was on your list on that date. If that fits both, or it is a start, it waits on the Phone queue page for you to say which one it means. Before, it went to the entry added last. The phone Form shows such a name once.
   - **Adding a medicine asks "Are you taking this now?"** One you take now is on the current list even when you don't know since when.
+    - The start date of an entry that isn't marked as taken is empty now, not today's date.
+    - A form that can't be saved keeps what you typed.
   - "Last taken before" is now **Date you stopped**, with what it means beside it: the first day you no longer took it.
 - **Make your backup key and restore a backup on the page,** under Encrypted backup on Setup. Neither needs a typed command any more.
   - The key is shown once and used only after you paste it back and say you kept it. Diagnoser doesn't keep it: if you lose it, nobody can open your backups.
