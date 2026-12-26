@@ -179,40 +179,50 @@ def standing(keyed: list[tuple[tuple, str, dict]]) -> set[tuple[str, str]]:
 
     - what an `UNDONE` event names: `answer`, the id of an answer, with any other answer to the same question made before
       it, and `log`, the ids of the medicine entries that answer wrote. The log and the red flags are then as if the answer
-      had never been given. An undo that would take away an item that another entry still names (made on another machine
-      before the undo reached it) is void as a whole: nothing the person logged is lost to it;
+      had never been given. The same answer given on another machine that hadn't seen the undo goes with it, whichever clock
+      was ahead and however many there are; one given since, by a machine that had, says so (`again`, the ids of the answers
+      taken back before it) and counts. An undo that would take away an item that another entry still names (made on another
+      machine before the undo reached it) is void as a whole: nothing the person logged is lost to it;
     - the same change written twice for one question, by two machines that hadn't seen each other's: the first stands."""
     out: set[tuple[str, str]] = set()
     if not any(ev.get("kind") == UNDONE or ev.get("reconciles") for _k, _who, ev in keyed):
         return out
-    live: dict[tuple, str] = {}  # a change made for a question -> the id of the copy that stands
-    copies: dict[tuple[str, str], set[tuple[str, str]]] = {}
-    before: list[tuple[str, dict]] = []
-    for _key, who, ev in keyed:
-        me = (who, str(ev.get("id")))
-        if ev.get("kind") == UNDONE:
-            ids = {(who, str(i)) for i in (ev.get("answer"), *(ev["log"] if isinstance(ev.get("log"), list) else ())) if i}
-            named = [e for w, e in before if (w, str(e.get("id"))) in ids and _may_undo(e)]
-            asked = {(e.get("key"), e.get("row_key")) for e in named if e["kind"] == _ANSWERED}
-            gone = {(who, str(e.get("id"))) for e in named}
-            gone |= {(who, str(e.get("id"))) for w, e in before if w == who and e.get("kind") == _ANSWERED and (e.get("key"), e.get("row_key")) in asked}
-            gone |= {c for g in gone for c in copies.get(g, ())}
-            gone.discard((who, "None"))  # an event without an id can't be named
-            added = {str(e.get("item_id")) for e in named if e["kind"] == "regimen_item_added"}
-            if added and any(w == who and (w, str(e.get("id"))) not in gone | out and added & _names_item(e) for _k, w, e in keyed):
-                continue
-            out |= gone
-            live = {sig: i for sig, i in live.items() if (who, i) not in gone}
+    may = [(n, who, ev) for n, (_key, who, ev) in enumerate(keyed) if ev.get("id") and _may_undo(ev)]
+    new = {(who, ev.get("item_id")) for _n, who, ev in may if ev["kind"] == "regimen_item_added" and ev.get("reconciles")}
+
+    def said(who: str, ev: dict, item: bool = True) -> tuple | None:
+        """What an event answers a question with; None for one that answers none. Two machines give one new medicine two ids."""
+        its = ev.get("item_id") if item or (who, ev.get("item_id")) not in new else "new"
+        if ev["kind"] == _ANSWERED:
+            return who, json.dumps([ev.get("key"), ev.get("row_key"), ev.get("action"), its])
+        fields = ("reconciles", "kind", "name", "date", "precision", "dose_amount", "dose_unit", "frequency")
+        return (who, json.dumps([its, *(ev.get(f) for f in fields)], sort_keys=True)) if ev.get("reconciles") else None
+
+    for at, (_key, who, undo) in enumerate(keyed):
+        if undo.get("kind") != UNDONE:
             continue
-        if ev.get("reconciles") and ev.get("id") and _may_undo(ev) and ev["kind"] != "regimen_item_added":
-            sig = (who, *(json.dumps(ev.get(f), sort_keys=True) for f in (
-                "reconciles", "kind", "item_id", "date", "precision", "dose_amount", "dose_unit", "frequency")))
-            if sig in live:
-                out.add(me)
-                copies.setdefault((who, live[sig]), set()).add(me)
-            else:
-                live[sig] = me[1]
-        before.append((who, ev))
+        ids = {str(i) for i in (undo.get("answer"), *(undo["log"] if isinstance(undo.get("log"), list) else ())) if i}
+        mine = [(n, ev) for n, w, ev in may if w == who]
+        named = [ev for _n, ev in mine if str(ev["id"]) in ids]
+        asked = {(ev.get("key"), ev.get("row_key")) for ev in named if ev["kind"] == _ANSWERED}
+        alike = {said(who, ev, item=False) for ev in named} - {None}
+        since = [ev for _n, ev in mine if undo.get("answer") in (ev.get("again") or ())]
+        gone = {str(ev["id"]) for n, ev in mine if str(ev["id"]) in ids or not any(ev is s for s in since) and (
+            said(who, ev, item=False) in alike or n < at and ev["kind"] == _ANSWERED and (ev.get("key"), ev.get("row_key")) in asked)}
+        added = {str(ev.get("item_id")) for _n, ev in mine if str(ev["id"]) in gone and ev["kind"] == "regimen_item_added"}
+        held = {i for _k, w, ev in keyed if w == who and str(ev.get("id")) not in gone and (w, str(ev.get("id"))) not in out for i in added & _names_item(ev)}
+        if held & {str(ev.get("item_id")) for ev in named}:
+            continue
+        # a copy of the item that something else names stays, with what was written of it
+        out |= {(who, str(ev["id"])) for _n, ev in mine if str(ev["id"]) in gone and str(ev.get("item_id")) not in held}
+    live = set()
+    for _n, who, ev in may:
+        what = said(who, ev)
+        if (who, str(ev["id"])) in out or what is None or ev["kind"] in ("regimen_item_added", _ANSWERED):
+            continue
+        if what in live:
+            out.add((who, str(ev["id"])))
+        live.add(what)
     return out
 
 

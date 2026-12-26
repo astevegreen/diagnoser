@@ -9,9 +9,8 @@ paper says, what the list says, and what the person can answer. All that one pap
 - **No, keep my list** leaves the log as it is (`dismiss`);
 - **Decide later** writes nothing: the question stays on the Medications page and on Home's to-do list.
 
-A Yes is offered only when the paper points to one entry on the list and one change. When it may mean any of several entries
-(one medicine in two strengths, and a dose that is neither's), the question has `picks`: the Yes counts only with the entry the
-person picks. When the paper itself says two things, there is no Yes: the question says what each side says, and leaves it.
+A Yes is offered only when all the paper says about the medicine plainly means one change to one entry. Otherwise the
+question quotes the paper's lines and the person says which it is (`choose`), with nothing picked for them.
 An answer just given can be taken back (`medications.undo`).
 
 A question's `kind`:
@@ -21,8 +20,10 @@ A question's `kind`:
 - `again`, `start`: the paper has it as taken, and the list has it as stopped, or without a start;
 - `earlier`: the paper has it as taken before the list's start;
 - `new`, `past`: a medicine that isn't on the list, taken or stopped by the paper;
+- `choose`: the paper isn't plain. `choices` holds what the person may say, each a question of its own to fill in: `stop`,
+  `change` or `again` of an entry (the person picks which, where there are several), `new` or `past` for another medicine, `link` for one already listed;
 - `keep`: the paper and the list differ about a time that one new entry can't settle, such as a dose before the
-  latest change, or the paper says two things that don't fit together. It has no Yes;
+  latest change. It has no Yes;
 - `unnamed`: a prescription on the list that no checked paper names.
 
 What fills a form is only what the paper states outright: a dose or a frequency that can be read two ways is left empty
@@ -59,8 +60,19 @@ def _groups(rows: list[dict]) -> list[list[dict]]:
 
 
 def build(rows: list[dict], log: regimen.Log, today: str) -> list[dict]:
-    """One question per medicine for the queue's open rows (an agent's proposals aside), in the queue's order."""
-    return [_question(group[0], log, today) for group in _groups(rows)]
+    """The questions the queue's open rows make (an agent's proposals aside), those about one medicine together, the latest
+    paper first. Earlier starts are asked one at a time: each older paper has one."""
+    out = []
+    for group in _groups(rows):
+        early = [r for r in group if str(r.get("claim")).startswith("earlier:")]
+        for r in group:
+            if r in early[1:] or (r in early and len(group) > len(early)):
+                continue
+            q = _question(r, log, today)
+            if any(o["doc_date"] == r["doc_date"] and o["doc_id"] != r["doc_id"] and r["doc_date"] for o in group):
+                q["text"] += " Another paper of the same day says something else about it."
+            out.append(q)
+    return out
 
 
 def one(rows: list[dict], key: str, log: regimen.Log, today: str) -> dict | None:
@@ -77,12 +89,18 @@ def refill(q: dict, form: dict) -> dict:
     """A question whose answer was refused, with what the person had typed in place of the paper's."""
     from diagnoser.dates import resolve_date_form
 
-    if form.get("key") != q["key"] or form.get("action") not in ("reconcile_update", "reconcile_add"):
+    if form.get("key") != q["key"] or form.get("action") not in ("reconcile_update", "reconcile_add", "reconcile_link"):
         return q
+    if q["kind"] == "choose":
+        return q | {"choices": [_typed(c, form, resolve_date_form) | {"open": True} if c["kind"] == form.get("choice") else c for c in q["choices"]]}
+    return _typed(q, form, resolve_date_form) if form["action"] != "reconcile_link" else q
+
+
+def _typed(q: dict, form: dict, date_of) -> dict:
     typed = {k: str(form.get(k) or "") for k in ("dose_amount", "dose_unit", "frequency", "name", "item_kind", "stop_reason", "side_effect", "item_id")}
-    date = resolve_date_form(form, "date")
+    date = date_of(form, "date")
     if q["kind"] == "past":
-        typed |= {"start": date, "date": resolve_date_form(form, "stop_date")}
+        typed |= {"start": date, "date": date_of(form, "stop_date")}
     else:
         typed["date"] = date
     return q | {"pre": q["pre"] | typed}
@@ -93,13 +111,21 @@ def _dose_words(amount: str, unit: str, freq: dict | None) -> str:
     return " ".join(x for x in (amount, unit, label) if x)
 
 
+def _called(raw: str) -> str:
+    """A paper's name for a medicine, without a strength that is said beside it. A bare number stays: it may be part of the name."""
+    name, amount, unit = dosetext.split_name(raw)
+    return raw if amount and not unit else name
+
+
 def _line_words(line: dict, first: bool = True) -> str:
     """What one line of a paper says of a medicine, dose and all."""
     raw = line["name_raw"] or ""
-    name = reconcile.plain_name(raw)
+    name = _called(raw)
     amount, unit = dosetext.stated(reconcile.dose_said(raw, line["dose_raw"], line["sig_raw"]), line["sig_raw"])
     own = ", ".join(x for x in (line["dose_raw"], line["sig_raw"]) if x)
     dose = _dose_words(amount, unit, dosetext.often(line["dose_raw"], line["sig_raw"])) if amount else f"\u201c{own}\u201d" if own else ""
+    if amount and dosetext.rate(line["dose_raw"], line["sig_raw"]) and not dosetext.often(line["dose_raw"], line["sig_raw"]):
+        dose += f" (\u201c{own}\u201d)"  # how often is asked about, so its words are said
     if line["context"] == "stopped":
         return f"says {name}{' ' + dose if dose else ''} was stopped"
     verb = {"started": "says you started", "prescribed": "says you were prescribed"}.get(line["context"], "lists")
@@ -148,7 +174,7 @@ def _asked(row: dict, log: regimen.Log, today: str) -> dict:
     freq = dosetext.often(row["dose_raw"], row["sig_raw"])
     label = next((k for k, v in regimen.FREQUENCIES.items() if v and v == freq), "")
     own_words = ", ".join(x for x in (row["dose_raw"], row["sig_raw"]) if x)
-    name = reconcile.plain_name(raw)
+    name = _called(raw)
     day = row["doc_date"] or ""
     item = log.items.get(row["item_id"] or "")
     q = {
@@ -159,7 +185,7 @@ def _asked(row: dict, log: regimen.Log, today: str) -> dict:
                    "doc_date": day if row.get("claim") else None},
         "units_iu": row.get("units_iu"), "units_iu_several": row.get("units_iu_several"),
         "pre": {"dose_amount": amount, "dose_unit": unit, "frequency": label, "date": day},
-        "own_words": own_words, "often_unsaid": not label, "list_often": "", "match": None, "picks": [], "why": "", "linkable": False,
+        "own_words": own_words, "often_unsaid": not label, "list_often": "", "match": None, "picks": [], "choices": [], "why": "",
     }
     paper = f"This paper, dated {day}," if day else "This paper"
     several = _all_said(paper, row)
@@ -177,44 +203,29 @@ def _asked(row: dict, log: regimen.Log, today: str) -> dict:
         whole = dosetext.split_name(raw)
         # a strength that isn't one dose ("5/325 mg") stays in the name: dropping it would lose it
         q["pre"]["name"] = name if amount or whole[1] or whole[0] == raw else raw
-        q["match"] = reconcile.match_item({k: v for k, v in log.items.items() if v["profile"] == _profile(row)}, {"name": raw})
+        match = reconcile.match_item({k: v for k, v in log.items.items() if v["profile"] == _profile(row)}, {"name": raw})
+        # offered as the same one only when it is called the same: "Losartan-HCTZ" isn't Losartan
+        q["match"] = match if match and reconcile.product(log.items[match]["name_entered"]) == reconcile.product(raw) else None
         q |= {"title": name}
         said = several or f"{paper} {_line_words(row)}."
         if row.get("unclear"):
-            return q | {"kind": "keep", "text": f"{said} It isn\u2019t on your list.", "ask": "", "linkable": True,
-                        "why": "The paper says more than one thing about it, so there is no single entry to offer. If you take it, you can add it yourself."}
+            return _choose(q, row, log, today, f"{said} It isn\u2019t on your list.", [])
         if row["context"] == "stopped":
             return q | {"kind": "past", "text": f"{said} It isn\u2019t on your list.", "ask": "Do you want to add it as a medicine you took before?"}
         return q | {"kind": "new", "text": f"{said} It isn\u2019t on your list.", "ask": "Do you take it now?"}
 
     q["title"] = q["item_name"] or name
-    unclear = "The paper says more than one thing about it, so there is no single change to offer."
-    if row.get("picks"):
+    if row.get("unclear"):
+        entries = [i for i in row["about"] if i in log.items]
         q["title"] = name
-        kinds = {i: _kind(row, i, log, q, today)[0] for i in row["picks"] if i in log.items}
-        entries = [_entry(log, i, today) for i in kinds]
         said = several or f"{paper} {_line_words(row)}."
-        text = f"{said} Your list has {_listed(entries)}." if entries else said
-        can = {k for k in kinds.values() if k != "keep"}
-        if len(can) != 1:
-            return q | {"kind": "keep", "text": text, "ask": "", "why": "The paper doesn\u2019t say which entry it means."}
-        (kind,) = can
-        many = len(entries) > 1
-        ask = {"change": "Is one of them now this dose?" if many else "Is that your new dose?",
-               "stop": "Have you stopped one of them?" if many else "Have you stopped it?",
-               "earlier": "Did you start one of them earlier than your list says?" if many else "Did you start it earlier than your list says?",
-               "start": "Do you take one of them now?" if many else "Do you take it now?",
-               "again": "Are you taking one of them again now?" if many else "Are you taking it again now?"}[kind]
-        return q | {"kind": kind, "text": text, "ask": ask, "picks": [e for e in entries if kinds[e["item_id"]] == kind]}
+        return _choose(q, row, log, today, f"{said} Your list has {_listed([_entry(log, i, today) for i in entries])}." if entries else said, entries)
 
     if item is None:
         return q | {"kind": "keep", "text": several or f"{paper} {_line_words(row)}.", "ask": ""}
     kind, more = _kind(row, item["item_id"], log, q, today)
     same_name = fold(name) in {fold(reconcile.plain_name(q["item_name"])), fold(q["item_name"])}
     it = "it" if same_name else q["item_name"]
-    if row.get("unclear"):
-        return q | {"kind": "keep", "text": f"{several or paper + ' ' + _line_words(row) + '.'} Your list has {_listed([_entry(log, item['item_id'], today)])}.",
-                    "ask": "", "why": unclear}
     if row["kind"] == "dose_mismatch":
         then = more
         has = _dose_text(then)
@@ -246,9 +257,59 @@ def _asked(row: dict, log: regimen.Log, today: str) -> dict:
     return q | {"kind": "keep", "text": f"{said} Your list says you weren\u2019t taking {it} on that day.", "ask": ""}
 
 
+def _choose(q: dict, row: dict, log: regimen.Log, today: str, text: str, about: list[str]) -> dict:
+    """What a paper says that isn't plainly one change, quoted, with what the person may say of it. Each choice is a question
+    of its own to fill in. It holds only what the paper states: a dose when its lines give one and the entries' can be
+    compared with it, a date when a line says what the choice says."""
+    lines = row.get("lines") or [row]
+    stops, taken = [x for x in lines if x["context"] == "stopped"], [x for x in lines if x["context"] != "stopped"]
+    began = q["doc_date"] if any(x["context"] in _BEGAN for x in taken) else ""
+    doses = {dosetext.stated(reconcile.dose_said(x["name_raw"] or "", x["dose_raw"], x["sig_raw"]), x["sig_raw"]) for x in taken}
+    amount, unit = doses.pop() if len(doses) == 1 else ("", "")
+    often = {next((k for k, v in regimen.FREQUENCIES.items() if v and v == dosetext.often(x["dose_raw"], x["sig_raw"])), "") for x in taken}
+    dose = {"dose_amount": amount, "dose_unit": unit, "frequency": often.pop() if len(often) == 1 else ""}
+    none = {"dose_amount": "", "dose_unit": "", "frequency": ""}
+    names = {reconcile.product(x["name_raw"] or ""): x["name_raw"] or "" for x in taken or stops}
+    raw = next(iter(names.values())) if len(names) == 1 else ""  # two names on the paper: the person types the one they mean
+    given = dosetext.split_name(raw)
+    pre_new = {"name": given[0] if given[1] and given[2] else raw}
+    own = ", ".join(dict.fromkeys(", ".join(p for p in (x["dose_raw"], x["sig_raw"]) if p) for x in taken if x["dose_raw"] or x["sig_raw"]))
+    base = q | {"asked": "choose", "own_words": own, "title": q["title"], "text": "", "ask": "", "open": False}
+
+    def pick(kind: str, label: str, ids: list[str]) -> dict:
+        entries = [_entry(log, i, today) for i in ids]
+        last = [next((p for p in reversed(log.periods) if p["item_id"] == i), {}) for i in ids]
+        got = dosetext.read(f"{amount} {unit}") if amount else None
+        # another name's dose, or one that can't be held against the list's, is left for the person to fill in
+        fits_all = got and not row.get("near") and all(p.get("dose_amount") is None or dosetext.base_unit(p.get("dose_unit")) in {u for _v, u in got} for p in last)
+        date = q["doc_date"] if kind == "stop" and stops or kind == "change" and taken else began if kind == "again" else ""
+        return base | {"kind": kind, "label": label, "item_id": ids[0], "picks": entries if len(entries) > 1 else [],
+                       "pre": (dose if fits_all else none) | {"date": date}}
+
+    on = [i for i in about if i in log.open]
+    away = [i for i in about if i not in log.open]
+    one = f" {log.items[about[0]]['name_entered']}" if len(about) == 1 else " one on my list"
+    choices = []
+    if on:
+        choices += [pick("stop", f"I stopped{one}", on), pick("change", f"I take{one}, at another dose", on)]
+    if away:
+        choices.append(pick("again", f"I take{one} now", away))
+    another = "a different medicine" if about else "a medicine"
+    if taken:
+        choices.append(base | {"kind": "new", "label": f"It is {another} to add to my list", "picks": [],
+                               "pre": (none if about and not row.get("near") else dose) | pre_new | {"date": began}})
+    if stops and (not taken or not about):
+        choices.append(base | {"kind": "past", "label": f"It is {another} that I took before", "picks": [], "pre": none | pre_new | {"date": q["doc_date"]}})
+    if not about:
+        choices.append(base | {"kind": "link", "label": "It is one on my list, under another name", "picks": [], "pre": {}})
+    return q | {"kind": "choose", "text": text, "ask": "What is right?", "pre": none | {"date": ""}, "choices": choices,
+                "why": "The paper may mean a different medicine from the one on your list." if row.get("near") else
+                "The paper doesn\u2019t plainly say one thing to change, so nothing is picked for you."}
+
+
 def _kind(row: dict, item_id: str, log: regimen.Log, q: dict, today: str) -> tuple[str, object]:
-    """(what a row asks of one entry, what the list says of it): "keep" when no one entry in the log could settle it."""
-    day, at = q["doc_date"], q | {"item_id": item_id}
+    """(what a row asks of its entry, what the list says of it): "keep" when no one entry in the log could settle it."""
+    day, at = q["doc_date"], q
     state, piece = log.state(item_id, today)
     mine = [p for p in log.periods if p["item_id"] == item_id]
     if row["kind"] == "dose_mismatch":
