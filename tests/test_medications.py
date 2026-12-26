@@ -289,7 +289,7 @@ def _brief_doses(fx):
     conn = sqlite3.connect(":memory:")
     try:
         build(conn, fx.data_root)
-        items = brief._medications(conn, "pa", brief.LIMITS | {"medications": 20})["rows"]
+        items = brief._medications(conn, "pa", brief.LIMITS)["rows"]
     finally:
         conn.close()
     return [i["dose"] for i in items if i["name"] == "Laterol"]

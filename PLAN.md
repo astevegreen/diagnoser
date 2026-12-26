@@ -625,7 +625,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - allergies and test-confirmed negatives (owner, 13a); the stated allergies first, then the suspected ones, each marked "(not confirmed)" in full;
   - open possibilities: hypotheses marked "considering", each with its evidence for and against;
   - 3–5 prioritized questions, drafted through `brief questions`.
-- **Rendering:** Jinja HTML, then headless Edge to PDF. A test checks it is one page. Every recorded allergy prints whole, so a brief with many of them runs to another page (25 Dec 2026).
+- **Rendering:** Jinja HTML, then headless Edge to PDF. A test checks it is one page. Every current medicine (name, dose and how often) and every recorded allergy prints whole, so a brief with many of them runs to another page, and the other sections, cut first, are then back at their normal length (25 Dec 2026). Save as PDF and `brief render` refuse while papers changed since the last rebuild.
 - **The appendix:** the cited original pages, appended with PyMuPDF.
 
 **M5: follow-up scanner (c).**
@@ -897,7 +897,7 @@ People keep more than clinic records: their own notes, and summaries from an AI 
   - the Claude Code hook denies commands naming a denied path;
   - the Antigravity hook denies `view_file`, `write_to_file`, `grep_search` and `run_command` on a denied path.
 - **Brief:**
-  - it fits on one page, unless the allergies or a dose need more: every recorded allergy prints, whole;
+  - it fits on one page, unless the current medicines and allergies need more: every one of them prints, whole;
   - it shows open possibilities and test-confirmed negatives.
 - **Form import:**
   - an unknown responder is quarantined;

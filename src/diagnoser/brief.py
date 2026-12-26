@@ -39,7 +39,8 @@ Three steps, each its own function so tests can run them apart:
      carry no free text, so the text and page are read from `follow_ups`.
      Without a hook, `assemble` reads the table itself.
 
-   Each section but the allergies is capped (`LIMITS`); what is left out is counted. Every recorded allergy is listed, whole:
+   Each section but the current medicines and the allergies is capped (`LIMITS`); what is left out is counted. Every
+   current medicine is listed with its whole name, dose and how often (`_dose`). Every recorded allergy is listed, whole:
    its name, each different reaction and severity, and how many papers record it (`_merged`). Every row that came from a document page cites it, and the
    cited pages are numbered A1, A2, ... in the order the brief cites them. A row of a text or tabular document cites its
    lines under one label per document ("A3, lines 12-14"), and the label's entry in `cited` lists every run of lines
@@ -59,10 +60,10 @@ Three steps, each its own function so tests can run them apart:
 
 **One page:** wrapped doses and flags make the page's height depend on the text, so
 `render` prints it, counts the pages, and while there are two or more prints
-again at the next step of `FITS`: smaller type first, then fewer rows, the
-medications last. No step takes away an allergy. Allergies or a dose that no
-step holds stay whole, on as many pages as they need, and the count in the
-summary says so.
+again at the next step of `FITS`: smaller type first, then fewer rows of the
+other sections. No step takes away a current medicine or an allergy. When they
+need a second page anyway, the last step gives the other sections their normal
+rows and type back, and the count in the summary says how many pages it is.
 
 **Two range views** (`trends.VIEWS`, PLAN §6.5 M6). `printed`, the default, lists each lab result against the range
 printed with it, as the brief always has. `set` shows the owner's set range instead, from the verdicts `rebuild`
@@ -106,6 +107,7 @@ import time
 import tomllib
 from collections.abc import Callable
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
@@ -138,19 +140,21 @@ TITLES = {
 COMPUTED_FLAG = "computed: outside printed range"
 # Every history answer an issue can have: no body system asks more questions than this.
 HISTORY_ALL = max(len(history_form.questions_for(k)) for k in (None, *history_form.BY_KEY))
-# Rows shown per section, so the brief stays one page where it can. Allergies have no cap, here or in `FITS`. `history` is the
+# Rows shown per section, so the brief stays one page where it can. Current medicines and allergies have no cap, here or
+# in `FITS`: a doctor who sees some of them can prescribe what clashes with the rest. `history` is the
 # answers shown under each issue, the first ones in the Issues page's order.
 # `possibility_refs` is the refs shown on each side (for, against) of one open possibility.
-LIMITS = {"issues": 4, "history": HISTORY_ALL, "labs": 8, "medications": 10, "stopped": 5, "negatives": 5, "possibilities": 4,
+LIMITS = {"issues": 4, "history": HISTORY_ALL, "labs": 8, "stopped": 5, "negatives": 5, "possibilities": 4,
           "possibility_refs": 4, "open_loops": 5}
-# What `render` tries in turn until the brief prints on one page: (type size in points, caps that replace `LIMITS`').
+# What `render` tries in turn until the brief prints on one page: (type size in points, caps that replace `LIMITS`'). The
+# last one is for a brief that needs more pages anyway: nothing is gained by cutting it, so it is the normal one again.
 _FEWER = {"issues": 3, "history": 12, "labs": 6, "stopped": 3, "negatives": 4, "possibilities": 3, "possibility_refs": 3,
           "open_loops": 3}
 _FEWEST = {"issues": 2, "history": 6, "labs": 4, "stopped": 0, "negatives": 3, "possibilities": 2, "possibility_refs": 2,
            "open_loops": 2}
 FITS: tuple[tuple[float, dict[str, int]], ...] = (
     (8, {}), (7.5, {}), (7, {}), (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST | {"stopped": 2}), (6.5, _FEWEST),
-    (6.5, _FEWEST | {"medications": 7}), (6.5, _FEWEST | {"medications": 4}),
+    (8, {}),
 )
 # The longest possibility label the brief prints: a model-written label has no length limit (`differential_record`),
 # and the cell wraps, so a longer one is cut, ending in "…", to keep the page to one sheet.
@@ -202,6 +206,8 @@ SET_STALE = ("the database doesn't hold every set-range decision yet, or a birth
 
 PANELS_STALE = ("the database doesn't hold every panel decision yet, so an open loop could name the wrong report; run Update "
                 "database on Setup (or `uv run diagnoser rebuild`) and try again")
+PAPERS_STALE = ("papers were added, changed or taken away since the database was last updated, so an allergy or a result could be "
+                "missing or out of date; run Update database on Setup (or `uv run diagnoser rebuild`) and try again")
 
 # The open-loops source, in the shape of M5's scanner (`followups.open_loops`): (cache connection,
 # profile token, today, closed (doc_id, row) pairs) -> [{"doc_id", "row", "due_by", ...}, ...]; an entry's
@@ -561,21 +567,39 @@ def ranges_line(brief: dict) -> str:
     return f"Ranges: my set range{f' ({keys})' if keys else ''}; {DAGGER} lab's printed range, no set range"
 
 
+def _dose(p: dict) -> str:
+    """A period's dose and how often, whole. The Medications page's own text shortens an amount past six digits ("1e+06")
+    and has words only for the forms' choices, while the log takes any number of times a day or of days between."""
+    from diagnoser.regimen import FREQUENCIES
+
+    def number(n: float) -> str:
+        said = f"{Decimal(str(n)):f}"
+        return said.rstrip("0").rstrip(".") if "." in said else said
+
+    freq = json.loads(p["frequency"] or "{}")
+    text = freq.pop("text", None)
+    often = next((label for label, choice in FREQUENCIES.items() if choice == freq), None)
+    if not often and freq:
+        often = f"{number(freq['per_day'])} times a day" if "per_day" in freq else f"every {number(freq['every_days'])} days"
+    amount = None if p["dose_amount"] is None else number(p["dose_amount"])
+    return " ".join(x for x in (amount, p["dose_unit"], ", ".join(x for x in (often, text) if x)) if x) or "dose not given"
+
+
 def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int], open_reconciliation: int | None = None,
                  today: str | None = None) -> dict:
-    """The current medications: open periods, and a planned course only inside its planned dates (`regimen.current`)."""
+    """The current medications: open periods, and a planned course only inside its planned dates (`regimen.current`).
+    Every one is listed, whatever the `limits`, which cut only the stopped ones."""
     from diagnoser import regimen
-    from diagnoser.medications import _dose_text
 
     if not _has_table(conn, "regimen_periods"):
-        return _section([], limits["medications"], available=False) | {"open_reconciliation": 0}
+        return _section([], None, available=False) | {"open_reconciliation": 0}
     today = today or date.today().isoformat()
     current = [p for p in regimen._periods(conn, profile) if regimen.current(p, today)]
     current.sort(key=lambda p: (p["name_entered"] or "").casefold())
     # `until`: a planned course's last day in the range it is in today; None without a plan, or when a logged stop ends it first.
-    rows = [{"name": p["name_entered"], "kind": p["kind"], "dose": _dose_text(p), "since": p["start_date"] or "date unknown",
+    rows = [{"name": p["name_entered"], "kind": p["kind"], "dose": _dose(p), "since": p["start_date"] or "date unknown",
              "until": regimen.planned_last_day(p)} for p in current]
-    out = _section(rows, limits["medications"])
+    out = _section(rows, None)
     n = open_reconciliation or 0
     if open_reconciliation is None and _has_table(conn, "reconciliation_items"):
         (n,) = conn.execute(
@@ -602,7 +626,6 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
     isn't stopped; and none never taken, which has no period. A stop known to its month or year counts when it may fall in
     those months, and one with no date only when the medicine was started in them. The reason is the log's own."""
     from diagnoser import regimen
-    from diagnoser.medications import _dose_text
 
     since = _months_before(today, STOPPED_MONTHS)
     items: dict[str, list[dict]] = {}
@@ -636,7 +659,7 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
             continue
         side = "side effect" if last["stopped_for_side_effect"] else ""
         reason = last["stop_reason"] or ""
-        row = {"name": last["name_entered"], "kind": last["kind"], "dose": _dose_text(last),
+        row = {"name": last["name_entered"], "kind": last["kind"], "dose": _dose(last),
                "stopped": last["stop_date"], "precision": last["stop_precision"], "last_planned_day": regimen.planned_last_day(last),
                "reason": (f"{reason} (side effect)" if reason and side else reason or side) or None}
         at = min(last["stop_bounds"][1], today)
@@ -1275,12 +1298,13 @@ def paper_allergies(conn: sqlite3.Connection, profile: str) -> list[str]:
 
 def papers_behind(conn: sqlite3.Connection, root: Path, cache_db: Path, profile: str) -> bool:
     """Whether a checked or imported document was added, changed or taken away since the cache was made. By the files' names
-    and times alone, so nothing is opened."""
+    and times alone, so nothing is opened. A time well ahead of this clock (another computer's) tells nothing, as no rebuild would pass it;
+    the few seconds allowed are for the file system's clock, which is finer than ours."""
     held = {d for (d,) in conn.execute(
         "SELECT doc_id FROM documents JOIN profiles USING (profile_id) WHERE token = ? AND status = 'verified'", (profile,))}
     files = {p.stem: p.stat().st_mtime for rel, p in iter_files(root / "verified" / profile) if rel.endswith(".json") and "/" not in rel}
     made, now = cache_db.stat().st_mtime, time.time()
-    return files.keys() != held or any(made < at <= now for at in files.values())
+    return files.keys() != held or any(made < at <= now + 5 for at in files.values())
 
 
 def allergies_now(root: Path, cache_db: Path, profile: str) -> tuple[allergy_log.Standing, list[str]]:
@@ -1360,14 +1384,22 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
     """Assemble, render and save the brief with its appendix, less the `hidden` sections, its labs in the range `view`.
     Returns the PDF's path and counts. A second brief on the same day replaces the first, and its `brief.json` records
     the view it was made in (`range_view`). In the set view it also holds the brief as agents may see it (`FOR_AGENTS`),
-    the only part of it `brief show` prints."""
+    the only part of it `brief show` prints. Refuses, with nothing written, while papers changed since the cache was made
+    (`papers_behind`), as `current` does for a late log entry."""
     from diagnoser.pdflib import pymupdf
+    from diagnoser.trends import open_cache
 
     view = check_view(view)
     today = today or date.today().isoformat()
     folder = export_dir(cfg.data_root, profile, today)
     who = identity(cfg.data_root, profile)  # into the HTML only: brief.json stays without it
     extra = {}
+    if (conn := open_cache(cache_db)) is not None:  # with none, `current` says so
+        try:
+            if papers_behind(conn, cfg.data_root, cache_db, profile):
+                raise UserError(PAPERS_STALE)
+        finally:
+            conn.close()
     said, _papers = allergies_now(cfg.data_root, cache_db, profile)
     if view == "set":  # at the full caps: the step that fits the owner's page follows the owner's verdicts
         extra = {FOR_AGENTS: current(cfg.data_root, cache_db, profile, today, open_loops, None, hidden, view, agents=True, said=said)}

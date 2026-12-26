@@ -7,7 +7,7 @@
 <style>
 /* One Letter page; the content box (190 x 257 mm) also fits A4. A medication's name and dose,
    a lab's flag, everything of an allergy and an issue's history line wrap, so none is ever cut off; the questions wrap too; every other cell is one line, cut with an ellipsis when it is too long.
-   `render` picks the type size and the row caps that keep it to one page, unless the allergies need more. */
+   `render` picks the type size and the row caps that keep it to one page, unless the current medicines and allergies need more. */
 @page { size: Letter; margin: 12mm 12mm 10mm 12mm; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
@@ -20,7 +20,7 @@ header .who span { display: inline-block; width: 45mm; border-bottom: 0.5pt soli
 header .who span.dob { width: 22mm; }
 header .meta { text-align: right; color: #333; font-size: 7pt; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 section { margin: 0 0 1.8mm 0; break-inside: avoid; }
-section#allergies { break-inside: auto; }
+section#medications, section#allergies { break-inside: auto; }
 tr { break-inside: avoid; }
 h2, h3 { break-after: avoid; }
 h2 { font-size: {{ size + 1 }}pt; margin: 0 0 0.6mm 0; padding: 0.3mm 1mm; background: #e8e8e4; }
@@ -92,7 +92,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   </form>
   <span class="note">This is today's brief as it would print. Save as PDF adds the cited pages after it and keeps a copy under Briefs; Print (or Ctrl+P) prints this page only.</span>
   {% if brief.papers_behind %}
-  <span class="note stale" role="status"><b>This preview is out of date.</b> Papers were added or changed since the database was last updated, so an allergy or a result may be missing here. Run Update database on <a href="/setup">Setup</a>, then update the preview.</span>
+  <span class="note stale" role="status"><b>This preview is out of date.</b> Papers were added or changed since the database was last updated, so an allergy or a result may be missing here, and Save as PDF is refused. Run Update database on <a href="/setup">Setup</a>, then update the preview.</span>
   {% endif %}
   {% if brief.range_stale %}
   <span class="note stale" role="status">The database doesn't hold every set-range decision yet, or a birth date or sex changed since, so the set ranges here may be out of date, and Save as PDF is refused in this view. Run Update database on <a href="/setup">Setup</a>, then update the preview.</span>
@@ -162,7 +162,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   {% if sec.rows %}
   {# A planned last day needs a wider date column, taken from the two that wrap. #}
   <table>{{ cols([37, 9, 39, 15] if sec.rows | selectattr("until") | list else [39, 9, 41, 11]) }}
-    <tr><th>Name</th><th>Kind</th><th>Dose</th><th>Since</th></tr>
+    <thead><tr><th>Name</th><th>Kind</th><th>Dose</th><th>Since</th></tr></thead>
     {% for r in sec.rows %}
     <tr><td class="full">{{ r.name }}</td><td>{{ r.kind }}</td><td class="full">{{ r.dose }}</td><td>{{ r.since }}{% if r.until %}<br>until {{ r.until }}{% endif %}</td></tr>
     {% endfor %}
@@ -173,7 +173,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <h3>Stopped in the last 6 months, no longer taken</h3>
   {% if sec.stopped.rows %}
   <table>{{ cols([31, 9, 24, 17, 19]) }}
-    <tr><th>Name</th><th>Kind</th><th>Dose before</th><th>Stopped</th><th>Reason</th></tr>
+    <thead><tr><th>Name</th><th>Kind</th><th>Dose before</th><th>Stopped</th><th>Reason</th></tr></thead>
     {% for r in sec.stopped.rows %}
     <tr><td class="full">{{ r.name }}</td><td>{{ r.kind }}</td><td class="full">{{ r.dose }}</td><td class="full">{% if r.last_planned_day %}after {{ r.last_planned_day }}, its last planned day{% elif r.precision == "day" %}{{ r.stopped }}{% elif r.precision == "month" %}{{ r.stopped }}, day not known{% elif r.precision == "year" %}{{ r.stopped }}, month not known{% else %}date not known{% endif %}</td><td class="full">{{ r.reason or "" }}</td></tr>
     {% endfor %}

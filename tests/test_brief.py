@@ -513,10 +513,11 @@ def test_missing_edge_is_a_clean_error(tmp_path, monkeypatch):
     assert "Edge wasn't found" in str(exc.value) and str(tmp_path) not in str(exc.value)
 
 
-def _stuff(fx):
-    """More of everything than the page shows, with long names, so the caps are what keeps it to one page."""
+def _stuff(fx, meds=6):
+    """More of everything than the page shows, with long names, so the caps are what keeps it to one page; the current
+    medicines and allergies, which all print, are few enough for one page."""
     long = "Extended-release combination supplement with an unusually long printed name"
-    for i in range(brief.LIMITS["medications"] + 6):
+    for i in range(meds):
         item = f"it-{i:016x}"
         _ev(fx, regimen.ADDED, f"2026-01-01T09:{i:02d}:00Z", item_id=item, name=f"{long} {i}", item_kind="supplement")
         _ev(fx, regimen.STARTED, f"2026-01-01T10:{i:02d}:00Z", item_id=item, date="2021-03", precision="month", dose_amount=500,
@@ -524,7 +525,7 @@ def _stuff(fx):
     _verified(fx, "e000000000000001",
               lab_results=[_lab(f"{long} test {i:02d}", 500, 30, 400) for i in range(brief.LIMITS["labs"] + 5)],
               allergies=[{"substance": f"{long} {i}", "reaction": "rash and swelling of the hands", "severity": "moderate",
-                          "basis": "clinician", "page": 1} for i in range(5)],  # all of them print, so few enough for one page
+                          "basis": "clinician", "page": 1} for i in range(5)],
               follow_ups=[{"page": 1, "text": f"{long}: repeat in three months and compare with the earlier result {i}",
                            "due_by": f"2026-0{1 + i % 9}-01"} for i in range(brief.LIMITS["open_loops"] + 4)])
     # A later report that may answer the two loops printed at the tightest fit, so both print their second line.
@@ -674,7 +675,7 @@ NEEDS_EDGE = pytest.mark.skipif(
 @NEEDS_EDGE
 @pytest.mark.slow
 def test_the_brief_prints_to_one_page_with_edge(bfx):
-    _stuff(bfx)
+    _stuff(bfx, meds=3)
     run_rebuild(bfx.ctx, bfx.cfg)
     _later_tables(bfx, n=8)
     brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", [("Is it worth asking " * 12)[:195] + f" {i}?" for i in range(5)], TODAY)
@@ -706,16 +707,15 @@ def _long_doses(fx, n=12):
 
 @NEEDS_EDGE
 @pytest.mark.slow
-def test_long_doses_wrap_and_the_brief_stays_one_page_with_edge(bfx):
+def test_long_doses_wrap_and_print_whole_on_as_many_pages_as_they_need_with_edge(bfx):
     _stuff(bfx)
     _long_doses(bfx)
     _later_tables(bfx, n=8)
     path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
-    assert n["brief_pages"] == 1
     with pymupdf.open(path) as doc:
-        flat = "".join(doc[0].get_text().split())
+        flat = "".join("".join(doc[i].get_text() for i in range(n["brief_pages"])).split())
     rows = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))["sections"]["medications"]["rows"]
-    assert rows and flat.count("ENDOFDOSE") == len(rows)
+    assert len(rows) == 19 and flat.count("ENDOFDOSE") == 12  # 6 and vitamin D beside them
     assert all("".join(r["dose"].split()) in flat for r in rows)
 
 
@@ -773,20 +773,24 @@ def test_render_tightens_until_one_page(bfx, monkeypatch):
     assert n["labs"] == 10 and {p.name for p in path.parent.iterdir()} == {"brief.pdf", "brief.html", "brief.json"}
 
 
-def test_a_brief_no_step_fits_stays_whole_and_says_so(bfx, monkeypatch):
+def test_a_brief_no_step_fits_is_the_normal_one_again_and_says_how_long_it_is(bfx, monkeypatch):
+    _verified(bfx, "e000000000000001", lab_results=[_lab(f"Enzyme {i:02d}", 500, 30, 400) for i in range(9)])
+    run_rebuild(bfx.ctx, bfx.cfg)
     sizes = []
     monkeypatch.setattr(brief, "html_to_pdf", _pages_pdf([2] * len(brief.FITS), sizes))
-    _, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
-    assert n["brief_pages"] == 2 and len(sizes) == len(brief.FITS)
+    path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    assert n["brief_pages"] == 2 and len(sizes) == len(brief.FITS) and sizes[-2:] == ["6.5", "8"]
+    labs = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))["sections"]["labs"]
+    assert (len(labs["rows"]), labs["more"]) == (brief.LIMITS["labs"], 2)  # cutting them further gained nothing
+    assert "+2 more not shown" in (path.parent / brief.HTML).read_text(encoding="utf-8")
     assert "2 brief page(s)" in brief.summary("pa", n)
 
 
-def test_medications_are_the_last_to_lose_rows():
-    caps = [brief.LIMITS | extra for _, extra in brief.FITS]
+def test_each_step_cuts_more_until_the_last_which_is_the_normal_brief():
+    caps = [brief.LIMITS | extra for _, extra in brief.FITS[:-1]]
     for key in brief.LIMITS:
         assert [c[key] for c in caps] == sorted((c[key] for c in caps), reverse=True)
-    cut = [c for c in caps if c["medications"] < brief.LIMITS["medications"]]
-    assert cut and all(c[k] == brief._FEWEST[k] for c in cut for k in brief._FEWEST)
+    assert brief.FITS[-1] == brief.FITS[0] == (8, {})
 
 
 # ---- the CLI ----------------------------------------------------------------------------
