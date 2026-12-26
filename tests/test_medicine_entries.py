@@ -153,6 +153,14 @@ def test_answers_that_dont_fit_together_are_refused_and_kept_on_the_form(fx, pag
     assert not _log(fx).items
 
 
+def test_one_taken_before_may_have_stopped_inside_its_planned_dates(fx, page):
+    plan = {"plan_from_1": "2020-01-01", "plan_to_1": "9999-01-01"}
+    assert _add(page, name="Famotidine", taking_now="past", stop_date=TODAY, **plan).status_code == 422  # not before today
+    assert _add(page, name="Atorvastatin", taking_now="past", stop_date="2020-02-01", **plan).status_code == 303
+    log = _log(fx)
+    assert [log.state(i, TODAY)[0] for i in log.items] == [None] and not log.open
+
+
 def test_one_not_begun_may_be_planned_from_a_later_day(fx, page):
     assert _add(page, name="Atorvastatin", taking_now="no", plan_from_1="9998-01-01", plan_to_1="9999-01-01").status_code == 303
     log = _log(fx)

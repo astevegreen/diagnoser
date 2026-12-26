@@ -498,7 +498,7 @@ def test_reconcile_add_refuses_saved_phone_alias_name(pfx):
     before = events.read(pfx.data_root, regimen.EVENT_KINDS + (reconcile.ANSWERED,), "pa")
     r = _post(_client(pfx), {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg",
                              "name": "Omeprazole", "item_kind": "otc"})
-    assert r.status_code == 422 and "saved phone alias" in r.text
+    assert r.status_code == 422 and "already uses that name" in r.text
     assert events.read(pfx.data_root, regimen.EVENT_KINDS + (reconcile.ANSWERED,), "pa") == before
 
 

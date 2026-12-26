@@ -92,7 +92,7 @@ def full(demo):
 def readable(full, monkeypatch):
     """`full`, with every document read in and nothing waiting on the phone: a miss is a real "nothing found"."""
     monkeypatch.setattr(search, "_not_read_in", lambda *a: (0, 0))
-    monkeypatch.setattr(phone_queue, "page_model", lambda *a: {"waiting": [], "notes": []})
+    monkeypatch.setattr(phone_queue, "page_model", lambda *a: {"answers": [], "waiting": [], "notes": []})
     return full
 
 
@@ -469,7 +469,7 @@ def test_documents_not_read_in_and_phone_entries_are_said(full, monkeypatch):
     assert re.search(r"\d+ documents of this person aren't read in yet, so their words can't be found\.", text)
     assert re.search(r"2 documents have no person picked yet, so they aren't searched for anyone\.", text)
     monkeypatch.setattr(search, "_not_read_in", lambda *a: (1, 0))
-    monkeypatch.setattr(phone_queue, "page_model", lambda *a: {"waiting": [1], "notes": []})
+    monkeypatch.setattr(phone_queue, "page_model", lambda *a: {"answers": [], "waiting": [1], "notes": []})
     text = _miss(full)
     assert "1 document of this person isn't read in yet, so its words can't be found." in text
     assert "1 phone entry waits for you and isn't searched." in text and "No match in what is read in so far" in text
@@ -489,7 +489,7 @@ def test_a_staged_file_that_cannot_be_read_is_said(full):
 
 def test_nothing_found_with_the_real_count(full, monkeypatch):
     """Every document on the list read in, by the count itself and not a stand-in."""
-    monkeypatch.setattr(phone_queue, "page_model", lambda *a: {"waiting": [], "notes": []})
+    monkeypatch.setattr(phone_queue, "page_model", lambda *a: {"answers": [], "waiting": [], "notes": []})
     path = full.data_root / "private" / "inventory.json"
     held = json.loads(path.read_text(encoding="utf-8"))
     path.write_text(json.dumps(held | {"documents": {}}), encoding="utf-8")

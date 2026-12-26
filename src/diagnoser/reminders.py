@@ -70,7 +70,7 @@ def _queued(root: Path, log: regimen.Log, profile: str) -> set[str]:
     out = set()
     for ev in entries:
         due = _due(ev.get("date")) if ev.get("change") == "start" else None
-        if due is None or items.resolve(profile, ev["item_name"], "start", ev.get("date")) in log.open:
+        if due is None or items.resolve(profile, ev["item_name"], "start", ev.get("date"), ev.get("ts")) in log.open:
             continue
         name = phone.fold(ev["item_name"])
         stopped = any(o.get("change") == "stop" and phone.fold(o["item_name"]) == name and ev["date"] <= str(o.get("date")) <= due

@@ -575,7 +575,7 @@ def run(state, root: Path | None, profile: str, pats: list[re.Pattern], today: s
         answer.notes.append({"text": f"{n} document{' has' if n == 1 else 's have'} no person picked yet, so {'it isn' if n == 1 else 'they aren'}'t searched for anyone.",
                              "href": "/inventory", "link": "Inventory"})
     waiting = _attempt(state, answer, "Phone entries waiting for you", lambda: phone_queue.page_model(root, profile))
-    if waiting and (n := len(waiting["waiting"]) + len(waiting["notes"])):
+    if waiting and (n := len(waiting["answers"]) + len(waiting["waiting"]) + len(waiting["notes"])):
         answer.notes.append({"text": f"{n} phone entr{'y waits' if n == 1 else 'ies wait'} for you and {'isn' if n == 1 else 'aren'}'t searched.",
                              "href": f"/phone?profile={profile}", "link": "Phone queue"})
 

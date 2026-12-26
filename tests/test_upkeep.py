@@ -399,7 +399,7 @@ def test_the_phone_link_opens_the_person_with_something_waiting(demo, monkeypatc
     from diagnoser import phone_queue
 
     monkeypatch.setattr(phone_queue, "page_model",
-                        lambda root, token: {"waiting": [1] if token == "pb" else [], "notes": []})
+                        lambda root, token: {"answers": [], "waiting": [1] if token == "pb" else [], "notes": []})
     _, c = _client(demo)
     c.cookies.set(PROFILE_COOKIE, "pa")
     row = _rows(_get(c, upkeep.PATH))["/phone"]

@@ -40,7 +40,7 @@ Technical, no owner decision needed:
   The direction for the next build: after Verify, show all the paper's medicine lines beside the person's list, say which are word for word the same, and let the person make each change themselves, with no Yes worked out by the app. "metFORMIN (GLUCOPHAGE) 500 MG tablet" should count as Metformin, since otherwise a hospital list of ten medicines raises ten questions.
 - [ ] **A paper that uses a name from before a correction.** Medications lists it as not on the log, with "It is already on the log as" to link it. The comparison with the papers (`reconcile.py`) knows an entry by its present name and its drug code only.
 - [ ] **An undo made by a build with the questions.** `feat/medicine-questions` can undo an answer (`reconciliation_undone`). This build passes that entry over, so a dose or stop undone there counts again here. No such build was handed out; the next one needs an undo that an older version can read, or a warning to update every computer first.
-- [ ] **Two entries with the same name.** The add form on Medications allows a second one. The phone Form shows the name once, so a list that ticks it for two current entries can't be confirmed from the phone. The comparison with the papers takes one of them. Both should be told apart, or the second refused as a correction to a taken name is.
+- [ ] **Two entries with the same name.** The add form on Medications allows a second one. The phone Form shows the name once, so a list that ticks it for two current entries can't be confirmed from the phone, and the Phone queue page shows such an answer for the person to settle on Medications. Medications can't take all of them: a dose change dated before a later one or after a stop, a start of one being taken, or a list as of a past day. The comparison with the papers takes one of them. Both should be told apart, or the second refused as a correction to a taken name is.
 
 ### Safety rules (21 Dec 2026, `feat/safety-rule-drafts`)
 
@@ -292,7 +292,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - [x] **A page for queued phone entries and aliases.** Done 1 Dec 2026 (#54): a page lists the `phone_unmatched` events `import` queues (an item name that matches no log entry or alias, or a ticked "current list" name that no longer matches), and maps each to an item, saving the alias in `mappings/aliases.json`, or dismisses it. Before it, nothing showed them and nothing wrote the aliases file.
 - [x] **"Add a new item" from the phone queue.** Done 2 Dec 2026 (#68): the queue adds the item and maps the entry in one step.
 - [x] **A page to view, change or remove a saved alias.** Done 2 Dec 2026 (#68).
-- [x] **Alias versus log-name precedence.** Done 2 Dec 2026 (#68): an alias the owner saved by hand wins over a log name, for queued and later entries alike.
+- [x] **Alias versus log-name precedence.** Done 2 Dec 2026 (#68): an alias the owner saved by hand wins over a log name, for queued and later entries alike. Reversed 25 Dec 2026: an entry's own name wins, and a pick against it settles only what waits, since a corrected name could otherwise send answers to the wrong medicine.
 - [x] **`backup` doesn't run the phone import first.** Done 1 Dec 2026 (#50): `backup` imports the inbox before it archives. `backup.import_inbox` was still the M0 stub (PLAN §4.4 says backup imports first), so phone JSON left in `inbox/phone/` wasn't imported before the archive was taken.
 
 ## From M2a RxNav (30 Nov 2026)
