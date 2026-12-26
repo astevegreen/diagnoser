@@ -39,7 +39,8 @@ ON_HOME = 3  # the papers Home names; the rest are behind one link
 CHANGED = "these papers changed since you opened the page. Look at them again, then press the button"
 
 _WAYS = {**dict.fromkeys(("h", "hh", "hu", "hi", "high"), "high"), **dict.fromkeys(("l", "ll", "lu", "lo", "low"), "low")}
-_SIGNS = str.maketrans({**dict.fromkeys("↑⇑⇈⬆▲△🔺", " high "), **dict.fromkeys("↓⇓⇊⬇▼▽🔻", " low ")})
+# Not the hollow △ and ▽, which some labs print for a change since the last test.
+_SIGNS = str.maketrans({**dict.fromkeys("↑⇑⇈⬆▲🔺", " high "), **dict.fromkeys("↓⇓⇊⬇▼🔻", " low ")})
 # Words a lab prints with "high" or "low" that leave it high or low. Any other word ("high normal", "high risk") may not.
 # "A" (abnormal) and "C" (critical) are how a lab shortens two of them beside an H or an L.
 _STRONGER = frozenset({"critical", "critically", "crit", "c", "very", "extremely", "abnormal", "abnormally", "a", "panic", "alert", "flag"})

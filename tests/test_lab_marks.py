@@ -69,7 +69,7 @@ def _forms(page: str, profile="pa") -> list[dict]:
     ("HIGH OUT OF RANGE", "high"), ("Low, out of range", "low"), ("Abnormal high", "high"), ("L", "low"), ("LL", "low"), ("low", "low"), ("Very low", "low"), ("[L]", "low"),
     ("A", None), ("AA", None), ("Abnormal", None), ("*", None), ("Critical", None), ("C", None), ("Positive", None), ("N", None), ("Normal", None), ("", None),
     (None, None), ("High normal", None), ("High risk", None), ("not high", None), ("H/L", None), ("!", None), ("LOW-RISK", None), (5, None),
-    ("Low normal", None), ("Above low normal", None), ("Below high normal", None), ("Out of range", None), ("↑↓", None), ("A C", None), ("Hi risk", None),
+    ("Low normal", None), ("Above low normal", None), ("Below high normal", None), ("Out of range", None), ("↑↓", None), ("A C", None), ("Hi risk", None), ("△", None), ("▽", None),
 ])
 def test_only_a_printed_mark_with_a_direction_counts(flag, way):
     assert lab_marks.way(flag) == way
