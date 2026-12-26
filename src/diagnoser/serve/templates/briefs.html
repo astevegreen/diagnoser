@@ -170,7 +170,7 @@
 <p>What was recorded from it. The brief marks each one "(not confirmed)" and leaves out its severity, unless you corrected that line:</p>
 <ul class="dash-list">{% for r in doc.unsure_rows %}<li><span>{{ said(r) }}</span></li>{% endfor %}</ul>
 {% else %}
-<p>No other allergy that needs checking was recorded from it, but the file may hold one.</p>
+<p>No {{ "other " if doc.waiting }}allergy that needs checking was recorded from it, but the file may hold one.</p>
 {% endif %}
 <p>If you have the file, put it in the inbox and press <a href="/setup#step-import_rebuild">Import inbox &amp; Garmin</a>: what differs then shows here. If you don't, compare with the list your clinic or its portal shows. <a href="/review/{{ profile }}/{{ doc.doc_id }}/rows">Drop a line that is wrong</a>, and add below what is missing. Then press the button.</p>
 <div class="setup-btn-row">{{ settle(doc.doc_id, doc.key, "recorded", "I checked these allergies", doc.label) }}</div>

@@ -1,8 +1,10 @@
 """The brief never prints a dose, a date or a "before" that the person didn't enter. Synthetic entries only.
 
-The random test works out what was taken on each day from what was typed, by itself, and compares the brief with it.
+The random test builds, from what was typed alone, histories that fit it (`Typed.histories`), and holds the brief to them: what it
+gives as the dose before must be true in every one, and a date in at least one.
 `DOSE_SEEDS=300 uv run pytest tests/test_brief_doses_typed.py` runs more of it."""
 
+import calendar
 import os
 import random
 from datetime import date, timedelta
@@ -51,7 +53,9 @@ def test_a_stopped_medicine_gives_the_dose_that_was_taken(afx):  # noqa: F811
     item = _add(afx, 1, "Endmed", "2024-01-01", **_mg(5))
     _change(afx, 1, item, "2026-11-28", "day", 50)
     _ev(afx, regimen.STOPPED, "2026-01-06T01:10:00Z", item_id=item, date="2026-11-28", precision="day")
-    assert [r["dose"] for r in _section(afx)["stopped"]["rows"]] == [_dose(5)]
+    twice = _changed(afx, 2, "Todaymed", (5, "2024-01-01", "day"), (50, DAY, "day"), (20, None, "unknown"))  # the 20 no earlier than today
+    _ev(afx, regimen.STOPPED, "2026-01-06T02:10:00Z", item_id=twice, date="2026", precision="year")
+    assert {r["name"]: r["dose"] for r in _section(afx)["stopped"]["rows"]} == {"Endmed": _dose(5), "Todaymed": _dose(5)}
 
 
 def test_a_new_dose_with_no_date_never_gets_the_plan_s_first_day(afx):  # noqa: F811
@@ -76,18 +80,82 @@ def test_a_new_dose_with_no_date_never_gets_the_plan_s_first_day(afx):  # noqa: 
     assert [(p["start_date"], p["dose_amount"]) for p in log.effective() if p["item_id"] == one] == [("2026-11-01", 5), ("2026-11-01", 20)]
 
 
+def _changed(fx, n, name, first, *changes):
+    """A medicine as typed: its first (dose, date, precision), then each change's."""
+    item = _add(fx, n, name, first[1], first[2], **_mg(first[0]))
+    for k, (dose, day, precision) in enumerate(changes, 1):
+        _change(fx, n, item, day, precision, dose, minute=k)
+    return item
+
+
+SLIP = "2026-11-28"
+OLD = (5, "2024-01-01", "day")
+
+
+@pytest.mark.parametrize(("first", "changes", "before"), [
+    (OLD, [(50, None, "unknown"), (5, SLIP, "day")], None), (OLD, [(50, None, "unknown"), (10, SLIP, "day")], None),
+    (OLD, [(50, SLIP, "day"), (10, "2026-11", "month")], None), (OLD, [(50, SLIP, "day"), (10, "2026", "year")], None),
+    (OLD, [(50, "2026-11", "month"), (10, SLIP, "day")], None), (OLD, [(50, "2026", "year"), (10, SLIP, "day")], None),
+    ((50, "2026-11", "month"), [(5, SLIP, "day")], None), ((50, "2026", "year"), [(5, SLIP, "day")], None),
+    ((50, "2026-10", "month"), [(5, SLIP, "day")], 50), ((50, "2025", "year"), [(5, "2026-11", "month")], 50),
+    ((50, None, "unknown"), [(5, SLIP, "day")], 50),  # long taken, since nobody knows when
+    ((50, "2026-11-27", "day"), [(5, SLIP, "day")], 50), (OLD, [(10, "2026-10", "month"), (20, "2026-11", "month")], 10),
+    (OLD, [(5, None, "unknown"), (10, SLIP, "day")], 5),  # the same dose typed again: taken since 2024 either way
+    (OLD, [(50, "2026-11", "month"), (10, "2026-11-01", "day")], 5)])  # the 50 can't have had a day
+def test_the_dose_before_was_surely_taken_for_a_day(afx, first, changes, before):  # noqa: F811
+    _changed(afx, 1, "Slipmed", first, *changes)
+    assert _said(afx)["Slipmed"][3] == (before and _dose(before))
+
+
+@pytest.mark.parametrize("change", [(20, None, "unknown"), (20, "2026", "year"), (20, "2026-11", "month"), (20, "2026-11-10", "day")])
+def test_between_two_planned_ranges_the_next_dose_is_the_newest(afx, change):  # noqa: F811
+    _plan(afx, 1, _changed(afx, 1, "Gapmed", (5, "2026-11-01", "day"), change), ("2026-11-01", "2026-11-20"), ("2026-12-05", "2026-12-25"))
+    assert [(r["dose"], r["next"]) for r in _section(afx)["planned"]["rows"]] == [(_dose(20), "2026-12-05")]
+    assert [(c["dose"], c["next"]) for c in medications.page_model(afx.data_root, "pa", DAY)["planned"]] == [(_dose(20), "2026-12-05")]
+
+
+@pytest.mark.parametrize(("typed", "precision", "since"), [
+    ("2026-11", "month", "2026-11"), ("2026", "year", "2026"), ("2026-10", "month", "2026-11-20"), ("2026-11-05", "day", "2026-11-20")])
+def test_a_change_known_to_its_month_keeps_the_month_in_a_later_planned_range(afx, typed, precision, since):  # noqa: F811
+    _plan(afx, 1, _changed(afx, 1, "Rangemed", (5, "2026-10-01", "day"), (20, typed, precision)), ("2026-10-01", "2026-11-10"), ("2026-11-20", "2026-12-25"))
+    _plan(afx, 2, _changed(afx, 2, "Startmed", (20, typed, precision)), ("2026-10-01", "2026-11-10"), ("2026-11-20", "2026-12-25"))
+    assert _said(afx) == dict.fromkeys(("Rangemed", "Startmed"), (_dose(20), since, None, None))
+    assert [r["since"] for r in medications.page_model(afx.data_root, "pa", DAY)["current"]] == [since, since]
+
+
+def test_a_change_known_to_its_year_never_dates_the_medicine_from_a_range_ahead(afx):  # noqa: F811
+    _plan(afx, 1, _changed(afx, 1, "Yearmed", (5, "2026-11-10", "day"), (20, "2026", "year")), ("2026-11-10", "2026-12-05"), ("2026-12-20", "2026-12-25"))
+    assert _said(afx)["Yearmed"] == (_dose(20), "2026", None, None)
+
+
 # ---- the random test ---------------------------------------------------------------------------------------------
 
 
+TODAY, LONG_AGO, FAR = date.fromisoformat(DAY), date(2000, 1, 1), date(2100, 1, 1)
+ONE = timedelta(days=1)
+
+
+def _span(text):
+    """The first and last day that a typed date can mean, none after today; a first start with no date is long ago."""
+    if text is None:
+        return LONG_AGO, TODAY
+    y, *rest = (int(x) for x in text.split("-"))
+    if len(rest) == 2:
+        return date(y, *rest), date(y, *rest)
+    m, last = (rest[0], rest[0]) if rest else (1, 12)
+    return date(y, m, 1), min(TODAY, date(y, last, calendar.monthrange(y, last)[1]))
+
+
 class Typed:
-    """What a person typed of one medicine, and what was taken each day by it: an entry counts from its day until the next."""
+    """What a person typed of one medicine: its entries [date as typed, dose], a stop's dose None, course by course."""
 
     def __init__(self, fx, n, rnd):
         self.fx, self.n, self.rnd, self.minute = fx, n, rnd, 0
-        self.item = f"it-{n + 0x7000:016x}"
-        self.course: list[list[tuple]] = []  # each course's (day or None, dose), then a stop's (day, None)
-        self.plan: list[tuple[str, str]] = []
-        self.on = date(2025, 10, 1) + timedelta(days=rnd.randrange(200))
+        self.item, self.name = f"it-{n + 0x7000:016x}", f"Med {n if n % 5 else n - 1}"  # some share a name
+        self.course: list[list[list]] = []
+        self.real: list[list[date]] = []  # the days they had in mind, only so that the dates typed fit together
+        self.plan: list[tuple[date, date]] = []
+        self.on = date(2025, 10, 1) + timedelta(days=rnd.randrange(300))
 
     def put(self, kind, **fields):
         self.minute += 1
@@ -95,129 +163,190 @@ class Typed:
         events.append(self.fx.data_root, "pa", "desktop", ev)
         return ev["id"]
 
-    def later(self):
-        """The next entry's day: often the same one, as when a slip is put right."""
-        self.on = min(self.on + timedelta(days=self.rnd.choice([0, 0, 7, 20, 60, 120])), date.fromisoformat(DAY))
-        return self.on.isoformat()
+    def typed(self, day, precisions):
+        precision = self.rnd.choice(precisions)
+        text = {"day": day.isoformat(), "month": day.isoformat()[:7], "year": day.isoformat()[:4], "unknown": None}[precision]
+        return text, {"date": text, "precision": precision}
 
-    def when(self, unknown=0.2):
-        if self.rnd.random() < unknown:
-            return None, {"date": None, "precision": "unknown"}
-        day = self.later()
-        return day, {"date": day, "precision": "day"}
+    def entry(self, kind, dose, precisions, **fields):
+        """The next entry: often on the same day as the one before, as when a slip is put right."""
+        self.on = min(self.on + timedelta(days=self.rnd.choice([0, 0, 1, 7, 20, 60, 120])), TODAY)
+        text, at = self.typed(self.on, precisions)
+        made = self.put(kind, **at, **fields, **(_mg(dose) if dose else {}))
+        if kind == regimen.STARTED:
+            self.course.append([])
+            self.real.append([])
+        self.course[-1].append([text, dose])
+        self.real[-1].append(self.on)
+        return made
 
     def write(self):
-        rnd = self.rnd
-        self.put(regimen.ADDED, name=f"Med {self.n}", item_kind="rx")
+        rnd, some = self.rnd, ["day"] * 4 + ["month", "year"]
+        self.any = ["day"] if rnd.random() < 0.3 else [*some, "unknown"]
+        self.put(regimen.ADDED, name=self.name, item_kind="rx")
         for course in range(rnd.choice([1, 1, 2])):
-            day, at = self.when(0.15 if not course else 0)
-            dose = rnd.choice([5, 10, 20])
-            self.put(regimen.STARTED, **at, **_mg(dose))
-            self.course.append([(day, dose)])
+            self.entry(regimen.STARTED, rnd.choice([5, 10, 20]), self.any if not course else ["day"] if self.any == ["day"] else some)
             self.changes()
-            if course == 0 and rnd.random() < 0.6:
-                day = self.later()
-                stop = self.put(regimen.STOPPED, date=day, precision="day")
-                if rnd.random() < 0.4:
-                    self.put(regimen.STOP_UNDONE, stop_id=stop)
-                    self.changes()
-                    break
-                self.course[-1].append((day, None))
-            else:
+            if course or rnd.random() < 0.4:
                 break
-        if self.course[-1][-1][1] is not None and rnd.random() < 0.4:
-            first = max(self.on - timedelta(days=rnd.choice([0, 5, 30])), date(2025, 10, 1))
-            gap = rnd.random() < 0.5
-            ranges = [(first, date(2026, 11, 10) if gap and first < date(2026, 11, 10) else date(2027, 1, 31))]
-            if ranges[0][1] < date(2026, 11, 30):
-                ranges.append((date(2026, 11, 20), date(2027, 1, 31)))
-            self.plan = [(a.isoformat(), b.isoformat()) for a, b in ranges]
-            self.put(regimen.PLANNED, ranges=[{"from": a, "to": b} for a, b in self.plan])
+            stop = self.entry(regimen.STOPPED, None, self.any)
+            if rnd.random() < 0.3:
+                self.put(regimen.STOP_UNDONE, stop_id=stop)
+                self.course[-1].pop()
+                self.real[-1].pop()
+                self.changes()
+                break
+        self.open = self.course[-1][-1][1] is not None
+        if self.open and rnd.random() < 0.5:
+            self.plan_it()
+        if rnd.random() < 0.25:
+            self.correct()
 
     def changes(self):
         for _ in range(self.rnd.choice([0, 1, 1, 2, 3])):
-            day, at = self.when()
-            dose = self.rnd.choice([5, 10, 20, 50])
-            self.put(regimen.CHANGED, **at, **_mg(dose))
-            self.course[-1].append((day, dose))
+            self.entry(regimen.CHANGED, self.rnd.choice([5, 10, 20, 50]), self.any)
 
-    def unbroken(self) -> list[tuple]:
-        """The entries since the last stop that wasn't followed by a start on the same day."""
-        out: list[tuple] = []
-        for course in self.course:
-            if out and out[-1][1] is None:
-                out = out[:-1] if out[-1][0] == course[0][0] else []
-            out += course
+    def plan_it(self):
+        first = max(self.on - timedelta(days=self.rnd.choice([0, 5, 30, 90])), date(2025, 10, 1))
+        edges = self.rnd.choice([(), (date(2026, 11, 10), date(2026, 11, 20)), (date(2026, 11, 20), date(2026, 12, 5)), (date(2026, 12, 5), date(2026, 12, 20))])
+        last = date(2027, 1, 31)
+        self.plan = [(first, edges[0]), (edges[1], last)] if edges and first <= edges[0] else [(first, last)]
+        self.put(regimen.PLANNED, ranges=[{"from": a.isoformat(), "to": b.isoformat()} for a, b in self.plan])
+
+    def correct(self):
+        """The first start of the last course typed anew: a day from the stop before it to its next entry."""
+        lo = self.real[-2][-1] if len(self.real) > 1 else self.real[-1][0] - timedelta(days=40)
+        hi = self.real[-1][1] if len(self.real[-1]) > 1 else self.real[-1][0]
+        day = lo + timedelta(days=self.rnd.randrange((hi - lo).days + 1))
+        text, at = self.typed(day, ["day"] if self.any == ["day"] else ["day", "day", "month", "year"])
+        self.put(regimen.START_CORRECTED, **at, **({} if self.open else {"past": True}))
+        self.course[-1][0][0] = text
+
+    def breaks(self):
+        """The entries before which there may have been a break, by the two dates alone, so that the brief may count from there: a start
+        that doesn't name the day of the stop before it, and with a gap in the plan a date that isn't a day."""
+        entries, out, first = [e for c in self.course for e in c], [], 0
+        for n, c in enumerate(self.course):
+            if n and (len(c[0][0] or "") < 10 or c[0][0] != entries[first - 1][0]):
+                out.append(first)
+            if n == len(self.course) - 1 and len(self.plan) > 1:
+                out += [first + k for k, (text, _dose_) in enumerate(c) if len(text or "") < 10]
+            first += len(c)
         return out
 
-    def taken(self) -> dict[str, tuple]:
-        """Each day up to today -> its dose, for entries that all have a day."""
-        out: dict[str, int] = {}
-        for n, course in enumerate(self.course):
-            for day, dose in course:
-                d = date.fromisoformat(day)
-                while d.isoformat() <= DAY:
-                    out[d.isoformat()] = dose
-                    d += timedelta(days=1)
-            if n == len(self.course) - 1 and self.plan:
-                for d in [d for d in out if d >= course[0][0] and not any(a <= d <= b for a, b in self.plan)]:
-                    out[d] = None
-        return {d: dose for d, dose in out.items() if dose is not None}
+    def histories(self, kept=0):
+        """Ways the days may have been, each one's stretches [(first day, day after the last, dose)]: the earliest, the latest, one
+        for each entry where all up to it came as late as they can and the rest as early, so that no dose is surely
+        taken only by luck, and some at random. Entries never come before the one typed before them."""
+        entries = [(n, e) for n, c in enumerate(self.course) for e in c]
+        spans = [_span(text) if k or text else (LONG_AGO, LONG_AGO) for k, (_n, (text, _dose_)) in enumerate(entries)]
+        early, late = [a for a, _b in spans], [b for _a, b in spans]
+        for k in range(1, len(spans)):
+            early[k] = max(early[k], early[k - 1])
+        for k in reversed(range(len(spans) - 1)):
+            late[k] = min(late[k], late[k + 1])
+        assert all(a <= b for a, b in zip(early, late)), (self.course, "the entries don't fit together")
+        ways = [early, late]
+        for cut in range(len(spans)):
+            ways.append([late[k] if k <= cut else max(early[k], late[cut]) for k in range(len(spans))])
+            ways.append([early[k] if k <= cut else late[k] for k in range(len(spans))])
+        for _ in range(10):
+            days = []
+            for a, b in zip(early, late):
+                a = max(a, days[-1]) if days else a
+                days.append(a + timedelta(days=self.rnd.randrange((b - a).days + 1)))
+            ways.append(days)
+        return [self.stretches(entries, days, kept) for days in ways]
+
+    def stretches(self, entries, days, kept):
+        out = []
+        for k, ((n, (_text, dose)), a, b) in enumerate(zip(entries, days, [*days[1:], FAR])):
+            planned = [(p, q + ONE) for p, q in self.plan] if n == len(self.course) - 1 and self.plan else [(LONG_AGO, FAR)]
+            for p, q in planned if dose and k >= kept else ():
+                a_, b_ = max(a, p), min(b, q)
+                if a_ >= b_:
+                    continue
+                if out and out[-1][1:] == (a_, dose):
+                    a_ = out.pop()[0]
+                out.append((a_, b_, dose))
+        return out
 
 
-def _day_before(day):
-    return (date.fromisoformat(day) - timedelta(days=1)).isoformat()
-
-
-def _truth(taken):
-    """(dose, since, taking since or None, dose before or None) from the days, or None when nothing is taken today."""
-    if DAY not in taken:
+def _truth(stretches):
+    """(dose, since, taking since, the dose before or None) on `DAY`, or None when nothing is taken then."""
+    at = next((n for n, (a, b, _dose_) in enumerate(stretches) if a <= TODAY < b), None)
+    if at is None:
         return None
-    since = DAY
-    while taken.get(_day_before(since)) == taken[DAY]:
-        since = _day_before(since)
-    first = since
-    while _day_before(first) in taken:
-        first = _day_before(first)
-    before = taken.get(_day_before(since))
-    return (_dose(taken[DAY]), since, first if first != since else None, _dose(before) if before and since >= "2026-05-30" else None)
+    first = at
+    while first and stretches[first - 1][1] == stretches[first][0]:
+        first -= 1
+    return stretches[at][2], stretches[at][0], stretches[first][0], stretches[at - 1][2] if first < at else None
+
+
+def _label(day):
+    return NOT_GIVEN if day == LONG_AGO else day.isoformat()
+
+
+def _date_holds(said, typed, truths):
+    """Whether a date on the brief was typed and may be right, or is a planned first day and right whatever happened."""
+    if said == NOT_GIVEN:
+        return None in typed
+    if said in typed:
+        a, b = _span(said)
+        return any(a <= t <= b for t in truths)
+    return all(_label(t) == said for t in truths)
+
+
+def _check_now(m, row):
+    """Hold a row to the histories; whether there was just one, so that every word was checked."""
+    entries, why = [e for c in m.course for e in c], (m.name, m.course, m.plan, row)
+    ways = [_truth(w) for w in m.histories()]
+    assert all(ways), why
+    dose, since, taking, before = row
+    assert dose == _dose(entries[-1][1]) and {w[0] for w in ways} == {entries[-1][1]}, why
+    if all(len(text or "") == 10 or k == 0 and text is None for k, (text, _d) in enumerate(entries)):  # one history alone: every word must match
+        (way,) = set(ways)
+        recent = way[1] >= date(2026, 5, 30)
+        assert row == (dose, _label(way[1]), _label(way[2]) if way[2] != way[1] else None, _dose(way[3]) if way[3] and recent else None), why
+        return True
+    assert any(_holds(entries, some, since, taking, before) for some in (ways, *([_truth(w) for w in m.histories(k)] for k in m.breaks()))), why
+    return False
+
+
+def _holds(entries, ways, since, taking, before):
+    return all(ways) and (_date_holds(since, {t for t, d in entries if d == entries[-1][1]}, [w[1] for w in ways])
+            and (taking is None or _date_holds(taking, {t for t, d in entries if d}, [w[2] for w in ways]))
+            and (before is None or (since != NOT_GIVEN and {_dose(w[3]) if w[3] else None for w in ways} == {before})))
 
 
 @pytest.mark.parametrize("seed", range(SEEDS))
 def test_the_brief_says_what_was_typed_and_nothing_else(afx, seed):  # noqa: F811
     rnd = random.Random(seed)
-    meds = [Typed(afx, n, rnd) for n in range(1, 21)]
+    meds = [Typed(afx, n, rnd) for n in range(1, 24)]
     for m in meds:
         m.write()
-    said = _said(afx)
+    section = _section(afx)
     assert not medications.load(afx.data_root, "pa").skipped  # every entry made counts
-    dated = 0
+    rows: dict[str, list] = {}
+    for r in section["rows"]:
+        rows.setdefault(r["name"], []).append((r["dose"], r["since"], r["taking_since"], r["dose_before"]))
+    planned: dict[str, list] = {}
+    for r in section["planned"]["rows"]:
+        planned.setdefault(r["name"], []).append((r["dose"], r["next"]))
+    page = {c["item"]["item_id"]: (c["dose"], c["next"]) for c in medications.page_model(afx.data_root, "pa", DAY)["planned"]}
+    exact, ended = 0, {}
     for m in meds:
-        name, entries = f"Med {m.n}", [e for c in m.course for e in c]
-        if all(day for day, _dose_ in entries):
-            dated += 1
-            assert said.get(name) == _truth(m.taken()), (name, m.course, m.plan)
-            continue
-        if name not in said:
-            assert entries[-1][1] is None or m.plan, (name, m.course)
-            continue
-        got, since, taking, before = said[name]
-        doses = {d for _day, d in entries if d}
-        last = m.unbroken()
-        run = len(last) - 1  # the first entry of the run of the last dose, over doses put right the same day
-        while run and (last[run - 1][1] == last[-1][1] or (last[run - 1][0] and last[run - 1][0] == last[run][0])):
-            run -= 1
-        same = {day for day, dose in last[run:] if dose == last[-1][1]}
-        firsts = {a for a, _b in m.plan}
-        # Not for a new dose with no date; a course's own start may take it, and a dose with a day that was typed again without one.
-        may_plan = firsts if last[-1][0] or last[run][0] or run == 0 else set()
-        assert got == _dose(last[-1][1]), (name, m.course)
-        assert since in {d or NOT_GIVEN for d in same} | may_plan, (name, m.course, m.plan, since)
-        assert taking is None or taking in {d or NOT_GIVEN for d, _ in entries} | firsts, (name, m.course, m.plan, taking)
-        assert taking in (None, NOT_GIVEN) or since == NOT_GIVEN or taking < since
-        if since == NOT_GIVEN:
-            assert before is None, (name, m.course, before)
-        assert before is None or before in {_dose(d) for d in doses - {last[-1][1]}}, (name, m.course, before)
-        kept = [e for e, after in zip(last, last[1:]) if not (e[0] and e[0] == after[0])]
-        assert before is None or before in {_dose(d) for _day, d in kept} or len(m.course) > 1, (name, m.course, before)
-    assert dated
+        if m.open and (not m.plan or any(a <= TODAY <= b for a, b in m.plan)):
+            exact += _check_now(m, rows[m.name].pop(0))  # two of one name stand in the order they were added
+        elif m.open:
+            want = (_dose(m.course[-1][-1][1]), min(a for a, _b in m.plan if a > TODAY).isoformat())
+            assert planned[m.name].pop(0) == page.pop(m.item) == want, (m.name, m.course, m.plan)
+        else:
+            ended.setdefault(m.name, []).append(m)
+    assert exact and not page and not any(rows.values()) and not any(planned.values())  # and no row for anything else
+    for r in brief.current(afx.data_root, afx.ctx.cache_db, "pa", DAY, limits={**brief.LIMITS, "stopped": 99})["sections"]["medications"]["stopped"]["rows"]:
+        may = []
+        for m in ended.get(r["name"], ()):
+            last = {w[-1][2] if w else m.course[-1][-2][1] for w in m.histories()}  # the dose of the last day taken
+            may += [(_dose(d), m.course[-1][-1][0]) for d in last]
+        assert (r["dose"], r["stopped"]) in may, (r, [m.course for m in ended.get(r["name"], ())])

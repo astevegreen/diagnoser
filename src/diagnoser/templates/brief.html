@@ -166,6 +166,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   {% endif %}
   {{ ending(sec) }}
   {% if sec.extras_more %}<div class="more">+{{ sec.extras_more }} related or near-limit result(s) not shown</div>{% endif %}
+  {% if sec.unjudged %}<div class="line">{{ sec.unjudged }}</div>{% endif %}
 </section>
 {% endif %}
 
