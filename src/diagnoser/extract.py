@@ -1548,6 +1548,7 @@ class DryRun:
     local: int = 0  # documents staged on this computer without Gemini: mapped tables, text kept as notes
     ceiling: int = EXTRACT_PAGE_CEILING
     skipped: dict[str, int] = field(default_factory=dict)  # reason -> count
+    send_ids: list[str] = field(default_factory=list)  # the documents that would go to Gemini
     new_copy_ids: list[tuple[str, str]] = field(default_factory=list)  # (doc_id, the read doc_id it looks like a new copy of); a warning only
 
     @property
@@ -1588,6 +1589,7 @@ def dry_run(cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_ty
         else:
             if uses_gemini(entry, text_as_note):
                 out.documents += 1
+                out.send_ids.append(doc_id)
                 out.pages += batch.pages(doc_id) + batch.second_pages(doc_id)
                 out.second_pages += batch.second_pages(doc_id)
             else:
@@ -1620,6 +1622,19 @@ def new_copy_lines(dr: DryRun, *, dry: bool = True) -> list[str]:
     lines += [f"    {new} looks like a new copy of {old}" for new, old in dr.new_copy_ids[:NEW_COPY_LIST_CAP]]
     if dr.new_copies > NEW_COPY_LIST_CAP:
         lines.append(f"    +{dr.new_copies - NEW_COPY_LIST_CAP} more")
+    return lines
+
+
+def doubted_lines(doc_ids: list[str], *, dry: bool = True) -> list[str]:
+    """The documents that would go to Gemini though they may be somebody else's, as doc_ids only. A notice: only the page asks."""
+    if not doc_ids:
+        return []
+    leave = "to leave them out, name the doc_ids you do want" if dry else "to leave them out, cancel (Ctrl+C) and name the doc_ids you do want"
+    lines = [f"  {len(doc_ids)} of these may be somebody else's: the name or birth date printed on them isn't that of the person they are "
+             f"down as. Nothing is skipped; {leave}, or read them from the page, which asks first."]
+    lines += [f"    {d}" for d in doc_ids[:NEW_COPY_LIST_CAP]]
+    if len(doc_ids) > NEW_COPY_LIST_CAP:
+        lines.append(f"    +{len(doc_ids) - NEW_COPY_LIST_CAP} more")
     return lines
 
 

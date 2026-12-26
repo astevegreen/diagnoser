@@ -2088,6 +2088,18 @@ def whose_doubts(cfg: MachineConfig, files: list[ReadyFile], *, seconds: float |
     return out
 
 
+def doubted_ids(cfg: MachineConfig, doc_ids: list[str]) -> list[str]:
+    """Those of `doc_ids` that may be somebody else's, for the command line: never a name."""
+    if cfg.data_root is None or not doc_ids:
+        return []
+    inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
+    owners = inventory.root_owners(cfg.data_root)
+    files = [ReadyFile(doc_id=d, name="", profile=inventory.profile_of(inv.entries[d], owners) or "", kind="", pages=0, file_sha256="")
+             for d in doc_ids if d in inv.entries]
+    found = whose_doubts(cfg, files, seconds=None)
+    return [d for d in doc_ids if d in found]
+
+
 NO_PERSON = "nobody has said whose they are"
 NOBODYS_FOLDER = "in a papers folder that is nobody's yet"
 NO_PICTURE_ANSWER = "pictures not decided yet: say on the Inventory page which are documents"

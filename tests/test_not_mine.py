@@ -3,12 +3,15 @@
 import json
 import pathlib
 import sqlite3
+import threading
+import time
 
 import pytest
 
-from diagnoser import brief, date_order, date_settle, evidence, inventory, not_mine, rebuild, review
+from diagnoser import brief, date_order, date_settle, evidence, inventory, not_mine, paper_medicines, rebuild, review
 from diagnoser.errors import UserError
 from diagnoser.rebuild import build
+from test_auto_read_lifecycle import _auto_pair
 from test_review import POST, _client, _form, _id, rfx  # noqa: F401 - the fixture
 
 
@@ -263,3 +266,168 @@ def test_a_name_in_a_quoted_line_is_masked_in_a_paper_that_comes_back(rfx):  # n
     not_mine.put_back(root, "pa", doc, "desktop")
     back = json.loads(path.read_text(encoding="utf-8"))
     assert back["unread_medicines"] == [{"page": 1, "about": "medicine"}] and back["masked"] == 1
+
+
+# ---- what nobody has checked, the parts of a text, and two presses at once ----
+
+
+def _json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _put(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(not_mine._dump(data), encoding="utf-8", newline="\n")
+
+
+@pytest.mark.parametrize("masked", [False, True])
+def test_warnings_nobody_has_seen_go_along_with_a_paper_that_was_read_automatically(fx, masked):
+    root, checks = fx.data_root, [{"table": "lab_results", "index": 1, "page": 1, "kind": "value_not_on_page"}, {"kind": "multiple_candidate_dates"}]
+    doc = _auto_pair(root, checks=checks)[0]["doc_id"]
+    vp = review.verified_path(root, "pa", doc)
+    _put(vp, _json(vp) | {"clinician": "Dr Quennell Osterby"})
+    not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+    who = "pb"
+    if masked:  # what waits for the first person then was read by nobody either
+        review.mask_and_rescrub(root, "pa", "Quennell Osterby", "names", "desktop")
+        not_mine.put_back(root, "pa", doc, "desktop")
+        who = "pa"
+    assert (who, doc) in review.queue(root) and not review.verified_path(root, who, doc).exists()
+    assert [bool(r["checks"]) for r in review.screen(root, who, doc)["labs"]] == [False, True]
+
+
+@pytest.fixture
+def two_parts(paper, monkeypatch):
+    """The checked paper, and another one that is a part of the same text."""
+    paper.other = "00000000000000aa"
+    _put(review.staging_path(paper.data_root, "pa", paper.other), _json(review.staging_path(paper.data_root, "pa", paper.doc)) | {"doc_id": paper.other, "status": "staged"})
+    monkeypatch.setattr(not_mine, "_together", lambda root, d: [d, *(x for x in (paper.doc, paper.other, "00000000000000bb") if x != d)])  # the last was never read
+    return paper
+
+
+def _all(fx):
+    return {p: p.read_bytes() for d in ("verified", "staging", "events") for p in (fx.data_root / d).rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("why", ["open", "unreadable"])
+@pytest.mark.parametrize("to", ["", "pb"])
+def test_a_text_moves_with_all_its_parts_or_not_at_all(two_parts, why, to):
+    root, path = two_parts.data_root, review.staging_path(two_parts.data_root, "pa", two_parts.other)
+    good = path.read_bytes()
+    if why == "open":
+        _put(path, _json(path) | {"reading": {"before": {"record": {}}}})
+    else:
+        path.write_bytes(good[:40])
+    was = _all(two_parts)
+    with pytest.raises(UserError, match="another part of this text"):
+        not_mine.take_out(root, "pa", two_parts.doc, "desktop", to=to)
+    assert _all(two_parts) == was
+    path.write_bytes(good)
+    not_mine.take_out(root, "pa", two_parts.doc, "desktop", to=to)
+    assert {not_mine.holder(root, d) for d in (two_parts.doc, two_parts.other)} == {to}
+
+
+def test_a_text_comes_back_with_all_its_parts_or_not_at_all(two_parts):
+    root = two_parts.data_root
+    not_mine.take_out(root, "pa", two_parts.doc, "desktop", to="pb")
+    path = review.staging_path(root, "pb", two_parts.other)
+    good = path.read_bytes()
+    path.write_bytes(good[:40])
+    was = _all(two_parts)
+    with pytest.raises(UserError, match="can't be read"):
+        not_mine.put_back(root, "pa", two_parts.doc, "desktop")
+    assert _all(two_parts) == was
+    path.write_bytes(good)
+    not_mine.put_back(root, "pa", two_parts.doc, "desktop")
+    assert {not_mine.holder(root, d) for d in (two_parts.doc, two_parts.other)} == {"pa"}
+
+
+def _lines(*doses):
+    return [{"page": 1, "name_raw": name, "dose_raw": dose, "context": "med_list"} for name, dose in zip(("Metformin", "Lisinopril"), doses)]
+
+
+@pytest.fixture
+def marked(paper):
+    """Two medicine lines were doubted: the person left the first as it is, and put the dose of the second right."""
+    root, doc = paper.data_root, paper.doc
+    vp, sp = review.verified_path(root, "pa", doc), review.staging_path(root, "pa", doc)
+    kept = _json(sp)
+    kept["record"]["med_mentions"] = _lines("1000 mg", "100 mg")
+    kept["checks"] = [{"table": "med_mentions", "index": i, "page": 1, "kind": "name_not_on_page"} for i in (0, 1)]
+    _put(sp, kept)
+    _put(vp, _json(vp) | {"med_mentions": _lines("1000 mg", "10 mg"), "clinician": "Dr Quennell Osterby"})
+    paper.doubted, paper.right = (paper_medicines.line_id(m["name_raw"], m["dose_raw"], None, m["context"]) for m in _lines("1000 mg", "10 mg"))
+    return paper
+
+
+def test_a_doubted_medicine_line_keeps_its_mark_with_the_next_person(marked):
+    root, doc = marked.data_root, marked.doc
+
+    def shown(who):
+        found = paper_medicines.marks(root, who, doc)
+        assert marked.right not in found
+        return found.get(marked.doubted)
+
+    said = shown("pa")
+    assert said
+    not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+    assert shown("pb") == said and not shown("pa")
+    review.verify(root, "pb", doc, _form(review.screen(root, "pb", doc)), "desktop")
+    assert _json(review.verified_path(root, "pb", doc))["med_mentions"][0]["dose_raw"] == "1000 mg" and shown("pb") == said
+
+
+def test_masking_a_name_while_the_paper_is_away_keeps_the_mark_and_masks_every_quoted_line(marked):
+    root, doc = marked.data_root, marked.doc
+    sp = review.staging_path(root, "pa", doc)
+    _put(sp, _json(sp) | {"allergy_lines": [{"table": "med_mentions", "index": 0, "word": "no", "line": "No allergies, Quennell Osterby"}]})
+    before = paper_medicines.marks(root, "pa", doc)
+    not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+    review.mask_and_rescrub(root, "pa", "Quennell Osterby", "names", "desktop")
+    not_mine.put_back(root, "pa", doc, "desktop")
+    assert paper_medicines.marks(root, "pa", doc) == before and marked.doubted in before
+    assert not any(b"Osterby" in raw for raw in _bytes(marked).values())
+
+
+def test_a_kept_reply_under_the_other_person_doesnt_hold_the_paper_up(paper):
+    root, doc = paper.data_root, paper.doc
+    theirs = review.staging_path(root, "pb", doc)
+    _put(theirs, {"transcripts": {"rejected:whole": {"raw": "paid for"}}})
+    not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+    assert not_mine.holder(root, doc) == "pb" and "rejected:whole" in _json(theirs)["transcripts"]
+    not_mine.put_back(root, "pa", doc, "desktop")
+    _put(theirs, {"record": _json(review.staging_path(root, "pa", doc))["record"], "status": "skipped"})
+    with pytest.raises(UserError, match="already hold this paper"):
+        not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+
+
+def test_two_presses_at_once_go_one_after_the_other(paper, monkeypatch):
+    root, doc = paper.data_root, paper.doc
+    files, inside, most, said = _bytes(paper), [], [], []
+    for name in ("_copies", "_read"):
+        def slow(*a, _real=getattr(not_mine, name), **k):
+            inside.append(threading.get_ident())
+            most.append(len(set(inside)))
+            time.sleep(0.01)
+            try:
+                return _real(*a, **k)
+            finally:
+                inside.remove(threading.get_ident())
+        monkeypatch.setattr(not_mine, name, slow)
+
+    def press(what):
+        try:
+            what()
+        except UserError as exc:
+            said.append(str(exc))
+
+    presses = [threading.Thread(target=press, args=(what,)) for what in (
+        lambda: not_mine.take_out(root, "pa", doc, "desktop", to="pb"), lambda: not_mine.take_out(root, "pa", doc, "desktop"),
+        lambda: not_mine.give(root, {doc: "pb"}, "desktop", picked=True))]
+    for t in presses:
+        t.start()
+    for t in presses:
+        t.join(30)
+    assert max(most) == 1 and len(said) <= 1
+    if not_mine.is_away(root, "pa", doc):
+        not_mine.put_back(root, "pa", doc, "desktop")
+    assert _bytes(paper) == files

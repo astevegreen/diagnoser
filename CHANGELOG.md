@@ -53,7 +53,8 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 - **The quick note on Home can start an issue from its own words.** With no fitting issue you no longer have to leave and lose the note: give the new issue a name and press **Save this note**.
 - **A paper with somebody else's name on it is asked about.** When the patient's name or birth date on a paper isn't this person's, Review says so at the top, and Verify waits for one choice: "Yes, it's mine" or "It's someone else's".
   - It also knows a relative who isn't set up here: a sister with the same surname. Initials, middle and married names, short forms, accents and "SURNAME, First" are taken as the same name, and a doctor's or a contact's name is no reason to ask.
-  - Papers with text of their own are looked at before they are sent, and Add new papers names those that may be somebody else's. A scan can only be looked at after it was read.
+  - Papers with text of their own are looked at before they are sent, and Add new papers names those that may be somebody else's. A scan can only be looked at after it was read. Only the page asks before it sends: `diagnoser extract` prints how many there are and their ids, then goes on.
+  - "Read results from this" waits for the answer too: it sends nothing while Review still asks whose paper it is.
   - The check runs on this computer. Papers that were read before this version aren't looked at again.
 - **"This paper isn't mine"** stands on Review, on the rows of a checked paper and in the list of papers on Trends. It takes the paper and everything read from it out of the lists, Trends, new briefs and what an AI helper sees, or files it under another person here, where it waits to be checked. The original file isn't touched.
   - Undo gives back the checked version exactly as it was, a correction you had half typed included. Once the other person has checked the paper, moving it back means checking it again.

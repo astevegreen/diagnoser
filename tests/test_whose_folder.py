@@ -8,8 +8,9 @@ import sqlite3
 import pymupdf
 import pytest
 
-from diagnoser import extract, fixtures, inventory, keystore, not_mine, rebuild, review, sending, setup_page, whose_peek
+from diagnoser import cli, extract, fixtures, inventory, keystore, not_mine, rebuild, review, sending, setup_page, transcribe, whose_peek
 from diagnoser.errors import UserError
+from conftest import confirm_settings
 from test_add_new_papers import POST, _client, _scan
 from test_review import _form
 
@@ -269,3 +270,24 @@ def test_papers_there_was_no_time_to_look_at_are_named_and_looked_at_before_any_
 def test_inventory_says_how_many_names_it_had_no_time_to_look_at(shared, monkeypatch):
     _slow(monkeypatch)
     assert "haven't been looked at yet for the name printed on them" in shared.page.get("/inventory").text
+
+
+def test_the_command_line_counts_the_papers_that_may_be_somebody_elses_before_it_sends_them(shared, run, monkeypatch):
+    inv = _inv(shared)
+    for e in inv.entries.values():
+        e.profile, e.author = "pb", "provider"
+    inventory.write(shared.cfg, inv)
+    monkeypatch.setattr(sending, "blocked", lambda *a, **k: None)
+    confirm_settings(shared)
+    dads, sent = sorted(shared.ids[n] for n in ("one", "two", "three")), []
+    code, dry, err = run(shared.ctx, "extract", "--all", "--dry-run")
+    assert code == 0, err
+    fake = transcribe.FakeTranscriber({}, model="fake")
+    monkeypatch.setattr(cli, "make_transcriber", lambda: fake)
+    monkeypatch.setattr(extract, "run_extract", lambda *a, **k: sent.append(a) or extract.ExtractReport())
+    code, real, err = run(shared.ctx, "extract", "--all", "--yes")
+    assert code == 0 and len(sent) == 1, err
+    for said in (dry, real):
+        assert "3 of these may be somebody else's" in said and "Nothing is skipped" in said
+        assert sorted(ln.strip() for ln in said.splitlines() if ln.startswith("    ") and ln.strip() in shared.ids.values()) == dads
+        assert not any(w in said for name in (DAD, HER) for w in name.split())

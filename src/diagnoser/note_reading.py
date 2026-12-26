@@ -37,7 +37,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from diagnoser import events, review
+from diagnoser import events, review, whose_paper
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners, sha256_file
 from diagnoser.layout import DOC_ID, PROFILE, is_junk
@@ -118,10 +118,21 @@ def held(root: Path, profile: str, doc_id: str) -> Held | None:
     return Held(profile, doc_id, "staged", None, staging["record"], staging)
 
 
+def asks_whose(root: Path, note: Held) -> bool:
+    """Whether nobody has said yet that the paper is this person's. An answer saved in the draft counts; one that a person
+    verified is theirs."""
+    if note.status == "verified" or review._draft(note.staging).get("whose") == whose_paper.MINE:
+        return False
+    return whose_paper.asks(root, note.profile, note.staging) is not None
+
+
 def require(root: Path, profile: str, doc_id: str) -> Held:
     """`held`, or a refusal in plain words."""
     note = held(root, profile, doc_id)
     if note is not None:
+        if asks_whose(root, note):
+            raise UserError("this paper may be somebody else's, so it isn't sent yet. Answer Whose paper is this? at the top of its page. "
+                            "If it's yours, pick Yes, it's mine, press Save draft or Verify, then come back here")
         return note
     staging = _staging(root, profile, doc_id) or {}
     if review.open_reading(staging):
@@ -241,6 +252,9 @@ def _combined(root: Path, note: Held, read: dict, checks: list[dict], extra: dic
         "checks": [c | {"index": c["index"] + carried.get(c["table"], 0)} for c in checks],
         "reading": {"at": now, "machine": machine, "before": before, "carried": carried["notes"], "saw": saw},
     }
+    said, block = old.get(whose_paper.FIELD) or {}, out.get(whose_paper.FIELD) or {}
+    if said.get("said") and block.get("key") == said.get("key"):  # the same printed name on the same paper: it was answered
+        out[whose_paper.FIELD] = block | {"said": said["said"]}
     out["allergy_lines"] = [b | {"index": b["index"] + carried.get(b["table"], 0)} for b in extra.get("allergy_lines") or []]
     reads = [
         r if r.get("i") is None else r | {"i": r["i"] + carried.get(r["table"], 0)}

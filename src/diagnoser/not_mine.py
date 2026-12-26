@@ -18,6 +18,8 @@
 from __future__ import annotations
 
 import contextlib
+import copy
+import functools
 import json
 import secrets
 import tomllib
@@ -27,6 +29,7 @@ from typing import NamedTuple
 
 from diagnoser import inventory, review
 from diagnoser.errors import UserError
+from diagnoser.events import WRITE
 from diagnoser.events import append as append_event
 from diagnoser.paths import atomic_write_text
 
@@ -37,6 +40,16 @@ BY_HAND = "filed_by_hand"  # and there for good: such a paper is never read auto
 _ASKED = ("paper_name", "wrong_person")  # what the page was found to say about another person's records
 FHIR = ("this came with a health-record file, which is one person's as a whole, so it can't be taken out on its own. "
         "Drop its rows below instead")
+
+
+def _one_at_a_time(move: Callable) -> Callable:
+    """Every move of a paper holds one lock from its first look to its last write, so of two presses at once the second sees
+    what the first did. It is the lock of the medicine list's saves, which read the papers too, and no move waits for another."""
+    @functools.wraps(move)
+    def held(*args, **kwargs):
+        with WRITE:
+            return move(*args, **kwargs)
+    return held
 
 
 def household(root: Path) -> dict[str, str]:
@@ -79,6 +92,10 @@ def _dump(data: dict) -> str:
 
 def _event(kind: str, now: str, doc_id: str, **said) -> dict:
     return {"id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": kind, "doc_id": doc_id, **said}
+
+
+def _files_of(root: Path, doc_id: str) -> list[Path]:
+    return [p for kind in ("staging", "verified") for p in sorted((root / kind).glob(f"*/{doc_id}.json"))]
 
 
 def _together(root: Path, doc_id: str) -> list[str]:
@@ -248,6 +265,7 @@ class Given(NamedTuple):
     refused: tuple[str, ...] = ()  # why the rest stayed
 
 
+@_one_at_a_time
 def give(root: Path, choices: dict[str, str], machine: str, now: str | None = None, *, picked: bool = False,
          failed: Callable[[OSError], object] = lambda exc: None) -> Given:
     """Say whose papers are, for several at once: {doc_id: a person of this household}. A paper nobody has read yet is
@@ -339,9 +357,11 @@ def _standing(root: Path, profile: str, doc_id: str) -> tuple[dict, dict | None,
     return files, data, before
 
 
+@_one_at_a_time
 def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", now: str | None = None) -> list[dict]:
     """Take a paper, and the other parts of its text, out of this person's records; file it under `to` when that is given.
-    Finishes a move there that was begun. Returns the events; none when the paper went back to `to`, who had it before."""
+    All of the parts go or none; only one that was never read is left out. Finishes a move there that was begun.
+    Returns the events; none when the paper went back to `to`, who had it before."""
     now = now or review._now()
     if to and (to == profile or to not in household(root)):
         raise UserError("pick somebody else of this household from the list")
@@ -352,21 +372,26 @@ def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", 
     begun: set[str] = set()  # the parts that `to` has already and may have begun to check: only this person's files are left
     inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
     for d in _together(root, doc_id):
+        if d != doc_id and not _path(root, profile, d).exists() and not review.verified_path(root, profile, d).exists():
+            continue  # a part that was never read has nothing to take out
         try:
             files, data, before = _standing(root, profile, d)
-        except UserError:
+        except UserError as exc:
             if d == doc_id:
                 raise
-            continue  # a part that was never read has nothing to take out
+            raise UserError(f"another part of this text can't be moved yet, and they go together: {exc}") from None
         if data is None or not _holds(root, profile, d) and not (to and before):
             if d == doc_id:
                 raise UserError("this paper is already out of these records; reload the page")
             continue
-        if to and (_path(root, to, d).exists() or review.verified_path(root, to, d).exists()):
+        theirs = (_read(_path(root, to, d)) or {}) if to else {}
+        if to and ("record" in theirs or review.verified_path(root, to, d).exists()):
             if _path(root, to, d) not in [p for p, _, _ in _copies(root, profile, d)]:
                 raise UserError(f"{household(root)[to]}'s records already hold this paper, so it can only be taken out here")
             if not _holds(root, profile, d):
                 begun.add(d)
+        elif isinstance(theirs.get("transcripts"), dict):  # only a reply that was paid for: it stays with the paper
+            data["transcripts"] = theirs["transcripts"] | (data.get("transcripts") or {})
         away = {"at": now, "machine": machine} | {k: (before or {})[k] for k in ("at", "machine") if before and not _holds(root, profile, d)}
         if to or "inventory" in (before or {}):
             away["inventory"] = before["inventory"] if "inventory" in (before or {}) else inv.entries[d].profile if d in inv.entries else None
@@ -414,8 +439,8 @@ def _filed(data: dict, away: dict, to: str) -> dict:
     """The staging file of a paper as it waits for the person it was filed under."""
     left = (*_ASKED, AWAY, CAME, "dismissed_at", "dismissed_machine", "revisions")  # the last: another person's earlier versions
     new = {k: v for k, v in data.items() if k not in left}
-    if away["files"]["verified"] is not None:  # its warnings were answered then, and its rows may have moved since they were made
-        new["checks"] = []
+    if away["files"]["verified"] is not None:  # its warnings were answered then, unless nobody has seen it
+        new["checks"] = copy.deepcopy(review.unseen_checks(away["files"]["verified"]))
         new.pop("unread_medicines", None)
         new["medicine_marks"] = _marks(away["files"])
     return new | {"status": "staged", "profile": to, BY_HAND: True, CAME: away}
@@ -439,11 +464,15 @@ def forget_unfinished(root: Path, profile: str, doc_id: str) -> None:
         raise
 
 
+@_one_at_a_time
 def put_back(root: Path, profile: str, doc_id: str, machine: str, now: str | None = None) -> bool:
     """Undo `take_out`, for every part of the text, and finish an undo that was begun. Returns whether the paper counts
     again at once: it does when it was checked before, and otherwise it waits on Review as it did."""
     now = now or review._now()
-    found = {d: c[0] for d in _together(root, doc_id) if (c := _copies(root, profile, d))}
+    parts = _together(root, doc_id)
+    for path in [p for d in parts for p in _files_of(root, d)]:
+        _read(path)  # one that can't be read may be a part to bring back, so nothing is written yet
+    found = {d: c[0] for d in parts if (c := _copies(root, profile, d))}
     names = household(root)
     for d in dict.fromkeys([doc_id, *found]):
         ours = {p.parent.name for p, _, _ in _copies(root, profile, d)} | {profile}
@@ -461,7 +490,7 @@ def put_back(root: Path, profile: str, doc_id: str, machine: str, now: str | Non
             staging, verified, was = _read(home), _read(checked), block["files"]
             again = again or bool(review.date_order.of(was.get("staging") or {}))
             event = _event("document_restored", now, d, why=WHY)
-            if staging is not None and staging.get("status") != "skipped":  # they never lost it: the move had only begun
+            if staging is not None and "record" in staging and staging.get("status") != "skipped":  # they never lost it
                 steps.event(root, profile, machine, event)
                 counts = counts or verified is not None
                 continue
@@ -499,8 +528,9 @@ def rescrub(data: dict, scrub: Callable[[dict], dict], text: Callable[[str], str
         if verified is not None and (new := scrub(verified)) != verified:
             marks, files["verified"] = _marks(files), None
             staging = files["staging"] = {k: v for k, v in (staging or {}).items() if k not in ("review", "reopened", "verified_at", "unread_medicines", CAME)} | {
-                "doc_id": data.get("doc_id"), "profile": block["profile"], "status": "staged", "checks": [], "medicine_marks": marks,
+                "doc_id": data.get("doc_id"), "profile": block["profile"], "status": "staged", "checks": review.unseen_checks(new), "medicine_marks": marks,
                 "record": {k: v for k, v in new.items() if k not in review._META}}
+            quoted(staging)
             changed = True
         elif staging is not None and isinstance(staging.get("record"), dict):
             old = json.dumps(staging, sort_keys=True)

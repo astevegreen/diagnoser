@@ -2576,16 +2576,24 @@ def _read_verified(path: Path, doc_id: str) -> dict:
     return rec
 
 
+def unseen_checks(rec: dict) -> list[dict]:
+    """The warnings on a verified file's rows that nobody has answered: a document read automatically has them."""
+    from diagnoser import trust
+
+    checks = rec["reading"].get("checks") or [] if trust.is_auto_read_doc(rec) else []
+    return [c for c in checks if isinstance(c, dict) and ("table" in c and "index" in c or c.get("kind") in trust.SECOND_NO_ROW)]
+
+
 def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None = None) -> dict:
     """Send a verified document back through the screen for a correction. Returns the event.
 
     One a person verified opens with no warnings: they were answered then. One read automatically keeps those of its rows,
     since nobody has seen them."""
-    from diagnoser import paper_medicines, trust
+    from diagnoser import paper_medicines
 
     now = now or _now()
     current = _read_verified(verified_path(root, profile, doc_id), doc_id)
-    unseen = current["reading"].get("checks") or [] if trust.is_auto_read_doc(current) else []
+    unseen = unseen_checks(current)
     path = staging_path(root, profile, doc_id)
     try:
         before = path.read_text(encoding="utf-8") if path.exists() else None
@@ -2606,7 +2614,7 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
         "record": {k: v for k, v in current.items() if k not in _META},
         "status": REOPENED, "reopened": {"from_revision": revision, "at": now, "machine": machine},
         "revisions": kept_revisions(staging, current),
-        "checks": [c for c in unseen if isinstance(c, dict) and ("table" in c and "index" in c or c.get("kind") in trust.SECOND_NO_ROW)],
+        "checks": unseen,
     }
     if not unseen:
         staging.pop("allergy_lines", None)
