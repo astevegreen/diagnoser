@@ -292,13 +292,13 @@ _PREGNANT = re.compile(r"\bpregnan(?:t|cy)\b", re.IGNORECASE)
 _AN = r"(?:(?:an?|the|my|another|first|second|third|ectopic)\s+)*"
 _NOT_NOW = re.compile(
     r"\b(?:not|non|never|isn't|wasn't)[\s-]+(?:(?:yet|currently|been|an?)\s+)*pregnan\w*|\bno\s+longer\s+pregnant"
-    r"|\bno\s+(?:current\s+)?pregnancy\b(?!\s+(?:complication|problem|issue|symptom|concern|sickness))"
+    r"|\bno\s+(?:current\s+)?pregnancy\b(?!\s+\w)"
     r"|\b(?:hop\w+|plan\w*|try|tries|trying|want\w*|wish\w*|unable|trouble|difficulty|problems?|can't)\s+(?:to\s+)?(?:get|getting|be|become|becoming|fall|falling)\s+pregnant"
-    rf"|\b(?:hop\w+|try|trying|wish\w*)\s+for\s+{_AN}pregnancy|\bplanning\s+(?:for\s+)?{_AN}pregnancy(?!\s+care)"
-    rf"|\b(?:history\s+of|past|previous|prior|former|lost|terminated|failed|ectopic|before|miscarriage\s+of|termination\s+of|prevent\w*|avoid\w*)[\s-]+"
+    rf"|\b(?:hop\w+|try|trying|wish\w*)\s+for\s+{_AN}pregnancy|\bplanning\s+(?:for\s+)?{_AN}pregnancy\b(?!\s+\w)"
+    rf"|\b(?:history\s+of|past|previous|prior|former|lost|terminated|failed|ectopic|miscarriage\s+of|termination\s+of|prevent\w*|avoid\w*)[\s-]+"
     rf"{_AN}pregnanc(?:y|ies)|\b(?:since|after)\s+(?:my\s+|the\s+)?last\s+pregnancy"
-    r"|\bpregnancy\s+test\b(?=.*negative)|\bnegative\s+pregnancy\s+test"
-    r"|\bpregnancy(?:\s+(?:loss|lost|terminated|prevention)|,?\s+ended)|\bwas\s+pregnant"
+    r"|\bpregnancy\s+test\b(?=.*negative)(?!.*positive)|\bnegative\s+pregnancy\s+test"
+    r"|\bpregnancy(?:\s+(?:loss(?!\s+of)|lost|terminated|prevention)|,?\s+ended(?!\s+up))|\bwas\s+pregnant"
     r"|\b(?:wife|partner|girlfriend|daughter|sister|mother|friend)(?:'s|\s+is|\s+was)?\s+pregnan\w*", re.IGNORECASE)
 
 

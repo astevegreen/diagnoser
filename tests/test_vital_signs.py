@@ -308,7 +308,9 @@ def test_the_pregnancy_sentence_belongs_to_that_reading_and_person(fx):
         "Pregnant after IVF", "Pregnant again after miscarriage", "Pregnant, planned c-section", "Second pregnancy, previous c-section", "Pregnancy, last trimester",
         "Pregnancy (last period 1 May)", "Pregnant, not sleeping", "Pregnancy with a history of high blood pressure", "High blood pressure since getting pregnant",
         "Pregnant after a lost pregnancy", "Positive pregnancy test", "Pregnancy test positive",
-        "Back pain since pregnancy", "Heartburn since pregnancy began", "Vomiting after pregnancy began", "Heartburn since second pregnancy", "Rash since early pregnancy",
+        "High blood pressure before pregnancy", "Diabetes since before my pregnancy",
+        "Pregnancy test negative last month, positive now", "Planning pregnancy leave", "No pregnancy diabetes", "Pregnancy loss of appetite",
+        "Pregnancy ended up on bed rest", "Back pain since pregnancy", "Heartburn since pregnancy began", "Vomiting after pregnancy began", "Heartburn since second pregnancy", "Rash since early pregnancy",
         "Pregnancy test confirmed", "Pregnancy test: yes", "Confirmed by pregnancy test", "No pregnancy complications so far", "Happy to be pregnant",
         "Hard to be pregnant with asthma", "Planning pregnancy care", "Last pregnancy, due May", "Anemia since becoming pregnant", "Tired after my second pregnancy")),
     *((t, None, False, False) for t in (
