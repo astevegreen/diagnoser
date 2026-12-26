@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 import pytest
 from fastapi.testclient import TestClient
 from markupsafe import escape
-from test_brief import _ev, _verified
+from test_brief import _ev, _profiles, _verified
 from test_brief_allergies import PEANUT, _staged
 from test_brief_whole_list import _add, _mg, _plan
 
@@ -279,3 +279,9 @@ def test_a_broken_machine_config_is_not_said_to_be_nobody_added(fx, monkeypatch)
     html = _card(_client(fx))
     assert "This computer isn't set up yet." in unescape(html) and 'href="/setup"' in html
     assert "No person has been added" not in html
+
+
+def test_the_birth_date_prints_on_the_card(fx):
+    _profiles(fx, "birth_date = 1979-04-17")
+    run_rebuild(fx.ctx, fx.cfg)
+    assert "Date of birth: 17 Apr 1979" in _printed(_card(_client(fx)))

@@ -4,6 +4,13 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Small things that got in the way.**
+  - Review no longer ends every paper with a list of offers to add a culture, a vaccination and so on. What the paper has none of is under **Add something else the page prints**.
+  - A vaccine card is no longer asked which one date is its collection date.
+  - On Review, rows and buttons no longer move when a picture of the page arrives.
+  - On Medications, your list comes first, and the setting for looking names up is below it.
+  - The tour card's **Not now** button is now **Hide this**. **Take the tour** stays at the top of Home.
+  - A paper read while you were waiting is said to have been read in the meantime, not on another computer.
 - **A large-print card, and a Paper for the doctor button on Home.** **Large-print card** shows the medicines you take now, your active issues and your allergies in large type, to print and carry. It says what the brief says, also when something is unconfirmed or not checked yet. **Paper for the doctor** leads to Briefs, where the longer summary is made.
 - **One Add new papers button** at the top of Home and on Review. It looks in your papers folders, shows each new file by name and what would happen to it, and leads on to Review.
 - **A paper's medicines beside your list.** After you verify a paper that names medicines, Diagnoser shows each line as it was read, with the picture of the paper where it has one, beside the medicines on your list. For each line you say what it is for you: I take this now, My dose changed, I stopped this, It's already on my list, or Leave my list as it is.
