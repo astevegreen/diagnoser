@@ -307,12 +307,17 @@ def test_the_pregnancy_sentence_belongs_to_that_reading_and_person(fx):
     *((t, None, False, True) for t in (
         "Pregnant after IVF", "Pregnant again after miscarriage", "Pregnant, planned c-section", "Second pregnancy, previous c-section", "Pregnancy, last trimester",
         "Pregnancy (last period 1 May)", "Pregnant, not sleeping", "Pregnancy with a history of high blood pressure", "High blood pressure since getting pregnant",
-        "Pregnant after a lost pregnancy", "Positive pregnancy test", "Pregnancy test positive")),
+        "Pregnant after a lost pregnancy", "Positive pregnancy test", "Pregnancy test positive",
+        "Back pain since pregnancy", "Heartburn since pregnancy began", "Vomiting after pregnancy began", "Heartburn since second pregnancy", "Rash since early pregnancy",
+        "Pregnancy test confirmed", "Pregnancy test: yes", "Confirmed by pregnancy test", "No pregnancy complications so far", "Happy to be pregnant",
+        "Hard to be pregnant with asthma", "Planning pregnancy care", "Last pregnancy, due May", "Anemia since becoming pregnant", "Tired after my second pregnancy")),
     *((t, None, False, False) for t in (
         "Not pregnant", "Not yet pregnant", "Wants to get pregnant", "Trouble getting pregnant", "Planning a pregnancy", "Pregnancy test negative", "Pregnancy loss",
-        "Terminated pregnancy", "Miscarriage of pregnancy", "Wife pregnant", "Tired after my second pregnancy")),
+        "Terminated pregnancy", "Miscarriage of pregnancy", "Wife pregnant", "Not currently pregnant",
+        "Never been pregnant", "Not a pregnancy", "No pregnancy", "Trying for a second pregnancy", "Hoping for another pregnancy", "Birth control to prevent pregnancy",
+        "Was pregnant in 2019", "Pregnancy, ended in miscarriage", "Back pain since my last pregnancy", "Can\u2019t get pregnant", "No longer pregnant")),
     ("Trying to get pregnant", None, False, False), ("Hoping to be pregnant", None, False, False), ("History of ectopic pregnancy", None, False, False),
-    ("Lost pregnancy", None, False, False), ("Back pain since pregnancy", None, False, False), ("Isn\u2019t pregnant", None, False, False), ("High blood pressure", None, False, False),
+    ("Lost pregnancy", None, False, False), ("Isn\u2019t pregnant", None, False, False), ("High blood pressure", None, False, False),
 ])
 def test_only_an_active_issue_that_says_the_person_is_pregnant_brings_the_sentence(fx, title, onset, closed, said):
     _issue(fx, title, onset, closed=closed)

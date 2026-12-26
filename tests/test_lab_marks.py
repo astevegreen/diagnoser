@@ -81,7 +81,8 @@ def test_only_a_printed_mark_with_a_direction_counts_as_high_or_low(flag, way):
 @pytest.mark.parametrize("flag, counts", [
     *((f, True) for f in ("A", "AA", "abnormal", "ABNORMAL", "Critical", "C", "*", "!", "Positive", "Detected", "High risk", "Out of range", "H/L", "(A)", "See note")),
     *((f, False) for f in ("", None, 5, ".", " (.) ", "N", "Normal", "Negative", "NEG", "WNL", "within range", "H", "Low", "↑",
-                           "Normal range", "Not abnormal", "None detected", "Unremarkable", "N/A", "None", "-", "\u2013", "Final")),
+                           "Normal range", "Not abnormal", "None detected", "Unremarkable", "N/A", "None", "-", "\u2013", "Final",
+                           "Normal limits", "Not reactive", "No abnormality detected", "Final result")),
 ])
 def test_any_other_mark_counts_unless_it_plainly_means_normal(flag, counts):
     assert lab_marks.other(flag) is counts
@@ -90,7 +91,7 @@ def test_any_other_mark_counts_unless_it_plainly_means_normal(flag, counts):
 def test_the_page_says_what_it_doesnt_count(bare):
     _write(bare, A, "H", "A", "▲")
     page = html.unescape(_client(bare).get("/lab-marks?profile=pa").text)
-    assert f"{SAID.format(2)} {OTHER_ONE}" in page and "A mark that says the result is normal or negative isn't counted." in page
+    assert f"{SAID.format(2)} {OTHER_ONE}" in page and "A mark that says the result is normal or negative isn't counted, nor is one that says nothing" in page
     assert "gut bacteria, breath, lung and bone density tests aren't counted" in page and "has them all" not in page
 
 

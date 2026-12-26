@@ -51,7 +51,8 @@ _PAST = re.compile(r"(?:above (?:high |upper )?|below (?:low |lower )?)(?:normal
 
 # More marks that mean a normal result or nothing, beside the brief's own list, which also decides what the brief prints.
 _PLAIN = NORMAL_FLAGS | {"normal range", "not abnormal", "no abnormality", "no abnormalities", "none detected", "not detected", "unremarkable", "not flagged",
-                         "no flag", "none", "n/a", "na", "f", "final"}
+                         "no flag", "none", "n/a", "na", "f", "final",
+                         "final result", "normal limits", "not reactive", "no abnormality detected", "none seen", "not seen", "undetected", "not applicable"}
 
 MESSAGES = {
     "marks_seen": ("ok", "Taken off Home. The paper and its results are unchanged."),

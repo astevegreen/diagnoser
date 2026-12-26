@@ -289,13 +289,16 @@ IN_PREGNANCY = "Diagnoser doesn't judge blood pressure in pregnancy. Ask your do
 _PREGNANT = re.compile(r"\bpregnan(?:t|cy)\b", re.IGNORECASE)
 # The parts of a title that name a pregnancy hoped for, over, ruled out or somebody else's. They are taken out before the title is
 # read, so "Pregnant after a lost pregnancy" still counts, and so does any title this doesn't know: the sentence judges nothing.
+_AN = r"(?:(?:an?|the|my|another|first|second|third|ectopic)\s+)*"
 _NOT_NOW = re.compile(
-    r"\b(?:not|non|never|no|isn't|wasn't)[\s-]+(?:(?:yet|longer|current)\s+)?pregnan\w*"
-    r"|\bto\s+(?:get|be|become|fall)\s+pregnant|(?<!since )(?<!after )\b(?:get|getting|becoming)\s+pregnant"
-    r"|\b(?:hop(?:e|es|ing)|plan|plans|planning|try|trying|wish|wishes|wishing)\s+(?:for\s+)?(?:an?\s+)?pregnancy"
-    r"|\b(?:history\s+of|past|previous|prior|former|last|lost|ended|terminated|failed|ectopic|before|after|since|post|miscarriage\s+of|termination\s+of)"
-    r"[\s-]+(?:(?:an?|the|my|ectopic|lost|last|previous|first|second|third)\s+)*pregnanc(?:y|ies)"
-    r"|(?<!positive )\bpregnancy\s+test(?!.*positive)|\bpregnancy\s+(?:loss|lost|ended|terminated|prevention|planning)"
+    r"\b(?:not|non|never|isn't|wasn't)[\s-]+(?:(?:yet|currently|been|an?)\s+)*pregnan\w*|\bno\s+longer\s+pregnant"
+    r"|\bno\s+(?:current\s+)?pregnancy\b(?!\s+(?:complication|problem|issue|symptom|concern|sickness))"
+    r"|\b(?:hop\w+|plan\w*|try|tries|trying|want\w*|wish\w*|unable|trouble|difficulty|problems?|can't)\s+(?:to\s+)?(?:get|getting|be|become|becoming|fall|falling)\s+pregnant"
+    rf"|\b(?:hop\w+|try|trying|wish\w*)\s+for\s+{_AN}pregnancy|\bplanning\s+(?:for\s+)?{_AN}pregnancy(?!\s+care)"
+    rf"|\b(?:history\s+of|past|previous|prior|former|lost|terminated|failed|ectopic|before|miscarriage\s+of|termination\s+of|prevent\w*|avoid\w*)[\s-]+"
+    rf"{_AN}pregnanc(?:y|ies)|\b(?:since|after)\s+(?:my\s+|the\s+)?last\s+pregnancy"
+    r"|\bpregnancy\s+test\b(?=.*negative)|\bnegative\s+pregnancy\s+test"
+    r"|\bpregnancy(?:\s+(?:loss|lost|terminated|prevention)|,?\s+ended)|\bwas\s+pregnant"
     r"|\b(?:wife|partner|girlfriend|daughter|sister|mother|friend)(?:'s|\s+is|\s+was)?\s+pregnan\w*", re.IGNORECASE)
 
 
