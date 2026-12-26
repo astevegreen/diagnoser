@@ -373,6 +373,7 @@ section section, .dash-card section { background: transparent; box-shadow: none;
 .banner.fail { background: var(--fail-bg); color: var(--fail-fg); border-color: var(--fail-line); border-inline-start-color: var(--fail-solid); }
 .banner.info, .banner.step { background: var(--info-bg); color: var(--info-fg); border-color: var(--info-line); border-inline-start-color: var(--info-solid); }
 .banner.calm { background: var(--surface-2); color: var(--ink); border-color: var(--line); border-inline-start-color: var(--line-strong); }
+.banner.emergency.large { font-size: var(--text-lg); font-weight: 600; }
 .banner a { color: inherit; font-weight: 600; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
 .banner a:hover { color: inherit; text-decoration-color: currentColor; }
 /* The demo-data notice: on every page, quiet on every page. */

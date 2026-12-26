@@ -622,6 +622,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 
 **M4: the doctor brief (b).**
 - **Contents:**
+  - first, 3–5 prioritized questions, the person's own before those drafted through `brief questions` (first since 26 Dec 2026, owner);
   - active issues and their trajectory, each with its history answers under their clinical terms: a "no" is a pertinent negative; the "not sure" ones come last, in a group of their own (owner, 21 Dec 2026);
   - abnormal labs (no drift from the person's own baseline: owner, 23 Dec 2026), and beside them the normal results of an approved list: the partners of an abnormal one, and a B12 or an A1c near a limit (`lab_partners.py`; owner, 25 Dec 2026);
   - the reconciled medication and supplement list, and apart from it the ones planned but not taken today, with their next date, and the ones stopped in the last 6 months (owner, 25 Dec 2026);
@@ -631,7 +632,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
     - "not recorded" otherwise;
     - with some, the line "Allergies: not confirmed. Please ask the patient." stands above them while a FHIR file that an older version imported may hold another: the file is gone, or the person corrected or dropped a line that can't be traced to one of its allergies;
   - open possibilities: hypotheses marked "considering", each with its evidence for and against;
-  - 3–5 prioritized questions, drafted through `brief questions`.
+  - questions, issues, possibilities and what is still to be done print only when there is something in them; labs, medicines and allergies always print, and say in words what is missing (owner, 26 Dec 2026).
 - **Rendering:** Jinja HTML, then headless Edge to PDF. A test checks it is one page. Every current or planned medicine (name, dose and how often) and every recorded allergy prints whole, so a brief with many of them runs to another page, and the other sections, cut first, are then back at their normal length (25 Dec 2026). Save as PDF and `brief render` refuse while papers changed since the last rebuild.
 - **The appendix:** the cited original pages, appended with PyMuPDF.
 

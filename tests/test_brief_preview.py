@@ -64,7 +64,7 @@ def test_a_hidden_section_is_neither_printed_nor_cited(page):
     html = brief.render_html(cut)
     for name in cut["hidden"]:
         assert brief.TITLES[name] not in html
-    assert brief.TITLES["issues"] in html
+    assert brief.TITLES["medications"] in html
 
 
 def test_the_saved_file_keeps_its_own_policy_and_no_toolbar(page):
@@ -97,8 +97,9 @@ def test_the_preview_is_the_brief_under_its_own_policy(page):
     assert "window.print" in body.decode("utf-8")
     js = client.get("/static/brief-preview.js")
     assert js.status_code == 200 and js.content == body
+    empty = {n for n in brief.HIDDEN_WHEN_EMPTY if not _assemble(page[0])["sections"][n]["rows"]}
     for name in brief.SECTIONS:
-        assert _h2(name) in r.text
+        assert (_h2(name) in r.text) is (name not in empty), name
 
 
 def _h2(name):
@@ -110,12 +111,12 @@ def test_unticking_a_section_drops_it_from_the_preview_and_the_save_form(page):
     _, client = page
     shown = [n for n in brief.SECTIONS if n != "labs"]
     r = client.get("/briefs/pa/preview", params={"picked": "1", "show": shown})
-    assert _h2("labs") not in r.text and _h2("issues") in r.text
+    assert _h2("labs") not in r.text and _h2("medications") in r.text
     assert 'name="show" value="labs">' in r.text  # its box is there, unticked
     assert '<input type="hidden" name="hide" value="labs">' in r.text
     # Nothing ticked hides everything; `hide` alone works without the toggles.
     none = client.get("/briefs/pa/preview", params={"picked": "1"}).text
-    assert _h2("issues") not in none
+    assert _h2("medications") not in none
     assert _h2("labs") not in client.get("/briefs/pa/preview", params={"hide": "labs"}).text
 
 
@@ -126,7 +127,7 @@ def test_save_as_pdf_renders_without_the_hidden_sections_and_offers_a_download(p
     today = date.today().isoformat()
     assert r.status_code == 303 and r.headers["location"] == f"/briefs/pa/{today}?saved=1"
     saved = (fx.data_root / "exports" / "pa" / f"{today}-brief" / brief.HTML).read_text(encoding="utf-8")
-    assert brief.TITLES["labs"] not in saved and brief.TITLES["issues"] in saved
+    assert _h2("labs") not in saved and _h2("medications") in saved
 
     view = client.get(r.headers["location"]).text
     assert "Your brief is saved as a PDF." in view and f"/briefs/pa/{today}/brief.pdf?download=1" in view
@@ -201,6 +202,23 @@ def test_a_preview_that_fails_keeps_the_strict_policy(page, monkeypatch):
     r = client.get("/briefs/pa/preview")
     assert r.status_code == 422 and r.headers["content-security-policy"] == CSP
     assert client.get("/briefs").headers["content-security-policy"] == CSP
+
+
+def test_the_questions_print_first_then_the_issues_and_the_preview_names_what_is_left_out(page):
+    fx, client = page
+    blank = client.get("/briefs/pa/preview").text
+    assert _h2("questions") not in blank and _h2("issues") not in blank
+    (named,) = re.findall(r"<span class=\"note\" data-left-empty>(.*?)</span>", blank)
+    assert brief.TITLES["questions"] in named and brief.TITLES["issues"] in named and brief.TITLES["labs"] not in named
+    client.post("/briefs/pa/questions", data={"questions": "Ask about evening fatigue"}, headers=POST)
+    client.post("/issues/pa", data={"action": "create", "title": "Knee ache"}, headers=POST)
+    run_rebuild(fx.ctx, fx.cfg)
+    page_now = client.get("/briefs/pa/preview").text
+    at = [page_now.index(_h2(n)) for n in ("questions", "issues", "labs", "medications", "allergies")]
+    assert at == sorted(at)
+    without = client.get("/briefs/pa/preview", params={"hide": "questions"}).text
+    assert "Ask about evening fatigue" not in without and _h2("issues") in without
+    assert "data-left-empty" not in brief.render_html(_assemble(fx))
 
 
 def test_owner_questions_save_preview_clear_and_validate(page):

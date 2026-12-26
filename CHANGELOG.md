@@ -4,6 +4,9 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **The emergency words stand in large type at the top of Home.** They are the same words as beside each box where you type a symptom.
+- **Medications says that Diagnoser doesn't check whether medicines go together,** and to ask a pharmacist.
+- **The doctor brief starts with your own questions,** and your issues come next. A heading with nothing under it is no longer printed, and the preview names the ones left out. Labs, medicines and allergies always print, because they say in words what is missing.
 - **Small things that got in the way.**
   - Review no longer ends every paper with a list of offers to add a culture, a vaccination and so on. What the paper has none of is under **Add something else the page prints**.
   - A vaccine card is no longer asked which one date is its collection date.

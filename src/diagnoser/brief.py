@@ -3,7 +3,10 @@
 Three steps, each its own function so tests can run them apart:
 
 1. **`assemble`** reads the rebuilt cache for one profile, read-only, into a
-   plain dict with PLAN's sections in PLAN's order:
+   plain dict with PLAN's sections in PLAN's order (`SECTIONS`):
+   - questions: the owner's own, then the newest draft from `brief questions`
+     while there is room (`brief_agent.latest`); no rows without any. Those from an earlier day wait
+     until the person says to ask them again, and only their number is here (`waiting`);
    - active issues and their trajectory, from `issues` and `issue_checkins`
      (M2b, `issues.py`): each active issue's title, site, onset and status, and
      its latest severities as numbers, oldest first. A cache from before M2b has
@@ -30,9 +33,6 @@ Three steps, each its own function so tests can run them apart:
      evidence note (owner, 12 Dec 2026), so the brief carries citations, never the model's
      reasoning. The status is the one `rebuild` replayed from the owner's events (`differentials.Ledger`), so a
      ruling out or its withdrawal shows here once the cache has it, and `current` refuses a cache behind them;
-   - questions: the owner's own, then the newest draft from `brief questions`
-     while there is room (`brief_agent.latest`); an empty placeholder without any. Those from an earlier day wait
-     until the person says to ask them again, and only their number is here (`waiting`);
    - open loops: the open follow-ups, read from `follow_ups`, less those
      closed in the event files since the last rebuild. `render` takes them
      from M5's scanner, `followups.open_loops(conn, profile, today, closed)`,
@@ -129,14 +129,17 @@ from diagnoser.trends import _missing as _verdict_missing
 from diagnoser.trust import mark
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"
-SECTIONS = ("issues", "labs", "medications", "allergies", "possibilities", "questions", "open_loops")
+# In the order they print: what the person wants to ask, then their issues (owner, 26 Dec 2026).
+SECTIONS = ("questions", "issues", "labs", "medications", "allergies", "possibilities", "open_loops")
+# Printed only with something in them (owner, 26 Dec 2026). The others say in words what is missing.
+HIDDEN_WHEN_EMPTY = ("questions", "issues", "possibilities", "open_loops")
 TITLES = {
+    "questions": "Questions",
     "issues": "Active issues and their trajectory",
     "labs": "Abnormal labs",
     "medications": "Medications and supplements",
     "allergies": "Allergies and test-confirmed negatives",
     "possibilities": "Open possibilities",
-    "questions": "Questions",
     "open_loops": "Still to be done",
 }
 # In the Flag column when the lab printed no abnormal flag (owner's wording, 2 Dec 2026), so it never reads as the lab's own.
@@ -1101,12 +1104,12 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
         return unused if name in hidden else cites
 
     sections = {
+        "questions": _questions(questions),
         "issues": _issues(conn, profile, limits),
         "labs": _labs(conn, profile, c("labs"), limits, view, agents),
         "medications": _medications(conn, profile, limits, open_reconciliation, today),
         "allergies": _allergies(conn, profile, c("allergies"), limits, allergies),
         "possibilities": _possibilities(conn, profile, c("possibilities"), limits),
-        "questions": _questions(questions),
         "open_loops": _open_loops(conn, profile, today, closed, c("open_loops"), open_loops, limits),
     }
     sources = sections["labs"].pop("range_sources")
@@ -1219,8 +1222,9 @@ def render_html(brief: dict, who: dict[str, str] | None = None, size: float = FI
     made = brief.get("range_view", "printed")
     if view is not None and check_view(view) != made:
         raise ValueError(f"the brief was assembled in the {made} view, not the {view} view")
+    left_empty = [TITLES[n] for n in HIDDEN_WHEN_EMPTY if n not in brief.get("hidden", []) and not brief["sections"][n]["rows"]]
     return _env().get_template("brief.html").render(
-        brief=brief, s=brief["sections"], who=who or {}, size=size, hidden=brief.get("hidden", []), preview=preview,
+        brief=brief, s=brief["sections"], left_empty=left_empty, who=who or {}, size=size, hidden=brief.get("hidden", []), preview=preview,
         view=made, ranges=ranges_line(brief), dagger=DAGGER, offer_set=set_view_ready(), may_be_one=MAY_BE_ONE, papers_said=papers_left.lines(brief.get("papers")),
     )
 

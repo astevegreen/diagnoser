@@ -31,6 +31,10 @@
 {% endmacro %}
 {{ said_here("") }}
 
+{# In large type at the top of the first page (owner, 26 Dec 2026). Only what a button just did stands above, or it would be out of
+   sight on a small screen (`test_in_sight.py`). The quick note below keeps its own. #}
+{% with emergency_large = true %}{% include "_emergency.html" %}{% endwith %}
+
 {% if cfg and profiles and active_profile and not cfg_error %}
 <section class="doctor-paper" id="doctor-paper" aria-labelledby="doctor-paper-title">
   <div>

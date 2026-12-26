@@ -119,7 +119,7 @@ def test_the_page_shows_label_and_refs_and_nothing_else(bfx):
     _scenario(bfx)
     html = brief.render_html(_assemble(bfx))
     part = html.split('id="possibilities"', 1)[1].split("</section>", 1)[0]
-    assert "<th>Possibility</th><th>For</th><th>Against</th>" in part and 'class="slot"' not in part
+    assert "<th>Possibility</th><th>For</th><th>Against</th>" in part
     assert '<td>Synthetic newer possibility</td><td>lab A1; symptom; PubMed 99000001</td>' in part
     assert '<td>imaging A1; PubMed 99000002</td>' in part
     assert RATIONALE not in html and NOTE not in html and "Synthetic proposed one" not in html
@@ -174,11 +174,10 @@ def test_a_hidden_section_cites_nothing(bfx):
     assert 'id="possibilities"' not in brief.render_html(b)
 
 
-def test_none_open_prints_the_sections_dash_and_a_cache_without_the_tables_too(bfx):
+def test_none_open_prints_no_section_and_a_cache_without_the_tables_too(bfx):
     sec = _assemble(bfx)["sections"]["possibilities"]
     assert sec == {"rows": [], "more": 0, "available": True, "placeholder": False}
-    part = brief.render_html(_assemble(bfx)).split('id="possibilities"', 1)[1].split("</section>", 1)[0]
-    assert '<div class="empty">&mdash;</div>' in part and 'class="slot"' not in part
+    assert 'id="possibilities"' not in brief.render_html(_assemble(bfx))
     conn = sqlite3.connect(bfx.ctx.cache_db)
     conn.executescript("DROP TABLE hypothesis_evidence; DROP TABLE hypotheses;")
     conn.close()
