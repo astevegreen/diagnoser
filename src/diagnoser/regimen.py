@@ -799,7 +799,7 @@ def typed_start(p: dict) -> tuple[str | None, str]:
 
 def _spans(mine: list[dict], today: str | None = None, *, by_saved: bool = True) -> list[tuple[str, str, str, str]]:
     """The earliest and latest day that each period's start and stop can mean, given the entries around it: `mine` are periods in the
-    logged order, and no entry comes before the one logged before it. By their dates alone where those contradict each other.
+    logged order, and no entry comes before the one logged before it. Each by its own days alone where the entries contradict each other.
     A period ended no later than its `stop_by`, unless `by_saved` is off or an end is dated after its own: then a clock was wrong, or
     it is from before the page refused such a date. A dose's start says nothing of it, as the brief prints it as typed."""
     dates = [bounds(p[f"{end}_date"], p[f"{end}_precision"]) if p[f"{end}_precision"] else (_MAX, _MAX) for p in mine for end in ("start", "stop")]
