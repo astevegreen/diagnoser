@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from test_brief_allergies import DAY, NKA, NOT_CONFIRMED, ORIGIN, PORT, POST, _act, _printed
 from test_review import _full_form
 
-from diagnoser import allergy_log, brief, brief_agent, events, fhir, older_imports, review, rowdrop, rowkey
+from diagnoser import allergy_log, brief, brief_agent, events, evidence, fhir, issues, older_imports, review, rowdrop, rowkey
 from diagnoser.errors import UserError
 from diagnoser.fixtures import fhir_bundle
 from diagnoser.rebuild import run_rebuild
@@ -197,10 +197,60 @@ def test_a_dropped_line_that_never_named_the_file_s_substance_is_asked_about(fx)
 def test_a_drop_or_a_correction_after_the_choice_wins(fx):
     path = _older(fx, [OLD_PENICILLIN], PENICILLIN)
     _settle(fx, "file")
-    _correct(fx, path, **{"allergy-0-reaction": "Hives, I am sure"})
-    assert _rows(_printed(fx)) == [("Penicillin", "Hives, I am sure", "mild")]
+    _correct(fx, path, **{"allergy-0-reaction": "Hives, I am sure", "allergy-0-severity": "moderate"})
+    assert _rows(_printed(fx)) == [("Penicillin", "Hives, I am sure", "moderate")]
     _drop(fx, path)
     assert "Penicillin" not in _printed(fx) and not _imp(fx).items
+
+
+@pytest.mark.parametrize(("field", "value"), [("substance", "Penicillin V"), ("basis", "test"), ("reaction", "Hives and worse")])
+def test_a_correction_of_another_part_after_the_choice_never_brings_the_old_severity_back_as_known(fx, field, value):
+    path = _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    _settle(fx, "file")
+    _correct(fx, path, **{f"allergy-0-{field}": value})
+    for _ in range(2):
+        (row,) = _rows(_printed(fx))
+        assert row[0].endswith(MARK) and len(_imp(fx).waiting) == 1
+        _lose(fx) if (fx.data_root / "imports" / "pa" / "fhir").exists() else None
+    assert _imp(fx).gone
+
+
+@pytest.mark.parametrize("old", [{"substance": "Penicillin "}, {"reaction": "Hives ; Anaphylaxis"}])
+def test_a_dropped_line_with_the_spaces_the_first_versions_kept_does_not_come_back(fx, old):
+    spaced = copy.deepcopy(PENICILLIN)
+    if "substance" in old:
+        spaced["code"]["text"] = "Penicillin "
+    else:
+        spaced["reaction"][0]["manifestation"][0]["text"] = "Hives "
+    path = _older(fx, [OLD_PENICILLIN | old, OLD_PEANUT], spaced, PEANUT, version=6)
+    _correct(fx, path, **{"allergy-0-drop": "on"})
+    assert _rows(_printed(fx)) == [("Peanut", "Rash", "mild")] and not _imp(fx).waiting
+
+
+def test_a_dropped_line_that_cannot_be_traced_is_asked_about_and_not_printed(fx):
+    path = _older(fx, [OLD_PENICILLIN | {"reaction": "[X]; Anaphylaxis"}, OLD_PEANUT], PENICILLIN, PEANUT)  # the privacy list changed since
+    _correct(fx, path, **{"allergy-0-drop": "on"})
+    html = _printed(fx)
+    assert _rows(html) == [("Peanut", "Rash", "mild")] and WARNING in html
+    (item,) = _imp(fx).waiting
+    assert item.withheld and item.file["substance"] == "Penicillin"
+    _settle(fx, "leave_out")
+    assert WARNING not in _printed(fx)
+    _settle(fx, "undo")
+    _settle(fx, "file")
+    html = _printed(fx)
+    assert _rows(html) == [("Peanut", "Rash", "mild"), ("Penicillin", RIGHT, "")] and WARNING not in html
+
+
+@pytest.mark.parametrize("change", [{"drop": "on"}, {"label": "Allergy to penicillin"}])
+def test_a_wordless_condition_the_person_dropped_or_renamed_is_no_new_allergy(fx, change):
+    _bundle(fx, PEANUT, conditions=[{"code": {"coding": [{"system": "http://hl7.org/fhir/sid/icd-10-cm", "code": "Z88.0"}]}}])
+    fhir.run_import(fx.data_root, "desktop", today="2026-11-30")
+    (path,) = [p for p in (fx.data_root / "verified" / "pa").glob("[0-9a-f]*.json") if json.loads(p.read_text(encoding="utf-8")).get("source_kind") == "fhir"]
+    path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | {"extractor_version": "fhir-import-10"}), encoding="utf-8")
+    assert not _imp(fx).waiting
+    _correct(fx, path, **{f"cond-0-{k}": v for k, v in change.items()})
+    assert not _imp(fx).items and "Z88.0" not in _printed(fx)
 
 
 def test_a_line_that_no_allergy_in_the_file_fits_waits_without_its_severity(fx):
@@ -265,11 +315,62 @@ def test_the_set_view_a_saved_brief_and_the_agents_view_say_the_same(fx, monkeyp
     assert (row["reaction"], row.get("severity"), row["certainty"]) == (RIGHT, None, "suspected")
 
 
-def test_a_brief_saved_before_the_update_is_marked_for_agents(fx):
+def _saved_before_the_update(fx):
+    """A brief as an older version saved it, with the older importer's line."""
+    run_rebuild(fx.ctx, fx.cfg)
+    data = brief.current(fx.data_root, fx.ctx.cache_db, "pa", DAY)
+    listed = data["sections"]["allergies"]
+    del listed["unchecked"]
+    listed["rows"][0] |= {"reaction": "Hives; Anaphylaxis", "severity": "mild", "certainty": None}
+    folder = brief.export_dir(fx.data_root, "pa", DAY)
+    folder.mkdir(parents=True)
+    (folder / brief.INPUT).write_text(json.dumps(data), encoding="utf-8")
+    (folder / brief.PDF).write_bytes(b"%PDF-1.4 synthetic")
+
+
+@pytest.mark.parametrize("after", ["nothing", "file", "drop", "correct"])
+def test_a_brief_saved_before_the_update_is_marked_whatever_the_person_did_since(fx, client, after):
+    path = _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    _saved_before_the_update(fx)
+    if after == "file":
+        _settle(fx, "file")
+    elif after == "drop":
+        _drop(fx, path)
+    elif after == "correct":
+        _correct(fx, path, **{"allergy-0-reaction": RIGHT, "allergy-0-severity": ""})
+    listed = json.loads(brief_agent.show(fx.data_root, fx.ctx.cache_db, "pa", day=DAY))["sections"]["allergies"]
+    (row,) = listed["rows"]
+    assert (row["reaction"], row["severity"], row["certainty"], listed["unchecked"]) == ("Hives; Anaphylaxis", None, "suspected", True)
+    assert "saved before Diagnoser checked its allergies" in client.get(f"/briefs/pa/{DAY}").text
+
+
+def test_the_context_says_that_an_allergy_may_be_missing(fx):
     _older(fx, [OLD_PENICILLIN], PENICILLIN)
-    listed = {"rows": [{"substance": "Penicillin", "reaction": "Hives; Anaphylaxis", "severity": "mild", "certainty": None}]}
-    brief_agent._saved_before_the_check(fx.data_root, "pa", listed)
-    assert listed == {"rows": [{"substance": "Penicillin", "reaction": "Hives; Anaphylaxis", "severity": None, "certainty": "suspected"}], "unchecked": True}
+    issue = "is-00000000000000a1"
+    events.append(fx.data_root, "pa", "desktop", events.new(issues.REPORTED, issue_id=issue, issue="Zindle"))
+    for gone in (False, True):
+        if gone:
+            _lose(fx)
+        run_rebuild(fx.ctx, fx.cfg)
+        conn = sqlite3.connect(f"file:{fx.ctx.cache_db.as_posix()}?mode=ro", uri=True)
+        try:
+            pid, _profile = evidence.find_issue(conn, issue)
+            bundle = evidence.build(conn, fx.data_root, pid, "pa", issue, DAY)
+        finally:
+            conn.close()
+        (row,) = [r for r in bundle["allergies"] if r["substance"] == "Penicillin"]
+        assert row["certainty"] == "suspected" and not row.get("severity")
+        assert bundle.get("allergies_unchecked") == (evidence.ALLERGIES_UNCHECKED if gone else None)
+
+
+def test_a_brief_saved_since_is_shown_as_it_is(fx, client):
+    _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    _saved_before_the_update(fx)
+    path = brief.export_dir(fx.data_root, "pa", DAY) / brief.INPUT
+    path.write_text(json.dumps(brief.current(fx.data_root, fx.ctx.cache_db, "pa", DAY)), encoding="utf-8")
+    listed = json.loads(brief_agent.show(fx.data_root, fx.ctx.cache_db, "pa", day=DAY))["sections"]["allergies"]
+    assert listed["rows"][0]["reaction"] == RIGHT and not listed["unchecked"]
+    assert "saved before Diagnoser" not in client.get(f"/briefs/pa/{DAY}").text
 
 
 def test_importing_the_file_again_says_that_it_is_in_and_where_to_look(fx):

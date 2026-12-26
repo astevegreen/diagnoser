@@ -440,7 +440,7 @@ def told(shelf):
 
 def test_an_agent_sees_the_other_issues_and_every_other_symptom(told):
     b = _build(told, told.now)
-    assert b["version"] == evidence.VERSION == 17
+    assert b["version"] == evidence.VERSION == 18
     assert [s["title"] for s in b["symptoms"]["listed"]] == ["aching left knee"]
     other = {s["title"]: s for s in b["other_symptoms"]["listed"]}
     assert other.keys() == {"tingling in both feet", "fatigue"}  # one in another issue, one nobody pressed a button for

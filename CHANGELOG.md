@@ -15,7 +15,8 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
     - The page shows each allergy that differs, with the line recorded then beside what the file says. Press which one is right. Undo takes it back.
     - Until you choose, the brief prints what the file says, marked "(not confirmed)", and never the old severity as if it were certain. A line you corrected keeps your words, and one you dropped stays dropped.
     - When the file isn't there any more, the page says that its allergies couldn't be checked, and the brief says "Allergies: not confirmed. Please ask the patient." above the list until you have checked them yourself.
-    - Briefs you saved earlier keep what they printed, so save a new one.
+    - When Diagnoser can't tell whether an allergy in the file is one you changed or dropped, it asks, and doesn't print that allergy until you choose. The brief says "Allergies: not confirmed. Please ask the patient." above the list.
+    - Briefs you saved earlier keep what they printed, and their page says so. Save a new one.
   - Importing a health-record file that is already in now says so, and where to look if its allergies need checking.
   - **Every medicine you take now is on the brief**, with its whole name, dose and how often. It used to stop at 10, and at 4 on a full page. The other sections give way first, and each says how many it leaves out; a brief that needs a second page anyway keeps them at their normal length.
   - **A medicine with planned dates still to come** has its own list, "Planned, not taken today", with its dose and next date. When its dose changed on a date you know only to the month, the brief shows the new dose alone.

@@ -76,7 +76,7 @@ model worked from the records as they are. Everything comes from the cache.
   if any (`in_issues`), so an old symptom shows even when nobody made an issue of it (owner, 24 Dec 2026). The `ideas` of
   a document (what somebody suspects or suggested) are never here, nor counted;
 - `other_issues`: the profile's other issues, active and closed, with their dates; never their check-ins or notes;
-- `allergies` (one with `certainty` `suspected` isn't confirmed), `pgx_phenotypes`, `pgx_drug_links`;
+- `allergies` (one with `certainty` `suspected` isn't confirmed; `allergies_unchecked` says that one may be missing), `pgx_phenotypes`, `pgx_drug_links`;
 - `genome_findings`: the Genome reports beyond the PGx card, as `genome_reports.findings` lists them (a curated
   set of columns, values as written, at most `genome_reports.LISTED` rows per report and per variant bucket with
   a count of the rest), with the imported set's date and hash; or says that none is imported. Nothing is picked
@@ -118,14 +118,14 @@ from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 
-from diagnoser import (allergy_log, biometrics, differentials, events, genome_reports, history_form, home_readings, issues, labels, medications, regimen, rowdrop,
+from diagnoser import (allergy_log, biometrics, differentials, events, genome_reports, history_form, home_readings, issues, labels, medications, older_imports, regimen, rowdrop,
                        rowkey, safety_rules, set_ranges, signals, trust, versioning)
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.measurements import VITAL
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 17  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`; 12: `questionnaires`, `cultures`, `susceptibilities`; 13: EEG, allergy skin, bladder, gut and balance tests in `measurements`; 14: `symptoms`, and an allergy's `certainty`; 15: `other_issues`, `other_symptoms`, an issue's `ended`, and in `symptoms` only this issue's; 16: `reading_trust` and row-level `trust`; 17: a row's `trust` may be `not_checked`, and a mapped table's rows are `imported`
+VERSION = 18  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`; 12: `questionnaires`, `cultures`, `susceptibilities`; 13: EEG, allergy skin, bladder, gut and balance tests in `measurements`; 14: `symptoms`, and an allergy's `certainty`; 15: `other_issues`, `other_symptoms`, an issue's `ended`, and in `symptoms` only this issue's; 16: `reading_trust` and row-level `trust`; 17: a row's `trust` may be `not_checked`, and a mapped table's rows are `imported`; 18: `allergies_unchecked`
 SCHEMA_VERSION = "m1.16-older-import-allergies"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 MEASURED_PER_SERIES = 5  # the newest readings of one measure at one site by one method
 MEASURED_PER_DOC = 60  # of one kind from one document: a microbiome report can print hundreds of rows
@@ -143,6 +143,10 @@ MEASUREMENTS_NOTE = (
     "one, so never write a positive skin test as an allergy. A row that says control, histamine or saline is the test's own control, "
     "not an allergen. A grade such as 2+ is as printed: never turn it into a size. The conclusion of a test is in its document's "
     "notes, which `uv run diagnoser doc <doc_id>` shows, or, for one made with images or a tracer, in `imaging`."
+)
+ALLERGIES_UNCHECKED = (
+    "An older version of Diagnoser imported a health-record file that may hold an allergy missing from `allergies`, and nobody has "
+    "checked it yet. Never read the list as complete: say so wherever an allergy matters."
 )
 HOME_READINGS_NOTE = (
     "Vital signs and blood glucose the person took at home and typed in themselves (`typed_by` `owner`): no report prints them and nobody checked "
@@ -656,6 +660,8 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
                            both, "exclusions", "excl_id")
         ],
     }
+    if any(i.may_lack for i in older_imports.load(root, profile)):
+        bundle["allergies_unchecked"] = ALLERGIES_UNCHECKED
     held_row = conn.execute(
         "SELECT COALESCE(SUM(held_rows), 0), COALESCE(SUM(auto_read_rows), 0) FROM documents WHERE profile_id = ?",
         pid,

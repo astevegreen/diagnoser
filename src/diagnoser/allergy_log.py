@@ -111,8 +111,9 @@ class Standing:
 
     @property
     def unchecked(self) -> bool:
-        """Whether an older import's file is gone, so nobody can tell what it holds, and the person hasn't said that they checked."""
-        return any(i.unchecked for i in self.older)
+        """Whether an older import's file may hold an allergy that isn't listed: the file is gone and the person hasn't said that
+        they checked, or it may be one they dropped."""
+        return any(i.may_lack for i in self.older)
 
     @property
     def shown(self) -> list[dict]:
