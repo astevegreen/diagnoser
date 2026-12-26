@@ -78,10 +78,9 @@ def pdf_path(root: Path, profile: str, day: str) -> Path | None:
 def _allergies_unchecked(root: Path, profile: str, day: str) -> bool:
     """Whether a saved brief lists an older import's allergies as they were before they were compared with its file."""
     try:
-        listed = (brief_agent.saved(root, profile, day).get("sections") or {}).get("allergies")
+        return older_imports.saved_before(root, profile, brief_agent.saved(root, profile, day))
     except UserError:
         return False
-    return older_imports.saved_before(root, profile, listed)
 
 
 def file_name(profile: str, day: str) -> str:
