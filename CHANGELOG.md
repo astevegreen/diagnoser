@@ -12,6 +12,9 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 - **A checked paper that says something else about a medicine now asks you, right after Verify.** One question for each medicine, in plain words: "This paper, dated 2026-02-20, says Metformin is 1000 mg twice a day. Your list says 500 mg. Is that your new dose?"
   - Answer **Yes, update my list**, **No, keep my list** or **Decide later**. Nothing on your list changes until you say yes. A question left for later stays on Home and on Medications.
   - It asks the same way about a medicine the paper says you stopped, one that isn't on your list, and one your list has without saying you take it.
+  - One paper asks at most one question about a medicine, from all it says about it. Only your newest checked paper asks; after "No, keep my list", the same difference is asked about again only by a newer paper, and the question says so.
+  - If you have a medicine in two strengths and the paper doesn't say which it means, you pick the one to change. If the paper contradicts itself, it only shows you what each side says.
+  - Pressed the wrong answer? **Undo** beside it puts your list back as it was and asks again. Update every computer before you use it: an older version doesn't know an answer was undone.
   - The date is filled in from the paper and you can change it. A dose, how often or a date that the paper doesn't state plainly is left empty.
   - The same medicine at another strength ("Metformin 500 mg" and "Metformin 1000 mg") is asked about as a change, not offered as a second one to add. After updating, you may see questions about older papers: a dose is now also compared when your list gives none, and how often it is taken counts too.
 - **Medications page:**

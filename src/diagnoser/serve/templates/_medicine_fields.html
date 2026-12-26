@@ -70,6 +70,13 @@
 <form method="post" action="{{ action }}">
   <input type="hidden" name="action" value="reconcile_update"><input type="hidden" name="asked" value="{{ q.kind }}">{{ row_ids(q) }}
   <fieldset><legend>If yes, check this first</legend>
+    {% if q.picks %}
+    <div class="form-group">
+      <label for="{{ uid }}-pick">Which one on your list <span aria-hidden="true">*</span></label>
+      <select id="{{ uid }}-pick" name="item_id" required aria-describedby="{{ uid }}-pick-hint"><option value="">Choose one</option>{% for e in q.picks %}<option value="{{ e.item_id }}"{% if e.item_id == q.pre.item_id %} selected{% endif %}>{{ e.name }} ({{ e.dose }})</option>{% endfor %}</select>
+      <span class="muted hint" id="{{ uid }}-pick-hint">The paper doesn’t settle this. Only the one you choose is changed.</span>
+    </div>
+    {% endif %}
     {% if q.kind == "change" %}
     {{ question_dose(uid, q, chips) }}
     {{ question_date(uid, q, "Taken at this dose since", "This is the paper’s date. Change it if you began this dose on another day; a month (YYYY-MM) or a year is enough.") }}
@@ -89,7 +96,7 @@
     <button type="submit">Yes, update my list</button>
   </fieldset>
 </form>
-{% elif q.kind in ("new", "past") %}
+{% elif q.kind in ("new", "past") or q.linkable %}
 {% if q.match or all_items %}
 <form method="post" action="{{ action }}">
   <input type="hidden" name="action" value="reconcile_link">{{ row_ids(q) }}
@@ -103,6 +110,9 @@
   </fieldset>
 </form>
 {% endif %}
+{% if q.linkable %}
+<p class="muted">{{ q.why }} <a href="/medications?profile={{ profile }}#add">Add it on Medications</a>.</p>
+{% else %}
 <form method="post" action="{{ action }}">
   <input type="hidden" name="action" value="reconcile_add">{{ row_ids(q) }}{% if q.kind == "past" %}<input type="hidden" name="taking_now" value="past">{% endif %}
   <fieldset><legend>If yes, check this first</legend>
@@ -136,8 +146,9 @@
     <button type="submit">Yes, update my list</button>
   </fieldset>
 </form>
+{% endif %}
 {% elif q.kind == "keep" and q.item_id %}
-<p class="muted">One answer here can’t settle this, because it is about an earlier time. If your list is wrong, <a href="/medications?profile={{ profile }}#med-{{ q.item_id }}">correct it on Medications</a>.</p>
+<p class="muted">{{ q.why or "One answer here can’t settle this, because it is about an earlier time." }} If your list is wrong, <a href="/medications?profile={{ profile }}#med-{{ q.item_id }}">correct it on Medications</a>.</p>
 {% endif %}
 <form method="post" action="{{ action }}">
   <input type="hidden" name="action" value="reconcile_dismiss">{{ row_ids(q) }}

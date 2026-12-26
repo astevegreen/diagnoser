@@ -5,4 +5,12 @@
   <button type="submit" class="secondary">Undo</button>
 </form>
 {% endif %}
+{# An answer to a question about a medicine, just given (medications.undo). #}
+{% if answer_undo %}
+<form method="post" action="{{ answer_undo.action }}" class="undo-bar" aria-label="Undo the answer">
+  <input type="hidden" name="action" value="reconcile_undo"><input type="hidden" name="answer" value="{{ answer_undo.answer }}">
+  <span>Not what you meant?</span>
+  <button type="submit" class="secondary">Undo</button>
+</form>
+{% endif %}
 {% if ruled %}<p class="banner ok">The document you just verified says something was ruled out. <a href="/review/{{ ruled }}/rows">Add it to your Ruled out list</a> if you agree.</p>{% endif %}
