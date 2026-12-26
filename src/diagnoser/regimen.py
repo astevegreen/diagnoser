@@ -32,6 +32,8 @@ The event kinds, each under `events/<profile>/`:
   `dose_unit`, `frequency`), `body_site`, `reason`, `prescriber`, `notes`, `source`;
 - `regimen_dose_changed`: `item_id`, `date`, `precision`, the new dose, `notes`;
 - `regimen_stopped`: `item_id`, `date`, `precision`, `stop_reason`, `side_effect`;
+- `regimen_stop_undone`: `item_id`, `stop_id` (the id of the stop to take back). It only counts while that stop is the last
+  thing that happened to the item's course; the course then runs on as if it had never been stopped;
 - `regimen_list_confirmed`: `date`, `items` (the item ids on the list);
 - `regimen_planned`: `item_id`, `ranges` (`[{"from": day, "to": day}, ...]`);
 - `regimen_start_corrected`: `item_id`, `date`, `precision` (the open course's first start date; with
@@ -118,11 +120,11 @@ RECONCILE_KINDS = ("unlogged_mention", "rx_without_record", "dose_mismatch", "da
 # The kinds whose key carries a mention's position in its document: `<kind>:<doc_id>:<row>:<item_id>`.
 POSITIONAL_KEYS = ("dose_mismatch", "date_conflict")
 
-ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED, RENAMED = (
+ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED, RENAMED, STOP_UNDONE = (
     "regimen_item_added", "regimen_period_started", "regimen_dose_changed", "regimen_stopped", "regimen_list_confirmed",
-    "regimen_planned", "regimen_start_corrected", "regimen_item_renamed",
+    "regimen_planned", "regimen_start_corrected", "regimen_item_renamed", "regimen_stop_undone",
 )
-EVENT_KINDS = (ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED, RENAMED)
+EVENT_KINDS = (ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED, RENAMED, STOP_UNDONE)
 PIECE_STEP = 1_000_000  # `period_id` of a period's nth piece past its first: n steps after the period's own id
 MAX_RANGES = 50  # planned ranges per course
 COUNTS = ("regimen_items", "regimen_periods", "regimen_events_skipped")
@@ -337,6 +339,7 @@ class Log:
         self.items: dict[str, dict] = {}
         self.periods: list[dict] = []  # as logged; each names its `course`
         self.open: dict[str, dict] = {}  # item_id -> its open period
+        self.stops: dict[str, str] = {}  # item_id -> the id of the stop that ended its last course, which can be undone
         self.confirmed: dict[object, dict] = {}  # profile -> the last list-confirmed event
         self.plans: dict[int, tuple[tuple[str, str], ...]] = {}  # course -> its planned (first, last) days
         self.courses = 0
@@ -357,7 +360,7 @@ class Log:
         trial.periods = [dict(p) for p in self.periods]
         same = {id(p): q for p, q in zip(self.periods, trial.periods)}
         trial.open = {k: same.get(id(v)) or dict(v) for k, v in self.open.items()}
-        trial.confirmed = dict(self.confirmed)
+        trial.confirmed, trial.stops = dict(self.confirmed), dict(self.stops)
         trial.plans, trial.courses, trial.skipped = dict(self.plans), self.courses, self.skipped
         trial.files_skipped = self.files_skipped
         return trial
@@ -440,6 +443,26 @@ class Log:
         if now:
             return "current", now[-1]
         return "planned", next((x for x in pieces if bounds(x["start_date"], x["start_precision"])[0] > today), None)
+
+    def unbroken(self, item_id: str, piece: dict) -> list[dict]:
+        """The pieces of an item's log that lead up to `piece` (as `state` gives it) without a break, oldest first: a dose
+        change opens a new period, not a new course.
+
+        Without a break: the dose before ran until the very change that opened the next, or, on another course or planned
+        range, until the same known day. A stop and a start known only to one month may have a gap between them."""
+        def ends(p: dict) -> tuple:
+            return p.get("course"), p["start_date"], p["start_precision"], p["stop_date"], p["stop_precision"]
+
+        mine = [p for p in self.effective() if p["item_id"] == item_id]
+        at = next((n for n in reversed(range(len(mine))) if ends(mine[n]) == ends(piece)), 0)
+        first = at
+        while first > 0:
+            before, after = mine[first - 1], mine[first]
+            same_day = (before["stop_date"], before["stop_precision"]) == (after["start_date"], after["start_precision"])
+            if not same_day or (before["course"] != after["course"] and after["start_precision"] != "day"):
+                break
+            first -= 1
+        return mine[first:at]
 
     def waits(self, item_id: str, today: str) -> tuple[str, str] | None:
         """("stop" or "change", its date) when a stop or dose change stored for a later day hasn't taken effect, so
@@ -536,6 +559,16 @@ class Log:
             if not isinstance(ev.get("side_effect", False), bool):
                 raise Skip("`side_effect` isn't true or false")
             self._close(current, day, ev["precision"], _text(ev, "stop_reason"), ev.get("side_effect", False))
+            if isinstance(ev.get("id"), str):
+                self.stops[item["item_id"]] = ev["id"]
+        elif kind == STOP_UNDONE:
+            item = self._item(profile, ev)
+            if not isinstance(ev.get("stop_id"), str) or self.stops.get(item["item_id"]) != ev["stop_id"]:
+                raise Skip("that stop was undone already, or the item was started again since")
+            last = next(p for p in reversed(self.periods) if p["item_id"] == item["item_id"])
+            last.update(stop_date=None, stop_precision=None, stop_reason=None, stopped_for_side_effect=0)
+            self.open[item["item_id"]] = last
+            del self.stops[item["item_id"]]
         elif kind == CONFIRMED:
             check_date(ev.get("date"), "day")
             items = ev.get("items") or []
@@ -604,6 +637,7 @@ class Log:
 
     def _open(self, period: dict) -> None:
         self.open[period["item_id"]] = period
+        self.stops.pop(period["item_id"], None)
         self.periods.append(period)
 
     def _close(self, period: dict, day: str | None, precision: str, reason: str | None, side_effect: bool) -> None:
@@ -675,8 +709,9 @@ def _cached_log(conn: sqlite3.Connection) -> Log:
 
 def standings(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
     """How each of a profile's items stands on `today`, as `Log.state` says it, so that a list of what is taken now has one
-    row for an item, the one the Medications page shows: [{"item_id", "name_entered", "kind", "state", "piece", "dose"}].
-    `dose` is the period to read the dose from: the piece, or the open period when a planned course has no next piece."""
+    row for an item, the one the Medications page shows: [{"item_id", "name_entered", "kind", "state", "piece", "dose", "earlier"}].
+    `dose` is the period to read the dose from: the piece, or the open period when a planned course has no next piece.
+    `earlier` is `Log.unbroken` for an item taken now, else empty."""
     found = conn.execute("SELECT profile_id FROM profiles WHERE token = ?", (profile,)).fetchone()
     log = _cached_log(conn)
     out = []
@@ -684,7 +719,8 @@ def standings(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
         if found is not None and it["profile"] == found[0]:
             state, piece = log.state(item_id, today)
             out.append({"item_id": item_id, "name_entered": it["name_entered"], "kind": it["kind"], "state": state, "piece": piece,
-                        "dose": piece or log.open.get(item_id)})
+                        "dose": piece or log.open.get(item_id),
+                        "earlier": log.unbroken(item_id, piece) if state == "current" and piece else []})
     return out
 
 

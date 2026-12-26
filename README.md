@@ -8,7 +8,7 @@ Diagnoser helps you keep track of your own medical papers, and those of someone 
 - **Charts lab results over time**, so you can see how a number has moved.
 - **Keeps a list of your medicines and supplements**, current and past.
 - **Keeps notes on problems you are following**, such as a sore knee: when it started and how it is today.
-- **Makes a one-page brief for a doctor's visit**, with your own questions on it, to save as a PDF.
+- **Makes a brief for a doctor's visit**: a short summary, on one page where it fits, with your own questions on it. Saved as a PDF, it also holds copies of the pages it cites from your papers.
 - **Makes locked backups** that only your backup key opens.
 
 ## What it doesn't do

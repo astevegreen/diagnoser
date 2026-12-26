@@ -808,3 +808,18 @@ Still to check:
 
 - [x] **The full review of the v2 work**, done 25 Dec 2026 on `7a57678` (Steps 1 to 3). What it found beyond the items above, fixed on the same branch: body scans, heart, lung and sleep tests, vital signs, gut bacteria, the issue timeline and the Rows page showed automatic values with no mark; a visit note counted as a lab's first full review; a letter quoting results could be read automatically; a mapped table counted as checked by a person, though only a sample is; confirming a row of the audit sample brought up the next one, without end; correcting a document read automatically lost its warnings; Setup offered auto-read without saying that no model had passed.
 - [x] **The changed pages in a browser**, done 25 Dec 2026 on invented data: Review with flagged rows, crops and folded lists, Rows, Trends, Briefs, the audit sample, Setup, Home with and without people, the quick note, Medications, LOINC map and the Extract page's folder defaults. What it found is fixed: the brief showed a broken picture for a value nobody checked.
+
+## From the second AI playtest round (`fix/round-two-small`, 26 Dec 2026)
+
+Invented people again, so each finding was checked in the code or the app first. The small ones are fixed on the branch; these are left.
+
+- [ ] **Headings on the brief that testers didn't know** (owner, wording a doctor also reads). "Allergies and test-confirmed negatives", "Open possibilities" and "Open loops" were each on testers' lists of words they didn't know. Nothing in the sections would change. Options:
+  1. **Recommended:** "Allergies, and conditions ruled out by a test", "Possible causes to discuss" and "Follow-ups still to do". They say what is in each section, to the patient and the doctor alike.
+  2. Keep the headings for the doctor, and explain each on the preview only, in a line that doesn't print.
+  3. Leave them as they are.
+- [ ] **A result printed as words is only listed on Trends** (technical, small). "Negative" and the like sit folded under "Results that aren't numbers". A row per test with its dates and words would show a change from one to the next.
+- [ ] **The LOINC map page still speaks to a technical reader** (technical, wording). Trends now confirms Diagnoser's own suggestions in plain words, but a test without one still leads there.
+- [ ] **The Medications page and Home show only the start of the present dose** (technical, small). The brief now also says since when a medicine has been taken, and the dose before a recent change.
+- [ ] **"Start again" and "Stop it" still fill in today's date** (owner, small). The new-dose form no longer does, since people type in doses they have long been taking. Options: 1. leave these two as they are, as both are mostly pressed on the day (recommended); 2. leave the day empty there too.
+- [ ] **A lab report kept as a note isn't counted as missing from the brief** (technical). The brief counts papers not read, not checked or not looked at. A report saved as a local note counts as read and checked, though its results are on no page until **Read results from this** is used. Counting those needs a rule for which notes are lab reports.
+- [ ] **The form that starts an issue from a symptom in a paper has no emergency words of its own** (owner, small). The words stand beside the new-issue form, the check-in, Home's quick note and the questions on Briefs. This form fills in what a paper says, so it was left as it is.

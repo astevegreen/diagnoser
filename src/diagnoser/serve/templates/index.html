@@ -64,8 +64,8 @@
   {% if not cfg.agent_settings.settled %}
   <li>
     <span class="attention-dot warn" aria-hidden="true"></span>
-    <span class="attention-text"><strong>Agent data settings need confirmation:</strong> <span>Until you confirm both AI privacy settings (or mark that you don't use those tools), agent read commands refuse to run on this machine.</span></span>
-    <a class="attention-action" href="#agent-data">Confirm below</a>
+    <span class="attention-text"><strong>Do you use Claude or Antigravity on this computer?</strong> <span>These AI tools can't read your records through Diagnoser until you confirm two privacy settings. If you don't use them, say so there and this goes away.</span></span>
+    <a class="attention-action" href="#agent-data">Answer below</a>
   </li>
   {% endif %}
 </ul>
@@ -256,7 +256,7 @@
       <h2>Quick note</h2>
     </header>
     <div class="dash-card-body">
-      <p class="muted">Plain rules on this PC (no AI, no network). Nothing is saved until you confirm, and a medicine named here never changes the medication list.</p>
+      <p class="muted">Plain rules on this PC (no AI, no network). Nothing is saved until you press Save, and a medicine named here never changes the medication list.</p>
       {% if home_note_error %}<p class="banner fail" role="alert">Not saved: {{ home_note_error | linked }}.</p>{% endif %}
       {% if undo_checkin %}
       <form method="post" action="/issues/{{ active_profile }}" class="undo-bar" aria-label="Undo">
@@ -272,24 +272,29 @@
       {% if home_note_typed.issue_id %}<p>You had picked an issue. Pick it again before you log this.</p>{% endif %}
       {% if home_note_typed.ticked %}<p>You had ticked: {{ home_note_typed.ticked | join("; ") }}. Tick them again before you log this.</p>{% endif %}
       {% endif %}
+      {% include "_emergency.html" %}
       <form method="post" action="/home/quick-note/{{ active_profile }}#home-quick-note">
         <input type="hidden" name="action" value="draft">
         <div class="form-group">
           <label for="home-note-text">Note</label>
           <textarea id="home-note-text" name="note" rows="2" placeholder="e.g., left knee 6/10 after stairs, took ibuprofen">{{ home_note.text if home_note else (home_note_typed.notes if home_note_typed else '') }}</textarea>
         </div>
-        <button type="submit" class="secondary">Draft check-in</button>
+        <button type="submit" class="secondary">Next: check it, then save</button>
       </form>
       {% if home_note %}
       {% set t = home_note_typed %}
       {% set issue = t.issue_id if t else home_note.draft.issue_id %}
-      {% if home_note.note_issues %}
       <form method="post" action="/home/quick-note/{{ active_profile }}#home-quick-note" id="home-quick-note-confirm">
         <input type="hidden" name="action" value="confirm">
         <input type="hidden" name="form_id" value="{{ home_note.form_id }}">
         <div class="form-group">
           <label for="home-note-issue">Issue</label>
-          <select id="home-note-issue" name="issue_id" required><option value="">pick the issue</option>{% for i in home_note.note_issues %}<option value="{{ i.issue_id }}"{% if i.issue_id == issue %} selected{% endif %}>{{ i.title }}{% if i.status != "active" %} (closed){% endif %}</option>{% endfor %}</select>
+          <select id="home-note-issue" name="issue_id" required><option value="">pick the issue</option>{% for i in home_note.note_issues %}<option value="{{ i.issue_id }}"{% if i.issue_id == issue %} selected{% endif %}>{{ i.title }}{% if i.status != "active" %} (closed){% endif %}</option>{% endfor %}<option value="new"{% if issue == "new" or not home_note.note_issues %} selected{% endif %}>Something new: start an issue for it</option></select>
+        </div>
+        <div class="form-group">
+          <label for="home-note-title">Name for the new issue</label>
+          <input id="home-note-title" name="title" size="30" maxlength="200" value="{{ t.title if t else home_note.text | truncate(80, true, "") }}">
+          <span class="muted hint">Only used when you start a new issue.</span>
         </div>
         <div class="form-group">
           <label for="home-note-severity">{{ home_note.q.severity.label }}</label>
@@ -314,13 +319,10 @@
         </div>
         {{ sign_boxes(home_note.safety, "home-note", t) }}
         <div class="form-actions">
-          <button type="submit">Log this check-in</button>
+          <button type="submit">Save this note</button>
           <a href="/?profile={{ active_profile }}#home-quick-note" class="btn-link secondary">Cancel</a>
         </div>
       </form>
-      {% else %}
-      <p class="muted">This profile has no issue yet. <a href="/issues?profile={{ active_profile }}#add">Add an issue</a>, then come back to log this note.</p>
-      {% endif %}
       {% endif %}
     </div>
   </article>
@@ -392,7 +394,7 @@
     </header>
     <div class="dash-card-body">
       {% if dash.review_waiting %}
-      <p>{{ dash.review_waiting }} document(s) wait for you to check and verify them{% if active_profile and dash.review_waiting_profile != dash.review_waiting %} ({{ dash.review_waiting_profile }} for <code>{{ active_profile }}</code>){% endif %}.</p>
+      <p>{{ dash.review_waiting }} document(s) wait for you to check and verify them{% if active_profile and dash.review_waiting_profile != dash.review_waiting %} ({{ dash.review_waiting_profile }} for {{ active_profile | person(nav) }}){% endif %}.</p>
       {% else %}
       <p class="muted">No documents are waiting for review.</p>
       {% endif %}
@@ -476,19 +478,19 @@
   <summary>This computer, encryption &amp; status</summary>
 
   <section id="agent-data">
-    <h2>Agent data settings</h2>
+    <h2>AI tools and your records</h2>
     {% if cfg.agent_settings.confirmed %}
-    <p class="banner ok">Confirmed on {{ cfg.agent_settings.confirmed_at }}. The agent read commands may run on this machine.</p>
+    <p class="banner ok">Confirmed on {{ cfg.agent_settings.confirmed_at | local_day }}. AI tools you use on this computer, such as Claude or Antigravity, can read your records through Diagnoser, with what is on your privacy lists hidden.</p>
     <form method="post" action="/settings/agent-data/revoke">
       <button type="submit" class="secondary">Remove the confirmation</button>
     </form>
     {% elif cfg.agent_settings.not_used %}
-    <p class="banner ok">Marked as not used on this computer. Agent read commands stay blocked until you confirm both AI privacy settings.</p>
+    <p class="banner ok">You said that you don't use Claude or Antigravity on this computer. AI tools can't read your records through Diagnoser until you confirm two privacy settings.</p>
     <form method="post" action="/settings/agent-data/revoke">
       <button type="submit" class="secondary">I use Claude or Antigravity now</button>
     </form>
     {% else %}
-    <p>Until you confirm both settings below, <code>query</code>, <code>doc</code>, <code>context</code>, <code>label</code> and <code>brief show</code> refuse to run on this machine.</p>
+    <p>If you use Claude or Antigravity on this computer, they can read your records through Diagnoser, with what is on your privacy lists hidden, but only once you confirm the two settings below. This isn't about the Gemini reader that reads your papers, which is set up on <a href="/setup#gemini-key">Setup</a>.</p>
     <form method="post" action="/settings/agent-data">
       <label><input type="checkbox" name="claude_training_off">
         Claude's model-training setting is off (claude.ai/settings/data-privacy-controls).</label>
@@ -499,7 +501,7 @@
     <form method="post" action="/settings/agent-data/not-used">
       <button type="submit" class="secondary">I don't use Claude or Antigravity</button>
     </form>
-    <p class="muted">Only this page can record the confirmation; there is no command for it.</p>
+    <p class="muted">For whoever types commands: these are the <strong>Agent data settings</strong>. Until they are confirmed, <code>query</code>, <code>doc</code>, <code>context</code>, <code>label</code> and <code>brief show</code> refuse to run on this computer. Only this page can record the confirmation; there is no command for it.</p>
     {% endif %}
   </section>
 

@@ -246,7 +246,7 @@ def test_owner_questions_save_preview_clear_and_validate(page):
     assert client.post("/briefs/pa/questions", data={"questions": "   \n  "}, headers=POST).status_code == 303
     assert brief_agent.latest(fx.data_root, "pa", today) == {"drafted": today, "questions": asked}
     page_html = client.get("/briefs?profile=pa").text
-    assert "AI tools you use can read these questions through <code>brief show</code>, with listed names masked." in page_html
+    assert 'If you let AI tools read your records (on <a href="/#agent-data">Home</a>), they can read these questions too, with the names on your privacy lists hidden.' in page_html
     assert f"Drafted by an AI tool on {today}" in page_html and "<li>First agent question?</li>" in page_html
     box = page_html.split('name="questions"', 1)[1].split("</textarea>", 1)[0]
     assert "First agent question?" not in box

@@ -148,6 +148,7 @@ def test_extract_two_step_preview_and_confirm(fx, fake_keyring, monkeypatch):
 
     # Step 1: GET /setup/run/extract shows preview counts without running extract
     _, client = _make_client(fx)
+    monkeypatch.setattr(setup_page, "_has_gemini_key", lambda _state: (True, None))  # without one no read button is offered (test_key_first.py)
     preview_resp = client.get("/setup/run/extract")
     assert preview_resp.status_code == 200
     assert "ready to read" in preview_resp.text

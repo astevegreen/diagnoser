@@ -90,7 +90,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
     <input type="hidden" name="view" value="{{ view }}">
     <button type="submit">Save as PDF</button>
   </form>
-  <span class="note">This is today's brief as it would print. Save as PDF adds the cited pages after it and keeps a copy under Briefs; Print (or Ctrl+P) prints this page only.</span>
+  <span class="note">This is today's summary as it would print. Save as PDF puts copies of the pages it cites from your papers after it, so that PDF can be longer, and keeps it under Briefs. Print (or Ctrl+P) prints the summary only.</span>
   {% if brief.papers_behind %}
   <span class="note stale" role="status"><b>This preview is out of date.</b> Papers were added or changed since the database was last updated, so an allergy or a result may be missing here, and Save as PDF is refused. Run Update database on <a href="/setup">Setup</a>, then update the preview. If that update fails, the message it shows there says what to put right first.</span>
   {% endif %}
@@ -107,9 +107,12 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   {% if not sec.rows %}<div class="empty">&mdash;</div>{% endif %}
   {% if sec.more %}<div class="more">+{{ sec.more }} more not shown</div>{% endif %}
 {% endmacro %}
+{% macro ending(sec) -%}
+{% if sec.nothing %}<div class="empty">{{ sec.nothing }}</div>{% else %}{{ tail(sec) }}{% endif %}
+{%- endmacro %}
 <header>
   <div class="who">Name: <span>{{ who.name or " " }}</span> Date of birth: <span class="dob">{{ who.birth_date or " " }}</span></div>
-  <div class="meta">Prepared by the patient &middot; not medical advice &middot; {{ brief.generated }} &middot; profile {{ brief.profile }}</div>
+  <div class="meta">Prepared by the patient &middot; not medical advice &middot; {{ brief.generated }}{% if not who.name %} &middot; profile {{ brief.profile }}{% endif %}</div>
 </header>
 
 {% if "issues" not in hidden %}
@@ -143,6 +146,16 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   {# The heading says which range the labs are judged against (`brief.ranges_line`). In the set-range view the Range
      cell wraps too, so its source key and the † are never cut off. #}
   <h2>{{ brief.titles.labs }} <small>{{ ranges }}</small></h2>
+{% if sec.needs_confirmation %}
+  <div class="line"><b>{{ sec.needs_confirmation | length }} abnormal lab result(s) that nobody has checked against the report await confirmation and are not included in this brief.</b></div>
+{% endif %}
+{% if papers_said %}
+  {% for line in papers_said %}<div class="line"><b>{{ line }}</b></div>{% endfor %}
+
+{% if preview and brief.papers.known %}
+  <p class="empty no-print">Go on with these under <a href="/setup">Setup</a> (Add new papers), or check the ones already read on <a href="/review">Review</a>.</p>
+{% endif %}
+{% endif %}
   {% if sec.rows %}
   <table>{{ cols([21, 10, 8, 8, 9, 16, 18, 10]) }}
     <tr><th>Test</th><th>Date</th><th>Value</th><th>Unit</th><th>Range</th><th>Flag</th><th>Earlier</th><th>Page</th></tr>
@@ -151,7 +164,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
     {% endfor %}
   </table>
   {% endif %}
-  {{ tail(sec) }}
+  {{ ending(sec) }}
   {% if sec.extras_more %}<div class="more">+{{ sec.extras_more }} related or near-limit result(s) not shown</div>{% endif %}
 </section>
 {% endif %}
@@ -161,15 +174,15 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 <section id="medications">
   <h2>{{ brief.titles.medications }}</h2>
   {% if sec.rows %}
-  {# A planned last day needs a wider date column, taken from the two that wrap. #}
-  <table>{{ cols([37, 9, 39, 15] if sec.rows | selectattr("until") | list else [39, 9, 41, 11]) }}
+  {# A planned last day, or an earlier start beside a new dose, needs a wider date column, taken from the two that wrap. #}
+  <table>{{ cols([35, 9, 32, 24] if sec.rows | selectattr("taking_since") | list else [37, 9, 39, 15] if sec.rows | selectattr("until") | list else [39, 9, 41, 11]) }}
     <thead><tr><th>Name</th><th>Kind</th><th>Dose</th><th>Since</th></tr></thead>
     {% for r in sec.rows %}
-    <tr><td class="full">{{ r.name }}</td><td>{{ r.kind }}</td><td class="full">{{ r.dose }}</td><td>{{ r.since }}{% if r.until %}<br>until {{ r.until }}{% endif %}</td></tr>
+    <tr><td class="full">{{ r.name }}</td><td>{{ r.kind }}</td><td class="full">{{ r.dose }}{% if r.dose_before %} (before: {{ r.dose_before }}){% endif %}</td><td{% if r.taking_since or r.since == "start date not given" %} class="full"{% endif %}>{{ r.since }}{% if r.taking_since %}; {% if r.taking_since == "start date not given" %}taken before then too, start date not given{% else %}taking it since {{ r.taking_since }}{% endif %}{% endif %}{% if r.until %}<br>until {{ r.until }}{% endif %}</td></tr>
     {% endfor %}
   </table>
   {% endif %}
-  {{ tail(sec) }}
+  {{ ending(sec) }}
   {% if sec.planned and sec.planned.rows %}
   <h3>Planned, not taken today</h3>
   <table>{{ cols([39, 9, 37, 15]) }}
@@ -191,7 +204,8 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   {% endif %}
   {% if sec.stopped.more %}<div class="more">+{{ sec.stopped.more }} more stopped, not shown</div>{% endif %}
   {% endif %}
-  {% if sec.open_reconciliation %}<div class="more">{{ sec.open_reconciliation }} record mention(s) not yet reconciled with this list</div>{% endif %}
+  {% if sec.open_reconciliation %}<div class="more">{{ sec.open_reconciliation }} difference{{ "" if sec.open_reconciliation == 1 else "s" }} between this list and the patient's papers {{ "is" if sec.open_reconciliation == 1 else "are" }} not checked yet</div>
+  {% if preview %}<p class="empty no-print">Check {{ "it" if sec.open_reconciliation == 1 else "them" }} under <a href="/medications?profile={{ brief.profile }}#reconcile">Differences to sort out on Medications</a>, and this line goes.</p>{% endif %}{% endif %}
 </section>
 {% endif %}
 
@@ -317,10 +331,6 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 
 {% if brief.held_rows %}
 <footer>Note: {{ brief.held_rows }} extracted result(s) are held for review and not included in this brief.</footer>
-{% endif %}
-{% set pending_confirm = (brief.sections.labs.needs_confirmation | length) if brief.sections.labs.needs_confirmation else 0 %}
-{% if pending_confirm %}
-<footer>Note: {{ pending_confirm }} abnormal lab result(s) that nobody has checked against the report await confirmation and are not included in this brief.</footer>
 {% endif %}
 {% if brief.cited %}
 <footer>Cited pages and lines A1&ndash;A{{ brief.cited | length }} follow, in order, where the original was found.</footer>

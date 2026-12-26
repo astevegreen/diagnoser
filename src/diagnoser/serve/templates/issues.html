@@ -90,7 +90,7 @@
   {% for f in flags %}
   <form method="post" action="/issues/{{ profile }}" class="banner fail">
     <input type="hidden" name="action" value="ack"><input type="hidden" name="key" value="{{ f.key }}">
-    <p><strong>{{ f.title or "No issue" }}</strong> ({{ f.ts }}): {{ f.banner if f.banner else "rule " ~ f.rule_id ~ " (no longer listed)" }}</p>
+    <p><strong>{{ f.title or "No issue" }}</strong> ({{ f.ts | local_day }}): {{ f.banner if f.banner else "rule " ~ f.rule_id ~ " (no longer listed)" }}</p>
     {% if f.sources %}<p class="hint">A safety rule you accepted. Source: {% for s in f.sources %}{% if not loop.first %}; {% endif %}<a href="{{ s.url }}" rel="noopener noreferrer" target="_blank">{{ s.body }}, {{ s.year }}</a>{% endfor %}.</p>{% endif %}
     <button type="submit" class="secondary">Acknowledge</button>
   </form>
@@ -133,12 +133,12 @@
       {% endif %}
     </div>
     {% endfor %}
+    {% include "_emergency.html" %}
     <details class="sub"{% if a.system and not a.answered %} open{% endif %}>
       <summary>History questions: {{ a.answered }} of {{ a.history | length }} answered</summary>
       <form method="post" action="/issues/{{ profile }}">
         <input type="hidden" name="action" value="answer"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
         <p class="muted hint">Answer these once; change an answer any time. They record what tells one cause from another, and what a clinician would ask. A question you leave counts as unknown, not as a no. The words in brackets are what a clinician calls it.</p>
-        <p class="banner warn">If something is new and sudden, such as chest pressure, severe trouble breathing, weakness or numbness down one side, trouble speaking, a drooping face, sudden loss of sight, the worst headache of your life, vomiting blood, or black or bloody stool, don't wait for this page: call your local emergency number now.</p>
         {% for q in a.history %}{{ question(q, "h-" ~ i.issue_id ~ "-" ~ q.key) }}{% endfor %}
         <button type="submit">Save answers</button>
       </form>
@@ -298,14 +298,14 @@
       <thead><tr><th>When</th><th>What</th></tr></thead>
       <tbody>
         {% for t in a.timeline %}
-        <tr{% if t.kind == "checkin" and t.event_id %} id="entry-{{ t.event_id }}"{% endif %}><td>{{ t.local_date or t.ts[:10] }}</td><td>
+        <tr{% if t.kind == "checkin" and t.event_id %} id="entry-{{ t.event_id }}"{% endif %}><td>{{ t.local_date or (t.ts | local_day) }}</td><td>
           {% if t.kind == "change" %}<strong>{{ t.change }}</strong>{% if t.labs %}: {{ t.labs }}{% elif t.reason %}: {{ t.reason }}{% endif %}
           {% else %}check-in{% if t.source == "phone" %} (phone){% endif %}:
             {{ checkin_text(t) }}
             {% if t.event_id %}
             <form method="post" action="/issues/{{ profile }}" class="inline row-undo">
               <input type="hidden" name="action" value="remove_checkin"><input type="hidden" name="checkin_id" value="{{ t.event_id }}">
-              <button type="submit" class="secondary" aria-label="Remove this check-in from {{ t.local_date or t.ts[:10] }}">Remove</button>
+              <button type="submit" class="secondary" aria-label="Remove this check-in from {{ t.local_date or (t.ts | local_day) }}">Remove</button>
             </form>
             {% endif %}
           {% endif %}</td></tr>
@@ -327,14 +327,14 @@
   {% for u in unmatched %}
   <form method="post" action="/issues/{{ profile }}">
     <input type="hidden" name="action" value="create"><input type="hidden" name="title" value="{{ u.name }}">
-    <p><strong>{{ u.name }}</strong> <span class="muted">{{ u.count }} check-in{{ '' if u.count == 1 else 's' }}, last {{ u.last[:10] }}{% if u.signs_unread %}; {{ unread_signs(u.signs_unread) }}{% endif %}</span>
+    <p><strong>{{ u.name }}</strong> <span class="muted">{{ u.count }} check-in{{ '' if u.count == 1 else 's' }}, last {{ u.last }}{% if u.signs_unread %}; {{ unread_signs(u.signs_unread) }}{% endif %}</span>
       <button type="submit" class="secondary">Add an issue with this title</button></p>
   </form>
   {% endfor %}
   {% if unnamed %}
   <p><strong>No issue given</strong> <span class="muted">sent from the phone with no issue picked or typed. Attach one to an existing issue below, or log it again under its issue above.</span></p>
   <ul>
-    {% for t in unnamed %}<li>{{ t.ts }}: {{ checkin_text(t) }}
+    {% for t in unnamed %}<li>{{ t.local_date or (t.ts | local_day) }}: {{ checkin_text(t) }}
       {% if t.event_id and issues %}
       <form method="post" action="/issues/{{ profile }}" class="inline">
         <input type="hidden" name="action" value="attach_checkin">
@@ -348,7 +348,7 @@
       {% if t.event_id %}
       <form method="post" action="/issues/{{ profile }}" class="inline row-undo">
         <input type="hidden" name="action" value="remove_checkin"><input type="hidden" name="checkin_id" value="{{ t.event_id }}">
-        <button type="submit" class="secondary" aria-label="Remove this check-in from {{ t.local_date or t.ts[:10] }}">Remove</button>
+        <button type="submit" class="secondary" aria-label="Remove this check-in from {{ t.local_date or (t.ts | local_day) }}">Remove</button>
       </form>
       {% endif %}
     </li>
@@ -376,6 +376,7 @@
   <h2>Add an issue</h2>
   <form method="post" action="/issues/{{ profile }}">
     <input type="hidden" name="action" value="create">
+    {% include "_emergency.html" %}
     {{ issue_fields(none, "add", systems) }}
     <button type="submit">Add</button>
   </form>

@@ -116,6 +116,7 @@ _env.filters["doc_label"] = docname.label  # a document by its type and date, ne
 _env.filters["local_day"] = local_day  # a ruling's UTC stamp, shown as the day it was here (as the brief and record-differential)
 _env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
 _env.filters["linked"] = banner_links.linked  # a banner's text, with the pages it names as links
+_env.filters["person"] = lambda token, nav: next((p["display_name"] for p in (nav or {}).get("profiles_meta", ()) if p["token"] == token), token)
 _env.globals["backup_due"] = backup_due
 _env.globals["scan_value"] = body_scans.shown
 _env.globals["unchecked"] = lambda mark: Markup(' <span class="badge info">{}</span>').format(mark) if mark else ""  # beside a value nobody checked (`trust.mark`)
@@ -128,10 +129,10 @@ CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self';
 SCRIPT_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 MESSAGES = {
-    "confirmed": ("ok", "Confirmed. The agent read commands can now run on this machine."),
-    "agent_not_used": ("ok", "Saved: you don't use Claude or Antigravity on this computer. Agent read commands stay blocked until you confirm those settings."),
+    "confirmed": ("ok", "Confirmed. AI tools you use on this computer can now read your records through Diagnoser, with what is on your privacy lists hidden."),
+    "agent_not_used": ("ok", "Saved: you don't use Claude or Antigravity on this computer. AI tools can't read your records through Diagnoser until you confirm the two settings."),
     "profile_saved": ("ok", "Saved."),
-    "revoked": ("warn", "Confirmation removed. The agent read commands refuse again on this machine."),
+    "revoked": ("warn", "Confirmation removed. AI tools can't read your records through Diagnoser on this computer any more."),
     "both": ("warn", "Tick both boxes, after checking both settings, to confirm."),
     "noconfig": ("warn", "This computer isn't set up yet. Run `uv run diagnoser init <data root>` first."),
     "reextracted": ("ok", "Re-extracted under the current mapping; check the rows below."),
@@ -188,6 +189,8 @@ MESSAGES = {
     "mapped_warn": ("warn", "Saved to the map, but some of its rows won't convert under that code: they get no standard value and stay "
                     "out of the trend charts. The map below says which. Press Update database on Setup to fill the codes into the cache."),
     "mapped_all": ("ok", "The ticked codes are saved to the map. You can change or take out each one under The map."),
+    "charted_all": ("ok", "Saved. Each result of those tests that has a date and a unit Diagnoser knows is on a chart now. You can change this on the LOINC map page."),
+    "charted_some": ("warn", "Saved, except for suggestions that had changed since the page was loaded. Look at the ones below again."),
     "mapped_some": ("warn", "Saved to the map, except for suggestions that had changed since the page was loaded. Look at the ones below again."),
     "unmapped": ("ok", "Taken out of the map. Press Update database on Setup to take the code off its results. If the test is one Diagnoser matches by itself, "
                  "that match comes back; press Not this test there to undo it."),
@@ -207,6 +210,7 @@ MESSAGES = {
     "med_start_corrected_planned": ("ok", "Start date saved. The page still shows a planned first day, because an item with planned dates counts only inside them. If that day is wrong, change its planned dates."),
     "med_start_corrected_past": ("ok", "Start date saved. The history still shows a planned first day, because an item with planned dates counts only inside them."),
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
+    "med_stop_undone": ("ok", "Undone: it is on the current list again, as if it had never been stopped."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
     "med_confirmed": ("ok", "Current list confirmed for today."),
     "auto_lookup_on": ("ok", "Automatic medication name lookup is on. After you save a medication, the names still waiting for everyone here are looked up in the background. Only medicine and ingredient names go to RxNav, openFDA and NIH's DSLD, with no person named."),
@@ -228,6 +232,7 @@ MESSAGES = {
     "issue_closed": ("ok", "Issue closed. It stays below, and can be reopened."),
     "issue_reopened": ("ok", "Issue reopened."),
     "checkin_logged": ("ok", "Check-in saved."),
+    "note_issue_started": ("ok", "Saved: a new issue, with your note as its first check-in. See it, or add to it, on the Issues page."),
     "checkin_attached": ("ok", "Check-in attached to the issue."),
     "answers_saved": ("ok", "Answers saved. The next differential on this issue reads them."),
     "ask_dismissed": ("ok", "Set aside: the differential won't ask those questions again."),
@@ -250,7 +255,7 @@ MESSAGES = {
     "phone_note_dismissed": ("ok", "That note is set aside for good; nothing went on the log."),
     "phone_dismissed": ("ok", "Dismissed. What the phone sent under that name is set aside, and nothing on your medication list changed."),
     "identities_saved": ("ok", "Privacy list saved."),
-    "masked_saved": ("ok", "Privacy list updated."),
+    "masked_saved": ("ok", "Added to the privacy list."),
     "setup_profile_saved": ("ok", "Saved."),
     "setup_profile_saved_ranges": ("ok", "Saved. My set range uses the new birth date or sex from the next Update database."),
     "profile_added": ("ok", "New person added. Next, fill in their privacy list below, so their names and details are removed from extracted records, text files and what AI tools read. Scans, photos and clinic PDFs sent to Google's Gemini reader still go as they are."),
@@ -263,7 +268,7 @@ MESSAGES = {
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
     for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-              "med_renamed", "rec_added", "rec_confirmed", "phone_mapped", "phone_mapped_once", "phone_added")
+              "med_renamed", "med_stop_undone", "rec_added", "rec_confirmed", "phone_mapped", "phone_mapped_once", "phone_added")
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _PICTURE_FIELD = re.compile(rf"pic-({DOC_ID})")
@@ -742,7 +747,7 @@ def _auto_rebuild(state: ServeState, cfg: MachineConfig) -> None:
             "Your change is safe; click Update database on Setup to retry.",
         )
     else:
-        state.set_rebuild_notice("ok", "Database refreshed.")
+        state.pop_rebuild_notice()  # the page's own message says it is saved; an earlier refresh that failed is made up for
     finally:
         state.run_lock.release()
 
@@ -1142,6 +1147,11 @@ def create_app(state: ServeState) -> FastAPI:
             try:
                 book = issues.load(cfg.data_root, profile)
                 issue_id = str(form.get("issue_id") or "")
+                if issue_id == "new":
+                    issues.note_on_a_new_issue(cfg.data_root, profile, form, cfg.machine_id,
+                                               form_id if re.fullmatch(r"[0-9a-f]{16}", form_id) else secrets.token_hex(8))
+                    _auto_rebuild(state, cfg)
+                    return RedirectResponse(f"/?profile={profile}&msg=note_issue_started#home-quick-note", status_code=303)
                 if (profile, issue_id) not in book.issues:
                     raise UserError("pick the issue this note is about")
                 sent = {"form_id": form_id} if re.fullmatch(r"[0-9a-f]{16}", form_id) else {}
@@ -1618,17 +1628,15 @@ def create_app(state: ServeState) -> FastAPI:
                 nav=build_nav_context(state, request, cfg, profile),
                 **model,
             )
-        counts_msg = (
-            f"Added to privacy list and re-scrubbed {res['staged_updated']} staged and "
-            f"{res['verified_updated']} verified record(s)."
-        )
+        n = res["staged_updated"] + res["verified_updated"]
+        counts_msg = f"Now hidden in {n} paper{'' if n == 1 else 's'} Diagnoser had already read." if n else "No paper that Diagnoser had already read needed a change."
         if res["verified_updated"] > 0:
             _auto_rebuild(state, cfg)
             rb = state.pop_rebuild_notice()
             if rb and rb[0] == "warn":
                 state.set_rebuild_notice("warn", f"{counts_msg} {rb[1]}")
             else:
-                state.set_rebuild_notice("ok", f"{counts_msg} Database refreshed.")
+                state.set_rebuild_notice("ok", counts_msg)
         else:
             state.set_rebuild_notice("ok", counts_msg)
         if note := review.emptied_note(res["emptied"]):
@@ -1910,6 +1918,19 @@ def create_app(state: ServeState) -> FastAPI:
             "form": typed or {}, "today": date.today().isoformat(), "signs": home_readings.FORM_SIGNS, "arms": home_readings.ARMS,
             "positions": home_readings.POSITIONS, "device_max": home_readings.DEVICE_MAX, "words": vital_signs.SETTING_WORDS}
 
+    def _not_charted_model(cfg, conn: sqlite3.Connection, profile: str) -> dict:
+        """The results on no chart, and the codes one press can confirm for them, as the LOINC map page offers them."""
+        from diagnoser import normalize, trends
+
+        try:
+            suggested = _mappings_model(cfg)["suggested"] if cfg is not None and cfg.data_root else []
+            confirmed = normalize.load_map(cfg.data_root) if cfg is not None and cfg.data_root else {}
+        except (UserError, OSError, sqlite3.OperationalError):  # the LOINC map page says what is wrong with the map; an older cache lacks a table
+            suggested, confirmed = [], {}
+        rows = trends.not_charted(conn, profile, suggested, confirmed)
+        used = {r["suggestion"]["key"] for r in rows if r["suggestion"]}
+        return {"not_charted": rows, "offers": [s for s in suggested if s["key"] in used]}
+
     def _trends_model(request: Request | None, profile: str, view: str = "printed", sign: str = "", typed: dict | None = None) -> dict:
         from diagnoser import followups, trends
         from diagnoser.serve import missing
@@ -1932,12 +1953,12 @@ def create_app(state: ServeState) -> FastAPI:
                          "scores": score_charts.score_charts(conn, chosen), "cultures": cultures.dated(conn, chosen),
                          "vitals": _vitals_model(cfg, conn, chosen, sign, typed),
                          "timeline": trends.timeline(conn, chosen), "follow_ups": fus,
-                         "missing": missing.section(state, cfg, conn, chosen, fus)}
+                         "missing": missing.section(state, cfg, conn, chosen, fus), **_not_charted_model(cfg, conn, chosen)}
                 if view == "set":
                     model |= {"set_stale": _set_view_stale(conn, chosen), "set_count": trends.set_range_count(conn, chosen)}
         finally:
             conn.close()
-        return {"cache": True, "profiles": tokens, "profile": chosen, "view": view, **model}
+        return {"cache": True, "profiles": tokens, "profile": chosen, "view": view, "not_charted": [], "offers": [], **model}
 
     @app.get("/trends")
     async def trends_page(request: Request, profile: str = "", msg: str = "", view: str = "", reading: str = "", undo: str = ""):
@@ -2400,6 +2421,9 @@ def create_app(state: ServeState) -> FastAPI:
                 picks = [v for v in form.getlist("pick") if isinstance(v, str)]
                 whole = mappings.accept_suggested(cfg.data_root, picks, _mappings_model(cfg))
                 _auto_rebuild(state, cfg)
+                back = str(form.get("back") or "")  # pressed on Trends, for this person
+                if back in [t for t, _ in _profiles(cfg.data_root)]:
+                    return RedirectResponse(f"/trends?profile={back}&msg={'charted_all' if whole else 'charted_some'}{_kept_view('/trends', str(form.get('view') or ''))}#tests", status_code=303)
                 return RedirectResponse(f"/mappings?msg={'mapped_all' if whole else 'mapped_some'}", status_code=303)
             if action == "remove":
                 done = mappings.remove(cfg.data_root, key, str(form.get("saved") or ""), cfg.machine_id)
@@ -2446,7 +2470,7 @@ def create_app(state: ServeState) -> FastAPI:
                 "auto_lookup_med_names": bool(cfg.auto_lookup_med_names), **model}
 
     @app.get("/medications")
-    async def medications_page(request: Request, profile: str = "", msg: str = ""):
+    async def medications_page(request: Request, profile: str = "", msg: str = "", undo: str = ""):
         cfg = _load(state)
         if cfg is None or not cfg.data_root:
             return RedirectResponse("/", status_code=303)
@@ -2456,6 +2480,7 @@ def create_app(state: ServeState) -> FastAPI:
             headers={"Content-Security-Policy": SCRIPT_CSP},
             mode=state.mode,
             message=MESSAGES.get(msg),
+            undo_id=undo if msg == "med_stopped" and undo in model.get("undo_stops", {}) else "",
             rebuild_notice=state.pop_rebuild_notice(),
             error=None,
             enhance_sri=_enhance_integrity(),
@@ -2578,7 +2603,8 @@ def create_app(state: ServeState) -> FastAPI:
             _maybe_start_bg_med_lookup(state, cfg)
         if form.get("return_to") == "home":
             return RedirectResponse(f"/?profile={profile}&msg={msg}#dash-medications", status_code=303)
-        return RedirectResponse(f"/medications?profile={profile}&msg={msg}", status_code=303)
+        undo = f"&undo={medications.last_stop(cfg.data_root, profile, str(form.get('item_id')))}" if msg == "med_stopped" else ""
+        return RedirectResponse(f"/medications?profile={profile}&msg={msg}{undo}", status_code=303)
 
     def _issues_model(request: Request | None, cfg, profile: str) -> dict:
         from diagnoser import issues

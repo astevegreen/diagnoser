@@ -9,6 +9,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 - **Easier to read, in plainer words.** Pick Normal, Large or Extra large text beside Appearance. Many headings and messages now say what they mean instead of using technical words.
 - **A new front page for families**, and a guide for whoever helps someone set Diagnoser up.
 - **A report read automatically whose dates later come into doubt goes back to Review,** and its unchecked results stay out of Trends and briefs until someone checks the dates.
+- **An evening entry keeps its own day.** On an evening west of UTC, Issues said "reported" with tomorrow's date, and some "accepted", "dismissed" and "withdrawn" days were a day off too. Only the display was wrong: what you saved is unchanged.
 - **Doctor briefs say more about medicines and allergies:**
   - The brief lists every allergy in your records and every one you add under Allergies on **Briefs**, with its whole name and reaction, or says they aren't recorded. With many, it runs to another page. Each one is printed as its paper has it. Only entries that say exactly the same are one line, which says how many papers. A medicine or a condition that a paper records as an allergy is listed too, marked "(not confirmed)".
   - **Check the allergies if you imported a health-record (FHIR) file before this version.** After you update and press Update database, open **Briefs** and look under Allergies. An older version could leave out an allergy, a substance, a reaction or a note, and show one severity for several reactions, so that a severe one looked mild.
@@ -29,10 +30,26 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
     - You can take the answer back, and adding an allergy ends it. A recorded allergy is always listed.
   - After an import, the preview says it is out of date and Save as PDF is refused, until you run Update database.
   - **Medicines you stopped in the last 6 months** are listed with the day you stopped.
+  - **A dose change no longer looks like a new medicine.** The brief gives the day of this dose and since when you have been taking it, such as "2027-02-28; taking it since 2024-04". For six months it also gives the dose before: "100 mcg once a day (before: 75 mcg once a day)". After a break, or when there may have been one, it gives the later start alone.
   - **Questions kept from an earlier visit** come with "Still want to ask these?", so an old question isn't printed without your say.
   - Update every computer: an older version doesn't know the allergies you add there, nor what you chose for an imported file.
   - When the database is from another version of Diagnoser, the message says which one is older, and what to do.
+- **The brief says what it doesn't hold.** Above the lab results, and on the Briefs page, it counts the papers in the folder that nobody has read, the ones read but not checked, and files added since the folder was last looked through. It says so when a folder can't be opened. With no abnormal result it no longer prints a dash: it says that no results are checked in yet, or that the checked papers show none and how new they are. An empty medicine list says whether you confirmed that you take nothing.
+- **Trends without the jargon.** When no blood test is on a chart, the page says which results were read and what each needs, with one button to sort them out. It no longer talks about LOINC or updating a database.
+- **No start date that nobody gave.** The form for a new dose no longer fills in today. Left empty, Medications and the brief say that the date isn't known, and the brief still gives since when the medicine has been taken.
+- **The quick note on Home can start an issue from its own words.** With no fitting issue you no longer have to leave and lose the note: give the new issue a name and press **Save this note**.
+- **New papers without a reader key.** The page now says first how many files need the key, with one button to add it. It offers to read only what can be read without it. Setup says plainly that the key is needed for PDFs and photos.
+- **Undo a stop.** After **Stop it** on Medications, the message that it is saved has **Undo the stop**, which puts the medicine back as it was.
+- **The emergency words stand beside every place you type a symptom:** the questions on Briefs, a new issue, a check-in and Home's quick note, not only the history questions. They are the same fixed words and read nothing you type.
+- **Trends says what isn't on a chart.** Above the tests it names each result that has none, and below them it gives the latest value, the lab's flag, the date and why: the test isn't confirmed yet, there is no date, the unit is unknown, or the result isn't a number. Where Diagnoser thinks it knows the test, one press confirms it there and the chart appears.
+- **Plainer words** on Home, Review, Briefs and Trends:
+  - A save no longer adds "Database refreshed". The page's own message says it is saved, and a refresh that failed is still reported.
+  - Home asks whether you use Claude or Antigravity, and says what they can read and when. The technical details are in one line below.
+  - Pages name the person instead of showing "profile pa". The box for hiding a name says what hiding does.
+  - The brief says "1 difference between this list and the patient's papers is not checked yet", and the preview links to where you check it.
+  - Briefs says that the saved PDF is a short summary and then copies of the pages it cites, and how many of each.
 - **Medications page:**
+  - **Stop it** and **New dose** come first when you open a medicine, above the corrections and planned dates.
   - **Correct the name** of an entry. Its history, dates and links stay, and safety rules still know it by the earlier name. Update every computer before you correct a name: an older version doesn't know the correction.
   - **Two entries with one name:** a stop, dose change or list from the phone goes to the one that was on your list on that date. If that fits both, or it is a start, it waits on the Phone queue page, which shows what was sent and the entries it fits. You make the change on Medications and then remove it there. Before, it went to the entry added last. The phone Form shows such a name once.
   - **A medicine's own name now comes before a name you saved on the Phone queue page.** A saved name that is no longer used says "not used" there.

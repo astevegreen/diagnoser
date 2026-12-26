@@ -53,7 +53,7 @@ from diagnoser import (
 from diagnoser.config import (
     EXTRACT_PAGE_CEILING, SECOND_MODEL_RE, ConfigError, Context, MachineConfig, same_model, validate_exclude_pattern,
 )
-from diagnoser.dates import normalize_compact_date, normalize_valid_compact_date
+from diagnoser.dates import local_day, normalize_compact_date, normalize_valid_compact_date
 from diagnoser.errors import UserError, log_exception, redact
 from diagnoser.paths import _canon, atomic_write_text, is_exclude_pattern, is_within, nfc
 from diagnoser.serve.tasks import TaskCancelled
@@ -280,6 +280,10 @@ def _load_identities_raw(root: Path) -> tuple[dict[str, dict[str, list[str]]], s
     except UserError as exc:
         return {}, str(exc)
     return data.get("profiles", {}), None
+
+
+KEY_NEEDED = ("Needed to read PDFs and photos. Not needed for spreadsheets and notes: without it a note is kept on this computer, "
+              "and the results in it aren't picked out.")
 
 
 def _has_gemini_key(state: Any) -> tuple[bool, str | None]:
@@ -524,7 +528,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         key_done = False
         key_optional = False
         key_status = key_err or (
-            "Optional for spreadsheets and local scrubbed notes; add your Gemini API key if you want AI to read PDFs, scans, or structure text notes."
+            KEY_NEEDED
         )
     steps.append(SetupStep(
         id="gemini_key",
@@ -541,11 +545,11 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     agent_done = bool(cfg.agent_settings.settled)
     agent_optional = bool(cfg.agent_settings.not_used and not cfg.agent_settings.confirmed)
     if cfg.agent_settings.confirmed:
-        agent_status = f"Confirmed on {cfg.agent_settings.confirmed_at}."
+        agent_status = f"Confirmed on {local_day(cfg.agent_settings.confirmed_at)}."
     elif cfg.agent_settings.not_used:
-        agent_status = "Skipped — you marked that you don't use Claude or Antigravity on this computer. Agent read commands stay blocked."
+        agent_status = "Skipped — you marked that you don't use Claude or Antigravity on this computer. AI tools can't read your records through Diagnoser."
     else:
-        agent_status = "Confirm that AI training and telemetry are turned off before using AI read tools."
+        agent_status = "Confirm that AI training and telemetry are turned off before an AI tool reads your records."
     steps.append(SetupStep(
         id="agent_settings",
         number=4,
@@ -1048,7 +1052,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
             else _badge("warn", "Vault unavailable") if key_err
             else _badge("calm", "Optional — local mode ready") if gemini_step_optional
             else _badge("warn", "Next step") if next_id == "gemini_key"
-            else _badge("calm", "Optional for local CSVs/notes")
+            else _badge("calm", "Needed for PDFs and photos")
         ),
         "excludes": (
             _badge("ok", f"{excl_count} exclusion(s) active") if excl_count

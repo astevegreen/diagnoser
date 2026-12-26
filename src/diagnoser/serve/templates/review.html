@@ -6,7 +6,7 @@
 <header>
   <p><a href="/review">← Review queue</a></p>
   <h1>Review {{ doc_ref(doc_id, doc.doc_type, doc.doc_date) }}</h1>
-  <p class="muted">Profile <code>{{ profile }}</code> · {{ source_kind | replace("_", " ") }}{% if quality and source_kind != "digital" %}, {{ quality }} reading{% endif %} · {% if source_kind in ("text", "tabular") %}{{ lines }} line(s){% else %}{{ pages }} page(s){% endif %} · document {{ position }} of {{ total }} to verify</p>
+  <p class="muted">{{ profile | person(nav) }} · {{ source_kind | replace("_", " ") }}{% if quality and source_kind != "digital" %}, {{ quality }} reading{% endif %} · {% if source_kind in ("text", "tabular") %}{{ lines }} line(s){% else %}{{ pages }} page(s){% endif %} · document {{ position }} of {{ total }} to verify</p>
   {% if place %}{{ part_place(place) }}{% endif %}
   {% if progress and progress.total > 0 %}
   <p class="progress-note muted">{{ progress.verified }} of {{ progress.total }} verified — you can stop anytime{% if progress.skipped %} ({{ progress.skipped }} dismissed){% endif %}.</p>
@@ -80,7 +80,7 @@
     {% endif %}
     {% if encoding == "cp1252" %}<p class="banner warn">This file was decoded as Windows-1252 rather than UTF-8; check accented characters and units.</p>{% endif %}
     {% if uncited_lines %}<p class="banner warn">Lines holding a number that no row cites: {{ uncited_lines | join(", ") }}.</p>{% endif %}
-    {% if wrong_person %}<p class="banner warn" id="wrong-person">This document prints another profile's name (profile {{ wrong_person | join(", ") }}) and not this profile's ({{ profile }}). Check that it is in the right person's folder before verifying.</p>{% endif %}
+    {% if wrong_person %}<p class="banner warn" id="wrong-person">This document prints another person's name ({% for w in wrong_person %}{{ w | person(nav) }}{% if not loop.last %}, {% endif %}{% endfor %}) and not {{ profile | person(nav) }}'s. Check that it is in the right person's folder before verifying.</p>{% endif %}
     {% if second_notes %}<div class="banner warn" id="second-model"><p>The second model read this document differently. The fields below hold what the first model read; nothing from the second is filled in, so check the page. It read:</p><ul>{% for n in second_notes %}<li>{{ n }}</li>{% endfor %}</ul></div>{% endif %}
     {% for said in doc_checks %}<p class="banner warn">{{ said }}</p>{% endfor %}
     {% if unread_rows %}<p class="banner warn" id="unread-rows">Results-table rows with numbers weren't read on: {% for u in unread_rows %}page {{ u.page }}{% if u.count %} ({{ u.count }} row(s)){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}. Check the page and add any missing results below.</p>{% endif %}
@@ -434,7 +434,7 @@
     {% if not stale %}
     <section class="mask-box" aria-label="Mask this everywhere">
       <h2>Mask this everywhere</h2>
-      <p class="muted">Spotted a name, ID, phone, address, or email that wasn't masked? Add it to <code>{{ profile }}</code>'s privacy list and re-scrub staged and verified records without leaving this page.</p>
+      <p class="muted">See a name, ID, phone number, address or email here that should be hidden? Add it to {{ profile | person(nav) }}'s privacy list. Diagnoser then hides it in every paper it has read, checked or not, and from AI tools that read your records. Your own files stay as they are, and scans, photos and clinic PDFs still go to Google's Gemini reader with it.</p>
       <form method="post" action="/review/{{ profile }}/{{ doc_id }}/mask" class="mask-form">
         <input type="hidden" name="drawn_from" value="{{ drawn_from }}">
         <div class="pair">

@@ -171,7 +171,7 @@ It asks for the key at a hidden prompt and keeps it in Windows Credential Manage
    If you use Antigravity, also run `uv run diagnoser guard --apply-global`, set **Outside of folder file access policy** to **Always Deny**, and paste the rules from `.local\guard\antigravity-app-rules.txt` into the App.
 
 2. If you use an agent, turn off its use of your data: Claude's model training (claude.ai, Settings, Data privacy controls) and Antigravity's **Enable Telemetry** (Settings, Account).
-3. Confirm the settings on the page (`uv run diagnoser serve`, **Agent data settings**). Until you do, the commands that agents read with refuse to run, and so does `brief` (step 7). If you use neither tool, tick both: there is nothing to turn off.
+3. Confirm the settings on the page (`uv run diagnoser serve`, **AI tools and your records**; these are the **Agent data settings**). Until you do, the commands that agents read with refuse to run, and so does `brief` (step 7). If you use neither tool, tick both: there is nothing to turn off.
 
 These are guardrails against accidents, not a security boundary.
 
@@ -236,7 +236,7 @@ These are guardrails against accidents, not a security boundary.
 12. Optional: digital lab PDFs without the check in step 5. **Auto-read** on Setup is off until you turn it on, and three things are needed before a result counts without you. The reading model has passed the reading test (on Setup under **Auto-read**; it sends made-up reports, costs a little, and shows the cost first). You have reviewed a document from that lab before. And no check doubts the result. If you find one that is wrong, press **Wrong value**: that lab and model stop, everything they read goes back to Review, and Setup lists them with **Allow again**. If a later report shows that a lab prints its dates the other way round, or you change how dates are usually written, the reports whose month and day may be swapped come back to Review with the reason. Their results don't count until you verify them.
 
     A result with no printed range waits in Review even then, because no check can vouch for it. If you name a **Second model** in the same place, another Gemini model by the exact name Google lists (another version, preview or "latest" name of the first model doesn't count), a report with such a result goes to it as well, and the result counts without you only when both models read it alike. The whole report is sent a second time, so it costs more. The New papers page counts those pages in its estimate, at one price a page for both models. Both models have to pass the reading test first, which then sends the made-up reports to each. If the second model can't be reached, the result waits in Review as before. A result the two models read differently waits too, even one with a printed range. Review shows it among the rows that need a look, with what the second model read beside it; the first model's value stays in the box until you change it.
-13. For a visit, make the one-page brief as a PDF in `exports\`, then read it on the page before you hand it over:
+13. For a visit, make the brief as a PDF in `exports\` (a short summary, then copies of the pages it cites from your papers), then read it on the page before you hand it over:
 
    ```powershell
    uv run diagnoser brief render pa

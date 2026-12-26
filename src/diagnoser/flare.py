@@ -27,6 +27,8 @@ from datetime import date
 from statistics import fmean, median
 from typing import Any
 
+from diagnoser.dates import local_day
+
 CHART, MEDIAN = "chart", "median"  # mean and moving range (XmR), or median and median absolute deviation
 UNUSUAL, CHANGE = "unusual", "change"
 MET, NOT_MET, FEW, CANT = "met", "not_met", "few", "cant"
@@ -241,4 +243,4 @@ def view(rule: Mapping[str, Any], checkins: Iterable[Mapping[str, Any]], day_of:
     tested = None
     if now:
         tested = f"Score {_n(now.point.score)} on {now.point.day}" + (f", the highest of {now.point.ratings} that day" if now.point.ratings > 1 else "")
-    return {"tested": tested, "checks": checks, "notes": notes, "met": any(c["state"] == MET for c in checks), "accepted": rule["accepted_at"][:10]}
+    return {"tested": tested, "checks": checks, "notes": notes, "met": any(c["state"] == MET for c in checks), "accepted": local_day(rule["accepted_at"])}

@@ -38,6 +38,11 @@
   {% if held_rows %}
   <p class="banner info" id="trends-held-rows">{{ held_rows }} row(s) read from your documents (results, conditions, allergies and so on) are held for your review and used nowhere yet. <a href="/review">Open Review</a>.</p>
   {% endif %}
+  {% set off = not_charted | rejectattr("why", "equalto", ["words"]) | list %}
+  {% set in_words = not_charted | selectattr("why", "equalto", ["words"]) | list %}
+  {% if off %}
+  <p class="banner info" id="trends-not-charted"><strong>Not on a chart yet:</strong> {{ off | map(attribute="name") | unique | join(", ") }}. These results are in your records and in none of the charts here. {% if offers %}<a href="#not-charted-confirm" class="btn-link">Sort {{ "it" if offers | length == 1 else "them" }} out</a> {% endif %}<a href="#not-charted">See each one and why</a>.</p>
+  {% endif %}
   {% if tests %}
   <div class="toolbar">
     <span class="muted" id="range-view-label">Range on the charts</span>
@@ -68,8 +73,9 @@
   </table>
   </div>
   {% else %}
-  <p class="muted">No results with a standard test code (LOINC), a standard unit and a collection date yet. Common lab tests with a clear name and unit are matched automatically when you press <a href="/setup#update-database">Update database on Setup</a>. For any test without a clear match (for example, a name that could mean more than one test, a missing specimen, or an unfamiliar unit), open <a href="/mappings">LOINC map</a>. It lists the codes Diagnoser suggests, to save together with one button; for the rest, choose the code there (or ask an AI assistant to propose one, then confirm it there) and update the database again.</p>
+  <p class="muted">{% if off %}No blood test is on a chart yet. The results that were read are listed below, each with what it still needs.{% else %}No lab result with a number has been checked in yet, so there is no chart. When you have checked a paper on <a href="/review">Review</a>, its results come here by themselves.{% endif %} A test with a clear name goes on a chart by itself after a save; one that could mean more than one test waits for your word.</p>
   {% endif %}
+  {% if off or in_words %}{% include "_not_charted.html" %}{% endif %}
 </section>
 
 {% if vitals %}{% include "_vitals.html" %}{% endif %}

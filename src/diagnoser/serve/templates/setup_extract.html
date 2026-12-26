@@ -178,12 +178,21 @@
 </section>
 {% endif %}
 {% endset %}
+{# Without a key a PDF or a photo can't be read. What can be is offered by itself, and the read button only for that. #}
+{% set need_key = (preview.by_file if preview else []) | selectattr("kind", "equalto", "pdf") | list | length if not has_gemini_key else 0 %}
+{% set batch_stuck = need_key and (not batch or batch.ready_pdf or (batch.ready_text and not chosen_note)) %}
+{% if need_key %}
+<div id="key-first" class="banner warn">
+  <p><strong>Your AI reader key is not saved yet, so {{ need_key }} of the files below can't be read.</strong></p>
+  <p><a href="/setup#gemini-key" class="btn-link{% if batch_stuck %} big{% endif %}">Add the key on Setup</a></p>
+</div>
+{% endif %}
 {% if authors_first %}{{ authors_section }}{% endif %}
 
 {% if preview %}
 <section aria-labelledby="extract-preview-heading">
   {% set listed = preview.by_file %}
-  <h2 id="extract-preview-heading">{% if listed %}{{ listed | length }} file{{ '' if listed | length == 1 else 's' }} ready to read{% elif authors_first or waits %}Nothing is ready to read yet{% else %}Nothing new to read{% endif %}</h2>
+  <h2 id="extract-preview-heading">{% if listed %}{{ listed | length }} file{{ '' if listed | length == 1 else 's' }} {{ 'found' if need_key else 'ready to read' }}{% elif authors_first or waits %}Nothing is ready to read yet{% else %}Nothing new to read{% endif %}</h2>
   {% if listed %}
   {{ file_table(listed[:12]) }}
   {% if listed | length > 12 %}
@@ -192,9 +201,9 @@
   {% endif %}
 
   {% if preview.uses_gemini_count %}
-  <p class="banner {% if not has_gemini_key %}warn{% else %}calm{% endif %}">
+  <p class="banner {% if not has_gemini_key and not need_key %}warn{% else %}calm{% endif %}">
     <strong>Where they go:</strong> PDFs and pictures go to Google's Gemini AI reader as they are, with any name printed on the page. A file you or an AI chat wrote goes as you checked it. Text notes, Word files and web pages go there with the details on your privacy list masked first. What was sent can't be taken back.
-    {% if not has_gemini_key %}
+    {% if not has_gemini_key and not need_key %}
     Your AI reader key is not saved yet &mdash; <a href="/setup#gemini-key">add it on Setup</a> first. Without it, only spreadsheets and notes kept on this computer can be read.
     {% endif %}
   </p>
@@ -271,7 +280,18 @@
   <p class="muted">{{ preview.already_done }} file(s) are already read, and won't be read or sent again.</p>
   {% endif %}
 
-  {% if preview.total_ready %}
+  {% if batch_stuck %}
+  {% if preview.ready_csv or preview.ready_text %}
+  <div id="without-key">
+    <h3>What can be read without the key</h3>
+    <ul>
+      {% if preview.ready_csv %}<li><a href="/setup/run/extract?file_type=csv">Read only the spreadsheets</a> ({{ preview.ready_csv }}).</li>{% endif %}
+      {% if preview.ready_text %}<li><a href="/setup/run/extract?file_type=text&amp;text_as_note=1">Keep only the text notes on this computer</a> ({{ preview.ready_text }}). The results in them aren't picked out.</li>{% endif %}
+    </ul>
+  </div>
+  {% endif %}
+  <p><a href="/" class="secondary-link">Not now</a></p>
+  {% elif preview.total_ready %}
   <form method="post" action="/setup/run/extract" data-async-task-action="/setup/tasks/extract" class="setup-form fields" aria-labelledby="extract-preview-heading">
     {# What the press is held to: the batch this page names, or every ready file when it names no batch. #}
     {% set one_batch = batch and plan and (chosen_limit or chosen_type != "all") %}
@@ -285,9 +305,11 @@
     <div class="form-group">
       <label for="extract-file-type">Which kind of file</label>
       <select id="extract-file-type" name="file_type" aria-describedby="extract-file-type-hint">
-        <option value="all"{% if chosen_type == "all" %} selected{% endif %}>All ready files</option>
+        {% if not need_key %}<option value="all"{% if chosen_type == "all" %} selected{% endif %}>All ready files</option>{% endif %}
+
         <option value="text"{% if chosen_type == "text" %} selected{% endif %}>Text, Word &amp; web pages only</option>
-        <option value="pdf"{% if chosen_type == "pdf" %} selected{% endif %}>PDFs &amp; scanned images only</option>
+        {% if not need_key %}<option value="pdf"{% if chosen_type == "pdf" %} selected{% endif %}>PDFs &amp; scanned images only</option>{% endif %}
+
         <option value="csv"{% if chosen_type == "csv" %} selected{% endif %}>Mapped spreadsheets only</option>
       </select>
       <span id="extract-file-type-hint" class="muted hint">Choose <strong>Mapped spreadsheets only</strong> or <strong>Text, Word &amp; web pages only</strong> (with the local-note checkbox below) to run without Gemini; PDFs and scanned images always use the Gemini AI reader.</span>
