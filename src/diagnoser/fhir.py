@@ -44,7 +44,13 @@ imported twice adds nothing. What it reads:
 - `Condition`: a `conditions` row (free-text label, optional ICD-10). One whose verification is `provisional`,
   `differential` or `unconfirmed` is what a clinician suspects: an `ideas` row, never a condition. One with no
   verification counts as stated;
-- `AllergyIntolerance`: an `allergies` row, `basis=clinician`; an `unconfirmed` one is marked `suspected`;
+- `AllergyIntolerance`: an `allergies` row, `basis=clinician`; an `unconfirmed` one is marked `suspected`. One with
+  no name in words is kept too, under the best name it has (`_allergen`): what set off a reaction, its code, or
+  "unnamed allergy". One that says "No known allergies" and still names what set off a reaction is kept as that allergy,
+  `suspected`, and its own note is kept beside it. So is a condition with no words whose ICD-10 code is an allergy's; any
+  other condition with no words is a note that says it wasn't read (`UNREAD_CONDITION`), since its code may be one.
+  Versions before 9 left some of these out; `left_out_allergies` finds them in the original of an older import. Versions
+  before 11 kept one severity for all of an allergy's reactions, no notes, and only the allergy's own name when it had one;
 - `MedicationStatement` and `MedicationRequest`: a `med_mentions` row (name,
   RxCUI when coded, dose, instructions). A statement is `med_list`, or
   `stopped` when its status says so; a request is `prescribed`.
@@ -81,11 +87,13 @@ import hashlib
 import json
 import re
 import shutil
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, tzinfo
+from functools import lru_cache
 from pathlib import Path
 
-from diagnoser import cultures, family, ideas, questionnaires
+from diagnoser import allergy_words, cultures, family, ideas, questionnaires
 from diagnoser.inventory import doc_id_for
 from diagnoser.dates import date_precision, is_ahead
 from diagnoser.layout import is_form_choices, is_junk
@@ -94,11 +102,14 @@ from diagnoser.paths import atomic_write_text, nfc
 from diagnoser.scrub import MIN_PART, Scrubber, load_identities
 
 # 2: integer, ratio, range, boolean, date and component values; 3: vital signs, vaccinations and procedures; 4: family history;
-# 5: questionnaire scores and cultures; 6: an unconfirmed condition is an idea, and an unconfirmed allergy a suspected one
-EXTRACTOR_VERSION = "fhir-import-6"
+# 5: questionnaire scores and cultures; 6: an unconfirmed condition is an idea, and an unconfirmed allergy a suspected one;
+# 7: an allergy with no name in words is kept; 8 and 9: so is what stands beside a "No known allergies", and a condition with
+# no words; 10: a clinic's own code beside a "No known allergies" names no allergy
+EXTRACTOR_VERSION = "fhir-import-11"
 LOINC = "http://loinc.org"
 ICD10 = ("http://hl7.org/fhir/sid/icd-10-cm", "http://hl7.org/fhir/sid/icd-10")
 RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm"
+RXNORM_NAMES = (RXNORM, "https://www.nlm.nih.gov/research/umls/rxnorm", "urn:oid:2.16.840.1.113883.6.88")
 CVX = "http://hl7.org/fhir/sid/cvx"
 # The code systems a procedure is coded in, and what the row calls each, the first found winning.
 PROCEDURE_SYSTEMS = {
@@ -132,12 +143,11 @@ def _coding(concept: dict | None, systems) -> str | None:
 
 
 def _label(concept: dict | None) -> str | None:
+    """A concept's words: its text, else a coding's display. Blank ones are none."""
     concept = concept or {}
-    if concept.get("text"):
-        return concept["text"]
-    for c in concept.get("coding", []):
-        if c.get("display"):
-            return c["display"]
+    for said in (concept.get("text"), *(c.get("display") for c in concept.get("coding", []))):
+        if isinstance(said, str) and said.strip():
+            return said.strip()
     return None
 
 
@@ -630,7 +640,7 @@ def relatives(res: dict, scrub: Scrubber) -> list[dict]:
 def condition(res: dict, scrub: Scrubber) -> dict | None:
     if _not_held(res):
         return None
-    label = scrub(_label(res.get("code")))
+    label = scrub(_label(res.get("code"))) or _unnamed_condition(res)
     if not label:
         return None
     status = _coding(res.get("clinicalStatus"), "http://terminology.hl7.org/CodeSystem/condition-clinical")
@@ -643,22 +653,171 @@ def condition(res: dict, scrub: Scrubber) -> dict | None:
     return {k: v for k, v in item.items() if v is not None}
 
 
+def _unnamed_condition(res: dict) -> str | None:
+    """What to call a condition with no words, whose code says it is an allergy; None for any other."""
+    code = _coding(res.get("code"), ICD10)
+    return f"Allergy (ICD-10 {code})" if allergy_words.is_allergy_code(code) else None
+
+
+UNREAD_CONDITION = "Condition with no name, which may be an allergy"  # a note's title
+
+
+def _unread_condition(res: dict) -> str | None:
+    """What a condition with no words says, for a person to look up: its codes. None for one that has words, never held, or
+    is an allergy by its ICD-10 code."""
+    if _not_held(res) or (_label(res.get("code")) or "").strip() or _unnamed_condition(res):
+        return None
+    codes = [f"{_system(c)} {c['code']}" for c in (res.get("code") or {}).get("coding", []) if c.get("code")]
+    return (f"The export gives this condition a code and no words: {', '.join(codes)}. Look the code up, or ask the clinic that made the export."
+            if codes else "The export gives this condition neither a name nor a code. Ask the clinic that made the export.")
+
+
+# SNOMED CT's codes for a stated absence, which would otherwise read as the name of an allergy.
+_NO_ALLERGY = {"716186003": "No known allergies", "409137002": "No known drug allergies", "429625007": "No known food allergies",
+               "428607008": "No known environmental allergies", "160244002": "No known allergies"}
+SNOMED = ("http://snomed.info/sct", "urn:oid:2.16.840.1.113883.6.96")
+# The code systems whose code names a substance, so that one with no words still tells of an allergy beside a denial. A
+# clinic's own code there is mostly the denial again, unless it can be read (`_readable`).
+_UNII = ("http://fdasis.nlm.nih.gov", "https://fdasis.nlm.nih.gov", "urn:oid:2.16.840.1.113883.4.9")
+_NAMES_SUBSTANCES = (*RXNORM_NAMES, *SNOMED, *ICD10, *_UNII, "http://hl7.org/fhir/sid/ndc", "http://www.whocc.no/atc",
+                     "http://hl7.org/fhir/ndfrt", "http://va.gov/terminology/medrt", "http://hl7.org/fhir/sid/cvx")
+UNNAMED = allergy_words.UNNAMED
+# A clinic's own code that is a denial or names nothing: "NKDA1", "NOKNOWNALLERGY", "UNK", "ALLERGY1".
+_DENIAL_CODE = re.compile(
+    r"(?<![a-z])(?:nk[a-z]?a|none|nil|no|neg|negative)(?![a-z])|no[\W_]*(?:known|allerg)|"
+    r"^[\W_\d]*(?:(?:drugs?|med\w*|foods?|env\w*)[\W_]*)?(?:allerg(?:y|ies|en)|alg|alrg|unk|unknown|oth|other|nos|null)?[\W_\d]*$", re.IGNORECASE)
+
+
+def _readable(code) -> str | None:
+    """A code that is a word ("PENICILLIN"), as an allergy's name; None for a number, an id or a denial."""
+    code = str(code or "").strip()
+    return code if re.search(r"[a-z]{3}", code, re.IGNORECASE) and not _DENIAL_CODE.search(code) and not re.fullmatch(r"(?=.*\d)[0-9a-f-]+", code, re.IGNORECASE) else None
+
+
+def _system(coding: dict) -> str:
+    system = str(coding.get("system") or "")
+    return "RxNorm" if system in RXNORM_NAMES else "UNII" if system in _UNII else "SNOMED CT" if system in SNOMED else "ICD-10" if system in ICD10 else "code"
+
+
+def _none_coded(coding: dict) -> str | None:
+    """What a code for a stated absence says, whatever its words are: SNOMED CT's, or a clinic's own such as "no-known-allergies"."""
+    code, system = str(coding.get("code") or ""), coding.get("system")
+    if system in SNOMED or not system:
+        return _NO_ALLERGY.get(code)
+    own = system not in _NAMES_SUBSTANCES and not coding.get("display")
+    return "No known allergies" if own and allergy_words.names(code) and allergy_words.says_none(code) else None
+
+
+def _coded(concept: dict | None) -> str | None:
+    """A concept with no words, by its code: "RxNorm 7980"."""
+    for c in (concept or {}).get("coding", []):
+        if code := c.get("code"):
+            return _none_coded(c) or f"{UNNAMED} ({_system(c)} {code})"
+    return None
+
+
+def _by_code(concept: dict) -> str | None:
+    """A concept with no words, as its first code that isn't a denial's: "SNOMED CT 39579001"."""
+    return next((f"{_system(c)} {c['code']}" for c in concept.get("coding", []) if c.get("code") and not _none_coded(c)), None)
+
+
+# Words around a substance's name that don't name it: "Allergy to penicillin (disorder)" is penicillin's.
+_AROUND = frozenset("allergy allergies allergic allergen reaction adverse to of the an drug drugs medication medicine food environmental substance disorder "
+                    "finding situation product propensity reactions intolerance hypersensitivity".split())
+
+
+def _substance_words(name: str) -> frozenset[str]:
+    return frozenset(re.findall(r"\w+", re.sub(r"\b(to|of)\s+a\s", r"\1 ", name.casefold()))) - _AROUND  # the "a" of "vitamin A" names it
+
+
+def _allergen(res: dict) -> tuple[str, bool]:
+    """The best name an AllergyIntolerance gives: its own words, with every other substance that a coding of it or a
+    reaction names ("Drug allergy; Penicillin"), or its code. `substance` beside `reaction` is an older FHIR's `code`. True
+    when it says there is none and still names what set one off, which is then the name."""
+    own = [c for c in (res.get("code"), res.get("substance")) if c]
+    codings = [c for concept in own for c in concept.get("coding", [])]
+    denied = next(filter(None, map(_none_coded, codings)), None)  # the codes first: a denial's words may be in any language
+    texts = [t for c in own if (t := (c.get("text") or "").strip())]
+    names = [n for c in own if (n := _label(c))] or [n for c in own if (n := _coded(c))][:1]
+    set_off = [n for r in res.get("reaction") or [] if (n := _label(r.get("substance")) or _coded(r.get("substance")))]
+    if not denied and not (names and any(map(allergy_words.says_none, names))):
+        causes = [r.get("substance") or {} for r in res.get("reaction") or []]
+        said = [n for c in (*own, *causes) for n in (_label(c), *(_label({"coding": [d]}) for d in c.get("coding", []))) if n]
+        kept: dict[object, str] = {}
+        for n in said:
+            if not allergy_words.says_none(n):
+                kept.setdefault(_substance_words(n) or n.casefold(), n)
+        named = any(_substance_words(n) for c in own for n in (_label(c) or "", *(str(d.get("display") or "") for d in c.get("coding", []))))
+        if not kept:  # no words anywhere
+            kept, named = {n: n for n in names}, True
+        # A general name such as "Drug allergy" with a substance's code and no words for it: the code says which.
+        for c in codings if not named else ():
+            if c.get("system") in (*RXNORM_NAMES, *_UNII) and c.get("code") and not c.get("display"):
+                kept.setdefault((n := f"{_system(c)} {c['code']}"), n)
+        # A code with no words of its own, unless it is the code of a name that already says which substance it is.
+        known = {o.get("code") for o in codings} if named else set()
+        for c in (*(own if not known else ()), *causes):
+            if not _label(c) and not any(d.get("code") in known for d in c.get("coding", [])) and (n := _by_code(c)):
+                kept.setdefault(n, n)
+        return "; ".join(kept.values()) or UNNAMED, False
+    # Beside a denial, whatever else the resource names may be an allergy: any words, and a code of a system that names substances.
+    beside = [c.get("display") or (_coded({"coding": [c]}) if c.get("system") in _NAMES_SUBSTANCES and not _none_coded(c) else None)
+              or (None if c.get("system") in _NAMES_SUBSTANCES or _none_coded(c) else _readable(c.get("code"))) for c in codings]
+    # The denial's own words, which speak of allergies in any language: a "Penicillin" there isn't one.
+    meant = {str(c["display"]).strip().casefold() for c in codings if c.get("display") and _none_coded(c) and allergy_words.names(str(c["display"]))}
+    caused = list(dict.fromkeys(n for n in (*texts, *set_off, *beside) if n and not allergy_words.says_none(n) and n.strip().casefold() not in meant))
+    if caused:
+        return "; ".join(caused), True
+    return next((n for n in names if allergy_words.says_none(n)), denied), False
+
+
 def allergy(res: dict, scrub: Scrubber) -> dict | None:
     if _not_held(res):
         return None
-    substance = scrub(_label(res.get("code")))
-    if not substance:
-        return None
+    name, denied = _allergen(res)
+    substance = scrub(name) or UNNAMED
     reactions = res.get("reaction") or []
-    manifest = [scrub(_label(m)) for r in reactions for m in r.get("manifestation", [])]
-    severity = next((r.get("severity") for r in reactions if r.get("severity")), None) or res.get("criticality")
+
+    def noted(notes) -> list:
+        return [n.get("text") if isinstance(n, dict) else n for n in (notes if isinstance(notes, list) else [notes])]
+
+    def plain(texts) -> list[str]:
+        words = [t for w in texts if isinstance(w, str) and (t := (scrub(w) or "").strip())]
+        return list({t.casefold(): t for t in words}.values())
+
+    none = allergy_words.says_none(name)
+    said = []  # (its manifestations, what else is said of it, its severity) for each reaction that says anything
+    for r in reactions:
+        one = plain(_label(m) or _by_code(m) for m in r.get("manifestation", []))
+        more = [t for t in plain([r.get("description"), *noted(r.get("note"))]) if t.casefold() not in {o.casefold() for o in one}]
+        if one or more or r.get("severity"):
+            said.append((one, more, r.get("severity")))
+    beside = plain(noted(res.get("note")))
+    rated, danger = any(s for _one, _more, s in said), res.get("criticality")
+    # The severity's own column is for the one reaction whose manifestations are all the text there is. A denial's
+    # reaction with no words stays there too: it names nothing.
+    alone = len(said) <= 1 and not any(more for _one, more, _s in said) and not beside and not (rated and danger == "high" and not none)
+    if alone or (none and len(said) <= 1 and not any(one or more for one, more, _s in said)):
+        told, severity = [t for one, _more, _s in said for t in one] + beside, next((s for _one, _more, s in said if s), None) or danger
+    else:
+        told, severity = [], None
+        for one, more, s in said:
+            if rated:  # each severity directly after the reaction it rates
+                head, rest = (one, more) if one or not s else (more[:1], more[1:])
+                told.append(", ".join([f"{', '.join(head) or 'reaction not named'} ({s})", *rest] if s else [*head, *rest]))
+            else:
+                told += [*one, *more]
+        if danger and not none and (danger == "high" or not rated):  # how bad the next one could be: no severity
+            told.append(f"criticality: {danger}")
+        told += beside
+    told = list(dict.fromkeys(told))
     item = {
         "substance": substance,
-        "rxcui": _coding(res.get("code"), RXNORM),
-        "reaction": "; ".join(m for m in manifest if m) or None,
+        "rxcui": _coding(res.get("code"), RXNORM_NAMES),
+        "reaction": "; ".join(told) or None,
         "severity": severity,
         "basis": "clinician",
-        "certainty": ideas.SUSPECTED if _unconfirmed(res) else None,
+        "certainty": ideas.SUSPECTED if denied or _unconfirmed(res) else None,
     }
     return {k: v for k, v in item.items() if v is not None}
 
@@ -686,7 +845,7 @@ def med_mention(res: dict, scrub: Scrubber) -> dict | None:
         context = "prescribed"
     else:
         context = "stopped" if status in _STOPPED else "med_list"
-    item = {"name_raw": name, "rxcui": _coding(concept, RXNORM), "dose_raw": dose, "sig_raw": scrub(d.get("text")), "context": context}
+    item = {"name_raw": name, "rxcui": _coding(concept, RXNORM_NAMES), "dose_raw": dose, "sig_raw": scrub(d.get("text")), "context": context}
     return {k: v for k, v in item.items() if v is not None}
 
 
@@ -727,6 +886,7 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
     doesn't read (those are not also counted as skipped). Times are written in `tz` (`local_time`)."""
     labs, conds, algs, meds, skipped, unread = [], [], [], [], 0, 0
     vitals, vaccines, procedures, kin, scores, grown, tested, suspected = [], [], [], [], [], [], [], []
+    notes = []
     try:
         micro = Microbiology(bundle, scrub)
     except (AttributeError, KeyError, TypeError):  # links or values not shaped as FHIR: read below as any observation is
@@ -763,6 +923,8 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
         elif kind == "Condition":
             item = condition(res, scrub)
             target = conds
+            if item is None and (said := _unread_condition(res)):
+                notes.append({"section": UNREAD_CONDITION, "text": scrub(said)})
         elif kind == "AllergyIntolerance":
             item = allergy(res, scrub)
             target = algs
@@ -816,8 +978,50 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
         "cultures": grown or None,
         "susceptibilities": tested or None,
         "ideas": suspected or None,
+        "notes": notes or None,
     }
     return {k: v for k, v in doc.items() if v is not None}, skipped, unread
+
+
+def _nameless(bundle: dict) -> Iterator[str]:
+    """What a version before 9 may have left out of a bundle: an allergy with no name, one beside "No known allergies", and
+    a condition with no words, each as this one tells it."""
+    for res in _resources(bundle):
+        kind = res.get("resourceType")
+        if kind == "Condition" and not _not_held(res) and not _label(res.get("code")):
+            yield _unnamed_condition(res) or _unread_condition(res)
+        elif kind == "AllergyIntolerance" and (row := allergy(res, Scrubber([]))):
+            named = _label(res.get("code"))
+            beside = [row["substance"], *(row[k] for k in ("reaction", "severity") if k in row)]
+            if allergy_words.says_none(row["substance"]) and len(beside) == 1 or named and not allergy_words.says_none(named):
+                continue  # nothing there to miss, or read by every version
+            yield ": ".join(beside)
+
+
+@lru_cache(maxsize=64)
+def _nameless_in(path: Path, _changed: int, sha_start: str) -> tuple[str, ...] | None:
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest()[:len(sha_start)] != sha_start:
+        return None
+    return tuple(_nameless(json.loads(data.decode("utf-8-sig"))))
+
+
+def left_out_allergies(root: Path, profile: str, doc_id: str, rec: dict) -> list[str] | None:
+    """The allergies an import by a version before 9 may have left out, from the original it kept; [] for a newer one's, and None
+    when they can't be known because the original is gone or can't be read."""
+    m = re.fullmatch(r"fhir-import-(\d+)", str(rec.get("extractor_version") or ""))
+    if m and int(m[1]) >= 9:
+        return []
+    try:
+        kept = {": ".join(a[k] for k in ("substance", "reaction", "severity") if k in a) for a in rec.get("allergies") or []}
+        kept |= {c.get("label") for c in rec.get("conditions") or []} | {n.get("text") for n in rec.get("notes") or []}
+        for folder in sorted((root / "imports" / profile / "fhir").glob(f"*-{doc_id[:8]}")):
+            for path in sorted(p for p in folder.iterdir() if p.is_file()):
+                if (names := _nameless_in(path, path.stat().st_mtime_ns, doc_id)) is not None:
+                    return [n for n in names if n not in kept]
+    except (OSError, ValueError, AttributeError, TypeError, KeyError):
+        pass
+    return None
 
 
 def _sha256(path: Path) -> str:

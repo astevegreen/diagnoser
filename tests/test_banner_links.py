@@ -98,7 +98,7 @@ def test_banner_text_goes_through_the_filter_and_named_pages_are_links(path):
 
 def test_a_task_result_carries_its_links(fx):
     state = ServeState(ctx=fx.ctx, port=8765, mode="fixtures")
-    task = tasks.create_task(state, "extract", label="Extract new files")
+    task = tasks.create_task(state, "extract", label="Read new papers")
     tasks.finish_task(state, task.task_id, status="completed", summary="Extracted 2 file(s) (3 lab row(s)) ready for your review.")
     assert task.to_dict()["links"] == [{"text": "ready for your review", "href": "/review"}]
     c = TestClient(create_app(state), base_url="http://127.0.0.1:8765")

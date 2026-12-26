@@ -22,9 +22,9 @@ For the person setting Diagnoser up for a relative. It goes from the download to
 
 ## The first paper
 
-- [ ] Press **Scan record folders**. If a file needs a person, assign it under **Inventory**. A photo is read only once you mark it as a document there.
-- [ ] Press **Extract new files**. Say who wrote each file when asked.
-- [ ] Set **How many files at once (batch size)** to **3 files (test batch)**, check the page count and the cost estimate, then press **Confirm & Extract**. This is the step that sends papers to Google and costs money.
+- [ ] On Home, press **Add new papers**. It looks in the papers folder and opens **New papers**, which asks for what it still needs.
+- [ ] Say who wrote each file when asked. If it says a file needs a person, or a picture needs a look, press the button there and answer on **Inventory**. A photo is read only once you mark it as a document.
+- [ ] Open **Read only some of them** and pick **3 files (test batch)**. Check the page count and the cost estimate, then press **Yes, read these papers**. This is the step that sends papers to Google and costs money.
 - [ ] On **Review**, compare one paper with what was read, line by line: names of tests, numbers, units and dates. Correct it and press **Verify**.
 - [ ] Press **Update database** on Setup. Look at **Trends**. If a test is missing from the charts, open **LOINC map** under **Records & setup**.
 - [ ] Under **Encrypted backup** on Setup, make the backup key. Copy it into a password manager or write it on paper, then run a backup to an external disk.
@@ -35,7 +35,7 @@ Keep it to these. Let them press the buttons.
 
 1. The desktop icon opens it, and **Stop Diagnoser** at the bottom of Home closes it.
 2. **Take the tour** on Home: it uses invented people, so nothing can be spoiled.
-3. Where new papers go: the papers folder. Then **Check for new papers**.
+3. Where new papers go: the papers folder. Then the big **Add new papers** button at the top of Home, which leads on to the reading and the checking.
 4. **Review**: the paper on one side, what was read on the other. Nothing is certain until someone has checked it. Leave **Auto-read** off, so that each one is checked.
 5. **Medications**: what they take now, then **Confirm current list**.
 6. **Briefs**: the page to take to the next doctor.

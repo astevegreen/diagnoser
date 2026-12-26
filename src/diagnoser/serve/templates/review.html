@@ -89,6 +89,21 @@
       <button type="submit" name="action" value="draft" tabindex="-1" aria-hidden="true" hidden>Save draft</button>
       <input type="hidden" name="drawn_from" value="{{ drawn_from }}">
       {% if reading %}<input type="hidden" name="reading" value="{{ reading.at }}">{% endif %}
+      {% if unread_lines %}
+      <fieldset class="lab flagged" id="unread-lines">
+        <legend>Lines that weren't read</legend>
+        <p>These lines on the paper weren't read. Check whether any is a result.</p>
+        <ul class="unread-lines">
+          {% for u in unread_lines %}
+          <li><span class="muted">Page {{ u.page }}</span>
+            {% if u.line %}<q>{{ u.line }}</q>
+            {% if u.added %}<span class="badge ok">Added below</span>{% elif lab_adds %}{% if u.changed %}<span class="badge warn">The row below was changed</span> {% endif %}<button type="submit" name="action" value="add_line-{{ u.key }}" class="secondary" formnovalidate aria-label="Add as a result: {{ u.line }}">Add as a result</button>{% endif %}
+            {% else %}A line with a name or an ID in it, so it isn't shown here. Look at the page.{% endif %}</li>
+          {% endfor %}
+        </ul>
+        <p class="muted">The button fills in a row below for you to check. If a line isn't a result, leave it: you can still verify.</p>
+      </fieldset>
+      {% endif %}
       {% if source_kind == "tabular" %}
       <p class="muted">Type: <code>{{ doc.doc_type }}</code> · Date: <code>{{ doc.doc_date }}</code></p>
       <h2>Lab results</h2>
@@ -158,6 +173,12 @@
       </fieldset>
       {% endif %}
 
+      {% macro row_marks(at, row, emptied) %}
+          {% if row.from_line %}<input type="hidden" name="{{ at }}from_line" value="{{ row.from_line }}">{% endif %}
+          {% if row.emptied %}<input type="hidden" name="{{ at }}emptied" value="{{ row.emptied }}">{% endif %}
+          {% if emptied and emptied.open %}<p class="banner warn">Boxes in this row were emptied: they may have held part of a text you asked to hide. Fill them in again from the paper{% if row.at %}, page {{ row.at }}{% endif %}.</p>{% endif %}
+          {% if emptied and emptied.may_be_none %}<label class="checkbox-row"><input type="checkbox" name="{{ at }}none_printed"{% if row.none_printed == "on" %} checked{% endif %}> The paper prints no {{ emptied.may_be_none | join(" and no ") }} for this row</label>{% endif %}
+      {% endmacro %}
       {% macro render_lab_row(lab) %}
       <fieldset class="lab{% if lab.checks %} flagged{% endif %}" id="lab-{{ lab.i }}">
         <legend>Row {{ lab.i + 1 }}{% if lab.place %}, {{ lab.place }}{% endif %}</legend>
@@ -281,6 +302,7 @@
         {% set at = "labadd-" ~ loop.index0 ~ "-" %}
         <fieldset class="lab">
           <legend>Added lab result {{ loop.index }}</legend>
+          {{ row_marks(at, row, lab_adds.emptied[loop.index0]) }}
           <div class="grid">
             <label>{% if source_kind == "text" %}Line{% else %}Page{% endif %} <input name="{{ at }}at" value="{{ row.at }}" inputmode="numeric" size="4"></label>
             <label>Test <input name="{{ at }}analyte_raw" value="{{ row.analyte_raw }}"></label>
@@ -328,6 +350,7 @@
         {% set at = "measadd-" ~ loop.index0 ~ "-" %}
         <fieldset class="lab">
           <legend>Added measurement {{ loop.index }}</legend>
+          {{ row_marks(at, row, adds.emptied[loop.index0]) }}
           <div class="grid other">
             <label>{% if source_kind == "text" %}Line{% else %}Page{% endif %} <input name="{{ at }}at" value="{{ row.at }}" inputmode="numeric" size="4"></label>
             {% for f in ("name", "value_raw", "unit_raw", "site", "method") %}

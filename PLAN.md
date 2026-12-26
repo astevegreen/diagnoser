@@ -386,7 +386,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
     - A row with no code or no standard value (a "Negative", say) joins another only within one table's cumulative exports: the same `mapping` (file and table), test name, printed value and unit, and the same non-empty collection time.
     - `rebuild` decides automatically; the owner's overrides are events.
 - **`conditions`**`(id, profile_id, label, icd10?, status, onset, doc_id, page)`: only what a clinician found. A possible, suspected or self-made diagnosis is an idea (§6.6).
-- **`allergies`**`(id, profile_id, substance, rxcui?, reaction, severity, basis[test|clinician|self], certainty?[suspected], doc_id?, page?)`: `suspected` is printed as "not confirmed" wherever the allergy shows, the brief included (owner, 24 Dec 2026).
+- **`allergies`**`(id, profile_id, substance, rxcui?, reaction, severity, basis[test|clinician|self], certainty?[suspected], doc_id?, page?)`: `suspected` is printed as "not confirmed" wherever the allergy shows, the brief included (owner, 24 Dec 2026). One the person adds on Briefs has `basis=self` and no document; "No known allergies" is an event, not a row (`allergy_log.py`; owner, 25 Dec 2026).
 - **`ideas`**`(id, profile_id, kind[cause|test|treatment|allergy], label, raised_by[clinician|self|ai|web|other_person], ruled_out_by?, detail?, doc_id, page, line, line_end)`: what somebody suspects or suggested, never a fact. It stays on the owner's page: no agent and no brief reads it (§6.6).
 - **`symptoms`**`(id, profile_id, title, body_site?, onset?, ended?, course?, triggers?, relief?, treatment_tried?, status[active|resolved|unknown], detail?, doc_id, page, line, line_end)`: what a document says the person felt, one row a document however often it says it, in its words and with its dates as written.
 - **`imaging_studies`**`(id, doc_id, page, modality, region, impression, incidental)`. There is no radiation-dose registry.
@@ -621,11 +621,11 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **Contents:**
   - active issues and their trajectory, each with its history answers under their clinical terms: a "no" is a pertinent negative; the "not sure" ones come last, in a group of their own (owner, 21 Dec 2026);
   - abnormal labs (no drift from the person's own baseline: owner, 23 Dec 2026);
-  - the reconciled medication and supplement list;
-  - allergies and test-confirmed negatives (owner, 13a); the stated allergies first, then the suspected ones, each marked "(not confirmed)" in full;
+  - the reconciled medication and supplement list, and apart from it the ones planned but not taken today, with their next date, and the ones stopped in the last 6 months (owner, 25 Dec 2026);
+  - allergies and test-confirmed negatives (owner, 13a); each as recorded, one line only for rows whose name, reaction and severity are the same; rows of one name or one RxCUI together, the stated allergies first, then the suspected ones, each marked "(not confirmed)";
   - open possibilities: hypotheses marked "considering", each with its evidence for and against;
   - 3–5 prioritized questions, drafted through `brief questions`.
-- **Rendering:** Jinja HTML, then headless Edge to PDF. A test checks it is one page.
+- **Rendering:** Jinja HTML, then headless Edge to PDF. A test checks it is one page. Every current or planned medicine (name, dose and how often) and every recorded allergy prints whole, so a brief with many of them runs to another page, and the other sections, cut first, are then back at their normal length (25 Dec 2026). Save as PDF and `brief render` refuse while papers changed since the last rebuild.
 - **The appendix:** the cited original pages, appended with PyMuPDF.
 
 **M5: follow-up scanner (c).**
@@ -897,7 +897,7 @@ People keep more than clinic records: their own notes, and summaries from an AI 
   - the Claude Code hook denies commands naming a denied path;
   - the Antigravity hook denies `view_file`, `write_to_file`, `grep_search` and `run_command` on a denied path.
 - **Brief:**
-  - it fits on one page;
+  - it fits on one page, unless the current medicines and allergies need more: every one of them prints, whole;
   - it shows open possibilities and test-confirmed negatives.
 - **Form import:**
   - an unknown responder is quarantined;

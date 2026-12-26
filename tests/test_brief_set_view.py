@@ -86,10 +86,11 @@ GOLDEN_CASES = {
     "everything, 8pt": ({"name": "Quillon Testperson", "birth_date": "1979-04-17"}, 8, ()),
     "fewest, 6.5pt, no identity": ({}, 6.5, ("questions", "open_loops")),
 }
-# (length, sha256) of the printed page as origin/main rendered GOLDEN_BRIEF before the set view (e945d6d): the golden.
+# (length, sha256) of the printed page as origin/main rendered GOLDEN_BRIEF before the set view (e945d6d), with the allergies as they
+# print since 25 Dec 2026 (the whole width, every cell wrapped, the negatives in a line below): the golden.
 GOLDEN = {
-    "everything, 8pt": (6221, "e0d002ef2d3602e81e6a2a086e36bcdd697869136c1b45b075e5cddd8d111706"),
-    "fewest, 6.5pt, no identity": (5724, "8d032cb6ee789b556941774a0e2009604823ad2de8f265f58d135811a8bddc18"),
+    "everything, 8pt": (6361, "996557af73fe68cf12956be585a680f3f7cc0c07f1fc69e5e5006d4f0d8b2dba"),
+    "fewest, 6.5pt, no identity": (5864, "6e823317a4072e637d1a5a33caa49d20829784353f20bda52b0ab25a8e6fd403"),
 }
 
 

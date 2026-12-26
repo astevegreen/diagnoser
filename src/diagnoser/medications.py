@@ -15,7 +15,10 @@ The forms:
   given, then write the plan (`regimen_planned`). One that has already ended
   takes its stop date, reason and side effect too, saved with the start (an
   unknown one when no date is given). A reason or side effect without a stop
-  date is refused, here and when confirming a proposal;
+  date is refused, here and when confirming a proposal. The form asks whether
+  it is taken now (`taking_now`): a yes always writes a start, of unknown date
+  when none is given, so the item is on the current list, and a "took it
+  before" always writes a stop;
 - **plan:** per item being taken (current, planned for later, or whose plan
   has ended): its planned dates, replaced as a whole; empty rows take them
   away. Inside them it counts as current, in a gap or before them it is
@@ -31,6 +34,8 @@ The forms:
 - **correct a start date:** the first start of the course being taken, or of
   the last one that has stopped (`past`), between the stop before it and its
   first dose change or stop;
+- **correct a name:** the same medicine under another name; its history, start date and links stay, and the earlier name
+  still counts for the red flags (`regimen_item_renamed`);
 - **confirm:** the current list, as ticked boxes; only ticked items are
   confirmed (an unticked item stays on the log until it is stopped). The page
   sends what it showed of each item (`shown`: the item, dose and start), and
@@ -192,13 +197,12 @@ def _ingredients(form: dict, name: str) -> list[str]:
 def new_item(root: Path, profile: str, form: dict, own_alias: str | None = None) -> tuple[dict, list[str | None]]:
     """The `regimen_item_added` event of an add form, and the text typed in it (for `_refuse_identifiers`).
 
-    A name that is a saved phone alias is refused: the alias wins over an item's name, so what the phone logs for
-    the new item would go to the other one. `own_alias` is the alias the caller is about to point at the new item."""
+    A name that is a saved phone alias is refused: the person said that the phone means another item by it. `own_alias` is the alias the caller is about to point at the new item."""
     from diagnoser import phone
 
     name = _text(form, "name", "give the item a name")
     if phone.fold(name) != own_alias and phone._Items(root).alias(profile, name):
-        raise UserError("that name is a saved phone alias of another item; change or remove the alias on the Phone queue page first")
+        raise UserError("the phone already uses that name for another medicine; change or remove it on the Phone queue page first")
     kind = form.get("item_kind")
     if kind not in regimen.KINDS:
         raise UserError("pick what kind of item it is")
@@ -256,6 +260,9 @@ def _stop_events(form: dict, start: dict) -> tuple[list[dict], list[str | None]]
     """The stop that a form gives along with the start (none when its date is empty: still taken), and the text typed
     in it. Saved with the start, so the item never counts as still being taken in between."""
     reason, side_effect = _text(form, "stop_reason"), form.get("side_effect") == "yes"
+    if form.get("stop_unknown") == "yes":  # taken before, and they don't know until when
+        ev = events.new(regimen.STOPPED, item_id=start["item_id"], date=None, precision="unknown", stop_reason=reason, side_effect=side_effect)
+        return [ev], [reason]
     if not resolve_date_form(form, "stop_date"):
         if reason or side_effect:
             raise UserError("you said why it stopped but not when; give the stop date too (a month or a year is enough)")
@@ -267,6 +274,35 @@ def _stop_events(form: dict, start: dict) -> tuple[list[dict], list[str | None]]
     return [ev], [reason]
 
 
+def shown_again(root: Path, form: dict) -> dict:
+    """A refused form as the page may fill it in again: nothing of it when any of it holds an identifier."""
+    try:
+        _refuse_identifiers(root, [v for k, v in form.items() if isinstance(v, str) and k not in ("action", "item_id")])
+    except (UserError, OSError):
+        return {}
+    return form
+
+
+def _taking_now(form: dict) -> dict:
+    """The add form with its answer to "Are you taking this now?" checked against the rest. A form without the question
+    (sent by an older page) is read as it was."""
+    now = form.get("taking_now")
+    gave_stop = resolve_date_form(form, "stop_date") or _text(form, "stop_reason") or form.get("side_effect") == "yes"
+    if now == "yes" and gave_stop:
+        raise UserError("you said you take it now, but also when or why you stopped; change one of the two")
+    if now == "no" and (gave_stop or resolve_date_form(form, "date")):
+        raise UserError("you said you haven't started it, but gave a start or a stop; change one of the two")
+    if now not in (None, "yes", "past", "no"):
+        raise UserError("say whether you are taking it now")
+    today = date.today().isoformat()
+    stopped = resolve_date_form(form, "stop_date") and regimen.bounds(*_date(form, "stop_date", "today"))[1] < today
+    if now in ("past", "no") and not stopped and any(r["from"] <= today <= r["to"] for r in _ranges(form)):
+        raise UserError("you said you don't take it now, but the planned dates include today; change one of the two")
+    if now == "past" and not resolve_date_form(form, "stop_date"):
+        return form | {"stop_unknown": "yes"}
+    return form
+
+
 def _add_events(root: Path, profile: str, form: dict, source: str) -> tuple[list[dict], list[str | None]]:
     """An add form's events (the item; its start when a date, dose, planned range or stop is given; its planned
     ranges; its stop), and the text typed in it. With planned ranges and no start date, it starts on the first
@@ -274,7 +310,12 @@ def _add_events(root: Path, profile: str, form: dict, source: str) -> tuple[list
     added, typed = new_item(root, profile, form)
     evs = [added]
     dose, ranges = _dose(form), _ranges(form)
-    stopping = resolve_date_form(form, "stop_date") or _text(form, "stop_reason") or form.get("side_effect") == "yes"
+    now = form.get("taking_now")
+    if now == "no" and not ranges:
+        if any(v is not None for v in dose.values()) or _text(form, "reason"):
+            raise UserError("a dose is saved with its start; add it without one, or give the dates you plan to take it")
+        return evs, typed
+    stopping = now in ("yes", "past") or resolve_date_form(form, "stop_date") or _text(form, "stop_reason") or form.get("side_effect") == "yes"
     if resolve_date_form(form, "date") or any(v is not None for v in dose.values()) or ranges or stopping:
         day, precision = _date(form, "date", "unknown", ahead=ranges[0]["from"] if ranges else None)
         if precision == "unknown" and ranges:
@@ -328,8 +369,8 @@ def _open_flags(root: Path, profile: str) -> set[str]:
 
 # The saves that can raise a red flag: a start, or a change of the days an item was taken. `<key>_flag` is the message then.
 FLAGGED = ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-           "rec_added", "rec_confirmed", "phone_mapped", "phone_added")
-_MAY_FLAG = ("add", "start", "fix_start", "plan", "reconcile_add", "reconcile_confirm")
+           "med_renamed", "rec_added", "rec_confirmed", "phone_mapped", "phone_mapped_once", "phone_added")
+_MAY_FLAG = ("add", "start", "fix_start", "plan", "rename", "reconcile_add", "reconcile_confirm")
 
 
 def say_flag(root: Path, profile: str, save: Callable[[], str]) -> str:
@@ -357,13 +398,24 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
     if action in ("units_iu_same", "units_iu_undo"):
         return _units_iu(root, profile, form, machine, cache_db)
     if action == "add":
+        form = _taking_now(form)
         evs, typed = _add_events(root, profile, form, "self")
         _refuse_identifiers(root, typed)
+        if form.get("taking_now") == "yes":
+            trial = log.copy()
+            for ev in evs:
+                trial.apply(profile, ev)
+            if trial.state(evs[0]["item_id"], date.today().isoformat())[0] == "planned":
+                raise UserError("you said you take it now, but its planned dates leave today out; change one of the two")
+            if trial.state(evs[0]["item_id"], date.today().isoformat())[0] == "ended":
+                raise UserError("you said you take it now, but its planned dates have ended; change one of the two")
         _write(root, log, profile, machine, evs)
         return "med_added"
     item_id = str(form.get("item_id") or "")
-    if action in ("start", "change", "stop", "plan", "fix_start") and item_id not in log.items:
+    if action in ("start", "change", "stop", "plan", "fix_start", "rename") and item_id not in log.items:
         raise UserError("that item isn't on this profile's log")
+    if action == "rename":
+        return _rename(root, profile, form, machine, log, log.items[item_id])
     if action == "fix_start":
         past = form.get("past") == "yes"
         if past and item_id in log.open:
@@ -428,6 +480,27 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         _write(root, log, profile, machine, [ev])
         return "med_confirmed"
     raise UserError("unknown action")
+
+
+def _rename(root: Path, profile: str, form: dict, machine: str, log: regimen.Log, item: dict) -> str:
+    """Correct an item's name. An item with no ingredients of its own, or only its name, takes the new name as its ingredient,
+    so lookups ask for the corrected one; listed ingredients stay as they are."""
+    from diagnoser import phone
+
+    name = _text(form, "name", "give the item a name")
+    if item["profile"] != profile:
+        raise UserError("that item isn't on this profile's log")
+    if name == item["name_entered"]:
+        raise UserError("that is already its name")
+    if any(phone.fold(o["name_entered"]) == phone.fold(name) for o in log.items.values() if o["profile"] == profile and o is not item):
+        raise UserError("another item on the list already has that name")
+    alias = phone._Items(root).alias(profile, name)
+    if alias and alias != item["item_id"]:
+        raise UserError("the phone already uses that name for another medicine; change or remove it on the Phone queue page first")
+    _refuse_identifiers(root, [name])
+    own = [phone.fold(i["name"]) for i in item["rxcui_ingredients"]] in ([], [phone.fold(item["name_entered"])])
+    _write(root, log, profile, machine, [events.new(regimen.RENAMED, item_id=item["item_id"], name=name, **({"ingredients": [name]} if own else {}))])
+    return "med_renamed"
 
 
 def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.Log, cache_db: Path | None) -> str:
@@ -553,7 +626,7 @@ def _dose_text(p: dict) -> str:
     if freq:
         f = json.loads(freq) if isinstance(freq, str) else freq
         label = next((k for k, v in FREQUENCIES.items() if v and {kk: vv for kk, vv in f.items() if kk != "text"} == v), "")
-        parts.append(", ".join(x for x in (label, f.get("text")) if x))
+        parts.append(", ".join(x for x in (label, "" if str(f.get("text") or "").casefold() == label else f.get("text")) if x))
     return " ".join(parts) or "dose not given"
 
 
@@ -627,6 +700,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         "reconcile": [_row(r, items, log, today) for r in reconcile.open_rows(cache_db, root, profile)],
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),
         "all_items": sorted(items.values(), key=lambda v: v["name_entered"].casefold()),
+        "typed": {},  # what a refused add form held
         "startable": not_started + stopped, "plan_blank_rows": PLAN_BLANK_ROWS,
     }
 

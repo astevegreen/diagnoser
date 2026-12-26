@@ -118,7 +118,7 @@ from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 
-from diagnoser import (biometrics, differentials, events, genome_reports, history_form, home_readings, issues, labels, medications, regimen, rowdrop,
+from diagnoser import (allergy_log, biometrics, differentials, events, genome_reports, history_form, home_readings, issues, labels, medications, regimen, rowdrop,
                        rowkey, safety_rules, set_ranges, signals, trust)
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
@@ -235,7 +235,7 @@ WEARABLE_NOTE = ("Flares aren't marked in this bundle. "
                  "with the preferred source's `value` (robust limits of agreement on their percentage difference, over every day "
                  f"both reported); a metric with fewer than {biometrics.MIN_PAIRED_DAYS} such days isn't compared, so has no `differs`.")
 DOCUMENT_KINDS = ("document_verified", rowkey.REVISED, rowdrop.KIND, "dedup_override")  # each changes which rows the cache holds
-WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS, *DOCUMENT_KINDS, *set_ranges.EVENT_KINDS, *home_readings.KINDS, *trust.EVENT_KINDS)))
+WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS, *DOCUMENT_KINDS, *set_ranges.EVENT_KINDS, *home_readings.KINDS, *trust.EVENT_KINDS, *allergy_log.KINDS)))
 
 
 # ---- the gates ------------------------------------------------------------------------

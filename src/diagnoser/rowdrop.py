@@ -88,6 +88,11 @@ def dropped(root: Path, profile: str, doc_id: str) -> dict[str, set[int]]:
     return _fold([ev for _who, ev in events.read(root, (KIND, rowkey.REVISED), profile)], records).get(doc_id, {})
 
 
+def dropped_in(root: Path, profile: str, records: dict[str, dict]) -> dict[str, dict[str, set[int]]]:
+    """doc_id -> table -> the rows the profile's event files drop, for its verified `records` read already."""
+    return _fold([ev for _who, ev in events.read(root, (KIND, rowkey.REVISED), profile)], records)
+
+
 def dropped_by_position(root: Path, profile: str, doc_id: str) -> dict[str, set[int]]:
     """table -> the rows the events from before row keys drop: a correction must leave these where they are. One
     restored since by row key still counts, because the restore would follow its row and leave the drop behind."""

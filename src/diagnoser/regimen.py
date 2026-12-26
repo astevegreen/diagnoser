@@ -35,7 +35,10 @@ The event kinds, each under `events/<profile>/`:
 - `regimen_list_confirmed`: `date`, `items` (the item ids on the list);
 - `regimen_planned`: `item_id`, `ranges` (`[{"from": day, "to": day}, ...]`);
 - `regimen_start_corrected`: `item_id`, `date`, `precision` (the open course's first start date; with
-  `past: true`, that of the item's last course that has stopped).
+  `past: true`, that of the item's last course that has stopped);
+- `regimen_item_renamed`: `item_id`, `name`, and `ingredients` when the item listed none but its own name, so the
+  corrected name is the ingredient too. The medicine is the same one: its id, history and links stay, and its earlier
+  names go on counting for the red flags (`former_names`, an ingredient's `aka`).
 
 The entries one form on the page saves share a `save_id`; the log ignores it, and the red flags read them as one
 (`issues.replay`).
@@ -115,11 +118,11 @@ RECONCILE_KINDS = ("unlogged_mention", "rx_without_record", "dose_mismatch", "da
 # The kinds whose key carries a mention's position in its document: `<kind>:<doc_id>:<row>:<item_id>`.
 POSITIONAL_KEYS = ("dose_mismatch", "date_conflict")
 
-ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED = (
+ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED, RENAMED = (
     "regimen_item_added", "regimen_period_started", "regimen_dose_changed", "regimen_stopped", "regimen_list_confirmed",
-    "regimen_planned", "regimen_start_corrected",
+    "regimen_planned", "regimen_start_corrected", "regimen_item_renamed",
 )
-EVENT_KINDS = (ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED)
+EVENT_KINDS = (ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED, RENAMED)
 PIECE_STEP = 1_000_000  # `period_id` of a period's nth piece past its first: n steps after the period's own id
 MAX_RANGES = 50  # planned ranges per course
 COUNTS = ("regimen_items", "regimen_periods", "regimen_events_skipped")
@@ -477,7 +480,7 @@ class Log:
                 "item_id": item_id, "profile": profile, "name_entered": name,
                 "kind": ev["item_kind"],
                 "rxcui_ingredients": [{"name": " ".join(i.split()), "rxcui": None} for i in ingredients],
-                "form_route": _text(ev, "form_route"),
+                "form_route": _text(ev, "form_route"), "former_names": [],
             }
         elif kind == STARTED:
             item = self._item(profile, ev)
@@ -574,6 +577,23 @@ class Log:
                 raise Skip("the start is after the item's planned dates end")
             first["start_date"] = day
             first["start_precision"] = ev["precision"]
+        elif kind == RENAMED:
+            item = self._item(profile, ev)
+            name = _text(ev, "name")
+            if not name:
+                raise Skip("the item has no name")
+            ingredients = ev.get("ingredients") or []
+            if not isinstance(ingredients, list) or not all(isinstance(i, str) and i.strip() for i in ingredients):
+                raise Skip("the ingredients aren't a list of names")
+            entered = item["name_entered"]
+            # changed in place: a start already read holds this same item (`issues.Book`)
+            item["former_names"] = [n for n in dict.fromkeys([*item["former_names"], entered]) if n != name]
+            item["name_entered"] = name
+            if ingredients:
+                old = [n for i in item["rxcui_ingredients"] for n in (i["name"], *i.get("aka", ()))] or [entered]
+                new = [" ".join(i.split()) for i in ingredients]
+                aka = [n for n in dict.fromkeys(old) if n not in new]
+                item["rxcui_ingredients"] = [{"name": n, "rxcui": None} | ({"aka": aka} if aka and len(new) == 1 else {}) for n in new]
         else:
             raise Skip("not a regimen event")
 
@@ -644,13 +664,33 @@ _PERIOD_COLS = (
 )
 
 
-def apply(conn: sqlite3.Connection) -> dict[str, int]:
-    """Fill the regimen tables from the events in the cache."""
+def _cached_log(conn: sqlite3.Connection) -> Log:
+    """The log as the cache holds its events; its profiles are the cache's ids."""
     rows = conn.execute(
         f"SELECT profile_id, payload FROM events WHERE kind IN ({', '.join('?' * len(EVENT_KINDS))}) ORDER BY ts, day, machine, seq, id",
         EVENT_KINDS,
     ).fetchall()
-    log = replay([(pid, json.loads(payload)) for pid, payload in rows])
+    return replay([(r[0], json.loads(r[1])) for r in rows])
+
+
+def standings(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
+    """How each of a profile's items stands on `today`, as `Log.state` says it, so that a list of what is taken now has one
+    row for an item, the one the Medications page shows: [{"item_id", "name_entered", "kind", "state", "piece", "dose"}].
+    `dose` is the period to read the dose from: the piece, or the open period when a planned course has no next piece."""
+    found = conn.execute("SELECT profile_id FROM profiles WHERE token = ?", (profile,)).fetchone()
+    log = _cached_log(conn)
+    out = []
+    for item_id, it in log.items.items():
+        if found is not None and it["profile"] == found[0]:
+            state, piece = log.state(item_id, today)
+            out.append({"item_id": item_id, "name_entered": it["name_entered"], "kind": it["kind"], "state": state, "piece": piece,
+                        "dose": piece or log.open.get(item_id)})
+    return out
+
+
+def apply(conn: sqlite3.Connection) -> dict[str, int]:
+    """Fill the regimen tables from the events in the cache."""
+    log = _cached_log(conn)
     for item_id in sorted(log.items):
         it = log.items[item_id]
         conn.execute(
@@ -709,7 +749,8 @@ def _may_overlap(p: dict, first: str, last: str) -> bool:
 
 def current(p: dict, today: str) -> bool:
     """Whether a period counts as current on `today`: an open one, or a piece of a planned course that may be active
-    today (one the plan ended, or that starts later, isn't). A cache row or a `Log.effective()` piece.
+    today (one the plan ended, or that starts later, isn't). A cache row or a `Log.effective()` piece. With a date
+    known only to its month or year, two doses of one item can both count: a list of items takes `standings`.
 
     A logged stop counts from its earliest day, so one surely after today (logged before the page and the phone
     refused such a date) leaves the period current until then, as `context` reads it ("active"). A period that a

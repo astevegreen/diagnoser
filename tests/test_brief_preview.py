@@ -129,7 +129,7 @@ def test_save_as_pdf_renders_without_the_hidden_sections_and_offers_a_download(p
     assert brief.TITLES["labs"] not in saved and brief.TITLES["issues"] in saved
 
     view = client.get(r.headers["location"]).text
-    assert "Saved" in view and f"/briefs/pa/{today}/brief.pdf?download=1" in view
+    assert "Your brief is saved as a PDF." in view and f"/briefs/pa/{today}/brief.pdf?download=1" in view
     dl = client.get(f"/briefs/pa/{today}/brief.pdf", params={"download": "1"})
     assert dl.headers["content-disposition"] == f'attachment; filename="pa-{today}-brief.pdf"'
     assert dl.content.startswith(b"%PDF")
@@ -242,12 +242,12 @@ def test_owner_questions_save_preview_clear_and_validate(page):
 
     # Clearing takes out the owner's own only; an AI draft is listed apart from the box and stays until set aside
     asked = ["First agent question?", "Second agent question?", "Third agent question?"]
-    brief_agent.draft(fx.data_root, fx.ctx.cache_db, "pa", asked, today="2026-12-01")
+    brief_agent.draft(fx.data_root, fx.ctx.cache_db, "pa", asked, today=today)
     assert client.post("/briefs/pa/questions", data={"questions": "   \n  "}, headers=POST).status_code == 303
-    assert brief_agent.latest(fx.data_root, "pa", today) == {"drafted": "2026-12-01", "questions": asked}
+    assert brief_agent.latest(fx.data_root, "pa", today) == {"drafted": today, "questions": asked}
     page_html = client.get("/briefs?profile=pa").text
     assert "AI tools you use can read these questions through <code>brief show</code>, with listed names masked." in page_html
-    assert "Drafted by an AI tool on 2026-12-01" in page_html and "<li>First agent question?</li>" in page_html
+    assert f"Drafted by an AI tool on {today}" in page_html and "<li>First agent question?</li>" in page_html
     box = page_html.split('name="questions"', 1)[1].split("</textarea>", 1)[0]
     assert "First agent question?" not in box
 
@@ -281,3 +281,30 @@ def test_questions_that_cant_be_read_are_said_and_no_box_offers_to_save_over_the
     r = client.post("/briefs/pa/questions", data={"action": "set_aside", "draft": "0" * 16}, headers=POST)
     assert r.status_code == 422
     assert path.read_text(encoding="utf-8") == "half a file"
+
+
+def test_earlier_questions_are_asked_about_on_the_page_and_the_preview_before_a_save(page, monkeypatch):
+    from diagnoser import brief_agent
+
+    fx, client = page
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    brief_agent.save_owner_questions(fx.data_root, "pa", ["Older one", "Older two"], "2020-01-02")
+    for url in ("/briefs?profile=pa", "/briefs/pa/preview"):
+        html = client.get(url).text
+        assert "Still want to ask these?" in html and html.count('value="keep"') == 2 and "yours, from 2020-01-02" in html
+    assert "Older one" not in html.split("Still want to ask these?")[0]  # not in the printed list
+    assert "Older one" not in client.get("/briefs?profile=pa").text.split("<textarea", 1)[1].split("</textarea>")[0]
+
+    r = client.post("/briefs/pa/render", data={}, headers=POST)
+    assert r.status_code == 422 and "keep or remove each one" in r.text
+    assert client.post("/briefs/pa/render", data={"hide": ["questions"]}, headers=POST).status_code == 303  # none would print
+
+    keys = re.findall(r'name="q-([0-9a-f]{16})" value="keep"', html)
+    r = client.post("/briefs/pa/questions", data={"action": "earlier", f"q-{keys[0]}": "keep"}, headers=POST)
+    assert r.status_code == 422 and "choose Keep or Remove for each question" in r.text
+    r = client.post("/briefs/pa/questions", headers=POST, data={
+        "action": "earlier", f"q-{keys[0]}": "keep", f"q-{keys[1]}": "remove", "return_to": "preview", "hide": "labs", "view": "printed"})
+    assert r.status_code == 303 and r.headers["location"] == "/briefs/pa/preview?hide=labs&view=printed#questions"
+    html = client.get("/briefs/pa/preview").text
+    assert "<li>Older one</li>" in html and "Older two" not in html and "Still want" not in html
+    assert client.post("/briefs/pa/render", data={}, headers=POST).status_code == 303

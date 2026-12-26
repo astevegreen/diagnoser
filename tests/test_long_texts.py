@@ -362,7 +362,7 @@ def test_a_files_parts_are_looked_through_and_allowed_together(home, monkeypatch
     page = c.get(url).text
     assert list(marks(page)) == [f"mark-{ids[3]}"] and "question 34" in page
     r = c.post(url, data=marks(page) | {"choice": "send"}, headers=POST)
-    assert r.headers["location"] == "/setup/run/extract?msg=sending_send&parts=1&left=0#authors"
+    assert r.headers["location"] == "/setup/run/extract?msg=sending_send&parts=1&left=0"
     assert "You have answered for every part" in c.get(url).text
     assert home.run(*ids).staged == 4 and len(home.fake.calls) == 4
 
@@ -381,13 +381,13 @@ def test_the_answer_says_how_many_parts_it_was_for_and_how_many_are_left(home, m
         return c.get(c.post(url, data=shown | {"choice": choice}, headers=POST).headers["location"]).text
 
     page = answer(url, "send")
-    assert "Saved for 3 part(s) of that text. They are sent as you saw them, at the next extract. 1 part(s) are still to look at." in page
+    assert "Saved for 3 part(s) of that text. They are sent as you saw them, the next time you read papers. 1 part(s) are still to look at." in page
     assert "That file is sent" not in page
     page = answer(url[:-4], "send")  # one part on its own page, allowed already
-    assert "Saved for 1 part(s) of that text. It is sent as you saw it, at the next extract. 1 part(s) are still to look at." in page
+    assert "Saved for 1 part(s) of that text. It is sent as you saw it, the next time you read papers. 1 part(s) are still to look at." in page
     page = answer(url, "leave")
     assert "Saved for 1 part(s) of that text. It is left out, and nothing reads it. No part of it is left to look at." in page
-    assert "What to do" not in page  # back on the Extract page
+    assert "What to do" not in page  # back on the New papers page
     assert c.get("/setup/run/extract?msg=sending_send&parts=x&left=<b>").status_code == 200
 
 
@@ -465,7 +465,7 @@ def test_the_extract_page_masks_each_part_once(home, masked):
     sending._marks.clear()
     masked.clear()
     c = home.client()
-    assert "Sent at the next extract" in c.get("/setup/run/extract").text and sorted(masked) == sorted(ids)
+    assert "Sent the next time you read papers" in c.get("/setup/run/extract").text and sorted(masked) == sorted(ids)
     masked.clear()
     c.get("/setup/run/extract")
     c.get(f"/setup/run/extract/check/{ids[0]}")
@@ -546,7 +546,7 @@ def test_what_is_sent_never_goes_by_a_kept_mark(home, masked):
     data["documents"][ids[0]]["approved"] = "f" * 64
     stored.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(sending.UserError, match="changed since you approved it"):
-        sending.recheck(home.root, entry, file)
+        sending.recheck(home.root, entry, file, sending.way(entry, "pa", masker.version))
     assert home.run(ids[0]).staged == 0 and home.fake.calls == []
 
 

@@ -320,8 +320,9 @@ def boxes_fit(clause: Mapping[str, Any], signs: Iterable[str]) -> bool:
 
 def item_matches(item: Mapping[str, Any], drugs: Iterable[str]) -> bool:
     """Whether a log item is one of these medicines: a name standing as whole words in the item's name or one of its
-    ingredients ("ciprofloxacin" in "Ciprofloxacin 500 mg tablet"; "ofloxacin" isn't in "levofloxacin")."""
-    names = [item["name_entered"], *(i["name"] for i in item["rxcui_ingredients"])]
+    ingredients ("ciprofloxacin" in "Ciprofloxacin 500 mg tablet"; "ofloxacin" isn't in "levofloxacin"). A name it had
+    before it was corrected still counts: it is the same medicine, and a red flag must not go with the old name."""
+    names = [item["name_entered"], *item.get("former_names", ()), *(i["name"] for i in item["rxcui_ingredients"])]
     words = [f" {' '.join(re.findall(r'[^\W_]+', signals.fold(n)))} " for n in names]
     return any(f" {' '.join(re.findall(r'[^\W_]+', signals.fold(d)))} " in w for d in drugs for w in words)
 

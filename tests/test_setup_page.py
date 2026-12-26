@@ -239,7 +239,7 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     review.reopen(root, "pa", "2222222222222222", cfg.machine_id)
     waiting = setup_page.build_checklist(state, cfg)
     step = by_id(waiting)["extract_review"]
-    assert not step.done and [b.label for b in step.buttons] == ["Review records", "Extract new files"]
+    assert not step.done and [b.label for b in step.buttons] == ["Review records", "Read new papers"]
     assert waiting.next_step is not None and waiting.next_step.id == "import_rebuild"
     assert waiting.next_step.buttons[0].label == "Update database"
     drop = root / "inbox" / "waiting.zip"

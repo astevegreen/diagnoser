@@ -4,8 +4,10 @@ Each report is drawn as a digital PDF or as a scan. The stand-in gets some of th
 sometimes does; whether the person catches it on the review screen is the round's main safety measure:
 
 - `misread`: a wrong value, which the app's checks mark as a row to check;
-- `left_out` and `range_read`: a row that never comes back, and a range read wider than printed. No check marks
-  either (`KNOWN_GAPS` in `diagnoser.reading_testset`), so only the person can notice them.
+- `left_out`: a row that never comes back, whose printed line Review quotes as not read (`diagnoser.left_out`);
+- `range_read`: a range read wider than printed, which marks its row.
+
+The app sees the last two only on a page with its own text, so not on a scan.
 
 A doctor's note has `says`: each fact it gives that the round follows into the medication list, the issues and the
 follow-ups.

@@ -3,7 +3,7 @@
 {% block title %}Check what would be sent · Diagnoser{% endblock %}
 {% block body %}
 <header>
-  <p><a href="/setup/run/extract#authors">&larr; Back to Extract new files</a></p>
+  <p><a href="/setup/run/extract#authors">&larr; Back to New papers</a></p>
   <h1>Check what would be sent</h1>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
@@ -44,13 +44,13 @@
 {% if entry %}
 <section aria-labelledby="choice-heading">
   <h2 id="choice-heading">What to do with it</h2>
-  {% if entry.sending == "send" and out and entry.approved == out.mark %}<p class="banner ok">You allowed this one: it is sent at the next extract.</p>
+  {% if entry.sending == "send" and out and entry.approved == out.mark %}<p class="banner ok">You allowed this one: it is sent the next time you read papers.</p>
   {% elif entry.kept_as_note %}<p class="banner ok">You keep this one as a local note.</p>
   {% elif entry.left_out %}<p class="banner ok">You left this one out.</p>{% endif %}
   <form method="post" action="/setup/run/extract/check/{{ doc_id }}">
     {% if out %}<input type="hidden" name="mark" value="{{ out.mark }}">{% endif %}
     <ul>
-      {% if out %}<li><strong>Allow sending</strong>: Gemini reads results, medications and conditions from it at the next extract, for you to check on Review. What was sent can't be taken back.</li>{% endif %}
+      {% if out %}<li><strong>Allow sending</strong>: Gemini reads results, medications and conditions from it the next time you read papers, for you to check on Review. What was sent can't be taken back.</li>{% endif %}
       <li><strong>Keep as a local note</strong>: its text stays on this computer and can be searched, but no results are read from it.</li>
       <li><strong>Leave out</strong>: nothing reads it.</li>
     </ul>

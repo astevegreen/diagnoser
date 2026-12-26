@@ -4,10 +4,34 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **One Add new papers button** at the top of Home and on Review. It looks in your papers folders, shows each new file by name and what would happen to it, and leads on to Review.
+- **Review says when a printed line may have been left out.** On digital PDFs it lists lines that look like results but weren't read, and marks a result whose printed range differs from the one read. Scans and photos can't be checked this way.
 - **Easier to read, in plainer words.** Pick Normal, Large or Extra large text beside Appearance. Many headings and messages now say what they mean instead of using technical words.
 - **A new front page for families**, and a guide for whoever helps someone set Diagnoser up.
 - **A report read automatically whose dates later come into doubt goes back to Review,** and its unchecked results stay out of Trends and briefs until someone checks the dates.
+- **Doctor briefs say more about medicines and allergies:**
+  - The brief lists every allergy in your records and every one you add under Allergies on **Briefs**, with its whole name and reaction, or says they aren't recorded. With many, it runs to another page. Each one is printed as its paper has it. Only entries that say exactly the same are one line, which says how many papers. A medicine or a condition that a paper records as an allergy is listed too, marked "(not confirmed)".
+  - **Check the allergies if you imported a FHIR file before this version.** Importing the same file again doesn't correct them. An older version could:
+    - leave out an allergy that the file gives only by a code, or beside "No known allergies";
+    - leave out the substance, so that only "Drug allergy" shows where the file also names penicillin;
+    - show one severity for several reactions, so that a severe one shows as mild, or leave out a reaction that the file only describes;
+    - leave out the notes beside an allergy or a reaction, such as "then went into shock".
 
+    Compare the names, reactions and severities under Allergies on the brief with the list your clinic or its portal shows, and add what is missing under Allergies on **Briefs**. Type the severity together with the reaction, such as "hives, severe": the form has no box for it, and the old entry stays on a line of its own.
+  - **Every medicine you take now is on the brief**, with its whole name, dose and how often. It used to stop at 10, and at 4 on a full page. The other sections give way first, and each says how many it leaves out; a brief that needs a second page anyway keeps them at their normal length.
+  - **A medicine with planned dates still to come** has its own list, "Planned, not taken today", with its dose and next date. When its dose changed on a date you know only to the month, the brief shows the new dose alone.
+  - After an import, the preview says it is out of date and Save as PDF is refused, until you run Update database.
+  - **Medicines you stopped in the last 6 months** are listed with the day you stopped.
+  - **Questions kept from an earlier visit** come with "Still want to ask these?", so an old question isn't printed without your say.
+  - Update every computer: an older version doesn't know the allergies you add there.
+- **Medications page:**
+  - **Correct the name** of an entry. Its history, dates and links stay, and safety rules still know it by the earlier name. Update every computer before you correct a name: an older version doesn't know the correction.
+  - **Two entries with one name:** a stop, dose change or list from the phone goes to the one that was on your list on that date. If that fits both, or it is a start, it waits on the Phone queue page, which shows what was sent and the entries it fits. You make the change on Medications and then remove it there. Before, it went to the entry added last. The phone Form shows such a name once.
+  - **A medicine's own name now comes before a name you saved on the Phone queue page.** A saved name that is no longer used says "not used" there.
+  - **Adding a medicine asks "Are you taking this now?"** One you take now is on the current list even when you don't know since when.
+    - The start date of an entry that isn't marked as taken is empty now, not today's date.
+    - A form that can't be saved keeps what you typed.
+  - "Last taken before" is now **Date you stopped**, with what it means beside it: the first day you no longer took it.
 - **Make your backup key and restore a backup on the page,** under Encrypted backup on Setup. Neither needs a typed command any more.
   - The key is shown once and used only after you paste it back and say you kept it. Diagnoser doesn't keep it: if you lose it, nobody can open your backups.
   - Restoring first checks the whole backup and shows what is on this computer beside what would come in, as counts and dates. Records already here are never deleted or mixed in: they are set aside in their own folder, and only when you say so.

@@ -612,12 +612,12 @@ def test_the_reading_test_stops_when_one_model_answers_for_both(pfx):
 
 
 def _hidden(page: str) -> dict:
-    return {n: re.search(rf'name="{n}" value="([^"]*)"', page).group(1) for n in ("shown_pages", "shown_second_model")}
+    return {n: re.search(rf'name="{n}" value="([^"]*)"', page).group(1) for n in ("shown_pages", "shown_files", "shown_second_model")}
 
 
 @pytest.fixture
 def opened(lab, monkeypatch, fake_keyring):  # noqa: F811
-    """The Extract page's button, and the two models it would call."""
+    """The New papers page's button, and the two models it would call."""
     monkeypatch.setattr(keystore, "has_gemini_key", lambda: True)
     lab.first, lab.second = _model(lab), _model(lab, model=SECOND)
     monkeypatch.setattr(cli, "make_transcriber", lambda: lab.first)
@@ -661,18 +661,19 @@ def test_new_files_since_the_page_was_opened_ask_again(opened):
 
 def test_a_page_that_still_holds_starts_any_batch_it_covers(opened):
     shown = opened.open()
-    assert shown == {"shown_pages": str(extract.dry_run(opened.cfg, FIRST).pages), "shown_second_model": SECOND}
+    files = setup_page.preview_extract(opened.cfg).shown_files
+    assert shown == {"shown_pages": str(extract.dry_run(opened.cfg, FIRST).pages), "shown_files": files, "shown_second_model": SECOND}
     r = opened.client.post("/setup/run/extract", data={"file_type": "pdf"} | shown, headers=POST)
     assert r.status_code < 400 and opened.first.calls and len(opened.second.calls) == 1
 
 
 def test_a_garbled_count_counts_as_none_shown():
-    assert setup_page.parse_shown(None, None) is None
+    assert setup_page.parse_shown(None, None) == setup_page.ShownPages(0, "")  # and with no files, nothing starts
     assert setup_page.parse_shown("x", None) == setup_page.ShownPages(0, "")
 
 
-def test_a_document_that_becomes_a_clinics_during_the_run_isnt_sent_twice(lab):
-    """It was the owner's own when the run counted its pages, so the estimate holds no second call for it."""
+def test_a_document_that_becomes_a_clinics_during_the_run_isnt_sent(lab):
+    """It was to go as masked text to one model, not as its picture, nor to two. The terminal's run holds that too."""
     doc = _doc(lab)
     sending.set_authors(lab.data_root, {doc: "self"})
     private = lab.data_root / "private"
@@ -690,8 +691,8 @@ def test_a_document_that_becomes_a_clinics_during_the_run_isnt_sent_twice(lab):
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(extract.Batch, "refresh", changed)
         rep = _read(lab, second, first=first)
-    assert (rep.staged, rep.auto_read) == (1, 1), (rep.skipped, rep.problems)
-    assert len(first.calls) == 1 and second.calls == [] and _loaded(lab) == [GLUCOSE]
+    assert (rep.staged, rep.skipped) == (0, {sending.CHANGED_MEANWHILE: 1})
+    assert first.calls == second.calls == []
 
 
 # ---- what the two read differently, on Review ---------------------------------------------

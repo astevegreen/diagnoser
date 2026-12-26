@@ -413,7 +413,7 @@ def test_partial_import_and_extract_summaries_give_plain_next_steps_not_logs(fx,
 
     monkeypatch.setattr(cli, "make_transcriber", lambda: object())
     monkeypatch.setattr(extract, "run_extract", fake_run_extract)
-    r_ext = client.post("/setup/run/extract", headers=POST)
+    r_ext = client.post("/setup/run/extract", data={"shown_pages": "0", "shown_files": "-"}, headers=POST)
     assert r_ext.status_code == 303
     after_ext = client.get("/setup")
     assert 'Extracted 1 file(s) (3 lab row(s)) <a href="/review">ready for your review</a>.' in after_ext.text
@@ -430,7 +430,7 @@ def test_an_extract_that_read_nothing_says_so(fx, fake_keyring, monkeypatch):
     rep.skip("0123456789abcdef", "no profile yet; assign it on the page")
     monkeypatch.setattr(cli, "make_transcriber", lambda: object())
     monkeypatch.setattr(extract, "run_extract", lambda *_a, **_kw: rep)
-    assert client.post("/setup/run/extract", headers=POST).status_code == 303
+    assert client.post("/setup/run/extract", data={"shown_pages": "0", "shown_files": "-"}, headers=POST).status_code == 303
     page = client.get("/setup").text
     assert "No new files were read, so there is nothing new to review. 1 file(s) skipped." in page
     assert "ready for your review" not in page and "Extracted 0" not in page

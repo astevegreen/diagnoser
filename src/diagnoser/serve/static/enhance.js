@@ -109,6 +109,20 @@
     return p;
   }
 
+  // The one button to go on with once a task is done, or null when it names no next page of this site.
+  function nextButton(st) {
+    if (!st.next_label || !/^\/(?![\/\\])/.test(st.next_href || "")) {
+      return null;
+    }
+    var row = document.createElement("p");
+    var a = document.createElement("a");
+    a.className = "btn-link";
+    a.href = st.next_href;
+    a.textContent = st.next_label;
+    row.appendChild(a);
+    return row;
+  }
+
   // A link into a closed list (Setup's steps, "Add another person"), or to a section whose own box is closed, opens
   // it and goes there.
   function openHashTarget() {
@@ -218,7 +232,7 @@
 
         var textEl = document.createElement("p");
         textEl.className = "task-progress-text";
-        textEl.textContent = "0 of 0 files done";
+        textEl.textContent = info.progress_text || "Starting\u2026";
         card.appendChild(textEl);
 
         var bar = document.createElement("progress");
@@ -279,6 +293,11 @@
           setFormButtonsDisabled(form, false);
           if (st.status === "completed") {
             resultBox.replaceChildren(makeBanner("ok", st.message || "Done.", st.links));
+            var next = nextButton(st);
+            if (next) {
+              resultBox.appendChild(next);
+              form.parentNode.removeChild(form);  // it started what is now done: one button to go on with
+            }
           } else if (st.status === "cancelled") {
             resultBox.replaceChildren(makeBanner("warn", st.message || "Cancelled.", st.links));
           } else {
@@ -331,6 +350,10 @@
       if (resultBox) {
         if (st.status === "completed") {
           resultBox.replaceChildren(makeBanner("ok", st.message || "Done.", st.links));
+          var next = card.dataset.nextShown ? null : nextButton(st);
+          if (next) {
+            resultBox.appendChild(next);
+          }
         } else if (st.status === "cancelled") {
           resultBox.replaceChildren(makeBanner("warn", st.message || "Cancelled.", st.links));
         } else {

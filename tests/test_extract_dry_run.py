@@ -201,7 +201,11 @@ def test_the_confirm_screen_shows_pages_the_estimate_and_the_go_ahead_box(fx, fa
     _, client = _make_client(efx)
     page = client.get("/setup/run/extract").text
     preview = setup_page.preview_extract(efx.cfg)
-    assert preview.pages > 0 and f"{preview.pages} page(s) waiting for Gemini" in page
+    kept = setup_page.extract_plan(efx.ctx.load(), None, text_as_note=True, model="gemini-any")  # no key yet, so text stays here
+    assert 0 < kept.pages < preview.pages and "This batch:" not in page
+    counted = page[page.index('id="extract-estimate"'):].split("</p>")[0]  # one count: what the form sends as it stands
+    assert f"{kept.pages} page(s) go to Gemini, {kept.estimate}" in " ".join(counted.split()) and str(preview.estimate) not in counted
+    assert f"Then {preview.pages} page(s) go to Gemini in all" in page  # beside the box that would change it
     assert preview.estimate in page and "This is an estimate" in page
     assert 'name="confirm_pages"' not in page  # under the ceiling: no box
     cfg = _set_ceiling(efx, 1)

@@ -269,13 +269,13 @@ def test_mask_and_rescrub_updates_staged_draft_and_verified_docs_with_rowkey_lin
     review.reopen(fx.data_root, "pb", doc_reopen, "desktop")
 
     res = review.mask_and_rescrub(fx.data_root, "pa", alias, "names", "desktop", now="2026-12-07T12:00:00Z")
-    assert res == {"staged_updated": 2, "verified_updated": 2}
+    assert res == {"staged_updated": 2, "verified_updated": 2, "emptied": []}
 
     # identities.json updated & deduplicated
     ids = json.loads((fx.data_root / "private" / "identities.json").read_text(encoding="utf-8"))
     assert alias in ids["profiles"]["pa"]["names"]
     res_dup = review.mask_and_rescrub(fx.data_root, "pa", f"  {alias}  ", "names", "desktop")
-    assert res_dup == {"staged_updated": 0, "verified_updated": 0}
+    assert res_dup == {"staged_updated": 0, "verified_updated": 0, "emptied": []}
 
     # Staged doc & active draft preserved with updated record hash and blanked lab row 0
     st = json.loads(review.staging_path(fx.data_root, "pa", doc_staged).read_text(encoding="utf-8"))

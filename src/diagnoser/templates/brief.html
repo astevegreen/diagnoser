@@ -6,8 +6,8 @@
 <title>Brief {{ brief.profile }} {{ brief.generated }}</title>
 <style>
 /* One Letter page; the content box (190 x 257 mm) also fits A4. A medication's name and dose,
-   a lab's flag and an issue's history line wrap, so none is ever cut off; the questions wrap too; every other cell is one line, cut with an ellipsis when it is too long.
-   `render` picks the type size and the row caps that keep it to one page. */
+   a lab's flag, everything of an allergy and an issue's history line wrap, so none is ever cut off; the questions wrap too; every other cell is one line, cut with an ellipsis when it is too long.
+   `render` picks the type size and the row caps that keep it to one page, unless the current medicines and allergies need more. */
 @page { size: Letter; margin: 12mm 12mm 10mm 12mm; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
@@ -20,6 +20,9 @@ header .who span { display: inline-block; width: 45mm; border-bottom: 0.5pt soli
 header .who span.dob { width: 22mm; }
 header .meta { text-align: right; color: #333; font-size: 7pt; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 section { margin: 0 0 1.8mm 0; break-inside: avoid; }
+section#medications, section#allergies { break-inside: auto; }
+tr { break-inside: avoid; }
+h2, h3 { break-after: avoid; }
 h2 { font-size: {{ size + 1 }}pt; margin: 0 0 0.6mm 0; padding: 0.3mm 1mm; background: #e8e8e4; }
 h3 { font-size: {{ size }}pt; margin: 0.4mm 0; }
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
@@ -31,6 +34,7 @@ tr.history b { font-weight: 600; }
 th { font-weight: 600; color: #333; }
 .empty { color: #666; padding: 0 1mm; }
 .more { color: #444; font-style: italic; padding: 0 1mm; }
+.line { margin: 0.4mm 0; padding: 0 1mm; overflow-wrap: anywhere; }
 .slot { height: 10mm; border: 0.4pt dashed #999; }
 h2 small { font-weight: 400; color: #444; }
 ol { margin: 0.4mm 0; padding: 0 1mm 0 6mm; }
@@ -51,6 +55,11 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 .preview-bar label { white-space: nowrap; }
 .preview-bar button { font: inherit; padding: 3px 12px; border-radius: 6px; border: 1px solid #2f5d8a; background: #2f5d8a; color: #fff; cursor: pointer; }
 .preview-bar button.secondary { background: transparent; color: #2f5d8a; }
+.ask { font: 10pt/1.4 "Segoe UI", Arial, sans-serif; border: 1px solid #2f5d8a; border-radius: 6px; padding: 8px 12px; margin: 2mm 0; }
+.ask form { margin: 4px 0; }
+.ask p, .ask fieldset { margin: 0 0 4px; }
+.ask a { color: #2f5d8a; }
+.ask button { font: inherit; padding: 3px 12px; border-radius: 6px; border: 1px solid #2f5d8a; background: transparent; color: #2f5d8a; cursor: pointer; }
 .preview-bar .note { color: #555; flex-basis: 100%; }
 @media print { .preview-bar, .no-print { display: none; } }
 {% endif %}
@@ -82,12 +91,17 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
     <button type="submit">Save as PDF</button>
   </form>
   <span class="note">This is today's brief as it would print. Save as PDF adds the cited pages after it and keeps a copy under Briefs; Print (or Ctrl+P) prints this page only.</span>
+  {% if brief.papers_behind %}
+  <span class="note stale" role="status"><b>This preview is out of date.</b> Papers were added or changed since the database was last updated, so an allergy or a result may be missing here, and Save as PDF is refused. Run Update database on <a href="/setup">Setup</a>, then update the preview. If that update fails, the message it shows there says what to put right first.</span>
+  {% endif %}
   {% if brief.range_stale %}
   <span class="note stale" role="status">The database doesn't hold every set-range decision yet, or a birth date or sex changed since, so the set ranges here may be out of date, and Save as PDF is refused in this view. Run Update database on <a href="/setup">Setup</a>, then update the preview.</span>
   {% endif %}
 </nav>
 {% endif %}
 {% macro said(a) %}{{ a.label }}{% if a.answer %}: {{ a.answer }}{% endif %}{% if a.detail %} ({{ a.detail }}){% endif %}{% endmacro %}
+{% macro came_from() %}<input type="hidden" name="return_to" value="preview"><input type="hidden" name="view" value="{{ view }}">
+    {%- for name in hidden %}<input type="hidden" name="hide" value="{{ name }}">{% endfor %}{% endmacro %}
 {% macro cols(widths) %}<colgroup>{% for w in widths %}<col style="width: {{ w }}%">{% endfor %}</colgroup>{% endmacro %}
 {% macro tail(sec) %}
   {% if not sec.rows %}<div class="empty">&mdash;</div>{% endif %}
@@ -148,13 +162,34 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   {% if sec.rows %}
   {# A planned last day needs a wider date column, taken from the two that wrap. #}
   <table>{{ cols([37, 9, 39, 15] if sec.rows | selectattr("until") | list else [39, 9, 41, 11]) }}
-    <tr><th>Name</th><th>Kind</th><th>Dose</th><th>Since</th></tr>
+    <thead><tr><th>Name</th><th>Kind</th><th>Dose</th><th>Since</th></tr></thead>
     {% for r in sec.rows %}
     <tr><td class="full">{{ r.name }}</td><td>{{ r.kind }}</td><td class="full">{{ r.dose }}</td><td>{{ r.since }}{% if r.until %}<br>until {{ r.until }}{% endif %}</td></tr>
     {% endfor %}
   </table>
   {% endif %}
   {{ tail(sec) }}
+  {% if sec.planned and sec.planned.rows %}
+  <h3>Planned, not taken today</h3>
+  <table>{{ cols([39, 9, 37, 15]) }}
+    <thead><tr><th>Name</th><th>Kind</th><th>Dose</th><th>Next from</th></tr></thead>
+    {% for r in sec.planned.rows %}
+    <tr><td class="full">{{ r.name }}</td><td>{{ r.kind }}</td><td class="full">{{ r.dose }}</td><td>{{ r.next or "date not known" }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {% if sec.stopped and (sec.stopped.rows or sec.stopped.more) %}
+  <h3>Stopped in the last 6 months, no longer taken</h3>
+  {% if sec.stopped.rows %}
+  <table>{{ cols([31, 9, 24, 17, 19]) }}
+    <thead><tr><th>Name</th><th>Kind</th><th>Dose before</th><th>Stopped</th><th>Reason</th></tr></thead>
+    {% for r in sec.stopped.rows %}
+    <tr><td class="full">{{ r.name }}</td><td>{{ r.kind }}</td><td class="full">{{ r.dose }}</td><td class="full">{% if r.last_planned_day %}after {{ r.last_planned_day }}, its last planned day{% elif r.precision == "day" %}{{ r.stopped }}{% elif r.precision == "month" %}{{ r.stopped }}, day not known{% elif r.precision == "year" %}{{ r.stopped }}, month not known{% else %}date not known{% endif %}</td><td class="full">{{ r.reason or "" }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {% if sec.stopped.more %}<div class="more">+{{ sec.stopped.more }} more stopped, not shown</div>{% endif %}
+  {% endif %}
   {% if sec.open_reconciliation %}<div class="more">{{ sec.open_reconciliation }} record mention(s) not yet reconciled with this list</div>{% endif %}
 </section>
 {% endif %}
@@ -163,22 +198,47 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 {% set sec = s.allergies %}
 <section id="allergies">
   <h2>{{ brief.titles.allergies }}</h2>
-  <div class="two">
+  {# Listed ones take the whole width, every cell wraps and none is left out, so the section may go on to another page. The
+     negatives are then a wrapped line below them, which leaves the allergies the room. #}
+  <div{% if not sec.rows %} class="two"{% endif %}>
     <div>
+      {% if not sec.rows %}{# never a bare dash, which reads as "none" (owner, 25 Dec 2026) #}
+      <h3>Allergies: {{ "NKA" if sec.none_known else sec.instead }}</h3>
+      {% if preview and preview.allergy %}
+      {% if preview.allergy.asks %}
+      <div class="ask no-print">
+        <p><b>Any allergies?</b> To a medicine, a food or anything else.</p>
+        <form method="post" action="/briefs/{{ brief.profile }}/allergies"><input type="hidden" name="action" value="none">{{ came_from() }}
+          <button type="submit">No known allergies</button></form>
+        <a href="/briefs?profile={{ brief.profile }}#allergies">Add an allergy</a>
+      </div>
+      {% endif %}
+      {% if (preview.allergy.asks or sec.none_known) and preview.not_read != 0 %}
+      <p class="empty no-print">{% if preview.not_read is none %}The list of papers can't be read now, so some may not have been read.{% else %}{{ preview.not_read }} paper{{ " that was found hasn't" if preview.not_read == 1 else "s that were found haven't" }} been read yet. <a href="/setup/run/extract">Read new papers</a>{% endif %}</p>
+      {% endif %}
+      {% if not preview.allergy.on %}
+      <p class="empty no-print"><a href="/briefs?profile={{ brief.profile }}#allergies">Add an allergy</a></p>
+      {% elif preview.allergy.held %}
+      <p class="empty no-print">The <a href="/briefs?profile={{ brief.profile }}#allergies">Briefs page</a> says why, under Allergies.</p>
+      {% endif %}
+      {% endif %}
+      {% else %}
       <h3>Allergies</h3>
-      {% if sec.rows %}
-      <table>{{ cols([33, 30, 14, 14, 9]) }}
-        <tr><th>Substance</th><th>Reaction</th><th>Severity</th><th>Basis</th><th>Page</th></tr>
-        {% for r in sec.rows %}{# a suspected allergy wraps too, so its mark always shows #}
-        <tr><td{% if r.certainty %} class="full"{% endif %}>{{ r.substance }}{% if r.certainty %} (not confirmed){% endif %}</td><td>{{ r.reaction or "" }}</td><td>{{ r.severity or "" }}</td><td>{{ r.basis or "" }}</td><td>{{ r.cite or "" }}</td></tr>
+      <table>{{ cols([33, 34, 11, 13, 9]) }}
+        <thead><tr><th>Substance</th><th>Reaction</th><th>Severity</th><th>Basis</th><th>Page</th></tr></thead>
+        {% for r in sec.rows %}
+        <tr><td class="full">{{ r.substance }}{% if r.certainty %} (not confirmed){% endif %}</td><td class="full">{{ r.reaction or "" }}</td><td class="full">{{ r.severity or "" }}</td><td class="full">{{ [r.basis, r.papers ~ " papers" if r.papers and r.papers > 1] | select | join(", ") }}</td><td class="full">{{ r.cite or "" }}</td></tr>
         {% endfor %}
       </table>
-      {% endif %}
       {{ tail(sec) }}
+      {% endif %}
     </div>
     <div>
-      <h3>Test-confirmed negatives</h3>
       {% set neg = sec.negatives %}
+      {% if sec.rows and neg.rows %}
+      <p class="line"><b>Test-confirmed negatives:</b> {% for r in neg.rows %}{{ r.match_label }} ({{ [r.stated_at | local_day, r.cite] | select | join(", ") }}){{ "; " if not loop.last }}{% endfor %}{% if neg.more %}; <i>+{{ neg.more }} more not shown</i>{% endif %}</p>
+      {% else %}
+      <h3>Test-confirmed negatives</h3>
       {% if neg.rows %}
       <table>{{ cols([60, 28, 12]) }}
         <tr><th>Ruled out</th><th>Stated</th><th>Page</th></tr>
@@ -188,6 +248,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
       </table>
       {% endif %}
       {{ tail(neg) }}
+      {% endif %}
     </div>
   </div>
 </section>
@@ -223,7 +284,20 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <ol>{% for r in sec.rows %}<li>{{ r.text }}</li>{% endfor %}</ol>
   {% else %}
   <div class="slot"></div>
-  {% if preview %}<p class="empty no-print">Type your own questions on the <a href="/briefs?profile={{ brief.profile }}#questions">Briefs page</a> before printing.</p>{% endif %}
+  {% if preview and not preview.earlier %}<p class="empty no-print">Type your own questions on the <a href="/briefs?profile={{ brief.profile }}#questions">Briefs page</a> before printing.</p>{% endif %}
+  {% endif %}
+  {% if preview and preview.earlier %}
+  <div class="ask no-print">
+    <p><b>Still want to ask these?</b> They are from an earlier day. Only the ones you keep print.</p>
+    <form method="post" action="/briefs/{{ brief.profile }}/questions"><input type="hidden" name="action" value="earlier">{{ came_from() }}
+      {% for q in preview.earlier %}
+      <fieldset><legend>{{ q.text }} ({{ "drafted by an AI tool on" if q.ai else "yours, from" }} {{ q.day }})</legend>
+        <label><input type="radio" name="q-{{ q.key }}" value="keep" required> Keep</label>
+        <label><input type="radio" name="q-{{ q.key }}" value="remove"> Remove</label></fieldset>
+      {% endfor %}
+      <button type="submit">Save answers</button>
+    </form>
+  </div>
   {% endif %}
 </section>
 {% endif %}

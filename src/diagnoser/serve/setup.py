@@ -17,7 +17,7 @@ from diagnoser.serve import tasks
 
 _TASK_LABELS = {
     "inventory": ("file", "Scan record folders"),
-    "extract": ("file", "Extract new files"),
+    "extract": ("file", "Read new papers"),
     "import": ("step", "Import inbox & Garmin"),
     "refs": ("step", "Look up medication names"),
     "backup": ("file", "Encrypted backup"),
@@ -38,8 +38,8 @@ def _parts_message(request: Request) -> tuple[str, str] | None:
         return None
     one = said == 1
     text = f"Saved for {said} part(s) of that text. " + {
-        inventory.SEND: f"{'It is' if one else 'They are'} sent as you saw {'it' if one else 'them'}, at the next extract.",
-        inventory.KEEP_NOTE: f"{'It stays' if one else 'They stay'} on this computer: the next extract keeps {'it as a local note' if one else 'them as local notes'}.",
+        inventory.SEND: f"{'It is' if one else 'They are'} sent as you saw {'it' if one else 'them'}, the next time you read papers.",
+        inventory.KEEP_NOTE: f"{'It stays' if one else 'They stay'} on this computer: the next time you read papers, Diagnoser keeps {'it as a local note' if one else 'them as local notes'}.",
         inventory.LEAVE_OUT: f"{'It is' if one else 'They are'} left out, and nothing reads {'it' if one else 'them'}.",
     }[choice]
     if left is not None:
@@ -56,7 +56,7 @@ def _wants_json(request: Request) -> bool:
 
 
 def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> APIRouter:
-    from diagnoser.serve.app import MAX_FIELDS, SCRIPT_CSP, _SCRIPT_PAGE_PATH, _enhance_integrity, build_nav_context
+    from diagnoser.serve.app import MAX_FIELDS, SCRIPT_CSP, _SCRIPT_PAGE_PATH, _enhance_integrity, _profiles, build_nav_context
 
     router = APIRouter()
 
@@ -392,17 +392,20 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         if chosen_limit not in setup_page.EXTRACT_BATCH_CHOICES:  # one the select can't show: the box and select both use all
             chosen_limit = None
         chosen_note = text_as_note == "1" if text_as_note is not None else not has_key  # the box's default
-        plan = None
+        plan = batch = nothing = waits = None
         copies: dict = {"flagged": [], "apart": []}
         authors: dict | None = None
         try:
             preview = setup_page.preview_extract(cfg)
             copies = setup_page.new_copy_rows(cfg)
             authors = _authors(cfg)
-            doc_ids, _batch = setup_page.select_extract_candidates(
+            doc_ids, batch = setup_page.select_extract_candidates(
                 cfg, file_type=chosen_type, batch_limit=chosen_limit, text_as_note=chosen_note
             )
             plan = setup_page.extract_plan(cfg, doc_ids, text_as_note=chosen_note, model=transcribe.DEFAULT_MODEL)
+            waits = None if preview.total_ready else setup_page.waits_on_inventory(preview)
+            if not (preview.total_ready or authors["undecided"] or authors["to_check"] or waits):
+                nothing = setup_page.nothing_new(state.ctx, cfg, preview)
             error = None
             error_fixes: list[setup_page.FixAction] = []
         except UserError as exc:
@@ -425,6 +428,13 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             preview=preview,
             new_copies=copies,
             authors=authors,
+            batch=batch,
+            nothing=nothing,
+            waits=waits,
+            folder_names={token: path.name for token, path in cfg.raw_roots.items()},
+            names=dict(_profiles(cfg.data_root)),
+            no_person=setup_page.NO_PERSON,
+            nobodys_folder=setup_page.NOBODYS_FOLDER,
             author_reasons=[setup_page.SENDING_SKIPS[r] for r in sending.WAITING],
             message=_parts_message(request) or messages.get(msg),
             plan=plan,
@@ -446,6 +456,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         confirm_pages: str = Form(""),
         shown_pages: str | None = Form(None),
         shown_second_model: str = Form(""),
+        shown_files: str | None = Form(None),
+        shown_batch: str = Form(""),
     ):
         local_note = text_as_note == "1"
 
@@ -454,7 +466,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             return setup_page.run_extract_action(
                 s, c, text_as_note=local_note, file_type=file_type, batch_limit=limit,
                 confirm_pages=setup_page.parse_confirm_pages(confirm_pages),
-                shown=setup_page.parse_shown(shown_pages, shown_second_model),
+                shown=setup_page.parse_shown(shown_pages, shown_second_model, shown_files, shown_batch),
             )
 
         return _run_action(request, _do, action="extract")
@@ -506,7 +518,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         return RedirectResponse("/setup#backup", status_code=303)
 
     def _authors(cfg) -> dict:
-        """The Extract page's files and what the owner said of each, one row for a long text."""
+        """The New papers page's files and what the owner said of each, one row for a long text."""
         return long_texts.by_file(setup_page.authors_model(cfg), inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json"))
 
     def _for_whole_files(root: Path, choices: dict[str, str]) -> dict[str, str]:
@@ -536,7 +548,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 return RedirectResponse(f"/setup/run/extract/check/{doc_id}/all{saved}", status_code=303)
         waiting = [r for r in _authors(cfg)["personal"] if r["state"] in ("check", "changed") and (r["doc_id"] != doc_id or r.get("parts"))]
         if not waiting:
-            return RedirectResponse(f"/setup/run/extract{saved}#authors", status_code=303)
+            return RedirectResponse(f"/setup/run/extract{saved}", status_code=303)  # its top: what is ready, and the button
         return RedirectResponse(f"/setup/run/extract/check/{waiting[0]['doc_id']}{'/all' if waiting[0].get('parts') else ''}"
                                 f"{saved}", status_code=303)
 
@@ -564,7 +576,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         except (UserError, OSError) as exc:
             state.log(exc)
             changed = 0
-        return RedirectResponse(f"/setup/run/extract?msg={'authors_saved' if changed else 'unchanged'}#authors", status_code=303)
+        left = _authors(cfg)
+        at = "#authors" if left["undecided"] or left["to_check"] else ""  # else the page's top: what is ready, and the button
+        return RedirectResponse(f"/setup/run/extract?msg={'authors_saved' if changed else 'unchanged'}{at}", status_code=303)
 
     @router.post("/setup/run/extract/folder-authors")
     async def setup_folder_authors(request: Request):
@@ -759,6 +773,14 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
     def setup_new_copy_reload():
         return RedirectResponse("/setup/run/extract#new-copies", status_code=303)
 
+    def _to_review(cfg) -> tuple[str, str] | None:
+        """Where a finished run sends the owner: the first paper to check, when one waits."""
+        try:
+            waiting = review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))
+        except (UserError, OSError):
+            return None
+        return ("/review/next", "Next: check what was read") if waiting else None
+
     @router.post("/setup/tasks/{action}")
     async def setup_start_task(request: Request, action: str):
         wants_json = _wants_json(request)
@@ -772,7 +794,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         batch_limit_raw = str(form.get("batch_limit") or "")
         text_as_note = str(form.get("text_as_note") or "") == "1"
         confirm_pages = setup_page.parse_confirm_pages(str(form.get("confirm_pages") or ""))
-        shown = setup_page.parse_shown(form.get("shown_pages"), form.get("shown_second_model"))
+        shown = setup_page.parse_shown(form.get("shown_pages"), form.get("shown_second_model"), form.get("shown_files"), form.get("shown_batch"))
         backup_dest = str(form.get("backup_dest") or "")
 
         cfg = load(state)
@@ -810,6 +832,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             )
 
         limit: int | None = None
+        count = 0  # how many files the task will go through, when that is known before it starts
         tr = second = None
         dest_path = None
         try:
@@ -827,7 +850,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                     )
                 gates.check_encryption(state.ctx, cfg, what="Look up medication names")
             elif action == "extract":
-                gates.check_encryption(state.ctx, cfg, what="Extract new files")
+                gates.check_encryption(state.ctx, cfg, what="Read new papers")
                 limit = setup_page.parse_batch_limit(batch_limit_raw)
                 doc_ids, preview = setup_page.select_extract_candidates(
                     cfg, file_type=file_type, batch_limit=limit, text_as_note=bool(text_as_note)
@@ -847,7 +870,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 setup_page.check_extract_pages(  # refused here, before the task starts, so the page shows it at once
                     cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages,
                     model=transcribe.DEFAULT_MODEL, file_type=file_type, batch_limit=limit, shown=shown,
+                    files=preview.files,
                 )
+                count = len(preview.files)
             elif action == "reading-test":
                 if getattr(state, "mode", "real") == "fixtures":
                     raise UserError(
@@ -907,7 +932,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             )
 
         unit, label = _TASK_LABELS[action]
-        task = tasks.create_task(state, action, unit=unit, label=label)
+        task = tasks.create_task(state, action, unit=unit, label=label, total=count)
 
         def _worker() -> None:
             def _on_progress(done: int, total: int) -> None:
@@ -977,10 +1002,12 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                     error=f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.",
                 )
             else:
-                tasks.finish_task(state, task.task_id, status="completed", summary=redact(summary))
+                tasks.finish_task(state, task.task_id, status="completed", summary=redact(summary),
+                                  next_step=_to_review(cfg) if action == "extract" else None)
             finally:
                 state.run_lock.release()
 
+        progress = task.progress_text()
         thread = threading.Thread(target=_worker, name=f"diagnoser-task-{action}", daemon=True)
         try:
             thread.start()
@@ -995,6 +1022,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                     "task_id": task.task_id,
                     "status_url": f"/setup/tasks/{task.task_id}/status",
                     "cancel_url": f"/setup/tasks/{task.task_id}/cancel",
+                    "progress_text": progress,
                 },
                 status_code=202,
             )

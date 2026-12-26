@@ -6,6 +6,7 @@ import json
 import types
 
 import pytest
+from conftest import pressed
 from fastapi.testclient import TestClient
 
 from diagnoser import cli, extract, fixtures, inventory, keystore, setup_page, sources
@@ -149,9 +150,9 @@ def test_extract_two_step_preview_and_confirm(fx, fake_keyring, monkeypatch):
     _, client = _make_client(fx)
     preview_resp = client.get("/setup/run/extract")
     assert preview_resp.status_code == 200
-    assert "Ready to extract" in preview_resp.text
+    assert "ready to read" in preview_resp.text
     assert "Gemini AI reader" in preview_resp.text
-    assert "Confirm &amp; Extract" in preview_resp.text
+    assert "Yes, read these papers" in preview_resp.text
     assert "without a column mapping yet" in preview_resp.text
 
     preview = setup_page.preview_extract(cfg)
@@ -163,7 +164,7 @@ def test_extract_two_step_preview_and_confirm(fx, fake_keyring, monkeypatch):
     # Step 2: POST /setup/run/extract runs extract with monkeypatched transcriber and redirects with counts
     called = []
 
-    def fake_run_extract(c, transcriber, doc_ids=None, on_error=None, engine=None):
+    def fake_run_extract(c, transcriber, doc_ids=None, on_error=None, engine=None, promised=None):
         called.append(True)
         r_out = extract.ExtractReport(staged=2, lab_rows=5)
         r_out.skip("0123456789abcdef", "unmapped")
@@ -172,7 +173,7 @@ def test_extract_two_step_preview_and_confirm(fx, fake_keyring, monkeypatch):
     monkeypatch.setattr(cli, "make_transcriber", lambda: object())
     monkeypatch.setattr(extract, "run_extract", fake_run_extract)
 
-    r = client.post("/setup/run/extract", headers=POST)
+    r = client.post("/setup/run/extract", data=pressed(client), headers=POST)
     assert r.status_code == 303
     assert r.headers["location"] == "/setup"
     assert called == [True]

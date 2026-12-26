@@ -196,7 +196,7 @@ def test_drafted_questions_reach_the_next_brief(bfx, run, monkeypatch):
 def test_the_newest_draft_wins_and_a_broken_one_prints_nothing(bfx):
     for day, q in (("2026-11-01", "Old one?"), ("2026-11-20", "New one?"), ("2026-12-25", "Future one?")):
         brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", [q, *QUESTIONS], day)
-    got = brief_agent.latest(bfx.data_root, "pa", TODAY)
+    got = brief_agent.latest(bfx.data_root, "pa", "2026-11-20")
     assert got == {"drafted": "2026-11-20", "questions": ["New one?", *QUESTIONS]}
     (brief.export_dir(bfx.data_root, "pa", "2026-11-20") / brief_agent.DRAFT).write_text('{"profile": "pa", "questions": "x"}', encoding="utf-8")
     assert brief_agent.latest(bfx.data_root, "pa", TODAY) is None
@@ -216,19 +216,19 @@ def test_the_owners_questions_and_a_draft_are_both_kept_whichever_is_saved_last(
     brief_agent.save_owner_questions(bfx.data_root, "pa", OWN, day)
     brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, day)
     both = {"drafted": None, "questions": [*OWN, *(f"{q} (drafted {day})" for q in QUESTIONS)]}
-    assert brief_agent.latest(bfx.data_root, "pa", TODAY) == both
+    assert brief_agent.latest(bfx.data_root, "pa", day) == both
     brief_agent.save_owner_questions(bfx.data_root, "pa", OWN, day)  # and the other way round
-    assert brief_agent.latest(bfx.data_root, "pa", TODAY) == both
-    html = brief.render_html(brief.current(bfx.data_root, bfx.ctx.cache_db, "pa", TODAY))
+    assert brief_agent.latest(bfx.data_root, "pa", day) == both
+    html = brief.render_html(brief.current(bfx.data_root, bfx.ctx.cache_db, "pa", day))
     assert all(q in html for q in OWN + QUESTIONS) and f"<small>drafted {day}</small>" not in html
 
-    # A newer day's draft doesn't hide the owner's: theirs stay first, and five print.
+    # A newer draft doesn't hide the owner's: theirs stay first, and five print.
     newer = ["Newer one?", "Newer two?", "Newer three?", "Newer four?"]
-    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", newer, "2026-11-25")
-    got = brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"]
-    assert got == [*OWN, *(f"{q} (drafted 2026-11-25)" for q in newer[:3])]
-    assert brief_agent.not_printed(bfx.data_root, "pa", newer, TODAY) == 1
-    page = brief_agent.for_page(bfx.data_root, "pa", TODAY)
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", newer, day)
+    got = brief_agent.latest(bfx.data_root, "pa", day)["questions"]
+    assert got == [*OWN, *(f"{q} (drafted {day})" for q in newer[:3])]
+    assert brief_agent.not_printed(bfx.data_root, "pa", newer, day) == 1
+    page = brief_agent.for_page(bfx.data_root, "pa", day)
     assert page["own"] == OWN and [r["prints"] for r in page["draft"]["rows"]] == [True, True, True, False]
 
 
@@ -238,10 +238,10 @@ def test_an_owners_list_saved_before_it_had_its_own_file_is_read_and_never_writt
     legacy = _old_version(bfx, day, "owner", OWN)
     before = legacy.read_bytes()
     # As before: the owner's alone, with no drafted day, and the older draft stays hidden.
-    assert brief_agent.latest(bfx.data_root, "pa", TODAY) == {"drafted": None, "questions": OWN}
+    assert brief_agent.latest(bfx.data_root, "pa", day) == {"drafted": None, "questions": OWN}
     brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, day)
     assert legacy.read_bytes() == before
-    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"] == [*OWN, *(f"{q} (drafted {day})" for q in QUESTIONS)]
+    assert brief_agent.latest(bfx.data_root, "pa", day)["questions"] == [*OWN, *(f"{q} (drafted {day})" for q in QUESTIONS)]
 
 
 def _old_version(fx, day, by, questions):
@@ -269,26 +269,26 @@ def test_the_newer_of_the_two_versions_lists_prints_and_neither_is_destroyed(bfx
     day = "2026-11-20"
     brief_agent.save_owner_questions(bfx.data_root, "pa", ["Saved here first"], day)
     other = _old_version(bfx, day, "owner", OWN)  # the other computer, later the same day
-    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"] == OWN
+    assert brief_agent.latest(bfx.data_root, "pa", day)["questions"] == OWN
     brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, day)
-    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"][:2] == OWN
+    assert brief_agent.latest(bfx.data_root, "pa", day)["questions"][:2] == OWN
     assert json.loads(other.read_text(encoding="utf-8"))["questions"] == OWN
 
     brief_agent.save_owner_questions(bfx.data_root, "pa", ["Saved here last"], day)
-    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"][0] == "Saved here last"
+    assert brief_agent.latest(bfx.data_root, "pa", day)["questions"][0] == "Saved here last"
     _old_version(bfx, day, "owner", ["And the other one again"])
-    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"][0] == "And the other one again"
+    assert brief_agent.latest(bfx.data_root, "pa", day)["questions"][0] == "And the other one again"
 
     # The other version's draft, made after ours on the same day, is the newer draft.
     _old_version(bfx, day, "agent", ["Theirs one?", "Theirs two?", "Theirs three?"])
-    assert [r["text"] for r in brief_agent.for_page(bfx.data_root, "pa", TODAY)["draft"]["rows"]] == [
+    assert [r["text"] for r in brief_agent.for_page(bfx.data_root, "pa", day)["draft"]["rows"]] == [
         "Theirs one?", "Theirs two?", "Theirs three?"]
 
 
 @pytest.mark.parametrize("damage", ["broken", "not this profile's", "not a list", "locked"])
 def test_an_owners_list_that_cant_be_read_is_never_written_over(bfx, monkeypatch, damage):
     brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, "2026-11-10")
-    seen = brief_agent.for_page(bfx.data_root, "pa", TODAY)["draft"]["id"]
+    seen = brief_agent.for_page(bfx.data_root, "pa", "2026-11-10")["draft"]["id"]
     brief_agent.save_owner_questions(bfx.data_root, "pa", OWN, "2026-11-20")
     path = _file(bfx, "2026-11-20", brief_agent.OWNER)
     if damage == "broken":
@@ -352,7 +352,8 @@ def test_a_damaged_file_older_than_the_owners_list_changes_nothing(bfx):
     path = _file(bfx, "2026-11-21", brief_agent.OWNER)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"kind": "brief_questions", "profile": "pa", "drafted": "2026-11-21", "by": "owner", "questions": ["Later?"]}), encoding="utf-8")
-    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"] == ["Later?"]
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY) == {"drafted": None, "questions": [], "waiting": 1}
+    assert brief_agent.latest(bfx.data_root, "pa", "2026-11-21")["questions"] == ["Later?"]
 
 
 def test_setting_a_draft_aside_keeps_both_lists_of_that_day(bfx):
@@ -375,9 +376,9 @@ def test_drafting_says_when_the_owners_list_cant_be_read(bfx, run):
 
 
 def test_a_draft_set_aside_stays_off_until_a_different_one(bfx):
-    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, "2026-11-20")
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, TODAY)
     seen = brief_agent.for_page(bfx.data_root, "pa", TODAY)["draft"]["id"]
-    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", ["Arrived since?", *QUESTIONS], "2026-11-21")
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", ["Arrived since?", *QUESTIONS], TODAY)
     with pytest.raises(UserError, match="newer draft"):
         brief_agent.set_draft_aside(bfx.data_root, "pa", seen, TODAY)
     seen = brief_agent.for_page(bfx.data_root, "pa", TODAY)["draft"]["id"]
@@ -447,3 +448,93 @@ def test_dose_after_day_month_is_not_masked_as_birth_date_and_space_dates_are():
     assert s("born 6 May 80 in clinic") == "born [redacted] in clinic"
     assert s("born 04 17 79") == "born [redacted]"
     assert s("Jo Testperson and Testperson, Jo") == "[redacted] and [redacted]"
+
+
+# ---- questions from an earlier day ----------------------------------------------------------------------------------
+
+
+def _waiting(fx, today=TODAY):
+    return {w["text"]: w["key"] for w in brief_agent.for_page(fx.data_root, "pa", today)["waiting"]}
+
+
+def test_earlier_questions_print_only_once_kept_and_are_asked_about_again_later(bfx):
+    day = "2026-11-20"
+    brief_agent.save_owner_questions(bfx.data_root, "pa", OWN, day)
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, day)
+    b = brief.current(bfx.data_root, bfx.ctx.cache_db, "pa", TODAY)
+    html = brief.render_html(b)
+    assert not any(q in html for q in OWN + QUESTIONS)
+    assert b["sections"]["questions"]["waiting"] == 5 and b["sections"]["questions"]["placeholder"]
+
+    ask = _waiting(bfx)
+    assert list(ask) == OWN + QUESTIONS
+    kept = [OWN[1], QUESTIONS[0]]
+    assert brief_agent.answer_earlier(bfx.data_root, "pa", {k: "keep" if t in kept else "remove" for t, k in ask.items()}, TODAY) == 2
+    assert _waiting(bfx) == {}
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY) == {"drafted": None, "questions": [OWN[1], f"{QUESTIONS[0]} (drafted {day})"]}
+    # Another day asks again about the kept ones, never the removed.
+    assert list(_waiting(bfx, "2026-12-01")) == kept
+    assert brief_agent.latest(bfx.data_root, "pa", "2026-12-01") == {"drafted": None, "questions": [], "waiting": 2}
+
+
+def test_todays_questions_arent_asked_about_and_saving_them_keeps_the_older_ones_waiting(bfx):
+    brief_agent.save_owner_questions(bfx.data_root, "pa", OWN, "2026-11-20")
+    brief_agent.save_owner_questions(bfx.data_root, "pa", ["Typed today", OWN[0]], TODAY)  # one of them typed again
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY) == {"drafted": None, "questions": ["Typed today", OWN[0]], "waiting": 1}
+    assert list(_waiting(bfx)) == [OWN[1]]
+
+
+def test_setting_todays_draft_aside_never_turns_an_older_list_into_todays(bfx):
+    brief_agent.save_owner_questions(bfx.data_root, "pa", OWN, "2026-11-20")
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, TODAY)
+    brief_agent.set_draft_aside(bfx.data_root, "pa", brief_agent.for_page(bfx.data_root, "pa", TODAY)["draft"]["id"], TODAY)
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY) == {"drafted": None, "questions": [], "waiting": 2}
+
+
+def test_an_answer_that_misses_one_or_is_out_of_date_or_too_many_changes_nothing(bfx):
+    brief_agent.save_owner_questions(bfx.data_root, "pa", OWN, "2026-11-20")
+    ask = _waiting(bfx)
+    with pytest.raises(UserError, match="Keep or Remove for each"):
+        brief_agent.answer_earlier(bfx.data_root, "pa", {ask[OWN[0]]: "keep"}, TODAY)
+    with pytest.raises(UserError, match="changed since"):
+        brief_agent.answer_earlier(bfx.data_root, "pa", dict.fromkeys([*ask.values(), "0" * 16], "keep"), TODAY)
+    brief_agent.save_owner_questions(bfx.data_root, "pa", [f"Today {n}" for n in range(4)], TODAY)
+    with pytest.raises(UserError, match="remove 1 more"):
+        brief_agent.answer_earlier(bfx.data_root, "pa", dict.fromkeys(ask.values(), "keep"), TODAY)
+    assert _waiting(bfx) == ask
+
+
+def test_a_new_draft_the_same_day_leaves_the_kept_questions_on_the_brief(bfx):
+    day, new = "2026-11-20", ["Is the zindle dose right?", "Should the scan be repeated?", "Is a specialist needed?"]
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, day)
+    ask = _waiting(bfx)
+    brief_agent.answer_earlier(bfx.data_root, "pa", {k: "keep" if t == QUESTIONS[0] else "remove" for t, k in ask.items()}, TODAY)
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", new, TODAY)
+    printed = [f"{QUESTIONS[0]} (drafted {day})", *(f"{q} (drafted {TODAY})" for q in new)]
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"] == printed
+    assert _waiting(bfx) == {}
+    assert list(_waiting(bfx, "2026-12-01")) == [QUESTIONS[0], *new]  # and all are asked about on a later day
+    brief_agent.save_owner_questions(bfx.data_root, "pa", ["Typed today"], TODAY)
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"] == ["Typed today", *printed]
+    # A later answer about the old one doesn't touch a draft of that day.
+    ask = _waiting(bfx, "2026-12-01")
+    brief_agent.answer_earlier(bfx.data_root, "pa", {k: "keep" if t in (QUESTIONS[0], new[1]) else "remove" for t, k in ask.items()}, "2026-12-01")
+    assert [q.split(" (")[0] for q in brief_agent.latest(bfx.data_root, "pa", "2026-12-01")["questions"]] == [QUESTIONS[0], new[1]]
+    # Setting the list aside takes both off.
+    brief_agent.set_draft_aside(bfx.data_root, "pa", brief_agent.for_page(bfx.data_root, "pa", "2026-12-01")["draft"]["id"], "2026-12-01")
+    assert brief_agent.latest(bfx.data_root, "pa", "2026-12-01") is None
+
+
+def test_removing_every_question_of_an_earlier_draft_ends_it(bfx):
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, "2026-11-20")
+    brief_agent.answer_earlier(bfx.data_root, "pa", dict.fromkeys(_waiting(bfx).values(), "remove"), TODAY)
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY) is None and _waiting(bfx, "2026-12-01") == {}
+
+
+def test_brief_render_says_how_many_earlier_questions_it_left_out(bfx, run, monkeypatch):
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    confirm_settings(bfx)
+    brief_agent.save_owner_questions(bfx.data_root, "pa", OWN, "2026-11-20")
+    path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    assert "2 question(s) from an earlier day were left out" in brief.summary("pa", n)
+    assert not any(q in (path.parent / f).read_text(encoding="utf-8") for q in OWN for f in (brief.HTML, brief.INPUT))

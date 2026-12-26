@@ -58,7 +58,7 @@ from urllib.parse import parse_qs, urlsplit
 if TYPE_CHECKING:
     from diagnoser.serve.tasks import TaskState
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
@@ -135,12 +135,15 @@ MESSAGES = {
     "both": ("warn", "Tick both boxes, after checking both settings, to confirm."),
     "noconfig": ("warn", "This computer isn't set up yet. Run `uv run diagnoser init <data root>` first."),
     "reextracted": ("ok", "Re-extracted under the current mapping; check the rows below."),
-    "assigned": ("ok", "Saved. Press Scan record folders on Setup again any time; it keeps these choices."),
-    "pictures_saved": ("ok", "Saved. A picture marked as a document to read is taken in by the next Extract on Setup; a new scan keeps these choices."),
+    "assigned": ("ok", "Saved. Your answers are kept when Diagnoser looks in your folders again."),
+    "folder_saved": ("ok", "Saved. Papers in that folder now belong to who you said."),
+    "folder_unpicked": ("warn", "Nothing was saved: tick whose papers are in that folder."),
+    "folder_failed": ("fail", "Whose papers are in that folder couldn't be saved. Try again, or add the person on Setup and pick the folder there."),
+    "pictures_saved": ("ok", "Saved. Pictures you marked as documents can be read now. Your answers are kept when Diagnoser looks in your folders again."),
     "authors_saved": ("ok", "Saved who wrote those files. Files written by you or an AI chat are listed below to check before anything is sent."),
     "folder_authors_saved": ("ok", "Saved folder default authors. New files in those folders will use them; personal files still wait for your approval before sending."),
-    "sending_send": ("ok", "Saved. That file is sent as you saw it, at the next extract."),
-    "sending_note": ("ok", "Saved. That file stays on this computer: the next extract keeps it as a local note."),
+    "sending_send": ("ok", "Saved. That file is sent as you saw it, the next time you read papers."),
+    "sending_note": ("ok", "Saved. That file stays on this computer: the next time you read papers, Diagnoser keeps it as a local note."),
     "sending_leave": ("ok", "Saved. That file is left out, and nothing reads it."),
     "unchanged": ("warn", "Nothing changed."),
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
@@ -148,6 +151,7 @@ MESSAGES = {
     "order_auto_read": ("ok", "Saved. Its dates were all that report waited for, so it was read automatically with the dates the way you said. Here is what is left."),
     "order_auto_read_part": ("ok", "Saved. The dates are read the way you said, and the rows that passed every check were read automatically. Check the rest below, then press Verify."),
     "date_applied": ("ok", "Collection date applied to the document and its rows; check them below, then press Verify."),
+    "line_added": ("ok", "The line is filled in as an added row below. Check it against the page, its date too, then press Verify."),
     "verified": ("ok", "Verified and saved. Here is the next one."),
     "dismissed": ("ok", "Dismissed from the review queue. The original file was left untouched."),
     "reading_set_aside": ("ok", "The reading is set aside: the note is as it was. Reading it again is free."),
@@ -171,6 +175,14 @@ MESSAGES = {
     "auto_read_second_untested": ("warn", "Saved. Auto-read is on, but nothing is sent to the second model yet: both models have to pass the reading test below first."),
     "auto_read_off": ("ok", "Auto-read for digital lab PDFs is off. All unconfirmed auto-read rows have returned to Review without moving any files."),
     "brief_questions_saved": ("ok", "Questions for the doctor saved. They will appear on the brief."),
+    "brief_earlier_answered": ("ok", "Saved. The questions you kept are on today's brief; the ones you removed won't be printed."),
+    "allergies_none": ("ok", "Saved: no known allergies. To take it back, press Undo under Allergies."),
+    "allergies_none_undone": ("ok", "Undone. The brief says that allergies are not recorded until you answer."),
+    "allergy_not_mine": ("ok", "Saved: that isn't an allergy of yours, so it no longer holds NKA back. To take it back, press Undo under Allergies."),
+    "allergy_not_mine_undone": ("ok", "Undone. It holds NKA back again."),
+    "allergy_added": ("ok", "Allergy added. It prints on the brief."),
+    "allergy_removed": ("ok", "Allergy taken off the list. Put back, under Allergies, returns it."),
+    "allergy_restored": ("ok", "Allergy put back on the list."),
     "brief_draft_set_aside": ("ok", "Those drafted questions won't be printed. Your own are unchanged, and a new draft would show here."),
     "mapped": ("ok", "Saved to the map. Press Update database on Setup to fill the codes into the cache."),
     "mapped_warn": ("warn", "Saved to the map, but some of its rows won't convert under that code: they get no standard value and stay "
@@ -184,7 +196,7 @@ MESSAGES = {
     "wearable_assigned": ("ok", "Saved. The next Import inbox & Garmin on Setup imports the file with the mapping you picked."),
     "wearable_cleared": ("ok", "Pick cleared. The file stays in inbox/ until you pick a mapping."),
     "wearable_unchanged": ("warn", "Nothing changed."),
-    "source_confirmed": ("ok", "Source mapping saved. Press Import inbox & Garmin on Setup for wearable files in inbox/, or Extract new files on Setup for lab tables in a records folder."),
+    "source_confirmed": ("ok", "Source mapping saved. Press Import inbox & Garmin on Setup for wearable files in inbox/, or Read new papers on Setup for lab tables in a records folder."),
     "source_picked": ("ok", "Preferred source saved."),
     "source_rejected": ("ok", "Source mapping proposal rejected."),
     "tour_opening": ("ok", "The tour opens in a window of its own in a few seconds, on made-up records. This window stays on yours."),
@@ -203,6 +215,7 @@ MESSAGES = {
     "med_plan_cleared": ("ok", "Planned dates taken away. The item counts as current until it is stopped."),
     "rec_added": ("ok", "Added to the log, and the question is answered."),
     "rec_linked": ("ok", "Linked: that name now counts as this item."),
+    "med_renamed": ("ok", "Name saved. Its history, dates and links stay with it."),
     "rec_dismissed": ("ok", "Dismissed, with your reason kept."),
     "rec_confirmed": ("ok", "Confirmed: it is on the log, marked as taken from your records, and the suggestion is answered."),
     "units_iu_named": ("ok", "Saved: units and IU now count as the same for that ingredient, so its doses that differed only by them match."),
@@ -227,13 +240,15 @@ MESSAGES = {
     "noreopen": ("warn", "That document couldn't be reopened: it isn't verified in this profile, or its files couldn't be written."),
     "row_dropped": ("ok", "Row dropped; Restore brings it back. It takes effect at the next Update database on Setup."),
     "row_restored": ("ok", "Row restored. It takes effect at the next Update database on Setup."),
-    "phone_mapped": ("ok", "Alias saved: the waiting entries are on the log, and the next import matches that name."),
-    "phone_added": ("ok", "Item added: the waiting entries are on the log, and the next import matches that name."),
-    "phone_alias_changed": ("ok", "Alias changed: the next import takes that name as the item you picked. Entries already on the log stay as they are."),
-    "phone_alias_removed": ("ok", "Alias removed: the next import matches that name to a log item of the same name, or queues it here."),
+    "phone_mapped": ("ok", "Saved. What the phone sent under that name is with the medicine you picked, and the name means that medicine from now on. A list with another name still waiting stays below."),
+    "phone_mapped_once": ("ok", "Saved with the medicine you picked. A medicine on your list has that name itself, so what the phone sends next under it goes to that one."),
+    "phone_added": ("ok", "Added to your medicines, with what the phone sent about it. From now on the phone can use that name."),
+    "phone_done": ("ok", "Removed from this page. That changed nothing on your medication list."),
+    "phone_alias_changed": ("ok", "Changed: what the phone sends next under that name goes to the medicine you picked. What is already saved stays as it is."),
+    "phone_alias_removed": ("ok", "Removed: what the phone sends next under that name goes to a medicine with the same name, or waits here."),
     "phone_note_logged": ("ok", "Logged as a check-in. It's on the Issues page, where you can remove it."),
     "phone_note_dismissed": ("ok", "That note is set aside for good; nothing went on the log."),
-    "phone_dismissed": ("ok", "Dismissed. Those entries are set aside; the alias list is unchanged."),
+    "phone_dismissed": ("ok", "Dismissed. What the phone sent under that name is set aside, and nothing on your medication list changed."),
     "identities_saved": ("ok", "Privacy list saved."),
     "masked_saved": ("ok", "Privacy list updated."),
     "setup_profile_saved": ("ok", "Saved."),
@@ -248,7 +263,7 @@ MESSAGES = {
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
     for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-              "rec_added", "rec_confirmed", "phone_mapped", "phone_added")
+              "med_renamed", "rec_added", "rec_confirmed", "phone_mapped", "phone_mapped_once", "phone_added")
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _PICTURE_FIELD = re.compile(rf"pic-({DOC_ID})")
@@ -815,6 +830,10 @@ def inventory_model(cfg, *, listings: bool = True) -> dict:
         "folders": inventory.folder_summary(inv, owners),
         "mixed": long_texts.one_a_file([r for r in doc_rows if r["choices"] and (r["e"].kind != pages.IMAGE or r["e"].is_document)]),
         "pending": len(inventory.needs_profile(inv, owners)),
+        "unowned": [
+            {"root": tok, "name": cfg.raw_roots[tok].name if tok in cfg.raw_roots else tok, "files": n}
+            for tok, n in inventory.unowned_folders(inv, owners).items()
+        ],
         "picture_groups": picture_groups,
         "undecided_pictures": inventory.undecided_pictures(inv),
         "missing": missing_rows,
@@ -1040,46 +1059,50 @@ def create_app(state: ServeState) -> FastAPI:
         return _render_home(request, msg=msg, profile=profile, undo=undo)
 
     @app.post("/home/scan-papers")
-    def home_scan_papers():
+    def home_scan_papers(back: str = Form("")):
+        """Add new papers, on Home and Review: look in the papers folders, then on to the page that shows what was found."""
         from diagnoser import inventory, setup_page
+
+        here = "/review" if back == "review" else "/"
 
         cfg = _load(state)
         if cfg is None or cfg.data_root is None:
             return RedirectResponse("/?msg=noconfig", status_code=303)
         if not state.run_lock.acquire(blocking=False):
             state.set_home_notice("warn", "Another setup task is already running. Wait a moment and try again.")
-            return RedirectResponse("/#dash-records", status_code=303)
+            return RedirectResponse(here, status_code=303)
         try:
-            summary = setup_page.run_inventory_action(state, cfg)
+            setup_page.run_inventory_action(state, cfg)
             preview = setup_page.preview_extract(cfg)
             inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
             owners = inventory.root_owners(cfg.data_root)
             waiting_author = setup_page.waiting_for_owner(cfg.data_root, inv)
             if preview.total_ready > 0 or preview.unmapped_csv > 0 or waiting_author > 0:
                 return RedirectResponse("/setup/run/extract", status_code=303)
+            if inventory.unowned_folders(inv, owners):
+                return RedirectResponse("/inventory#whose-folder", status_code=303)
             if inventory.needs_profile(inv, owners):
                 return RedirectResponse("/inventory#assign", status_code=303)
-            state.set_home_notice(
-                "ok",
-                f"Checked your folders: no new papers waiting. {setup_page.redact_message(state.ctx, cfg, summary)}",
-            )
-            return RedirectResponse("/#dash-records", status_code=303)
+            if inventory.undecided_pictures(inv):  # a photo of a paper is read only once the owner says it is one
+                return RedirectResponse("/inventory#pictures", status_code=303)
+            state.set_home_notice(*setup_page.nothing_new(state.ctx, cfg, preview))
+            return RedirectResponse(here, status_code=303)
         except GateRefused as exc:
             plain, _ = setup_page.explain_error(
                 state.ctx, cfg, str(exc), action="inventory", status_code=403, is_fixtures=(state.mode == "fixtures"),
             )
             state.set_home_notice("fail", plain)
-            return RedirectResponse("/#dash-records", status_code=303)
+            return RedirectResponse(here, status_code=303)
         except UserError as exc:
             plain, _ = setup_page.explain_error(
                 state.ctx, cfg, str(exc), action="inventory", status_code=422, is_fixtures=(state.mode == "fixtures"),
             )
             state.set_home_notice("warn", plain)
-            return RedirectResponse("/#dash-records", status_code=303)
+            return RedirectResponse(here, status_code=303)
         except Exception as exc:
             state.log(exc)
             state.set_home_notice("fail", "Couldn't check your folders for new papers. Try again from Setup.")
-            return RedirectResponse("/#dash-records", status_code=303)
+            return RedirectResponse(here, status_code=303)
         finally:
             state.run_lock.release()
 
@@ -1197,13 +1220,32 @@ def create_app(state: ServeState) -> FastAPI:
         state.ctx.save(cfg)
         return RedirectResponse("/?msg=revoked", status_code=303)
 
+    def next_for_papers(cfg) -> tuple[str, str] | None:
+        """(address, button) to go on with new papers after an answer on Inventory, or None when none waits."""
+        from diagnoser import inventory, setup_page
+
+        try:
+            inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
+            owners = inventory.root_owners(cfg.data_root)
+            if setup_page.unread_papers(cfg, inv, owners):
+                return "/setup/run/extract", "Next: go on to your new papers"
+            if inventory.unowned_folders(inv, owners):
+                return "/inventory#whose-folder", "Next: say whose folder it is"
+            if inventory.needs_profile(inv, owners):
+                return "/inventory#assign", "Next: say whose each paper is"
+            if inventory.undecided_pictures(inv):
+                return "/inventory#pictures", "Next: say which pictures are papers"
+        except (UserError, OSError, AttributeError):  # no data root, or a file that can't be read
+            pass
+        return None
+
     @app.get("/inventory")
     async def inventory_page(request: Request, msg: str = ""):
         cfg = _load(state)
         model = {"mode": state.mode, "cfg": cfg, "inv": None}
         if cfg is not None and cfg.data_root:
             model["inv"] = inventory_model(cfg)
-        return _render("inventory.html", message=MESSAGES.get(msg), nav=build_nav_context(state, request, cfg), **model)
+        return _render("inventory.html", message=MESSAGES.get(msg), next_step=next_for_papers(cfg) if msg in ("assigned", "pictures_saved", "folder_saved") else None, nav=build_nav_context(state, request, cfg), **model)
 
     @app.post("/inventory/assign")
     async def assign_profiles(request: Request):
@@ -1223,6 +1265,25 @@ def create_app(state: ServeState) -> FastAPI:
         except UserError:
             return RedirectResponse("/inventory", status_code=303)
         return RedirectResponse(f"/inventory?msg={'assigned' if changed else 'unchanged'}", status_code=303)
+
+    @app.post("/inventory/whose-folder")
+    async def whose_folder(request: Request):
+        """Whose papers are in a folder that is nobody's yet. Like whose a document is, only the page records it."""
+        from diagnoser import setup_page
+
+        form = await request.form()
+        cfg = _load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/inventory?msg=noconfig", status_code=303)
+        people = [v for v in form.getlist("person") if isinstance(v, str)]
+        if not people:
+            return RedirectResponse("/inventory?msg=folder_unpicked#whose-folder", status_code=303)
+        try:
+            setup_page.give_folder(cfg.data_root, cfg, str(form.get("root") or ""), people)
+        except (UserError, OSError) as exc:
+            state.log(exc)
+            return RedirectResponse("/inventory?msg=folder_failed#whose-folder", status_code=303)
+        return RedirectResponse("/inventory?msg=folder_saved", status_code=303)
 
     @app.post("/inventory/pictures")
     async def decide_pictures(request: Request):
@@ -1304,7 +1365,9 @@ def create_app(state: ServeState) -> FastAPI:
             else {"verified": 0, "waiting": 0, "total": 0, "skipped": 0}
         )
         notice = state.pop_rebuild_notice()
+        scan_notice = state.pop_home_notice()  # Add new papers, pressed here, found nothing or couldn't look
         nav = build_nav_context(state, request, cfg)
+        people = bool(cfg is not None and cfg.data_root and _profiles(cfg.data_root))
         if cfg is not None and cfg.data_root:
             nav["skipped"] = skipped.with_review_files(nav["skipped"], cfg.data_root)
         if items:
@@ -1317,6 +1380,8 @@ def create_app(state: ServeState) -> FastAPI:
                 progress=progress,
                 message=MESSAGES.get(msg),
                 rebuild_notice=notice,
+                scan_notice=scan_notice,
+                people=people,
                 error=None,
                 nav=nav,
                 dismissed=dismissed,
@@ -1332,6 +1397,8 @@ def create_app(state: ServeState) -> FastAPI:
             progress=progress,
             message=MESSAGES.get(msg),
             rebuild_notice=notice,
+            scan_notice=scan_notice,
+            people=people,
             error=None,
             nav=nav,
             dismissed=dismissed,
@@ -1395,7 +1462,7 @@ def create_app(state: ServeState) -> FastAPI:
         def refused(exc: review.RecordChanged):
             return _render(
                 "review.html", 409, mode=state.mode, message=None, error=str(exc), error_prefix="Not saved: ", lock=None,
-                nav=build_nav_context(state, request, cfg, profile), **review.refused_screen(profile, doc_id, form),
+                nav=build_nav_context(state, request, cfg, profile), **review.refused_screen(cfg.data_root, profile, doc_id, form),
             )
 
         action = form.get("action")
@@ -1426,6 +1493,9 @@ def create_app(state: ServeState) -> FastAPI:
             if action == "apply_date":
                 review.apply_candidate_date(cfg.data_root, profile, doc_id, form, form.get("picked_doc_date", ""))
                 return RedirectResponse(f"/review/{profile}/{doc_id}?msg=date_applied", status_code=303)
+            if action and action.startswith("add_line-"):
+                table = review.add_line(cfg.data_root, profile, doc_id, form, action.removeprefix("add_line-"))
+                return RedirectResponse(f"/review/{profile}/{doc_id}?msg=line_added#add-{table}", status_code=303)
             if action in ("read_month_first", "read_day_first"):
                 order = action.removeprefix("read_")
                 if review.said_only_the_order(cfg.data_root, profile, doc_id, form) and date_settle.switch(cfg.data_root, profile, doc_id, order, cfg):
@@ -1561,6 +1631,8 @@ def create_app(state: ServeState) -> FastAPI:
                 state.set_rebuild_notice("ok", f"{counts_msg} Database refreshed.")
         else:
             state.set_rebuild_notice("ok", counts_msg)
+        if note := review.emptied_note(res["emptied"]):
+            state.add_rebuild_notice("warn", note)
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=masked_saved", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}/ai-view")
@@ -2487,6 +2559,8 @@ def create_app(state: ServeState) -> FastAPI:
             if model.get("unread") and form.get("return_to") == "home":  # back to where it was sent from, which says so too
                 state.set_home_notice("fail", f"Not saved: {reason}.")
                 return RedirectResponse(f"/?profile={profile}#dash-medications", status_code=303)
+            if form.get("action") == "add":  # keep what was typed: it isn't saved anywhere yet
+                model["typed"] = medications.shown_again(cfg.data_root, form)
             return _render(
                 "medications.html",
                 422,
@@ -2500,7 +2574,7 @@ def create_app(state: ServeState) -> FastAPI:
             )
         _refresh_form(state, cfg)
         _auto_rebuild(state, cfg)
-        if form.get("action") in ("add", "reconcile_add", "reconcile_confirm"):
+        if form.get("action") in ("add", "rename", "reconcile_add", "reconcile_confirm"):
             _maybe_start_bg_med_lookup(state, cfg)
         if form.get("return_to") == "home":
             return RedirectResponse(f"/?profile={profile}&msg={msg}#dash-medications", status_code=303)

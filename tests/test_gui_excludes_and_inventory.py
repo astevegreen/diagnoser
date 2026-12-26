@@ -316,10 +316,10 @@ def test_web_assets_calm_display_preserves_totals_and_preview_extract(fx, fake_k
     assert assets_folder["other_docs"] == 0
     assert assets_folder["profiles"] == ["pa"]
 
-    # setup_page.preview_extract omits web assets from alarming "unreadable or missing" skips
+    # setup_page.preview_extract omits web assets from alarming "couldn't be opened" skips
     preview = setup_page.preview_extract(fx.cfg)
     assert preview.web_assets == 6
-    assert preview.skipped.get("unreadable or missing", 0) == 3  # 2 bad PDFs + 1 non-web other file, never web assets
+    assert preview.skipped.get("couldn't be opened, or not a kind of file Diagnoser reads", 0) == 3  # 2 bad PDFs + 1 non-web other file, never web assets
 
     # /inventory renders calm muted note and folder summary, while keeping web assets out of Every file / mixed
     _, client = _make_client(fx, mode="real")

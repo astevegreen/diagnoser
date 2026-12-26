@@ -245,12 +245,12 @@ def _phone(state, cfg) -> Status:
     waiting = []
     for token, name in people:
         model = phone_queue.page_model(cfg.data_root, token)
-        n = len(model["waiting"]) + len(model["notes"])
+        n = len(model["answers"]) + len(model["waiting"]) + len(model["notes"])
         if n:
             waiting.append((token, f"{n} for {name or token}"))
     if not waiting:
         return Status(CLEAR, "Nothing waiting")
-    return Status(WAITING, "Notes or names waiting: " + ", ".join(text for _, text in waiting), waiting[0][0])
+    return Status(WAITING, "Notes or answers waiting: " + ", ".join(text for _, text in waiting), waiting[0][0])
 
 
 @dataclass(frozen=True)
