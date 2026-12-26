@@ -34,7 +34,7 @@ KNOWN_DRUGS = {
     "bisoprolol": "19484", "sacubitril": "1656328", "valsartan": "69749", "ramipril": "35296", "spironolactone": "9997",
     "empagliflozin": "1545653", "apixaban": "1364430", "allopurinol": "519", "tamsulosin": "77492", "warfarin": "11289",
     "ibuprofen": "5640", "pantoprazole": "40790", "niacin": "7393", "carbidopa": "2019", "levodopa": "6375",
-    "pramipexole": "746741", "amantadine": "620", "trihexyphenidyl": "10811", "co-careldopa": "6375", "entacapone": "60307", "simvastatin": "36567",
+    "pramipexole": "746741", "amantadine": "620", "trihexyphenidyl": "10811", "entacapone": "60307", "simvastatin": "36567",
     "amlodipine": "17767", "clopidogrel": "32968", "colchicine": "2683", "sertraline": "36437", "tramadol": "10689",
     "sumatriptan": "37418", "labetalol": "6185", "folic acid": "4511", "canakinumab": "853491", "candesartan": "214354",
     "hydrochlorothiazide": "5487", "propranolol": "8787",
@@ -74,7 +74,8 @@ class Names:
     """Answers for RxNav, openFDA and DSLD: it knows the drugs in the stories, and finds nothing else."""
 
     def ingredients(self, name: str):
-        return [{"rxcui": code, "name": k} for k, code in KNOWN_DRUGS.items() if re.search(rf"\b{k}", name.lower())]
+        name = name.lower().replace("co-careldopa", "carbidopa/levodopa")  # one medicine, two names
+        return [{"rxcui": code, "name": k} for k, code in KNOWN_DRUGS.items() if re.search(rf"\b{k}", name)]
 
     def label(self, ingredient: str):
         return {}

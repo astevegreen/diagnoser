@@ -274,8 +274,8 @@ def _person(world: World) -> str:
 
 @pytest.mark.parametrize("who", list(PEOPLE))
 def test_the_app_marks_planted_mistakes_and_the_report_reads_its_marks(tmp_path, who):
-    """On the round's own papers, through the app's extraction and its own page. A mistake about a medicine or an allergy may go
-    unmarked: the report must then say so, and say otherwise once the app has a check for it."""
+    """On the round's own papers, through the app's extraction and its own page. The app marks or quotes each of them, those about
+    a medicine or an allergy too."""
     from starlette.testclient import TestClient
 
     from diagnoser.serve.app import ServeState, create_app
@@ -308,7 +308,7 @@ def test_the_app_marks_planted_mistakes_and_the_report_reads_its_marks(tmp_path,
             mine = {kind for name, kind in found if what == "date" or name == test}
             if what in medicines or what == "allergy":
                 assert what != "allergy" or test not in json.dumps(record["allergies"])
-                assert bool(said) == bool(of_medicines or document.get("unread_medicines")), (key, what, marks)
+                assert said and (of_medicines or document.get("unread_medicines")), (key, what, test, marks)
                 continue
             assert said, (key, what, test, marks)
             if what in kinds:

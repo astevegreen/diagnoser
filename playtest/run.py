@@ -1,7 +1,7 @@
 """Play a round.
 
     uv run --group playtest python -m playtest.run                     # everyone, all their visits
-    uv run --group playtest python -m playtest.run --people linda,ruth --visits 1
+    uv run --group playtest python -m playtest.run --people linda,ruth --visits 1 --without ottoline  # a small round
     uv run --group playtest python -m playtest.run --people linda,linda # the same person twice, each on their own machine
     uv run --group playtest python -m playtest.run --probe-only        # only check that testers are sealed
 
