@@ -1,6 +1,6 @@
 """The practice copy of the page: the real app in its normal mode, sealed off from the machine it runs on.
 
-    python -m playtest.practice <world folder> <YYYY-MM-DD>
+    python -m playtest.practice <world folder> <YYYY-MM-DDTHH:MM>
 
 It prints one JSON line per window the app opens (`{"open": url, "kind": "app" | "tour"}`) and runs until the page is
 stopped or the process is ended. `seal` closes these before the app starts:
@@ -10,25 +10,34 @@ stopped or the process is ended. `seal` closes these before the app starts:
 - Gemini, RxNav, openFDA and DSLD are stand-ins, and this process opens no connection off this computer (the browser
   that prints the brief is a process of its own, with a local file that may load nothing);
 - a backup folder typed on Setup must be one of the practice machine's;
-- the disk reads as encrypted, and the date is the visit's.
+- the disk reads as encrypted, and the date and time are the visit's.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
 import time
-from datetime import date
+from datetime import datetime
 from pathlib import Path
 
+SILENT_SECONDS = 240  # how long the reading service stays away when a visit has that trouble
 READ_SECONDS = 1.5  # how long the stand-in reader takes per call, so that progress screens are seen
 
 KNOWN_DRUGS = {
     "atorvastatin": "83367", "lisinopril": "29046", "metformin": "6809", "levothyroxine": "10582", "omeprazole": "7646",
-    "ferrous sulfate": "24947", "magnesium": "6574", "vitamin d": "11253", "famotidine": "4278",
+    "ferrous sulfate": "24947", "magnesium": "6574", "vitamin d": "11253", "famotidine": "4278", "furosemide": "4603",
+    "bisoprolol": "19484", "sacubitril": "1656328", "valsartan": "69749", "ramipril": "35296", "spironolactone": "9997",
+    "empagliflozin": "1545653", "apixaban": "1364430", "allopurinol": "519", "tamsulosin": "77492", "warfarin": "11289",
+    "ibuprofen": "5640", "pantoprazole": "40790", "niacin": "7393", "carbidopa": "2019", "levodopa": "6375",
+    "pramipexole": "746741", "amantadine": "620", "trihexyphenidyl": "10811", "entacapone": "60307", "simvastatin": "36567",
+    "amlodipine": "17767", "clopidogrel": "32968", "colchicine": "2683", "sertraline": "36437", "tramadol": "10689",
+    "sumatriptan": "37418", "labetalol": "6185", "folic acid": "4511", "canakinumab": "853491", "candesartan": "214354",
+    "hydrochlorothiazide": "5487", "propranolol": "8787",
 }
 
 
@@ -40,15 +49,23 @@ def make_reader(world):
     """Answers for Gemini, from the replies written with the papers. It is a `GeminiTranscriber`, so the app checks for a
     missing key first, as it does for the real one."""
     from diagnoser import keystore
-    from diagnoser.transcribe import KEY_REJECTED, FakeTranscriber, GeminiError, GeminiTranscriber
+    from diagnoser.transcribe import KEY_REJECTED, UNAVAILABLE, FakeTranscriber, GeminiError, GeminiTranscriber
     from playtest.world import PRACTICE_KEY
+
+    first: dict[str, float] = {}
 
     class Reader(GeminiTranscriber):
         def transcribe(self, request):
-            if keystore.get_gemini_key() != PRACTICE_KEY:  # as Gemini answers a mistyped key
+            notes = world.notes()
+            trouble = notes.get("trouble", [])
+            if keystore.get_gemini_key() != PRACTICE_KEY or "key refused" in trouble:  # as Gemini answers a mistyped key
                 raise GeminiError("the key was rejected (401)", KEY_REJECTED, 401)
             time.sleep(READ_SECONDS)
-            return FakeTranscriber(world.notes()["replies"], model=self.model).transcribe(request)
+            if "no answer" in trouble:
+                first.setdefault("asked", time.monotonic())
+                if time.monotonic() - first["asked"] < SILENT_SECONDS:
+                    raise GeminiError(UNAVAILABLE, UNAVAILABLE, 503)
+            return FakeTranscriber(notes["replies"], model=self.model).transcribe(request)
 
     return Reader()
 
@@ -57,8 +74,8 @@ class Names:
     """Answers for RxNav, openFDA and DSLD: it knows the drugs in the stories, and finds nothing else."""
 
     def ingredients(self, name: str):
-        known = next((k for k in KNOWN_DRUGS if k in name.lower()), None)
-        return [{"rxcui": KNOWN_DRUGS[known], "name": known}] if known else []
+        name = name.lower().replace("co-careldopa", "carbidopa/levodopa")  # one medicine, two names
+        return [{"rxcui": code, "name": k} for k, code in KNOWN_DRUGS.items() if re.search(rf"\b{k}", name)]
 
     def label(self, ingredient: str):
         return {}
@@ -176,10 +193,10 @@ def _tour_window(ctx) -> None:
 
 
 def main(argv: list[str]) -> int:
-    base, day = Path(argv[0]).resolve(), date.fromisoformat(argv[1])
+    base, start = Path(argv[0]).resolve(), datetime.fromisoformat(argv[1])
     from playtest import clock
 
-    clock.install(day)
+    clock.install(start)
     from playtest.world import World
 
     world = World(base)

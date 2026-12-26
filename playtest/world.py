@@ -14,12 +14,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from playtest.people import PEOPLE, Person
-from playtest.records import PAPERS, draw, lines, paper_date, reply
+from playtest.records import PAPERS, draw, paper_date, reply, sheets
 
 PRACTICE_KEY = "practice-reader-key-not-real-0001"
 SHOWN = ("Documents", "Downloads", "USB drive")  # the folders a tester can look in
@@ -58,6 +59,10 @@ class World:
     def day(self, visit: int) -> date:
         return date.fromisoformat(self.notes()["first_day"]) + timedelta(days=self.person.visits[visit].day)
 
+    def start(self, visit: int) -> datetime:
+        """When the person sits down."""
+        return datetime.combine(self.day(visit), time.fromisoformat(self.person.visits[visit].at))
+
     def context(self):
         from diagnoser.config import Context
 
@@ -77,11 +82,17 @@ def arrive(world: World, visit: int) -> None:
     """Put a visit's papers in the Medical folder, and teach the stand-in reader to read them."""
     notes, person = world.notes(), world.person
     first = date.fromisoformat(notes["first_day"])
+    notes["trouble"] = list(person.visits[visit].trouble)
     for i, key in enumerate(person.visits[visit].papers):
         paper, at = PAPERS[key], person.visits[visit].day
         day = paper_date(first, at, i) if paper.ago is None else first + timedelta(days=at - paper.ago)
         path = world.medical / paper.file_name
-        draw(path, lines(paper, person, day), paper.scan)
+        if paper.copy_of:
+            day = date.fromisoformat(notes["papers"][paper.copy_of]["day"])
+        if paper.copy_of and not paper.scan:  # the same file saved twice
+            shutil.copyfile(world.medical / PAPERS[paper.copy_of].file_name, path)
+        else:
+            draw(path, sheets(paper, person, day), paper.scan, paper.crooked, paper.locked)
         sha = hashlib.sha256(path.read_bytes()).hexdigest()
         notes["replies"][sha] = reply(paper, person, day)
         notes["papers"][key] = {"file": paper.file_name, "day": day.isoformat(), "sha": sha}
@@ -97,6 +108,8 @@ def build(base: Path, person_key: str, first_day: date) -> World:
         folder.mkdir(parents=True)
     world.save({"person": person_key, "first_day": first_day.isoformat(), "replies": {}, "papers": {}, "keyring": {}})
     (world.home / "Documents" / "AI key.txt").write_text(f"Key for the reading service:\n{PRACTICE_KEY}\n", encoding="utf-8")
+    for name, words in PEOPLE[person_key].files:
+        (world.home / "Documents" / name).write_text(words, encoding="utf-8")
     ctx = world.context()
     init_root(ctx, world.data_root, machine_id="desktop")
     cfg = ctx.require()
