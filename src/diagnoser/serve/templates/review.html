@@ -107,16 +107,16 @@
       {% endif %}
       {% if unread_medicines %}
       <fieldset class="lab flagged" id="unread-medicines">
-        <legend>Medicines and allergies that may have been missed</legend>
-        <p>These lines on the paper name a medicine or an allergy, and all or part of the line wasn't read.</p>
+        <legend>Lines to compare with the paper</legend>
+        <p>The app didn't match these lines to anything it read. Compare them with the paper:</p>
         <ul class="unread-lines">
           {% for u in unread_medicines %}
-          <li><span class="muted">{% if u.page %}Page {{ u.page }}{% else %}Line {{ u.at_line }}{% endif %}, {{ u.about }}</span>
-            {% if u.line %}<q>{{ u.line }}</q> <span class="muted">Not read: {{ u.missing or "the whole line" }}</span>
+          <li><span class="muted">{% if u.page %}Page {{ u.page }}{% else %}Line {{ u.at_line }}{% endif %}</span>
+            {% if u.line %}<q>{{ u.line }}</q>{% if u.missing %} <span class="muted">No match for: {{ u.missing }}</span>{% endif %}
             {% else %}A line with a name or an ID in it, so it isn't shown here. Look at the page.{% endif %}</li>
           {% endfor %}
         </ul>
-        <p class="muted">If a row below is missing something, type it in there. If there is no row for a medicine or an allergy, add it yourself: a medicine under Medications, an allergy under Briefs. You can still verify.</p>
+        <p class="muted">If one of them is a medicine or allergy that isn't in the rows below, add it: a medicine under Medications, an allergy under Briefs. You can still verify.</p>
       </fieldset>
       {% endif %}
       {% if source_kind == "tabular" %}

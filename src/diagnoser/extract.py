@@ -160,7 +160,7 @@ class ExtractReport:
     idea_rows: int = 0  # causes, tests and treatments somebody only thought of
     poor_pages: int = 0
     uncited_lines: int = 0  # lines of text documents holding a number that no row cites
-    unread_medicines: int = 0  # printed lines about a medicine or an allergy that no row covers in full (medicine_lines.py)
+    unread_medicines: int = 0  # printed lines with no match among the medicines and allergies read (medicine_lines.py)
     unread_lines: int = 0  # printed lines on digital pages that look like a result and match no row read (left_out.py)
     unread_rows: int = 0  # results-table rows on PDF or scan pages holding a number that no row read
     checks: dict[str, int] = field(default_factory=dict)
@@ -593,7 +593,7 @@ def _maybe_auto_read(
     rec = dict(staging.get("record") or {})
     if rec.get("source_kind") != DIGITAL or rec.get("authored_by") != "provider" or rec.get("doc_type") not in trust.LAB_TYPES:
         return False
-    # A result, a medicine or an allergy may be missing, or couldn't be double-checked: the whole report waits for a person to look (left_out.py, medicine_lines.py)
+    # A result may be missing, or a line on medicines or allergies has no match or couldn't be double-checked: the whole report waits for a person to look (left_out.py, medicine_lines.py)
     if staging.get("unread_lines") or staging.get("unread_medicines") or staging.get("unchecked_medicine_pages"):
         return False
     checks = list(staging.get("checks") or [])
@@ -818,7 +818,7 @@ def _medicines_left(found: medicine_lines.Found, rep: ExtractReport) -> dict:
     """What staging keeps of the printed lines about medicines and allergies: quoted on the Review screen only."""
     if found.lines:
         rep.unread_medicines += len(found.lines)
-        rep.checks["medicine_line_left_out"] = rep.checks.get("medicine_line_left_out", 0) + len(found.lines)
+        rep.checks["medicine_line_to_compare"] = rep.checks.get("medicine_line_to_compare", 0) + len(found.lines)
     return ({"unread_medicines": found.lines} if found.lines else {}) | ({"unchecked_medicine_pages": found.unchecked} if found.unchecked else {})
 
 
@@ -1813,7 +1813,7 @@ def summary(rep: ExtractReport) -> list[str]:
     if rep.unread_lines:
         lines.append(f"  {rep.unread_lines} printed line(s) that look like a result weren't read. Review shows them.")
     if rep.unread_medicines:
-        lines.append(f"  {rep.unread_medicines} printed line(s) about a medicine or an allergy weren't read in full. Review shows them.")
+        lines.append(f"  {rep.unread_medicines} printed line(s) didn't match what was read of medicines and allergies. Review shows them, to compare with the paper.")
     if rep.unread_rows:
         lines.append(f"  {rep.unread_rows} results-table row(s) on PDF or scan pages hold a number that no row read.")
     if rep.checks:

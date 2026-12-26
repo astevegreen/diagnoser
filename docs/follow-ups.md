@@ -811,7 +811,7 @@ Still to check:
 
 ## From checking medicines and allergies against the paper (`fix/mark-medicine-misreads`, 26 Dec 2026)
 
-Measured on invented papers read right: 3 marks on the 71 playtest papers (61 medicine lines), all on lines that weren't read in full: "Avoid aspirin and ibuprofen", "Amoxicillin not given because of the penicillin allergy", and "first tablet 36 hours after the last ramipril". Such advice, naming a medicine the person doesn't take, is the usual extra mark.
+Measured on invented papers read right: 3 marks on the 71 playtest papers (61 medicine lines), all on lines with no full match: "Avoid aspirin and ibuprofen", "Amoxicillin not given because of the penicillin allergy", and "first tablet 36 hours after the last ramipril". Such advice, naming a medicine the person doesn't take, is the usual extra mark.
 
 - [ ] **What the checks on medicines still miss** (technical), all in `medicine_lines.py`:
   - a page that prints two amounts, two times or both "started" and "stopped" beside one medicine: any of them passes ("2 capsules in the morning and 1 in the evening" read the other way round);
@@ -820,9 +820,13 @@ Measured on invented papers read right: 3 marks on the 71 playtest papers (61 me
   - a stop said as "DC'd", "taken off", "finished" or "avoid";
   - on a line with several medicines, a second one that is no usual medicine's name and has no strength of its own ("Tylenol and Advil as needed");
   - in a table with a column for each time of day, two columns whose amounts were swapped, and a "twice daily" read where only two of three columns are filled is quoted as not saying which;
-  - extra marks: a table with a column for each weekday (a warfarin plan), and a "Last given" column, whose time is quoted as not read;
+  - extra marks: a table with a column for each weekday (a warfarin plan), a "Last given" column, whose time is quoted, "1 AM, 1 PM" in a sentence (taken for the hours), and "Night" as a shift's heading over what was given;
+  - "we chose doxycycline" where it was read as started, as "chose" isn't one of the words for it;
   - "how to take it" that is neither a number, a time nor "how often": by mouth, with food, before meals, a reason, a side of the body;
-  - a misread allergy marks a row only when the page denies it ("not allergic to penicillin"): otherwise the printed line is quoted when its name or its reaction wasn't read. A misread severity shows nowhere, nor does an allergy denied in other words ("penicillin is fine now", "tolerated penicillin");
+  - a misread allergy marks a row only when the page denies it ("not allergic to penicillin"): otherwise the printed line is quoted when its name or its reaction wasn't read. A misread severity shows nowhere, nor does an allergy denied in other words ("penicillin is fine now", "tolerated penicillin", a form's ticked box beside "Yes" and "No", or German "keine Penicillinallergie" in one word). "No beta-lactams penicillin allergy", without a comma, is taken for a denial;
+  - a pharmacy's list with each direction over its medicine is told only when directions and medicines come by turns and the block begins with a direction. Any other order that begins so, one that may go on from the page before, and "twice daily and once daily respectively" leave the whole page as not double-checked. So does a direction under a medicine nobody read that has no strength and no usual name;
+  - on a laboratory's report, a result under "Allergens" or "Drugs" that wasn't read as a result is quoted, and holds the report;
+  - outside a list of medicines, a second medicine after a comma that isn't a usual one ("Lisinopril 10 mg, folic acid 10 mg");
   - "sensitive to latex", "latex: avoid" and other ways to say an allergy without that word or "reaction to", and a name of four words or more before "allergy";
   - on a scan, a name with one letter read otherwise passes as the local OCR's slip, unless both are usual medicines' names. A salt or a kind of release (tartrate, XL) that wasn't read is quoted only when it follows the name;
   - a combination read as one of its parts at the same strength ("Losartan HCTZ 50 mg" read as "Losartan 50 mg"), unless the other part is a usual medicine's full name;

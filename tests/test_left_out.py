@@ -13,7 +13,7 @@ import time
 import pytest
 from starlette.testclient import TestClient
 
-from diagnoser import extract, inventory, left_out, reading_testset, review, trust
+from diagnoser import extract, inventory, left_out, medicine_lines, reading_testset, review, trust
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
 from diagnoser.inventory import sha256_file
@@ -829,6 +829,33 @@ def test_a_report_with_a_line_left_out_is_never_read_automatically(report, read,
     report.path = report.path.with_name("second.pdf")
     staged = report.read(read=read, extra=extra)
     assert (report.verified() is not None) == (held is None) and [k for k in ("unread_lines", "unread_medicines") if k in staged] == ([held] if held else [])
+
+
+@pytest.mark.parametrize("printed", [
+    [("Allergens",), ("Peanut IgE", "0.10", "kU/L", "0-0.34"), ("Egg white IgE", "0.12", "kU/L", "0-0.34")],
+    [("Allergen", "Result", "Units", "Range"), ("Peanut IgE", "0.10", "kU/L", "0-0.34")],
+    [("DRUGS",), ("Digoxin", "1.2", "ng/mL", "0.8-2.0")],
+    [("Medications: none",), *ROWS],
+])
+def test_a_report_of_allergens_or_drug_levels_is_still_read_automatically(report, printed, monkeypatch):
+    """Its rows stand under "Allergens" or "DRUGS", and aren't an allergy or a medicine nobody read (medicine_lines.py). A fault in
+    that check holds it."""
+    trust.record_qualification(report.root, reader="gemini", model="fake", prompt_version=PROMPT_VERSION, checks_version=trust.CHECKS_VERSION, passed=True)
+    report.fx.cfg.auto_read_digital_labs = True
+    report.read(read=ROWS, extra=["First report"])  # the lab's first one is checked by a person
+    review.verify(report.root, "pa", report.doc, report.form(), "desktop")
+    rows = [r for r in printed if len(r) == 4 and r[1] != "Result"]
+    report.path = report.path.with_name("second.pdf")
+    staged = report.read(read=rows, printed=printed)
+    assert "unread_medicines" not in staged and "unchecked_medicine_pages" not in staged and report.verified() is not None
+
+    def fails(*_a, **_k):
+        raise IndexError
+
+    monkeypatch.setattr(medicine_lines, "check_rows", fails)
+    report.path = report.path.with_name("third.pdf")
+    staged = report.read(read=rows, printed=printed, extra=["Third report"])
+    assert staged["unchecked_medicine_pages"] == [1] and report.verified() is None
 
 
 def test_a_range_read_wrong_holds_its_own_row(report):

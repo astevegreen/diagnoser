@@ -1771,7 +1771,7 @@ def _left_out_lines(staging: dict, draft: dict[str, str]) -> list[dict]:
 
 
 def _medicines_left(staging: dict) -> list[dict]:
-    """The printed lines about medicines and allergies that weren't read in full, each kind together. A correction doesn't list
+    """The printed lines with no match among the medicines and allergies read, each kind together. A correction doesn't list
     them again, as with `_left_out_lines`."""
     if staging.get("status") == REOPENED and open_reading(staging) is None:
         return []
