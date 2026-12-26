@@ -38,7 +38,10 @@ new one if any; written before the file, so a retry after a failed write
 records the change twice). Either changes what a name means from then on; entries already
 on the log stay as they are. An alias wins over a log item of the same name
 (`phone._Items.resolve`, the one rule for queued and later entries), and the
-page says where that happens.
+page says where that happens. A name that several log items have now is never
+settled by an alias: a pick writes the entries waiting on it and saves none, so
+the next answer waits too, until one of the names is corrected. A list that
+ticks such a name, or whose ticks mean one item twice, can only be dismissed.
 
 A queued entry is open until an event `resolves` it or a `phone_dismissed`
 lists it, or its response is on the log already (both machines imported it), so a second submit of the same form finds nothing open and writes
@@ -111,12 +114,14 @@ def _names(ev: dict, items: phone._Items, profile: str) -> list[str]:
 
 
 def queue(root: Path, profile: str) -> list[dict]:
-    """Each name the profile's open entries wait on: {key (folded), name, count, mappable}, by name."""
+    """Each name the profile's open entries wait on: {key (folded), name, count, mappable, shared}, by name.
+    `shared`: several items on the log have the name now, so a pick settles these entries and saves no alias."""
     items = phone._Items(root)
     rows: dict[str, dict] = {}
     for ev in _open_entries(root, profile):
         for key, name in {phone.fold(n): n for n in _names(ev, items, profile)}.items():
-            row = rows.setdefault(key, {"key": key, "name": " ".join(name.split()), "count": 0, "mappable": key != phone.OTHER})
+            row = rows.setdefault(key, {"key": key, "name": " ".join(name.split()), "count": 0, "mappable": key != phone.OTHER,
+                                         "shared": len(items.named(profile, name)) > 1})
             row["count"] += 1
     return sorted(rows.values(), key=lambda r: r["key"])
 
@@ -128,16 +133,32 @@ def _resolved(ev: dict, profile: str, items: phone._Items, key: str, item_id: st
 
     base = {k: v for k, v in ev.items() if k not in ("id", "ts", "kind", "change", "item_name", "item_names")}
     if ev.get("change") == "confirm_list":
-        ids = [pick(n) for n in _all_names(ev)]
-        if None in ids:
+        names = _all_names(ev)
+        ids = [pick(n) for n in names]
+        if None in ids or _unclear_list(ev, profile, items, ids):
             return None
-        return events.new(regimen.CONFIRMED, ev.get("ts"), **base, items=sorted(set(ids)), resolves=ev["id"])
+        return events.new(regimen.CONFIRMED, ev.get("ts"), **base, items=sorted(ids), resolves=ev["id"])
     kind = phone.CHANGES.get(str(ev.get("change")))
     names = _all_names(ev)
     item = pick(names[0]) if names else None
     if kind is None or item is None:
         return None
     return events.new(kind, items.after_added(profile, item, str(ev.get("ts"))), **base, item_id=item, resolves=ev["id"])
+
+
+def _unclear_list(ev: dict, profile: str, items: phone._Items, ids: list[str | None]) -> bool:
+    """Whether no pick can settle this list: two of its ticks mean one item, or a ticked name is several items' now."""
+    known = [i for i in ids if i is not None]
+    return len(set(known)) < len(known) or any(len(items.named(profile, n)) > 1 for n in _all_names(ev))
+
+
+def _refuse_unclear(holding: list[dict], batch: list[dict], profile: str, items: phone._Items) -> None:
+    """Refuse a pick that would put nothing on the log because only unclear lists wait on the name."""
+    if not batch and holding and all(
+        ev.get("change") == "confirm_list" and _unclear_list(ev, profile, items, [items.resolve(profile, n) for n in _all_names(ev)]) for ev in holding
+    ):
+        raise UserError("a name on that list fits more than one item, or two of its names mean the same one, so it can't be confirmed here; "
+                        "dismiss it, and confirm the list on the Medications page")
 
 
 def _fits(root: Path, profile: str, batch: list[dict], machine: str) -> None:
@@ -184,12 +205,12 @@ def _check_name(root: Path, row: dict) -> None:
         raise UserError("that name holds an identifier, so it can't be saved as an alias; dismiss it instead")
 
 
-def _batch(root: Path, profile: str, key: str, item_id: str) -> tuple[list[dict], list[dict]]:
-    """The open entries holding `key`, and the events they become once it names `item_id`."""
+def _batch(root: Path, profile: str, key: str, item_id: str) -> tuple[list[dict], list[dict], phone._Items]:
+    """The open entries holding `key`, the events they become once it names `item_id`, and the names as they then stand."""
     items = phone._Items(root)
     items.aliases.setdefault(profile, {})[key] = item_id  # as it will be once saved
     holding = [ev for ev in _open_entries(root, profile) if key in {phone.fold(n) for n in _all_names(ev)}]
-    return holding, [b for b in (_resolved(ev, profile, items, key, item_id) for ev in holding) if b is not None]
+    return holding, [b for b in (_resolved(ev, profile, items, key, item_id) for ev in holding) if b is not None], items
 
 
 def map_name(root: Path, profile: str, key: str, item_id: str, machine: str) -> str:
@@ -201,12 +222,14 @@ def map_name(root: Path, profile: str, key: str, item_id: str, machine: str) -> 
             return "phone_mapped"  # the same form sent twice: saved the first time, nothing more is written
         raise UserError("that name isn't waiting any more; reload the page")
     _check_name(root, row)
-    _holding, batch = _batch(root, profile, key, item_id)
+    holding, batch, items = _batch(root, profile, key, item_id)
+    _refuse_unclear(holding, batch, profile, items)
     _fits(root, profile, batch, machine)
-    phone.save_alias(root, profile, key, item_id)
+    if not row["shared"]:  # the pick settles what is waiting only: a later answer may mean the other entry
+        phone.save_alias(root, profile, key, item_id)
     for ev in batch:  # each carries `resolves`, so a retry after a failure part-way writes only the rest
         events.append(root, profile, machine, ev)
-    return "phone_mapped"
+    return "phone_mapped_once" if row["shared"] else "phone_mapped"
 
 
 def _second_before(ts: str) -> str:
@@ -221,7 +244,7 @@ def add_item(root: Path, profile: str, key: str, form: dict, machine: str) -> st
     """Put a new item on the log for `key`, then write the entries it resolves; returns the message key."""
     added, typed = medications.new_item(root, profile, form, own_alias=key)
     name = phone.fold(added["name"])
-    same = [ev for _p, ev in events.read(root, (regimen.ADDED, regimen.RENAMED), profile) if phone.fold(str(ev.get("name") or "")) == name]
+    same = [ev for _p, ev in events.read(root, (regimen.ADDED,), profile) if phone.fold(str(ev.get("name") or "")) == name]
     ours = next((ev["item_id"] for ev in same if phone.fold(str(ev.get("phone_name") or "")) == key), None)  # an earlier submit of this form got this far
     row = next((r for r in queue(root, profile) if r["key"] == key), None)
     if row is None:
@@ -232,11 +255,12 @@ def add_item(root: Path, profile: str, key: str, form: dict, machine: str) -> st
         half = [ev for _p, ev in events.read(root, (regimen.ADDED,), profile) if phone.fold(str(ev.get("phone_name") or "")) == key]
         if half and half[-1]["item_id"] not in {p["item_id"] for p in medications.load(root, profile).periods}:
             raise UserError(f"that phone name already added {half[-1]['name']}; pick it as what the name means instead")
-        if same:
+        if phone._Items(root).named(profile, name):  # a name an item only had before a correction is free
             raise UserError("an item with that name is already on this profile's log; pick it as what the phone name means instead")
         _check_name(root, row)
         medications._refuse_identifiers(root, typed)
-        holding, batch = _batch(root, profile, key, added["item_id"])
+        holding, batch, items = _batch(root, profile, key, added["item_id"])
+        _refuse_unclear(holding, batch, profile, items)
         added |= {"ts": _second_before(min(ev["ts"] for ev in holding)), "phone_name": key}
         _fits(root, profile, [added, *batch], machine)
         phone._alias_file(root, profile)  # refuses a broken file before anything is written
@@ -245,7 +269,7 @@ def add_item(root: Path, profile: str, key: str, form: dict, machine: str) -> st
     if name != key or key in phone.load_aliases(root).get(profile, {}):  # an alias would win over the item's own name
         map_name(root, profile, key, ours, machine)
         return "phone_added"
-    _holding, batch = _batch(root, profile, key, ours)
+    _holding, batch, _items = _batch(root, profile, key, ours)
     _fits(root, profile, batch, machine)
     for ev in batch:
         events.append(root, profile, machine, ev)
@@ -272,12 +296,15 @@ def change_alias(root: Path, profile: str, key: str, item_id: str | None, machin
 
 
 def aliases(root: Path, profile: str) -> list[dict]:
-    """The profile's saved aliases, by name: the item each means, and the log item of the same name it wins over, if any."""
+    """The profile's saved aliases, by name: the item each means, the log item of the same name it wins over, if any,
+    and whether several items have the name (`shared`), so that the alias isn't used."""
     log = {k: v["name_entered"] for k, v in medications.load(root, profile).items.items() if v["profile"] == profile}
+    items = phone._Items(root)
     out = []
     for key, item_id in sorted(phone.load_aliases(root).get(profile, {}).items()):
         over = next((n for k, n in log.items() if phone.fold(n) == key and k != item_id), None)
-        out.append({"key": key, "item_id": item_id, "item_name": log.get(item_id), "over": over if item_id in log else None})
+        out.append({"key": key, "item_id": item_id, "item_name": log.get(item_id), "over": over if item_id in log else None,
+                    "shared": len(items.named(profile, key)) > 1})
     return out
 
 
@@ -414,9 +441,20 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
     raise UserError("unknown action")
 
 
+def _told_apart(log: regimen.Log, item: dict) -> str:
+    """An item's name with its dose and dates, for one that shares its name with another."""
+    last = next((p for p in reversed(log.periods) if p["item_id"] == item["item_id"]), None)
+    if last is None:
+        return f"{item['name_entered']} (not started)"
+    until = "" if last["stop_precision"] is None else f", stopped {medications._when(last['stop_date'], last['stop_precision'])}"
+    return f"{item['name_entered']} ({medications._dose_text(last)}, since {medications._when(last['start_date'], last['start_precision'])}{until})"
+
+
 def page_model(root: Path, profile: str) -> dict:
     """The quick notes and names waiting for this profile, its saved aliases, and the profile's log items either can mean."""
     log = medications.load(root, profile)
     items = sorted((v for v in log.items.values() if v["profile"] == profile), key=lambda v: (v["name_entered"].casefold(), v["item_id"]))
+    names = [phone.fold(v["name_entered"]) for v in items]
+    items = [v | {"label": _told_apart(log, v) if names.count(n) > 1 else v["name_entered"]} for n, v in zip(names, items)]
     return {"waiting": queue(root, profile), "aliases": aliases(root, profile), "items": items, "kinds": medications.KIND_LABELS,
             "q": checkin_form.BY_KEY, "severity": issues.SEVERITY, **notes_model(root, profile, log)}

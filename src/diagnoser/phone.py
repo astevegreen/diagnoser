@@ -52,11 +52,15 @@ in the inbox for the next run.
 
 Items are named by their label on the Form. The name resolves to an item id
 through `mappings/aliases.json` (`{"<profile>": {"<alias>": "<item_id>"}}`) and
-then the profile's own items (their names, and those they had before a correction): an
-alias the owner saved by hand wins over an item of the same name, for a queued
-entry and for a later import alike. An alias whose item isn't on the profile's
-log is passed over. A name typed under "Other (type it)" resolves the same way.
-A name that matches neither, or "Other" with none typed, is queued as a
+then the profile's own items: an alias the owner saved by hand wins over an
+item of the same name, for a queued entry and for a later import alike. An
+alias whose item isn't on the profile's log is passed over. An item's name now
+wins over one that another item had before a correction; an earlier name counts
+only when no item has it now and one item alone ever had it. A name that
+several items have now means none of them, whatever the aliases say. A name typed
+under "Other (type it)" resolves the same way. A name that matches nothing or
+several items, a list whose ticks don't each mean an item of their own, or
+"Other" with none typed, is queued as a
 `phone_unmatched` event with the response's fields; it changes nothing on its
 own. The Phone queue page (`phone_queue.py`) resolves
 the queue, and saves and removes aliases with `save_alias` and `remove_alias`,
@@ -279,13 +283,17 @@ class _Items:
     """Each profile's item names and aliases, and what the Form showed (form_choices.json)."""
 
     def __init__(self, root: Path):
-        self.names: dict[str, dict[str, str]] = {}
+        self.current: dict[str, dict[str, str]] = {}  # profile -> item -> its name now, folded
+        self.earlier: dict[str, dict[str, set[str]]] = {}  # profile -> a folded name -> the items that ever had it
         self.on_log: dict[str, set[str]] = {}
         self.added: dict[tuple[str, str], str] = {}  # (profile, item) -> when it went on the log
         for profile, ev in events.read(root, (regimen.ADDED, regimen.RENAMED)):
             name, item = ev.get("name"), ev.get("item_id")
-            if isinstance(name, str) and isinstance(item, str):
-                self.names.setdefault(profile, {})[fold(name)] = item  # an earlier name still finds it: a phone may show the old Form
+            if isinstance(name, str) and name.strip() and isinstance(item, str):
+                if (item in self.on_log.get(profile, ())) != (ev["kind"] == regimen.RENAMED):
+                    continue  # as the replay: a correction needs its item first, and an item goes on the log once
+                self.current.setdefault(profile, {})[item] = fold(name)
+                self.earlier.setdefault(profile, {}).setdefault(fold(name), set()).add(item)
                 if ev["kind"] == regimen.RENAMED:
                     continue
                 self.on_log.setdefault(profile, set()).add(item)
@@ -293,10 +301,24 @@ class _Items:
         self.aliases = load_aliases(root)
 
     def resolve(self, profile: str, name: str) -> str | None:
+        """The one item the name means, or None: an answer is never given to one of several.
+
+        A name that several items have now means none of them, alias or not: an alias would send every answer about
+        the others to its item. Else an alias wins, as the owner's own answer, then the item that has the name now. A
+        name nobody has now finds the only item that ever had it: a phone may still show the Form from before a
+        correction."""
         key = fold(name)
         if key == OTHER:
             return None
-        return self.alias(profile, name) or self.names.get(profile, {}).get(key)  # an alias is the owner's own answer, so it wins
+        now = self.named(profile, name)
+        if len(now) > 1:
+            return None
+        found = now or self.earlier.get(profile, {}).get(key, ())
+        return self.alias(profile, name) or (next(iter(found)) if len(found) == 1 else None)
+
+    def named(self, profile: str, name: str) -> list[str]:
+        """The items that have this name now."""
+        return [i for i, n in self.current.get(profile, {}).items() if n == fold(name)]
 
     def alias(self, profile: str, name: str) -> str | None:
         """The item on the profile's log that the name is a saved alias of, if any."""
@@ -418,9 +440,9 @@ def to_events(resp: dict, items: _Items, scrub: Scrubber, hold: bool = False) ->
             raise _Bad("the Form showed no current list for this profile")
         ticked = [t.strip() for t in ticked if t.strip() and t.strip().casefold() != EMPTY_LIST]
         ids = [items.resolve(resp["profile"], t) for t in ticked]
-        if hold or None in ids:  # the list the responder saw no longer matches the log: the owner sorts it out
+        if hold or None in ids or len(set(ids)) < len(ids):  # the list the responder saw no longer matches the log: the owner sorts it out
             return [events.new("phone_unmatched", ts, **base, change="confirm_list", date=day, item_names=[scrub(t) for t in ticked])]
-        return [events.new("regimen_list_confirmed", ts, **base, date=day, items=sorted(set(ids)))]
+        return [events.new("regimen_list_confirmed", ts, **base, date=day, items=sorted(ids))]
     change = _text(a, "change", True)
     if change not in CHANGES:
         raise _Bad("unknown medication change")

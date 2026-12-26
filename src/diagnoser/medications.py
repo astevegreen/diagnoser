@@ -295,6 +295,9 @@ def _taking_now(form: dict) -> dict:
         raise UserError("you said you haven't started it, but gave a start or a stop; change one of the two")
     if now not in (None, "yes", "past", "no"):
         raise UserError("say whether you are taking it now")
+    today = date.today().isoformat()
+    if now in ("past", "no") and any(r["from"] <= today <= r["to"] for r in _ranges(form)):
+        raise UserError("you said you don't take it now, but the planned dates include today; change one of the two")
     if now == "past" and not resolve_date_form(form, "stop_date"):
         return form | {"stop_unknown": "yes"}
     return form
@@ -366,7 +369,7 @@ def _open_flags(root: Path, profile: str) -> set[str]:
 
 # The saves that can raise a red flag: a start, or a change of the days an item was taken. `<key>_flag` is the message then.
 FLAGGED = ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-           "med_renamed", "rec_added", "rec_confirmed", "phone_mapped", "phone_added")
+           "med_renamed", "rec_added", "rec_confirmed", "phone_mapped", "phone_mapped_once", "phone_added")
 _MAY_FLAG = ("add", "start", "fix_start", "plan", "rename", "reconcile_add", "reconcile_confirm")
 
 
