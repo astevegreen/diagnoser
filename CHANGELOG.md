@@ -17,6 +17,12 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
   - Pressed the wrong answer? **Undo** beside it puts your list back as it was and asks again. Update every computer before you use it: an older version doesn't know an answer was undone.
   - The date is filled in from the paper and you can change it. A dose, how often or a date that the paper doesn't state plainly is left empty.
   - The same medicine at another strength ("Metformin 500 mg" and "Metformin 1000 mg") is asked about as a change, not offered as a second one to add. After updating, you may see questions about older papers: a dose is now also compared when your list gives none, and how often it is taken counts too.
+- **Doctor briefs say more about medicines and allergies:**
+  - **NKA** (no known allergies) prints when you press "No known allergies" on Briefs. If a paper you had read, or something you wrote, mentions an allergy or a reaction, the page shows you the words and where they are, and NKA waits until you have answered each one. Papers that haven't been read yet don't hold it back; the page says how many there are.
+  - Without your answer the brief lists the allergies in your records, or says they aren't recorded.
+  - **Medicines you stopped in the last 6 months** are listed with the day you stopped.
+  - **Questions kept from an earlier visit** come with "Still want to ask these?", so an old question isn't printed without your say.
+  - Update every computer: an older version doesn't know the answers about allergies.
 - **Medications page:**
   - **Correct the name** of an entry. Its history, dates and links stay, and safety rules still know it by the earlier name. Update every computer before you correct a name: an older version doesn't know the correction.
   - **Adding a medicine asks "Are you taking this now?"** One you take now is on the current list even when you don't know since when. If the name you type holds a strength ("Famotidine 20 mg"), it asks whether that is your dose.

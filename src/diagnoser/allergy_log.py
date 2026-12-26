@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from diagnoser import allergy_words, docname, events, rowkey
+from diagnoser import allergy_words, docname, events, rowkey, set_ranges
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, iter_files
 from diagnoser.records import RECORD_COLUMNS
@@ -60,7 +60,7 @@ QUESTIONS = "questions"  # the source of a question for the doctor, where a pape
 # Events that hold no words of the person's own: an AI's, a rule's or a table's. Any other kind is read, a new one too.
 _NOT_THEIRS = frozenset({
     *KINDS, *_DOCUMENT, "clarify_proposed", "literature_search", "owner_paper", "map_proposed", "map_rejected", "safety_rule_accepted",
-    "safety_rule_declined", "set_range_accepted", "source_mapping_proposed", "source_mapping_answered", "panel_accepted", "panel_declined",
+    "safety_rule_declined", set_ranges.ACCEPTED, "source_mapping_proposed", "source_mapping_answered", "panel_accepted", "panel_declined",
     "regimen_proposed", "missing_record_marked", "red_flag_acknowledged"})
 _NOT_WORDS = frozenset({"id", "ts", "kind", "key", "row_key", "table", "scope", "status", "action", "via", "by", "machine"})  # names and codes
 _NO_TEXT = frozenset({"date", "precision", "source", "item_kind"})  # beside "NKDA" in one entry, these add nothing to it
