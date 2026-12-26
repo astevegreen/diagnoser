@@ -1,9 +1,9 @@
 """A movable date for the practice copy, so one round can cover months.
 
-`install(day)` loads the whole app first, because its data models and libraries need the real `date` class while they
+`install(start)` loads the whole app first, because its data models and libraries need the real `date` class while they
 are defined, and then gives every `diagnoser` module a stand-in under the same name. Imports inside functions find the
-stand-in in `datetime` itself. The time of day stays real and keeps moving. Only the practice process ever calls this:
-it can't be undone.
+stand-in in `datetime` itself. The clock then runs on from `start`; given a day without a time, it keeps the real time of
+day. Only the practice process ever calls this: it can't be undone.
 """
 
 from __future__ import annotations
@@ -26,9 +26,10 @@ def _load_app() -> None:
             importlib.import_module(module.name)
 
 
-def install(day: _real_date) -> None:
+def install(start: _real_date) -> None:
     _load_app()
-    offset = day - _real_datetime.now().date()
+    # Counted in local time, so that the hour stays right across a change to summer time.
+    offset = start - _real_datetime.now() if isinstance(start, _real_datetime) else start - _real_datetime.now().date()
 
     class _AnyDate(type):
         def __instancecheck__(cls, obj):

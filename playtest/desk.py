@@ -11,21 +11,26 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import queue
+import random
 import re
 import subprocess
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from playtest.marks import marks_on
+from playtest.people import sitter
+from playtest.records import PAPERS
 from playtest.world import SHOWN, World
 
-VIEWPORT = {"width": 1280, "height": 800}
 START_SECONDS = 60
+RESTART_AFTER = 4  # actions on a paper being checked, before a computer that restarts does so
 CLOSE_SECONDS = 5
 SAVE_SECONDS = 15
 REPO = Path(__file__).resolve().parents[1]
@@ -80,7 +85,8 @@ _STATE_JS = """() => ({ text: document.body ? document.body.innerText : '', titl
 _BACK, _CLOSE, _RELOAD = {"alt+arrowleft", "browserback"}, {"control+w", "alt+f4"}, {"f5", "control+r"}
 _SHORTCUT_JS = """k => { const e = [...document.querySelectorAll('[accesskey]')].find(e => e.accessKey.toLowerCase() === k && e.offsetParent);
   if (e) e.matches('input:not([type=submit]):not([type=button]),select,textarea') ? e.focus() : e.click() }"""
-_PRINT_JS = "window.print = () => alert('The print window opened, and your printer printed this page')"
+_PRINT_JS = "window.print = () => alert('The print window opened')"  # `_print_window` shows it
+_ARROW = ((0, 0), (0, 17), (4, 13), (7, 20), (10, 19), (7, 12), (12, 12))  # the mouse pointer, which a headless browser never draws
 
 
 def text(words: str) -> dict:
@@ -92,12 +98,20 @@ class Desk:
 
     def __init__(self, world: World, visit: int, out: Path):
         self.world, self.visit, self.out = world, visit, out
+        self.seat = world.person.visits[visit].seat or world.person.seat
+        self.hand = random.Random(f"{world.person.key} {visit}")  # the same slips every time
         self.step, self.over = 0, False
         self.proc: subprocess.Popen | None = None
         self.opened: queue.Queue = queue.Queue()
         self.pages: list = []
         self.events: list[str] = []  # what a person would notice and the picture doesn't show
-        self.hidden: dict[str, list[str]] = {"blocked": [], "errors": [], "desk_errors": []}
+        self.hidden: dict[str, list[str]] = {"blocked": [], "errors": [], "desk_errors": [], "slipped": []}
+        self.trouble = set(world.person.visits[visit].trouble)
+        self.printing = False  # the print window has just opened
+        self.pointer: tuple[int, int] | None = None  # where the mouse is, in the pixels of the picture
+        self.sat_down = time.monotonic()
+        self.kept = ""  # the state of the preview kept last
+        self.checking = 0  # actions so far on a paper being checked
         self.saving = 0  # downloads under way
         self.browser = self.context = self.play = None
         (out / "shots").mkdir(parents=True, exist_ok=True)
@@ -112,8 +126,9 @@ class Desk:
     def start_program(self) -> None:
         """Open the program. When it is already running, the second start asks it for a new window, as the real one does."""
         running = self.proc is not None and self.proc.poll() is None
+        now = self.world.start(self.visit) + timedelta(seconds=time.monotonic() - self.sat_down)  # a second start goes on from the first
         proc = subprocess.Popen(
-            [sys.executable, "-m", "playtest.practice", str(self.world.base), self.world.day(self.visit).isoformat()],
+            [sys.executable, "-m", "playtest.practice", str(self.world.base), now.isoformat()],
             cwd=REPO, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=open(self.out / "practice-errors.txt", "ab"),
             text=True, encoding="utf-8",
         )
@@ -146,7 +161,10 @@ class Desk:
 
         self.play = sync_playwright().start()
         self.browser = self.play.chromium.launch(channel="msedge", headless=True, args=EDGE_ARGS)
-        self.context = self.browser.new_context(viewport=VIEWPORT, accept_downloads=True)
+        seat = self.seat  # a zoomed page has fewer, larger pixels of its own in a picture of the same size
+        self.context = self.browser.new_context(
+            viewport={"width": round(seat.width / seat.zoom), "height": round(seat.height / seat.zoom)},
+            device_scale_factor=seat.zoom, accept_downloads=True)
         self.context.add_init_script(_PRINT_JS)
         self.context.route("**/*", self._route)
         self.context.on("page", self._new_page)
@@ -193,7 +211,10 @@ class Desk:
                 self.events.remove(_NEW_WINDOW)
 
     def _dialog(self, dialog) -> None:
-        self.events.append(f'A pop-up said: "{dialog.message}". You pressed OK.')
+        if dialog.message == "The print window opened":
+            self.printing = True
+        else:
+            self.events.append(f'A pop-up said: "{dialog.message}". You pressed OK.')
         dialog.accept()
 
     def _download(self, download) -> None:
@@ -237,7 +258,10 @@ class Desk:
     def show(self, tool: str, args: dict, before: tuple[int, str] | None = None) -> list[dict]:
         self._open_waiting()
         self._drop_own_windows()
+        self._restart()
         self.step += 1
+        if self.step == self.seat.patience:
+            self.events.append("You have been at this for a while. You are tired of it, and you would like to stop soon.")
         words = [text(w) for w in self.events]
         self.events = []
         if not self.pages:
@@ -247,12 +271,104 @@ class Desk:
         image = page.screenshot(type="jpeg", quality=75, path=self.out / shot)
         state = self._state(page)
         at = urlsplit(page.url)
+        paper = self._print_window(page, at.path) if self.printing else []
+        self._keep_preview(page, at.path, state["hash"])
+        self._keep_marks(page, at.path)
         self.log(tool=tool, args=args, shot=shot, page=at.path, windows=len(self.pages), title=state["title"], hash=state["hash"],
-                 changed=before is None or at.path.endswith(".pdf") or  # a PDF has no text to compare
+                 changed=before is None or bool(paper) or at.path.endswith(".pdf") or  # a PDF has no text to compare
                   before != (len(self.pages), state["hash"]), **{k: v for k, v in self.hidden.items() if v})
         (self.out / "pages.jsonl").open("a", encoding="utf-8").write(json.dumps({"step": self.step, "text": state["text"]}, ensure_ascii=False) + "\n")
-        self.hidden = {"blocked": [], "errors": [], "desk_errors": []}
-        return [*words, {"type": "image", "data": base64.b64encode(image).decode(), "mimeType": "image/jpeg"}]
+        self.hidden = {"blocked": [], "errors": [], "desk_errors": [], "slipped": []}
+        seen = self._as_seen(self._with_pointer(image))
+        return [*words, *paper, {"type": "image", "data": base64.b64encode(seen).decode(), "mimeType": "image/jpeg"}]
+
+    def _print_window(self, page, path: str) -> list[dict]:
+        """The print window as a browser shows it: the sheets that will come out of the printer."""
+        import pymupdf
+
+        try:
+            pdf = self.context.request.get(page.url).body() if path.endswith(".pdf") else page.pdf(prefer_css_page_size=True)
+            with pymupdf.open(stream=pdf, filetype="pdf") as doc:
+                count, sheets = len(doc), [doc[i].get_pixmap(dpi=80).tobytes("jpeg") for i in range(min(2, len(doc)))]
+        except Exception as exc:
+            self.hidden["desk_errors"].append(f"the print window has no picture: {type(exc).__name__}: {str(exc)[:200]}")
+            return [text("The print window opened. You pressed Print, and your printer printed this page.")]
+        first = f", the first {len(sheets)} of them here" if count > len(sheets) else ""
+        return [text(f"The print window opened in front of the page and showed what will be printed: {count} sheet{'s' * (count != 1)}{first}. "
+                     "You pressed Print, and your printer printed it. After that you see the screen again."),
+                *({"type": "image", "data": base64.b64encode(self._as_seen(s)).decode(), "mimeType": "image/jpeg"} for s in sheets)]
+
+    def _with_pointer(self, image: bytes) -> bytes:
+        """The picture with the mouse pointer on it, so that a click that slipped can be seen to have slipped."""
+        if self.pointer is None:
+            return image
+        from PIL import Image, ImageDraw
+
+        out = io.BytesIO()
+        with Image.open(io.BytesIO(image)) as picture:
+            x, y = self.pointer
+            ImageDraw.Draw(picture).polygon([(x + dx, y + dy) for dx, dy in _ARROW], fill="white", outline="black")
+            picture.save(out, "JPEG", quality=80)
+        return out.getvalue()
+
+    def _keep_marks(self, page, path: str) -> None:
+        """What the app points at on a paper being checked, for the report."""
+        paper = re.fullmatch(r"/review/[^/]+/([0-9a-f]{16})", path)
+        if not paper:
+            return
+        try:
+            entry = {"step": self.step, "doc": paper.group(1), "marks": marks_on(page.content())}
+        except Exception as exc:
+            self.hidden["desk_errors"].append(f"the page's marks weren't kept: {type(exc).__name__}: {str(exc)[:200]}")
+            return
+        with open(self.out / "marks.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    def _keep_preview(self, page, path: str, state: str) -> None:
+        """A brief looked at or printed before it is saved is kept as its printed pages, for the doctor who reads it."""
+        printed, self.printing = self.printing, False
+        if not re.fullmatch(r"/briefs/[^/]+/preview", path) or not (printed or state != self.kept):
+            return
+        try:
+            page.pdf(path=self.out / ("printed.pdf" if printed else "previewed.pdf"), prefer_css_page_size=True)
+            self.kept = state
+        except Exception as exc:
+            self.hidden["desk_errors"].append(f"the preview wasn't kept: {type(exc).__name__}: {str(exc)[:200]}")
+
+    def _restart(self) -> None:
+        """The computer restarts on its own, once, a few actions into checking a paper."""
+        if "restart" not in self.trouble or not self.pages:
+            return
+        self.checking += re.match(r"/review/.+/.+", urlsplit(self.pages[-1].url).path) is not None
+        if self.checking < RESTART_AFTER:
+            return
+        self.trouble.discard("restart")
+        self.log(tool="restart", page=urlsplit(self.pages[-1].url).path)
+        self.proc.kill()
+        self.proc.wait(10)
+        for page in list(self.pages):
+            page.close()
+        self.events = ["The screen went black: the computer restarted by itself to finish an update. It is on again, and every window is closed."]
+
+    def _as_seen(self, image: bytes) -> bytes:
+        """The picture as this person's eyes get it; the one in `shots` stays sharp."""
+        if not self.seat.blur:
+            return image
+        from PIL import Image, ImageFilter
+
+        out = io.BytesIO()
+        Image.open(io.BytesIO(image)).filter(ImageFilter.GaussianBlur(self.seat.blur)).save(out, "JPEG", quality=80)
+        return out.getvalue()
+
+    def _at(self, args: dict, click: bool = False) -> tuple[float, float]:
+        """The point of the page under a point of the picture; a shaking hand may click beside it."""
+        x, y = args["x"], args["y"]
+        if click and self.hand.random() < self.seat.slips:
+            dx, dy = (self.hand.choice((-1, 1)) * self.hand.randint(18, 40) for _ in range(2))
+            x, y = min(max(x + dx, 0), self.seat.width - 1), min(max(y + dy, 0), self.seat.height - 1)
+            self.hidden["slipped"].append(f"{x},{y}")
+        self.pointer = (x, y)
+        return x / self.seat.zoom, y / self.seat.zoom
 
     @staticmethod
     def _state(page) -> dict:
@@ -301,7 +417,7 @@ class Desk:
         return self.show("look", args)
 
     def do_click(self, args):
-        out = self.act("click", args, lambda p: p.mouse.click(args["x"], args["y"]))
+        out = self.act("click", args, lambda p: p.mouse.click(*self._at(args, click=True)))
         if self.pages:
             try:
                 options = self.pages[-1].evaluate(_LIST_JS)
@@ -312,11 +428,11 @@ class Desk:
         return out
 
     def do_hover(self, args):
-        return self.act("hover", args, lambda p: p.mouse.move(args["x"], args["y"]))
+        return self.act("hover", args, lambda p: p.mouse.move(*self._at(args)))
 
     def do_scroll(self, args):
         def roll(p):
-            p.mouse.move(args["x"], args["y"])
+            p.mouse.move(*self._at(args))
             p.mouse.wheel(0, args["amount"])
 
         return self.act("scroll", args, roll)
@@ -336,7 +452,7 @@ class Desk:
             elif low in _CLOSE:
                 self._shut(p)
             elif low == "control+p":
-                self.events.append("The print window opened, and your printer printed this page.")
+                self.printing = True
             elif re.fullmatch(r"alt\+[a-z0-9]", low):
                 p.evaluate(_SHORTCUT_JS, low[-1])
             else:
@@ -377,10 +493,25 @@ class Desk:
         if path.suffix.lower() == ".pdf":
             import pymupdf
 
+            said = "You look at it, and put it away again."
             with pymupdf.open(path) as doc:
+                if doc.needs_pass:  # the person knows it and types it
+                    doc.authenticate(next(p.locked for p in PAPERS.values() if p.file_name == path.name and p.locked))
+                    said = "It asks for its password. You type it, look at the paper, and put it away again."
                 shown = [doc[i].get_pixmap(dpi=90).tobytes("png") for i in range(min(4, len(doc)))]
-            return [text("You look at it, and put it away again."),
+            return [text(said),
                     *({"type": "image", "data": base64.b64encode(b).decode(), "mimeType": "image/png"} for b in shown)]
+        if path.suffix.lower() in (".jpg", ".heic"):
+            from PIL import Image
+            from pillow_heif import register_heif_opener
+
+            register_heif_opener()
+            photo = io.BytesIO()
+            with Image.open(path) as image:
+                image.thumbnail((1000, 1000))
+                image.convert("RGB").save(photo, "JPEG", quality=80)
+            return [text("You look at the photo, and put it away again."),
+                    {"type": "image", "data": base64.b64encode(photo.getvalue()).decode(), "mimeType": "image/jpeg"}]
         if path.suffix.lower() in (".txt", ".md", ".csv", ".json", ".toml"):
             return [text(path.read_text(encoding="utf-8", errors="replace")[:4000])]
         return [text("The computer doesn't know how to open that file.")]
@@ -395,7 +526,7 @@ class Desk:
     def do_ask_for_help(self, args):
         self.step += 1
         self.log(tool="ask_for_help", args=args)
-        return [text(self.world.person.helper)]
+        return [text(sitter(self.world.person, self.visit).helper)]
 
     def do_note(self, args):
         self.log(tool="note", text=args["text"])
@@ -414,6 +545,17 @@ class Desk:
         self.log(tool="end", how=how, args=args)
         (self.out / "end.json").write_text(json.dumps({"how": how, **args}, ensure_ascii=False, indent=1), encoding="utf-8")
         self.close()
+
+
+def printed(pdf: Path, most: int = 8) -> list[dict]:
+    """A PDF as the pages somebody was handed."""
+    import pymupdf
+
+    with pymupdf.open(pdf) as doc:
+        shown = [doc[i].get_pixmap(dpi=100).tobytes("png") for i in range(min(most, len(doc)))]
+        more = len(doc) - len(shown)
+    return [text(f"{len(shown)} printed pages" + (f", and {more} more behind them that you have no time for." if more else ".")),
+            *({"type": "image", "data": base64.b64encode(b).decode(), "mimeType": "image/png"} for b in shown)]
 
 
 def serve(call, lines, write) -> None:
@@ -448,8 +590,8 @@ def serve(call, lines, write) -> None:
 
 
 def main(argv: list[str]) -> int:
-    closed = "--closed" in argv
-    base, visit, out = (a for a in argv if a != "--closed")
+    closed, paper = "--closed" in argv, "--paper" in argv
+    base, visit, out = (a for a in argv if a not in ("--closed", "--paper"))
     stdout = sys.stdout.buffer
 
     def write(msg: dict) -> None:
@@ -457,6 +599,10 @@ def main(argv: list[str]) -> int:
         stdout.flush()
 
     lines = (raw.decode("utf-8", "replace") for raw in sys.stdin.buffer)
+    if paper:  # somebody who holds a printed paper, and no computer
+        pages = printed(Path(base))
+        serve(lambda name, _args: pages if name == "look" else [text("You have only the printed pages. `look` shows them.")], lines, write)
+        return 0
     if closed:
         serve(lambda _name, _args: [text("The program is closed.")], lines, write)
         return 0
