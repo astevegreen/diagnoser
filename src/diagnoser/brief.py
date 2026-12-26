@@ -670,7 +670,7 @@ def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int],
     # `until`: a planned course's last day in the range it is in today; None without a plan, or when a logged stop ends it first.
     # `taking_since`: when an earlier dose of it began, if it was taken without a break up to this one, which began on `since`.
     # `dose_before`: the dose it had until its last change, when that was in the last `CHANGED_MONTHS` months.
-    rows = [{"name": i["name_entered"], "kind": i["kind"], "dose": _dose(p), "since": p["start_date"] or "date unknown",
+    rows = [{"name": i["name_entered"], "kind": i["kind"], "dose": _dose(p), "since": p["start_date"] or NO_START,
              "taking_since": _taking_since(p, i["earlier"]), "dose_before": _dose_before(p, i["earlier"], today),
              "until": regimen.planned_last_day(p)} for i in items if i["state"] == "current" for p in [i["piece"]]]
     out = _section(rows, None)
@@ -688,6 +688,7 @@ def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int],
     return out
 
 
+NO_START = "start date not given"
 NO_MEDICINES = "No medicine is on the patient's list as taken now, and the patient hasn't confirmed that none is."
 
 
@@ -706,7 +707,7 @@ def _taking_since(piece: dict, earlier: list[dict]) -> str | None:
     """When the run of doses before `piece` began (`regimen.Log.unbroken`), or None when that says no more than its own start."""
     if not earlier or (earlier[0]["start_date"], earlier[0]["start_precision"]) == (piece["start_date"], piece["start_precision"]):
         return None
-    return earlier[0]["start_date"] or "date unknown"
+    return earlier[0]["start_date"] or NO_START
 
 
 def _dose_before(piece: dict, earlier: list[dict], today: str) -> str | None:

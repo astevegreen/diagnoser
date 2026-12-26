@@ -454,7 +454,7 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         _write(root, log, profile, machine, [ev])
         return "med_started"
     if action == "change":
-        day, precision = _date(form, "date", "today")
+        day, precision = _date(form, "date", "unknown")  # never the day it was typed in, which the brief would print as "since"
         dose = _dose(form)
         if all(v is None for v in dose.values()):
             raise UserError("give the new dose")
