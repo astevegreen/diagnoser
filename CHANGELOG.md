@@ -46,6 +46,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 - **A medicine taken every few weeks:** "How often" now also offers every two weeks, every four weeks and once a month.
 - **"Confirm: nothing is being taken"** is offered only when the list is empty and your papers name no medicine that is still waiting to be sorted out.
 - **Converted results on Trends** no longer show more decimals than the paper printed: a creatinine of 76 umol/L reads 0.86 mg/dL, not 0.859712.
+- **A longer symptom is printed whole.** On the brief, an issue's name and where it is go on to a second line instead of being cut at the edge of the column.
 - **"Still to be done"** is the new name of "Open loops" on the brief. In the preview, each line has "Already done? Take it off this list", which leads to its **Done** button on Trends.
 - **A bigger Print button** on the brief's preview, and a line after you press it that says the print window should be open. The main button of each step on Medications and Review is bigger too.
 - **Undo a stop.** After **Stop it** on Medications, the message that it is saved has **Undo the stop**, which puts the medicine back as it was.

@@ -720,12 +720,12 @@ def test_long_doses_wrap_and_print_whole_on_as_many_pages_as_they_need_with_edge
     assert all("".join(r["dose"].split()) in flat for r in rows)
 
 
-def test_only_a_medications_name_and_dose_and_a_labs_flag_wrap(bfx):
+def test_only_an_issues_name_and_place_a_medications_name_and_dose_and_a_labs_flag_wrap(bfx):
     _long_doses(bfx, n=1)
     html = brief.render_html(_assemble(bfx))
     assert f'<td class="full">1 drop twice a day, {LONG_DOSE}</td>' in html and '<td class="full">Aaa item 0</td>' in html
     s = _assemble(bfx)["sections"]
-    assert html.count('class="full"') == 2 * len(s["medications"]["rows"]) + len(s["labs"]["rows"])
+    assert html.count('class="full"') == 2 * len(s["issues"]["rows"]) + 2 * len(s["medications"]["rows"]) + len(s["labs"]["rows"])
 
 
 @NEEDS_EDGE

@@ -6,7 +6,7 @@
 <title>Brief {{ brief.profile }} {{ brief.generated | day_words }}</title>
 <style>
 /* One Letter page; the content box (190 x 257 mm) also fits A4. A medication's name and dose,
-   a lab's flag, everything of an allergy and an issue's history line wrap, so none is ever cut off; the questions wrap too; every other cell is one line, cut with an ellipsis when it is too long.
+   a lab's flag, everything of an allergy, an issue's name and place, and its history line wrap, so none is ever cut off; the questions wrap too; every other cell is one line, cut with an ellipsis when it is too long.
    `render` picks the type size and the row caps that keep it to one page, unless the current medicines and allergies need more. */
 @page { size: Letter; margin: 12mm 12mm 10mm 12mm; }
 * { box-sizing: border-box; }
@@ -129,7 +129,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <table>{{ cols([35, 15, 12, 12, 26]) }}
     <tr><th>Issue</th><th>Site</th><th>Onset</th><th>Status</th><th>Recent severity (0-10)</th></tr>
     {% for r in sec.rows %}
-    <tr><td>{{ r.title }}</td><td>{{ r.body_site or "" }}</td><td>{{ r.onset | day_words or "" }}</td><td>{{ r.status or "" }}</td><td>{{ r.severities | join(", ") }}</td></tr>
+    <tr><td class="full">{{ r.title }}</td><td class="full">{{ r.body_site or "" }}</td><td>{{ r.onset | day_words or "" }}</td><td>{{ r.status or "" }}</td><td>{{ r.severities | join(", ") }}</td></tr>
     {% set h = r.history %}
     {% if h and (h.choices or h.yes or h.no or h.not_sure) %}
     <tr class="history"><td colspan="5" class="full"><b>History:</b>
@@ -163,7 +163,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 {% endif %}
 {% endif %}
   {% if sec.rows %}
-  <table>{{ cols([21, 10, 8, 8, 9, 16, 18, 10]) }}
+  <table>{{ cols([20, 10, 8, 8, 9, 15, 20, 10]) }}
     <tr><th>Test</th><th>Date</th><th>Value</th><th>Unit</th><th>Range</th><th>Flag</th><th>Earlier</th><th>Page</th></tr>
     {% for r in sec.rows %}
     <tr><td>{{ r.name }}{% if r.specimen %} ({{ r.specimen }}){% endif %}</td><td>{{ r.day | day_words or "" }}</td><td>{{ r.value }}</td><td>{{ r.unit }}</td><td{% if view == "set" %} class="full"{% endif %}>{{ r.range }}</td><td class="full">{{ [r.flag, r.shown] | select | join("; ") }}</td><td>{{ r.prior | map("day_words") | join("; ") }}</td><td>{{ r.cite or "" }}</td></tr>

@@ -191,6 +191,39 @@ def test_print_is_big_and_the_buttons_and_the_line_stay_off_the_paper(fx, c):
     assert "data-printed" not in brief.render_html(brief.current(fx.data_root, fx.ctx.cache_db, "pa"))
 
 
+@pytest.mark.skipif(brief.find_edge() is None, reason="needs Microsoft Edge")
+@pytest.mark.slow
+def test_edge_prints_the_preview_without_its_buttons_or_the_line(fx, c, tmp_path):
+    import pymupdf
+
+    write_demo_history(fx)
+    run_rebuild(fx.ctx, fx.cfg)
+    html = c.get("/briefs/pa/preview").text
+    page = tmp_path / "preview.html"
+    page.write_text(html.replace("data-printed hidden", "data-printed"), encoding="utf-8")  # as after a press
+    brief.html_to_pdf(page, tmp_path / "preview.pdf")
+    with pymupdf.open(tmp_path / "preview.pdf") as doc:
+        text = " ".join(" ".join(p.get_text() for p in doc).split())
+    assert "Still to be done" in text and "Repeat the lipid panel" in text
+    assert not any(words in text for words in ("print window", "Save as PDF", "Already done?"))
+
+
+@pytest.mark.skipif(brief.find_edge() is None, reason="needs Microsoft Edge")
+@pytest.mark.slow
+def test_a_long_symptom_is_printed_to_its_last_word(fx, c):
+    import pymupdf
+
+    title = "Felt dizzy when standing up, three mornings this week, when I stand up"
+    place = "back of the head and down both sides of the neck, worse on the left"
+    r, html = _post(c, "/issues/pa", action="create", title=title, body_site=place)
+    assert r.status_code == 303, html
+    run_rebuild(fx.ctx, fx.cfg)
+    pdf, _counts = brief.render(fx.cfg, fx.ctx.cache_db, "pa")
+    with pymupdf.open(pdf) as doc:
+        flat = "".join(doc[0].get_text().split())
+    assert "".join(title.split()) in flat and "".join(place.split()) in flat, flat
+
+
 # ---- a run that read nothing ----------------------------------------------------------------
 
 
