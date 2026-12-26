@@ -983,7 +983,7 @@ def test_review_wrong_person_banner_and_candidate_date_prompt(ofx):
 
     client = _client(ofx)
     html = client.get(f"/review/pa/{doc}").text
-    assert 'id="wrong-person"' in html and "profile pb" in html and "pa" in html
+    assert 'id="wrong-person"' in html and "another person's name (Averlyn Samplewood)" in html
     assert 'id="candidate-dates"' in html
     assert 'value="2025-03-14"' in html and 'value="2025-03-16"' in html
 

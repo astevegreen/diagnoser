@@ -1925,7 +1925,7 @@ def create_app(state: ServeState) -> FastAPI:
         try:
             suggested = _mappings_model(cfg)["suggested"] if cfg is not None and cfg.data_root else []
             confirmed = normalize.load_map(cfg.data_root) if cfg is not None and cfg.data_root else {}
-        except (UserError, OSError):  # the LOINC map page says what is wrong with the map
+        except (UserError, OSError, sqlite3.OperationalError):  # the LOINC map page says what is wrong with the map; an older cache lacks a table
             suggested, confirmed = [], {}
         rows = trends.not_charted(conn, profile, suggested, confirmed)
         used = {r["suggestion"]["key"] for r in rows if r["suggestion"]}

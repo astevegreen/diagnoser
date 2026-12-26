@@ -219,7 +219,10 @@ def not_charted(conn: sqlite3.Connection, profile: str, suggested: list[dict], c
         (profile,),
     ).fetchall()
     offers = {s["key"]: s for s in suggested}
-    others = lab_names.other_samples(conn) if any(r["loinc"] is None for r in rows) else set()
+    try:
+        others = lab_names.other_samples(conn) if any(r["loinc"] is None for r in rows) else set()
+    except sqlite3.OperationalError:  # a cache from before one of its tables: until the next rebuild, no `(none)` entry reaches a row
+        others = {r["doc_id"] for r in rows}
 
     def why(r: sqlite3.Row) -> tuple[list[str], dict | None]:
         if r["value_num"] is None:
