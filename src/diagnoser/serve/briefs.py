@@ -30,6 +30,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 from diagnoser import allergy_log, brief, brief_agent, gates, older_imports, papers_left
 from diagnoser.errors import GateRefused, UserError
@@ -242,7 +243,7 @@ def router(state) -> APIRouter:
         return RedirectResponse(f"/briefs?profile={profile}&msg={msg}#{at}", status_code=303)
 
     @r.get("/briefs")
-    async def briefs_page(request: Request, profile: str = "", msg: str = ""):
+    def briefs_page(request: Request, profile: str = "", msg: str = ""):
         cfg = _load(state)
         tokens = tokens_of(cfg)
         resp = _page(request, cfg, _resolve_profile(request, tokens, profile), message=MESSAGES.get(msg))
@@ -262,7 +263,7 @@ def router(state) -> APIRouter:
             msg = allergy_log.act(cfg.data_root, profile, typed, cfg.machine_id)
         except (UserError, OSError) as exc:
             why = f"{exc}." if isinstance(exc, UserError) else "the event file couldn't be written. Try again."
-            return _page(request, cfg, profile, 422, error=f"Allergies couldn't be saved: {why}",
+            return await run_in_threadpool(_page, request, cfg, profile, 422, error=f"Allergies couldn't be saved: {why}",
                          allergy_typed=typed if typed.get("action") == "add" else {})
         _auto_rebuild(state, cfg)
         return _back(profile, form, msg, "allergies")
@@ -288,7 +289,7 @@ def router(state) -> APIRouter:
                 msg = "brief_questions_saved"
         except (UserError, OSError) as exc:
             why = f"{exc}." if isinstance(exc, UserError) else "the file couldn't be written. Try again."
-            return _page(request, cfg, profile, 422, error=f"Questions couldn't be saved: {why}",
+            return await run_in_threadpool(_page, request, cfg, profile, 422, error=f"Questions couldn't be saved: {why}",
                          **{} if action in ("set_aside", "earlier") else {"questions_text": raw_str})
         return _back(profile, form, msg, "questions")
 
@@ -315,8 +316,6 @@ def router(state) -> APIRouter:
 
     @r.post("/briefs/{profile}/render")
     async def brief_render(request: Request, profile: str):
-        from starlette.concurrency import run_in_threadpool
-
         cfg = _load(state)
         if cfg is None or not cfg.data_root or profile not in tokens_of(cfg):
             return missing()
@@ -325,30 +324,30 @@ def router(state) -> APIRouter:
         asked = form.get("view")
         today = date.today().isoformat()  # one day for the folder and the redirect, even across midnight
 
-        def failed(why: str):
-            return _page(request, cfg, profile, 422, error=f"The brief couldn't be saved: {why}")
+        async def failed(why: str):
+            return await run_in_threadpool(_page, request, cfg, profile, 422, error=f"The brief couldn't be saved: {why}")
 
         if "questions" not in hidden and brief_agent.for_page(cfg.data_root, profile, today)["waiting"]:
-            return failed("you wrote or got some of its questions on an earlier day. Under Still want to ask these? below, "
+            return await failed("you wrote or got some of its questions on an earlier day. Under Still want to ask these? below, "
                           "keep or remove each one, then save the brief again.")
         try:
             view = brief.check_view(asked if isinstance(asked, str) else None)
         except UserError as exc:
-            return failed(f"{exc}.")
+            return await failed(f"{exc}.")
         try:
             # The brief carries the name and date of birth, so the encryption check runs as for `brief render`.
             gates.check_encryption(state.ctx, cfg, what="Save the brief")
         except GateRefused as exc:
-            return failed(f"{exc}.")
+            return await failed(f"{exc}.")
         if not state.run_lock.acquire(blocking=False):  # not while Update database or a setup task writes
-            return failed("another task is running. Wait a moment and try again.")
+            return await failed("another task is running. Wait a moment and try again.")
         try:
             await run_in_threadpool(brief.render, cfg, state.ctx.cache_db, profile, today, None, hidden, view)
         except UserError as exc:
-            return failed(f"{exc}.")
+            return await failed(f"{exc}.")
         except OSError as exc:
             state.log(exc)
-            return failed("a file couldn't be written. Try again.")
+            return await failed("a file couldn't be written. Try again.")
         finally:
             state.run_lock.release()
         return RedirectResponse(f"/briefs/{profile}/{today}?saved=1", status_code=303)

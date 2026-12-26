@@ -626,3 +626,15 @@ def test_the_page_says_that_a_file_that_is_gone_could_not_be_checked(fx, client)
     assert "couldn't be checked" in _box(client) and WARNING in client.get("/briefs/pa/preview").text
     assert _press(client, "I checked these allergies").status_code == 303
     assert "couldn't be checked" not in _box(client) and WARNING not in client.get("/briefs/pa/preview").text
+
+
+def test_an_allergy_shown_above_is_not_said_to_be_missing(fx, client):
+    """The only line of the file waits by itself, so nothing is left for the list of a file that is gone."""
+    path = _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    _settle(fx, "file")
+    _correct(fx, path, **{"allergy-0-reaction": "Hives and worse", "allergy-0-severity": ""})
+    _lose(fx)
+    assert _imp(fx).waiting and not _imp(fx).unsure_rows
+    box = " ".join(unescape(re.sub(r"<[^>]+>", " ", _box(client))).split())
+    said = "No other allergy that needs checking was recorded from it, but the file may hold one."
+    assert box.index("Recorded: Penicillin") < box.index(said) and "No allergy that needs checking" not in box

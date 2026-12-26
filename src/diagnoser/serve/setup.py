@@ -402,6 +402,12 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             doc_ids, batch = setup_page.select_extract_candidates(
                 cfg, file_type=chosen_type, batch_limit=chosen_limit, text_as_note=chosen_note
             )
+            if not has_key and chosen_type == "all" and preview.ready_pdf and not batch.ready_pdf and batch.total_ready:
+                # A batch that needs no key, while a PDF waits for one: the page can't offer "All", so it names the kind this batch holds.
+                chosen_type = "csv" if batch.ready_csv else "text"
+                doc_ids, batch = setup_page.select_extract_candidates(
+                    cfg, file_type=chosen_type, batch_limit=chosen_limit, text_as_note=chosen_note
+                )
             plan = setup_page.extract_plan(cfg, doc_ids, text_as_note=chosen_note, model=transcribe.DEFAULT_MODEL)
             waits = None if preview.total_ready else setup_page.waits_on_inventory(preview)
             if not (preview.total_ready or authors["undecided"] or authors["to_check"] or waits):
