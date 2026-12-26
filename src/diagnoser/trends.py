@@ -354,9 +354,11 @@ def plain(text: str) -> str:
 def _add_strip(fig, loinc: str, periods: list[dict], first: str, last: str, row: int = 2) -> None:
     import plotly.graph_objects as go
 
+    from diagnoser import regimen
+
     signal = {signals.fold(i) for s in signals.TABLE if loinc in s.loincs for i in s.ingredients}
     for p in periods:
-        dose = plain(f" {p['dose_amount']:g} {p['dose_unit'] or ''}".rstrip()) if p["dose_amount"] is not None else ""
+        dose = plain(f" {regimen.number_text(p['dose_amount'])} {p['dose_unit'] or ''}".rstrip()) if p["dose_amount"] is not None else ""
         name = plain(p["name_entered"])
         hover = (f"{name}{dose}<br>from {_when(p['start_date'], p['start_precision'])} to "
                  f"{_when(p['stop_date'], p['stop_precision']) if p['stop_precision'] else 'now (still taken)'}"

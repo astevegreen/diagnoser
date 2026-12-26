@@ -5,6 +5,12 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 ## [Unreleased]
 
 - **One Add new papers button** at the top of Home and on Review. It looks in your papers folders, shows each new file by name and what would happen to it, and leads on to Review.
+- **A paper's medicines beside your list.** After you verify a paper that names medicines, Diagnoser shows each line as it was read, with the picture of the paper where it has one, beside the medicines on your list. For each line you say what it is for you: I take this now, My dose changed, I stopped this, It's already on my list, or Leave my list as it is.
+  - Diagnoser suggests no answer. It says only when a line is word for word the same as your list, and folds those lines together. Compare each line with the picture first, because the reading can be wrong. A line that was marked on Review shows its mark here too.
+  - You see what will change before it is saved, on a button that says it in full. A dose change keeps the day you first started. If your list, the paper or the day changes before you press it, nothing is saved, and the page shows what the button would save now.
+  - Press **Do this later** at any time. What you answered is saved, and the rest waits on Home and on Medications, under "Medicines your papers name". At the end the page lists what changed, also when the paper was corrected since, and "Papers already settled" on Medications leads back to it.
+  - This replaces the questions about papers under "Differences to sort out" on Medications, with their Add, Link and Dismiss. Papers you verified before this version are listed there too, and one button leaves your list as it is for all of them.
+- **Doses are written in full** on Medications and everywhere else: 1000000 units, not 1e+06 units.
 - **Review says when a printed line may have been left out.** On digital PDFs it lists lines that look like results but weren't read, and marks a result whose printed range differs from the one read. Scans and photos can't be checked this way.
 - **Easier to read, in plainer words.** Pick Normal, Large or Extra large text beside Appearance. Many headings and messages now say what they mean instead of using technical words.
 - **A new front page for families**, and a guide for whoever helps someone set Diagnoser up.

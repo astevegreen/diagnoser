@@ -614,16 +614,17 @@ def run_import(root: Path, machine: str) -> PhoneReport:
         if scrub is None:
             scrub = Scrubber.from_identities(root / "private" / "identities.json")
         try:
-            evs = to_events(resp, items, scrub)
-            if evs[0]["kind"] in regimen.EVENT_KINDS and not _fits(root, resp["profile"], evs, machine):
-                evs = to_events(resp, items, scrub, hold=True)
+            with events.WRITE:  # the page may be saving a change to the same list
+                evs = to_events(resp, items, scrub)
+                if evs[0]["kind"] in regimen.EVENT_KINDS and not _fits(root, resp["profile"], evs, machine):
+                    evs = to_events(resp, items, scrub, hold=True)
+                for ev in evs:
+                    events.append(root, resp["profile"], machine, ev)
         except _Bad as exc:
             rep.quarantined += 1
             rep.problems.append(f"{rid}: quarantined, {exc}")
             _put(rep, path, quarantine, rid, rid)
             continue
-        for ev in evs:
-            events.append(root, resp["profile"], machine, ev)
         rep.events += len(evs)
         if any(ev["kind"] == "phone_unmatched" for ev in evs):
             rep.queued += 1

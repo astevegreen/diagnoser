@@ -63,13 +63,13 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
-from diagnoser import body_scans, cultures, docname, events, gates, home_readings, markdown_view, microbiome, score_charts, skipped, test_numbers, verifylock, vital_signs
+from diagnoser import body_scans, cultures, docname, events, gates, home_readings, markdown_view, microbiome, paper_medicines, score_charts, skipped, test_numbers, verifylock, vital_signs
 from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.dates import is_iso_day, local_day
 from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
-from diagnoser.serve import banner_links
+from diagnoser.serve import banner_links, paper_meds
 from diagnoser.serve import tour as _tour
 from diagnoser.serve import upkeep
 from diagnoser.serve.dashboard import backup_due
@@ -217,8 +217,6 @@ MESSAGES = {
     "auto_lookup_off": ("ok", "Automatic medication name lookup is off. Names are only looked up when you press Look up medication names on Setup."),
     "med_planned": ("ok", "Planned dates saved. The item counts as current only inside them."),
     "med_plan_cleared": ("ok", "Planned dates taken away. The item counts as current until it is stopped."),
-    "rec_added": ("ok", "Added to the log, and the question is answered."),
-    "rec_linked": ("ok", "Linked: that name now counts as this item."),
     "med_renamed": ("ok", "Name saved. Its history, dates and links stay with it."),
     "rec_dismissed": ("ok", "Dismissed, with your reason kept."),
     "rec_confirmed": ("ok", "Confirmed: it is on the log, marked as taken from your records, and the suggestion is answered."),
@@ -264,11 +262,12 @@ MESSAGES = {
     "excludes_saved": ("ok", "Folder and pattern exclusions saved."),
     "missing_forgotten": ("ok", "Removed those missing file entries from the inventory."),
 }
+MESSAGES |= paper_medicines.MESSAGES
 # A medication save that raises a red flag says so after its own message (`medications.FLAGGED`).
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
     for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-              "med_renamed", "med_stop_undone", "rec_added", "rec_confirmed", "phone_mapped", "phone_mapped_once", "phone_added")
+              "med_renamed", "med_stop_undone", "rec_confirmed", "paper_added", "phone_mapped", "phone_mapped_once", "phone_added")
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _PICTURE_FIELD = re.compile(rf"pic-({DOC_ID})")
@@ -1491,7 +1490,12 @@ def create_app(state: ServeState) -> FastAPI:
                     state.log(exc)
                 _auto_rebuild(state, cfg)
                 msg_key = "revised" if ev["revision"] > 1 else "verified"
-                target = f"/review/next?msg={msg_key}" if review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)) else f"/review?msg={msg_key}"
+                if paper_meds.waits(state, cfg, profile, doc_id):  # its medicines beside the list, then the next paper
+                    target = f"{paper_meds.path(profile, doc_id)}?msg={'paper_verified' if msg_key == 'verified' else msg_key}"
+                elif review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)):
+                    target = f"/review/next?msg={msg_key}"
+                else:
+                    target = f"/review?msg={msg_key}"
                 if review.ruled_out(cfg.data_root, profile, doc_id):
                     target += f"&ruled={profile}/{doc_id}"
                 return RedirectResponse(target, status_code=303)
@@ -2593,13 +2597,14 @@ def create_app(state: ServeState) -> FastAPI:
                 mode=state.mode,
                 message=None,
                 error=reason,
+                error_prefix=paper_meds.error_prefix(exc),
                 enhance_sri=_enhance_integrity(),
                 nav=build_nav_context(state, request, cfg, model.get("profile", profile)),
                 **model,
             )
         _refresh_form(state, cfg)
         _auto_rebuild(state, cfg)
-        if form.get("action") in ("add", "rename", "reconcile_add", "reconcile_confirm"):
+        if form.get("action") in ("add", "rename", "reconcile_confirm"):
             _maybe_start_bg_med_lookup(state, cfg)
         if form.get("return_to") == "home":
             return RedirectResponse(f"/?profile={profile}&msg={msg}#dash-medications", status_code=303)
@@ -2743,6 +2748,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(briefs.router(state))
     app.include_router(possibilities.router(state))
     app.include_router(spotcheck.router(state))
+    app.include_router(paper_meds.router(state, _maybe_start_bg_med_lookup))
     app.include_router(results.router(state))
     app.include_router(timelines.router(state))
     app.include_router(genome.router(state))

@@ -111,6 +111,7 @@ import re
 import sqlite3
 from datetime import date as Date
 from datetime import timedelta
+from decimal import Decimal
 
 KINDS = ("rx", "otc", "vitamin", "supplement", "other")
 PRECISIONS = ("day", "month", "year", "unknown")
@@ -310,6 +311,12 @@ def check_frequency(freq) -> str | None:
     if "text" in freq and not isinstance(freq["text"], str):
         raise Skip("the frequency's text isn't text")
     return json.dumps(freq, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def number_text(n: float) -> str:
+    """A dose's number in full: 1234567 and 0.05, never 1.23457e+06."""
+    said = f"{Decimal(str(n)):f}"
+    return said.rstrip("0").rstrip(".") if "." in said else said
 
 
 def _amount(value):

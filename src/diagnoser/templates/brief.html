@@ -205,7 +205,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   {% if sec.stopped.more %}<div class="more">+{{ sec.stopped.more }} more stopped, not shown</div>{% endif %}
   {% endif %}
   {% if sec.open_reconciliation %}<div class="more">{{ sec.open_reconciliation }} difference{{ "" if sec.open_reconciliation == 1 else "s" }} between this list and the patient's papers {{ "is" if sec.open_reconciliation == 1 else "are" }} not checked yet</div>
-  {% if preview %}<p class="empty no-print">Check {{ "it" if sec.open_reconciliation == 1 else "them" }} under <a href="/medications?profile={{ brief.profile }}#reconcile">Differences to sort out on Medications</a>, and this line goes.</p>{% endif %}{% endif %}
+  {% if preview %}<p class="empty no-print">Check {{ "it" if sec.open_reconciliation == 1 else "them" }} on <a href="/medications?profile={{ brief.profile }}#paper-medicines">Medications</a>, under Medicines your papers name and Differences to sort out, and this line goes.</p>{% endif %}{% endif %}
 </section>
 {% endif %}
 

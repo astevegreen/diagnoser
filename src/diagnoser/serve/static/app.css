@@ -745,6 +745,17 @@ form.fuclose :where(input, select), form.maprow :where(input, select) { min-bloc
 .med-list > li > label { display: inline-flex; align-items: center; gap: var(--space-2); margin: 0 var(--space-2) 0 0; color: var(--ink); }
 .form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: var(--space-3) 0; }
 .form-actions > .muted { font-size: var(--text-sm); }
+/* A paper's medicine lines beside the list (paper_medicines.html): one answer per row, all of equal weight. */
+.review.beside-list { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.answer-list { list-style: none; padding: 0; margin: var(--space-3) 0; display: grid; gap: var(--space-2); max-inline-size: 34rem; }
+.answer-list form { margin: 0; }
+.answer-list :is(button, a.btn-link) { inline-size: 100%; justify-content: flex-start; text-align: start; overflow-wrap: anywhere; }
+.paper-words { font-weight: 600; overflow-wrap: anywhere; }
+fieldset.pick label.checkbox-row { min-block-size: 2.75rem; margin: 0; }
+fieldset.pick .date-pair { margin-inline-start: var(--space-5); }
+dl.change { display: grid; gap: var(--space-3); margin: var(--space-3) 0; }
+dl.change dt { color: var(--ink-2); font-size: var(--text-sm); }
+dl.change dd { margin: 0; font-size: var(--text-md); overflow-wrap: anywhere; }
 .past-meds { border-top: 1px solid var(--line); padding-top: var(--space-4); margin-top: var(--space-5); }
 .brief-sections fieldset { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-4) var(--space-3); }
 
@@ -802,7 +813,7 @@ details.add-person { margin-top: var(--space-4); border-top: 1px solid var(--lin
 /* ---- 16. Half screen and phone ------------------------------------------------------------ */
 @media (max-width: 960px) {
   main, main.wide, main.dashboard-main { padding-inline: var(--space-4); }
-  .review { grid-template-columns: 1fr; }
+  .review, .review.beside-list { grid-template-columns: 1fr; }
   .pages { position: static; max-block-size: none; }
   .grid { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); }
   .site-header-top, .site-search { padding-inline: var(--space-4); }

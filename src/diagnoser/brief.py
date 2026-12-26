@@ -113,7 +113,6 @@ import time
 import tomllib
 from collections.abc import Callable, Iterable
 from datetime import date
-from decimal import Decimal
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
@@ -677,17 +676,13 @@ def ranges_line(brief: dict) -> str:
 
 
 def _dose(p: dict) -> str:
-    """A period's dose and how often, whole. The Medications page's own text shortens an amount past six digits ("1e+06")
-    and has words only for the forms' choices, while the log takes any number of times a day or of days between."""
-    from diagnoser.regimen import FREQUENCIES
+    """A period's dose and how often, whole: the log takes any number of times a day or of days between."""
+    from diagnoser import regimen
 
-    def number(n: float) -> str:
-        said = f"{Decimal(str(n)):f}"
-        return said.rstrip("0").rstrip(".") if "." in said else said
-
+    number = regimen.number_text
     freq = json.loads(p["frequency"] or "{}")
     text = freq.pop("text", None)
-    often = next((label for label, choice in FREQUENCIES.items() if choice == freq), None)
+    often = next((label for label, choice in regimen.FREQUENCIES.items() if choice == freq), None)
     if not often and freq:
         often = f"{number(freq['per_day'])} times a day" if "per_day" in freq else f"every {number(freq['every_days'])} days"
     amount = None if p["dose_amount"] is None else number(p["dose_amount"])
@@ -1525,7 +1520,7 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
         if panels.stale(conn, root):  # a panel is one decision for everyone, so it may be in another profile's log
             raise UserError(PANELS_STALE)
         closed = followups.closed_in_files(root, profile, conn)
-        open_rec = len(reconcile.open_rows_conn(conn, root, profile))
+        open_rec = reconcile.open_count(conn, root, profile)
         if said is None:
             older = older_imports.load(root, profile)
             said = allergy_log.standing(root, profile, bool(paper_allergies(conn, profile, older)), older)
