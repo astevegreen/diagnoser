@@ -4,7 +4,7 @@
 {% block body %}
 <header class="page-head">
   <h1>Phone queue</h1>
-  <p class="page-lede">Quick notes to check, and what the phone sent about your medicines that still needs you. Nothing here changes your records until you say so.</p>
+  <p class="page-lede">Quick notes to check, and what the phone sent about your medicines and diaries that still needs you. Nothing here changes your records until you say so.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
@@ -15,6 +15,7 @@
 {% if not profile %}
 <section><p class="banner warn">No profile yet. <a href="/setup#add-person">Add a person on Setup</a>, then come back to this page.</p></section>
 {% else %}
+{% if diary %}<p class="banner warn">{{ diary | length }} diary entr{{ "y" if diary | length == 1 else "ies" }} from the phone can't be saved as sent. <a href="/diaries?profile={{ profile }}&amp;diary={{ diary[0].key }}#diary-held">Check {{ "it" if diary | length == 1 else "them" }} on Diaries</a>.</p>{% endif %}
 <section id="notes">
   <h2>Quick notes{% if notes %}: {{ notes | length }} waiting{% endif %}</h2>
   {% if notes %}

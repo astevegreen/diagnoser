@@ -4,13 +4,15 @@ The Form's `onFormSubmit` trigger (Apps Script in `phone/`) writes each response
 as `inbox/phone/<response_id>.json`:
 
     {"version": 1, "response_id": "...", "submitted_at": "2026-11-30T12:00:00Z",
-     "local_date": "2026-11-30", "email": "<the verified responder email>", "section": "...",
+     "local_date": "2026-11-30", "local_time": "07:00", "email": "<the verified responder email>", "section": "...",
      "profile": "<profile token>", "answers": {...}}
 
 `local_date` is the day in the script's time zone: what a date left empty means.
+`local_time` is the time there, what a diary entry with no date and time means.
 A response from an older script has none, and takes the UTC day.
 
-`section` is one of the Form's five sections, and each becomes events under
+`section` is one of the Form's five sections, or a diary's choice ("Bowel diary"), whose
+answers are keyed by their questions' titles (diary_form.py). Each becomes events under
 `events/<profile>/`, timed at `submitted_at`, carrying `via: "phone"` and the
 `response_id`:
 
@@ -105,7 +107,8 @@ responder may log for it.
 on a timer to fill each Form's dropdowns: the profile tokens, each profile's
 items that aren't stopped, and each profile's active issue titles
 (`issues.py`), so a check-in names its issue the way the replay matches it.
-It also holds the warning-sign boxes, the page's own list (`safety_rules.form_question`).
+It also holds the warning-sign boxes, the page's own list (`safety_rules.form_question`),
+and the questions of every diary (diary_form.py), the same for everyone.
 Its check-in choices start with the profile's own most used words
 (`issues.active_words`), screened like text typed on the page: a word with a
 listed identifier or the shape of one is left out, a masked one too, and every
@@ -128,7 +131,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from diagnoser import checkin_form, events, history_form, regimen, reminders, safety_rules
+from diagnoser import checkin_form, diaries, diary_form, events, history_form, regimen, reminders, safety_rules
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, RESPONSE_ID, phone_copies, phone_id
 from diagnoser.paths import atomic_write_text, nfc
@@ -140,7 +143,7 @@ ALIASES = ("mappings", "aliases.json")
 SECTIONS = ("checkin", "new_issue", "med_change", "confirm_list", "quick_note")
 NOTE = "phone_note"  # a quick note waiting on the Phone queue page
 CHANGES = {"start": "regimen_period_started", "dose": "regimen_dose_changed", "stop": "regimen_stopped"}
-PHONE_KINDS = ("checkin_logged", "issue_reported", "phone_unmatched", NOTE, *CHANGES.values(), "regimen_list_confirmed")
+PHONE_KINDS = ("checkin_logged", "issue_reported", "phone_unmatched", NOTE, *CHANGES.values(), "regimen_list_confirmed", diaries.LOGGED, diaries.HELD)
 OTHER = "other (type it)"
 EMPTY_LIST = "(nothing on the list)"
 QUARANTINE = "quarantine"
@@ -151,6 +154,7 @@ UNSCRUBBED = ("item", "other", "confirmed_items", "change", "date", "severity", 
 JOINED = ("character", "triggers")  # checkbox questions on a Form set up after Phase 3; an older Form sends text
 
 _TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z")
+_CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d", re.ASCII)
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _TEXT_MAX = 2000
 
@@ -162,6 +166,8 @@ class PhoneReport:
     queued: int = 0
     notes: int = 0  # quick notes waiting for the owner on the Phone queue page
     quarantined: int = 0
+    diaries_held: int = 0  # diary entries that can't be saved as they were sent, waiting on the Diaries page
+    unread_diary: int = 0  # diary entries with an answer that isn't one of the choices
     unread_signs: int = 0  # check-ins with a ticked warning sign that isn't one of the boxes
     left: int = 0
     events: int = 0
@@ -272,12 +278,14 @@ def parse(obj) -> dict:
         raise _Bad("response_id has characters a file name can't hold")
     if not _TS.fullmatch(obj["submitted_at"]):
         raise _Bad("submitted_at isn't a UTC timestamp")
-    if obj["section"] not in SECTIONS:
+    if obj["section"] not in SECTIONS and diary_form.by_choice(obj["section"]) is None:
         raise _Bad("unknown section")
     if not isinstance(obj.get("answers", {}), dict):
         raise _Bad("answers isn't an object")
     if "local_date" in obj and not _near(obj["local_date"], obj["submitted_at"][:10]):
         raise _Bad("local_date isn't the day it was submitted")
+    if "local_time" in obj and not (isinstance(obj["local_time"], str) and _CLOCK.fullmatch(obj["local_time"])):
+        raise _Bad("local_time isn't a time")
     return obj
 
 
@@ -453,6 +461,8 @@ def _scrubbed(answers: dict, scrub: Scrubber) -> dict:
 def to_events(resp: dict, items: _Items, scrub: Scrubber, hold: bool = False, not_empty=lambda: "") -> list[dict]:
     """The events one response becomes; raises _Bad. With `hold`, a medication change or list is queued whatever its names match.
     `not_empty()` is why a list with nothing on it can't be confirmed, or "": such an answer is queued too."""
+    if diary := diary_form.by_choice(resp["section"]):
+        return [diary_form.to_event(items.root, resp, diary, scrub)]
     a, ts, section = _scrubbed(resp.get("answers", {}), scrub), resp["submitted_at"], resp["section"]
     day = resp.get("local_date") or ts[:10]  # a response from before the script sent the local day has the UTC one
     base = {"via": "phone", "response_id": resp["response_id"]}
@@ -639,6 +649,12 @@ def run_import(root: Path, machine: str, cache_db: Path | None = None) -> PhoneR
         if any(ev["kind"] == NOTE for ev in evs):
             rep.notes += 1
             rep.problems.append(f"{rid}: a quick note, waiting on the Phone queue page")
+        if any(ev["kind"] == diaries.HELD for ev in evs):
+            rep.diaries_held += 1
+            rep.problems.append(f"{rid}: a diary entry can't be saved as it was sent; waiting on the Diaries page")
+        elif any(diary_form.unread_count(ev) for ev in evs):
+            rep.unread_diary += 1
+            rep.problems.append(f"{rid}: an answer in a diary entry isn't one of the choices; shown with the entry")
         if any(ev.get("signs_unread") for ev in evs):
             rep.unread_signs += 1
             rep.problems.append(f"{rid}: a ticked warning sign isn't one of the boxes, so no rule read it; shown with the check-in")
@@ -696,6 +712,7 @@ def write_choices(root: Path) -> Path | None:
             "checkin": checkin_form.choices_payload({p: v for p, v in active_systems(root).items() if p in tokens},
                                                     _own_words(root, tokens)),
             "body_systems": [s.label for s in history_form.SYSTEMS],  # the New issue section's choices
+            "diaries": diary_form.payload(),  # the sections `addDiaries` builds
             "reminders": reminders.due_days(root, tokens)}
     target = root / "inbox" / "form_choices.json"
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -717,6 +734,10 @@ def summary(rep: PhoneReport) -> str:
     )
     if rep.notes:
         line += f" {rep.notes} quick note(s) wait on the Phone queue page; none is on the log until you confirm it there."
+    if rep.diaries_held:
+        line += f" {rep.diaries_held} diary entry(ies) can't be saved as sent and wait on the Diaries page."
+    if rep.unread_diary:
+        line += f" {rep.unread_diary} diary entry(ies) have an answer that isn't one of the choices; the Diaries page shows it with the entry."
     if rep.unread_signs:
         line += (f" {rep.unread_signs} check-in(s) have a ticked warning sign that isn't one of the boxes, so no safety rule read it; "
                  "the Issues page shows it with the check-in.")

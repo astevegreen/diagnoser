@@ -10,6 +10,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
   - You can say that a day had none. A day you leave blank counts as "not recorded", never as none.
   - Each diary has a chart by day, and can be kept with an issue to show on its timeline.
   - The doctor brief counts the last 90 days of each diary, without your typed notes. You can leave it off.
+  - An entry can be sent from the phone's Google Form too. `docs/phone-form.md` has the steps; the script adds the questions. An entry that can't be saved as sent waits on the Diaries page with the reason.
   - A diary records and counts; it doesn't say what anything means. AI tools can't see it.
 - **The emergency words stand in large type at the top of Home.** They are the same words as beside each box where you type a symptom.
 - **Medications says that Diagnoser doesn't check whether medicines go together,** and to ask a pharmacist.

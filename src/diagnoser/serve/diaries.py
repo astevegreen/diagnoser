@@ -31,7 +31,7 @@ def router(state) -> APIRouter:
 
     r = APIRouter()
 
-    def _page(request: Request, cfg, profile: str, diary: diaries.Diary, status: int = 200, form: dict | None = None, correcting: str = "", **more):
+    def _page(request: Request, cfg, profile: str, diary: diaries.Diary, status: int = 200, form: dict | None = None, correcting: str = "", settling: str = "", **more):
         root = cfg.data_root
         chosen = _resolve_profile(request, [t for t, _ in _profiles(root)], profile)
         now, days = datetime.now(dates.LOCAL_ZONE), _period(request.query_params.get("days"))
@@ -41,6 +41,12 @@ def router(state) -> APIRouter:
             entries = book.of(diary)
             if correcting not in book.entries or book.entries[correcting].none or book.entries[correcting].diary.key != diary.key:
                 correcting = ""
+            if settling not in book.held or book.held[settling].diary.key != diary.key or book.held[settling].none:
+                settling = ""
+            if settling:
+                correcting = ""
+            if form is None and settling:
+                form = book.held[settling].form
             if form is None:
                 form = diaries.as_form(book.entries[correcting]) if correcting else {
                     "at_date": [now.date().isoformat()], "at_time": [f"{now:%H:%M}" if diary.span == diaries.MOMENT else ""]}
@@ -49,11 +55,12 @@ def router(state) -> APIRouter:
             linked = book.links.get(diary.key)
             model = {
                 "summary": made, "said": diaries.said(made) if made.entries else [], "newest": entries[:NEWEST], "older": entries[NEWEST:], "removed": book.of(diary, removed=True),
+                "held": [h for h in book.held.values() if h.diary.key == diary.key], "waiting": {d.key: sum(h.diary.key == d.key for h in book.held.values()) for d in diaries.DIARIES},
                 "kept": {d.key: len(book.of(d)) for d in diaries.DIARIES}, "unread": book.unread, "problem": events.problem(root, chosen),
                 "linked": next((i for i in mine if i["issue_id"] == linked), None),
                 "issues": sorted((i for i in mine if i["status"] == "active" or i["issue_id"] == linked), key=lambda i: i["title"].casefold()),
             }
-        resp = _render("diaries.html", status, mode=state.mode, profile=chosen, diaries=diaries.DIARIES, diary=diary, days=days, periods=PERIODS, form=form or {}, correcting=correcting,
+        resp = _render("diaries.html", status, mode=state.mode, profile=chosen, diaries=diaries.DIARIES, diary=diary, days=days, periods=PERIODS, form=form or {}, correcting=correcting, settling=settling,
                        today=now.date().isoformat(), text_max=diaries.TEXT_MAX, nav=build_nav_context(state, request, cfg, chosen),
                        **{"message": None, "error": None, "copies": 0, "asked": "", "undo": "", "undo_restores": False} | more, **model)
         if profile and profile == chosen:
@@ -61,12 +68,12 @@ def router(state) -> APIRouter:
         return resp
 
     @r.get("/diaries")
-    def diaries_page(request: Request, profile: str = "", diary: str = "", msg: str = "", undo: str = "", correct: str = ""):
+    def diaries_page(request: Request, profile: str = "", diary: str = "", msg: str = "", undo: str = "", correct: str = "", held: str = ""):
         cfg = _load(state)
         if cfg is None or not cfg.data_root:
             return RedirectResponse("/", status_code=303)
         undoes = msg in ("diary_saved", "diary_removed") and _EVENT_ID_RE.fullmatch(undo or "")
-        return _page(request, cfg, profile, diaries.by_key(diary) or diaries.DIARIES[0], correcting=correct, message=MESSAGES.get(msg) if msg.startswith("diary_") else None,
+        return _page(request, cfg, profile, diaries.by_key(diary) or diaries.DIARIES[0], correcting=correct, settling=held, message=MESSAGES.get(msg) if msg.startswith("diary_") else None,
                      undo=undo if undoes else "", undo_restores=msg == "diary_removed")
 
     @r.post("/diaries/{profile}/{key}")
@@ -87,7 +94,7 @@ def router(state) -> APIRouter:
             flat = {f"{k}:{n}": v for k, vs in form.items() for n, v in enumerate(vs) if k.startswith("f:")}
             typed = form if entry and (not flat or medications.shown_again(cfg.data_root, flat)) else {k: v for k, v in form.items() if not k.startswith("f:")} if entry else None
             target = "".join(form.get("entry_id", [])[:1])
-            return _page(request, cfg, profile, diary, 422, form=typed, correcting=target if action == "correct" else "", error=reason,
+            return _page(request, cfg, profile, diary, 422, form=typed, correcting=target if action == "correct" else "", settling="".join(form.get("held", [])[:1]) if action == "save" else "", error=reason,
                          copies=getattr(exc, "copies", 0), asked=target if action == "restore" else "")
         _auto_rebuild(state, cfg)
         undo = f"&undo={entry_id}" if msg in ("diary_saved", "diary_removed") else ""

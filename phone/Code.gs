@@ -21,6 +21,9 @@
  * It also fills the check-in's optional "Warning signs" checkboxes with the page's own boxes and
  * help text (src/diagnoser/safety_rules.py). The Form can't show a warning: a rule reads the ticks
  * only when `diagnoser import` does.
+ * addDiaries(), run by hand, adds a section for each of Diagnoser's diaries to each Form, from the same file
+ * (src/diagnoser/diary_form.py). A diary's answers are sent under their questions' titles, so a new diary needs no
+ * change here.
  * With the optional second file phone/Reminders.gs in the project, and only then, refreshChoices ends by
  * sending the check-in reminder that file describes. Without it this script can't send mail.
  *
@@ -91,6 +94,8 @@ var SECTIONS = {
   'Confirm current list': 'confirm_list',
   'Quick note': 'quick_note'  // one line; the page drafts a check-in from it for the owner to confirm
 };
+
+var SECTION_TITLE = 'What are you logging?';
 
 var CHANGES = { 'Start': 'start', 'Dose change': 'dose', 'Stop': 'stop' };
 
@@ -176,6 +181,83 @@ function setup() {
   refreshChoices();
 }
 
+/** Run by hand to put the diaries on the Forms, and again when Diagnoser has a new one or new wording: adds each diary's
+ * section, its questions and its choice under "What are you logging?". It finds what is already there by title, so running
+ * it again, or after a run that stopped halfway, adds nothing twice. The script property DIARIES, such as "pa, pb", names
+ * the profiles whose Forms get them. */
+function addDiaries() {
+  var cfg = props_();
+  var wanted = String(PropertiesService.getScriptProperties().getProperty('DIARIES') || '').split(',')
+    .map(function (p) { return p.trim(); }).filter(String);
+  if (!wanted.length) throw new Error('Script property DIARIES is not set. Name the profiles whose Forms get the diaries, such as pa, pb');
+  wanted.forEach(function (profile) {
+    if (!cfg.forms.hasOwnProperty(profile)) throw new Error('DIARIES names ' + profile + ', which has no Form in the FORMS script property');
+  });
+  var files = DriveApp.getFolderById(cfg.inbox).getFilesByName('form_choices.json');
+  var diaries = files.hasNext() ? JSON.parse(files.next().getBlob().getDataAsString()).diaries : null;
+  if (!diaries || !diaries.length) {
+    throw new Error('form_choices.json holds no diaries yet. Update Diagnoser, run an import, wait for Drive to sync, then run this again');
+  }
+  wanted.forEach(function (profile) {
+    var form = FormApp.openById(cfg.forms[profile]);
+    var first = titled_(form, SECTION_TITLE);
+    if (!first) throw new Error('The Form of ' + profile + ' has no question titled ' + SECTION_TITLE);
+    var pages = diaries.map(function (diary) { return diarySection_(form, diary); });
+    var list = first.asMultipleChoiceItem();
+    // Made afresh each time, so a choice whose section was deleted and made again leads to the new one.
+    var names = diaries.map(function (diary) { return diary.choice; });
+    var others = list.getChoices().filter(function (c) { return names.indexOf(c.getValue()) < 0; });
+    list.setChoices(others.concat(diaries.map(function (diary, n) { return list.createChoice(diary.choice, pages[n]); })));
+  });
+}
+
+/** The Form's first item with this title, or null. */
+function titled_(form, title) {
+  return form.getItems().filter(function (item) { return item.getTitle() === title; })[0] || null;
+}
+
+/** The diary's section, made or brought up to date. The section before a new one ends the Form, so no other choice runs on into it. */
+function diarySection_(form, diary) {
+  var pages = form.getItems(FormApp.ItemType.PAGE_BREAK).filter(function (item) { return item.getTitle() === diary.choice; });
+  var page = pages.length ? pages[0].asPageBreakItem()
+    : form.addPageBreakItem().setTitle(diary.choice).setGoToPage(FormApp.PageNavigationType.SUBMIT);
+  page.setHelpText(diary.help || '');
+  var at = page.getIndex();
+  diary.questions.forEach(function (q) {
+    var old = titled_(form, q.title);
+    var item = diaryQuestion_(form, old, q);
+    if (old) {
+      at = Math.max(at, item.getIndex());
+      return;
+    }
+    at += 1;
+    if (item.getIndex() !== at) form.moveItem(item.getIndex(), at);
+  });
+  return page;
+}
+
+/** One diary question, added or (old) set again to the definition's words. None is ever required, and none has an "Other". */
+function diaryQuestion_(form, old, q) {
+  var item;
+  if (q.type === 'date') {
+    item = old ? old.asDateItem() : form.addDateItem();
+  } else if (q.type === 'time') {
+    item = old ? old.asTimeItem() : form.addTimeItem();
+  } else if (q.type === 'ticks') {
+    item = (old ? old.asCheckboxItem() : form.addCheckboxItem()).setChoiceValues(q.choices).showOtherOption(false);
+  } else if (q.type === 'choice') {
+    item = (old ? old.asMultipleChoiceItem() : form.addMultipleChoiceItem()).setChoiceValues(q.choices).showOtherOption(false);
+  } else if (q.type === 'scale') {
+    item = (old ? old.asScaleItem() : form.addScaleItem()).setBounds(q.low, q.high);
+  } else {
+    item = old ? old.asTextItem() : form.addTextItem();
+    var rule = FormApp.createTextValidation();
+    item.setValidation((q.type === 'number' ? rule.requireNumberBetween(q.low, q.high)
+      : rule.requireTextLengthLessThanOrEqualTo(q.longest)).build());
+  }
+  return item.setTitle(q.title).setHelpText(q.help || '').setRequired(false);
+}
+
 /** The installable onFormSubmit trigger: one JSON file per response. */
 function onFormSubmit(e) {
   var cfg = props_();
@@ -183,6 +265,7 @@ function onFormSubmit(e) {
   var profile = profileOf_(cfg, e.source.getId());
   if (!profile) throw new Error('A response came from a Form that is not in the FORMS script property');
   var answers = {};
+  var others = {};  // answers to titles that aren't in KEYS: a diary's
   var ticked = null;
   r.getItemResponses().forEach(function (ir) {
     var title = ir.getItem().getTitle();
@@ -191,8 +274,11 @@ function onFormSubmit(e) {
       return;
     }
     var key = KEYS[title];
-    if (!key) return;
     var v = ir.getResponse();
+    if (!key) {
+      others[title] = v;
+      return;
+    }
     if (key === 'section') v = SECTIONS[v] || v;
     if (key === 'change') v = CHANGES[v] || v;
     if (key === 'side_effect') v = (v === 'Yes');
@@ -202,6 +288,8 @@ function onFormSubmit(e) {
   });
   var section = answers.section;
   delete answers.section;
+  // A choice that isn't in SECTIONS is a diary's: `diagnoser import` finds the diary by the choice and its answers by title.
+  if (Object.keys(SECTIONS).every(function (c) { return SECTIONS[c] !== section; })) answers = others;
   if (section === 'confirm_list' && ticked !== null) {
     answers.confirmed_items = ticked || [];
   }
@@ -211,6 +299,8 @@ function onFormSubmit(e) {
     submitted_at: r.getTimestamp().toISOString().replace(/\.\d+Z$/, 'Z'),
     // the day a Date left empty means (Project Settings > Time zone)
     local_date: Utilities.formatDate(r.getTimestamp(), Session.getScriptTimeZone(), 'yyyy-MM-dd'),
+    // the time an entry in a diary without one means
+    local_time: Utilities.formatDate(r.getTimestamp(), Session.getScriptTimeZone(), 'HH:mm'),
     email: r.getRespondentEmail(),
     section: section,
     profile: profile,
