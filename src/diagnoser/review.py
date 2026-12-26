@@ -186,8 +186,11 @@ STATUS_LABELS: dict[str, tuple[tuple[str, str], ...]] = {
 # `<prefix>-<n>-<field>`, with `at` for its page or line. Verify puts them after the rows that were read.
 ADDED = {"lab_results": "labadd", "measurements": "measadd", "immunizations": "immadd", "procedures": "procadd", "family_history": "famadd",
          "questionnaires": "questadd", "cultures": "cultadd", "susceptibilities": "suscadd"}
-FILLED = "from_line"  # on an added row that the button beside an unread line made: "on", or "emptied" once a box was (`_empty_pieces`)
-_FROM_LINE = ("name", "analyte_raw", "value_raw", "unit_raw", "ref_text")  # the boxes that button fills in from the line's own words
+FILLED = "from_line"  # on an added row that the button beside an unread line made: that line's key
+EMPTIED = "emptied"  # on such a row, the boxes that masking emptied (`_empty_pieces`)
+NONE_PRINTED = "none_printed"  # the person's tick that the paper has nothing for an emptied unit or range
+_ROW_MARKS = (FILLED, EMPTIED, NONE_PRINTED)  # posted with a row, and no part of it
+_FROM_LINE = {"name": "name", "analyte_raw": "test", "value_raw": "value", "unit_raw": "unit", "ref_text": "range"}  # the boxes that button fills in from the line's own words
 _ADDED_NAMES = {"lab_results": "lab result", "measurements": "measurement", "immunizations": "vaccination", "procedures": "procedure", "family_history": "family history row",
                 "questionnaires": "questionnaire score", "cultures": "culture", "susceptibilities": "antibiotic result"}
 _SCORED = ("questionnaires", "cultures", "susceptibilities")
@@ -925,6 +928,11 @@ def record_hash(record: dict) -> str:
     return hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
 
+def _drawn_from(staging: dict) -> str:
+    """What a page says it was drawn from: the record, and how often masking emptied boxes or hid lines of this document."""
+    return record_hash(staging["record"]) + (f".{staging['masked']}" if staging.get("masked") else "")
+
+
 class RecordChanged(UserError):
     """A page's form was drawn from another record than the one staged now. Its fields name rows by position, so they may
     stand for other rows."""
@@ -938,7 +946,7 @@ def _load_for(root: Path, profile: str, doc_id: str, form: dict[str, str]) -> di
     """The staging file a form is about, for whatever goes by its rows. The page's forms say which record they were drawn
     from, and the route puts an empty `drawn_from` in one that doesn't. Judged on the very read that is used."""
     staging = load(root, profile, doc_id)
-    if "drawn_from" in form and form["drawn_from"] != record_hash(staging["record"]):
+    if "drawn_from" in form and form["drawn_from"] != _drawn_from(staging):
         raise RecordChanged()
     return staging
 
@@ -954,8 +962,15 @@ def check_page(root: Path, profile: str, doc_id: str, form: dict[str, str]) -> N
         pass
 
 
-def refused_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
-    """What a page refused by `RecordChanged` shows: the fields as typed, and in words what they can't hold."""
+def refused_screen(root: Path, profile: str, doc_id: str, form: dict[str, str]) -> dict:
+    """What a page refused by `RecordChanged` shows: the fields as typed, and in words what they can't hold. On a page
+    from before a masking, the boxes that may hold a piece of a listed text are emptied here too."""
+    try:
+        masked = load(root, profile, doc_id).get("masked")
+    except UserError:
+        masked = 1
+    if masked and not form.get("drawn_from", "").endswith(f".{masked}"):
+        form, _pages = _empty_pieces(form, Scrubber.from_identities(root / "private" / "identities.json"))
     model, notes = fallback_screen(profile, doc_id, form), []
     ticked = [lab["i"] for lab in model["labs"] if f"lab-{lab['i']}-analyte_raw" not in form]  # a table posts its Drop ticks alone
     if ticked:
@@ -1264,7 +1279,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
 
     `typed` is a submitted form that couldn't be saved; its values are shown in place of the saved draft's."""
     staging = load(root, profile, doc_id) if typed is None else _load_for(root, profile, doc_id, typed)
-    drawn_from = record_hash(staging["record"])
+    drawn_from = _drawn_from(staging)
     draft = _draft(staging) if typed is None else _form_values(typed, staging["record"])
     auto_read = bool(cfg is not None and cfg.auto_read_digital_labs)
     waiting = _waiting_items(root, auto_read=auto_read)
@@ -1581,20 +1596,31 @@ def _added_rows(form: dict[str, str], table: str = "measurements") -> dict[int, 
     out: dict[int, dict[str, str]] = {}
     for key, value in form.items():
         m = re.fullmatch(rf"{ADDED[table]}-([0-9]{{1,3}})-([a-z_]+)", key)
-        if m and int(m.group(1)) < ADD_MAX and m.group(2).removesuffix("_partial").removesuffix("_was") in ("at", FILLED, *_tables()[table][1]):
+        if m and int(m.group(1)) < ADD_MAX and m.group(2).removesuffix("_partial").removesuffix("_was") in ("at", *_ROW_MARKS, *_tables()[table][1]):
             out.setdefault(int(m.group(1)), {})[m.group(2)] = " ".join(value.split())
     for row in out.values():
         if day and f"{day}_partial" in row:
             row[day] = resolve_date_form(row, day)
             row.pop(f"{day}_partial")
             row.pop(f"{day}_was_partial", None)
-    return {n: row for n, row in sorted(out.items()) if any(v for f, v in row.items() if f not in ("kind", "setting", "status", FILLED))}
+    return {n: row for n, row in sorted(out.items()) if any(v for f, v in row.items() if f not in ("kind", "setting", "status", *_ROW_MARKS))}
 
 
 def _add_rows(form: dict[str, str], table: str = "measurements") -> dict:
-    """The add form's rows: what was typed, renumbered from 0, then empty ones."""
+    """The add form's rows: what was typed, renumbered from 0, then empty ones. `emptied` says, for each typed row, whether
+    masking left boxes to fill in, and which of them the paper may print nothing for."""
     typed = list(_added_rows(form, table).values())
-    return {"rows": [*typed, *({} for _ in range(min(ADD_BLANK, max(0, ADD_MAX - len(typed)))))], "typed": len(typed)}
+    return {"rows": [*typed, *({} for _ in range(min(ADD_BLANK, max(0, ADD_MAX - len(typed)))))], "typed": len(typed),
+            "emptied": [{"open": bool(_to_fill(r)), "may_be_none": [_FROM_LINE[f] for f in _to_fill(r | {NONE_PRINTED: ""}) if f in _MAY_BE_NONE]} for r in typed]}
+
+
+_MAY_BE_NONE = ("unit_raw", "ref_text")
+
+
+def _to_fill(row: dict[str, str]) -> list[str]:
+    """The boxes of an added row that masking emptied and nobody has filled in, or ticked as not printed, since."""
+    return [f for f in (row.get(EMPTIED) or "").split()
+            if f in _FROM_LINE and not row.get(f) and not (f in _MAY_BE_NONE and row.get(NONE_PRINTED) == "on")]
 
 
 def _event_adds(form: dict[str, str]) -> list[dict]:
@@ -1612,7 +1638,9 @@ def _added(record: dict, form: dict[str, str], table: str = "measurements") -> l
     out = []
     for n, row in enumerate(_added_rows(form, table).values()):
         where, at = f"added {_ADDED_NAMES[table]} {n + 1}", row.pop("at", "")
-        row.pop(FILLED, None)
+        to_fill = _to_fill(row)
+        for mark in _ROW_MARKS:
+            row.pop(mark, None)
         if not at.isascii() or not at.isdigit() or int(at) < 1 or (isinstance(last, int) and int(at) > last):
             raise UserError(f"{where}: type the {'line' if line else 'page'} it is on, a number from 1{f' to {last}' if last else ''}")
         prefix = _tables()[table][0]
@@ -1624,6 +1652,9 @@ def _added(record: dict, form: dict[str, str], table: str = "measurements") -> l
             item = _item_from_form(table, {"line" if line else "page": int(at)}, {f"{prefix}-0-{f}": v for f, v in row.items()}, 0, where=where)
         if table == "measurements" and not item.get("value_raw"):
             raise UserError(f"{where} has no value; type it as the page prints it, or clear the row")
+        if to_fill:
+            raise UserError(f"{where}: the {' and the '.join(_FROM_LINE[f] for f in to_fill)} may have held part of a text you asked to hide, so it was emptied. "
+                            "Fill it in from the paper, or tick that the paper prints none")
         if table == "measurements" and not item.get("measured_at") and item.get("setting") != "home" and record.get("doc_date"):
             item["measured_at"] = record["doc_date"]  # as the rows that were read are offered; the form says so
         if table in _SCORED and not item.get(_DATED[table]) and record.get("doc_date"):
@@ -1633,8 +1664,9 @@ def _added(record: dict, form: dict[str, str], table: str = "measurements") -> l
 
 
 def _line_key(found: dict) -> str:
-    """Names one of `unread_lines` on the form, whatever else a new reading lists."""
-    return hashlib.sha256("|".join(str(found.get(k) or "") for k in ("page", "line", "name", "value")).encode("utf-8")).hexdigest()[:12]
+    """Names one of `unread_lines` on the form: a number drawn when the document was read (extract.py), so it says nothing
+    of the line and names no line of another reading."""
+    return str(found.get("id") or "")
 
 
 def _line_table(found: dict) -> tuple[str, dict[str, str]]:
@@ -1647,22 +1679,30 @@ def _line_table(found: dict) -> tuple[str, dict[str, str]]:
     return table, fields | {"at": str(found["page"]), "value_raw": found["value"], "unit_raw": found.get("unit") or "", "ref_text": found.get("range") or ""}
 
 
-def _line_added(found: dict, form: dict[str, str]) -> bool:
+def _line_added(found: dict, form: dict[str, str], lines: list[dict]) -> bool:
+    """Whether an added row stands for this one of the `lines`: the row its button filled in, whatever was changed there
+    since, or one typed by hand with its page, name and value. A row filled in from another line stands for that one alone."""
     table, fields = _line_table(found)
-    same = [f for f in ("at", "name", "analyte_raw", "value_raw") if fields.get(f)]  # a value the line left open is whatever was typed
-    return any(all(row.get(f, "") == " ".join(fields[f].split()) for f in same) for row in _added_rows(form, table).values())
+    same = {f: " ".join(fields[f].split()) for f in ("at", "name", "analyte_raw", "value_raw") if f in fields}
+    keys = {_line_key(u) for u in lines if isinstance(u, dict)}
+    for row in _added_rows(form, table).values():
+        mark = row.get(FILLED)
+        if mark == _line_key(found) if mark in keys else same["value_raw"] and all(row.get(f, "") == v for f, v in same.items()):
+            return True
+    return False
 
 
 def _empty_pieces(draft: dict, listed: Scrubber) -> tuple[dict, list[str]]:
     """The draft with every box that may hold a piece of a newly listed text emptied, and the pages those boxes name: only
     a box `add_line` filled in, since its line was cut out of a row and the rest of the text may be missing. A row typed
-    by hand is masked like any other text."""
+    by hand is masked like any other text. The row keeps which boxes they were, for `_to_fill`."""
     out, pages = dict(draft), []
     for table in ("lab_results", "measurements"):
         for n, row in _added_rows({k: v for k, v in draft.items() if isinstance(v, str)}, table).items():
             found = [f for f in _FROM_LINE if row.get(FILLED) and row.get(f) and left_out.holds_piece(row[f], listed)]
             if found:
-                out |= {f"{ADDED[table]}-{n}-{f}": "" for f in found} | {f"{ADDED[table]}-{n}-{FILLED}": "emptied"}
+                was = [f for f in (row.get(EMPTIED) or "").split() if f in _FROM_LINE and f not in found]
+                out |= {f"{ADDED[table]}-{n}-{f}": "" for f in (*found, NONE_PRINTED)} | {f"{ADDED[table]}-{n}-{EMPTIED}": " ".join([*was, *found])}
                 pages.append(row.get("at") or "")
     return out, pages
 
@@ -1679,8 +1719,9 @@ def _left_out_lines(staging: dict, draft: dict[str, str]) -> list[dict]:
     in front of the person who verified the document."""
     if staging.get("status") == REOPENED and open_reading(staging) is None:
         return []
-    return [{"page": u.get("page"), "line": u.get("line"), "key": _line_key(u), "added": bool(u.get("line")) and _line_added(u, draft)}
-            for u in staging.get("unread_lines") or [] if isinstance(u, dict)]
+    lines = staging.get("unread_lines") or []
+    return [{"page": u.get("page"), "line": u.get("line"), "key": _line_key(u), "added": bool(u.get("line")) and _line_added(u, draft, lines)}
+            for u in lines if isinstance(u, dict)]
 
 
 def add_line(root: Path, profile: str, doc_id: str, form: dict[str, str], key: str, now: str | None = None) -> str:
@@ -1691,12 +1732,12 @@ def add_line(root: Path, profile: str, doc_id: str, form: dict[str, str], key: s
         raise UserError("the list of lines changed after this page was opened; what you typed is kept as a draft, so look at the list below")
     table, fields = _line_table(found)
     updated = dict(form)
-    if not _line_added(found, form):
+    if not _line_added(found, form, staging["unread_lines"]):
         taken = _added_rows(form, table)
         n = next((n for n in range(ADD_MAX) if n not in taken), None)
         if n is None:
             raise UserError(f"no more than {ADD_MAX} rows can be added to one document")
-        updated |= {f"{ADDED[table]}-{n}-{f}": v for f, v in (fields | {FILLED: "on"}).items()}
+        updated |= {f"{ADDED[table]}-{n}-{f}": v for f, v in (fields | {FILLED: key, EMPTIED: "", NONE_PRINTED: ""}).items()}
         if table == "lab_results":  # an empty measurement date takes the document's by itself; an undated result is in no trend
             labs = _prefilled(date_order.reread(staging, form.get("date_order"))).get("lab_results") or []
             days = {form.get(f"lab-{i}-collected_at", r.get("collected_at") or "") for i, r in enumerate(labs)
@@ -3146,7 +3187,7 @@ def mask_and_rescrub(
                 continue
             if staging.get("status") == "verified":
                 continue
-            old_hash = record_hash(staging["record"])
+            old_hash, pieces_gone = record_hash(staging["record"]), False
             new_rec = _scrub_record_fields(staging["record"], scrubber)
             blanked_checks = extract.blank_identity_rows(new_rec, scrubber)
             blanked_keys = {f"{_tables()[c.table][0]}-{c.index}-{f}" for c in blanked_checks for f in extract.UNSCRUBBED_FIELDS[c.table]}
@@ -3169,7 +3210,7 @@ def mask_and_rescrub(
             if isinstance(kept_lines := staging.get("unread_lines"), list):
                 kept_lines = [u for u in kept_lines if isinstance(u, dict) and "page" in u]
                 staging["unread_lines"] = left_out.masked_again(kept_lines, scrubber)
-                changed = staging["unread_lines"] != kept_lines or changed
+                pieces_gone = staging["unread_lines"] != kept_lines
             # A dismissed document keeps its draft under "dismissed_review" so
             # Restore can bring it back; it must be rescrubbed like a live one.
             for rev_key in ("review", "dismissed_review"):
@@ -3180,6 +3221,7 @@ def mask_and_rescrub(
                 # An emptied row keeps its page, so Verify asks for the value instead of the result going missing.
                 draft, pages = _empty_pieces(rev_obj["draft"], listed_now)
                 if pages:
+                    pieces_gone = True
                     where = " and ".join(f"page {n}" for n in dict.fromkeys(pages) if n)
                     emptied.append(_paper(root, d, staging["record"], scrubber) + (f", {where}" if where else ""))
                 new_draft: dict = {}
@@ -3196,7 +3238,9 @@ def mask_and_rescrub(
                     if rev_obj.get("record") != new_hash:
                         rev_obj["record"] = new_hash
                         changed = True
-            if changed:
+            if pieces_gone:  # a page opened before this still holds them: `_drawn_from` refuses it
+                staging["masked"] = (staging.get("masked") or 0) + 1
+            if changed or pieces_gone:
                 atomic_write_text(path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
                 if staging.get("status") != "skipped":
                     staged_updated += 1

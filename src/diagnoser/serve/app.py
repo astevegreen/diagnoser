@@ -1507,7 +1507,7 @@ def create_app(state: ServeState) -> FastAPI:
         def refused(exc: review.RecordChanged):
             return _render(
                 "review.html", 409, mode=state.mode, message=None, error=str(exc), error_prefix="Not saved: ", lock=None,
-                nav=build_nav_context(state, request, cfg, profile), **review.refused_screen(profile, doc_id, form),
+                nav=build_nav_context(state, request, cfg, profile), **review.refused_screen(cfg.data_root, profile, doc_id, form),
             )
 
         action = form.get("action")

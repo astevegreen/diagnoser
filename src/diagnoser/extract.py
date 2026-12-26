@@ -82,6 +82,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import secrets
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -851,7 +852,8 @@ def extract_document(
     if ex.doc_type in trust.LAB_TYPES or rows:
         lines_left = left_out.left_out_lines(rows, measured, digital, _other_texts(ex), scrub)
     if lines_left:
-        extra["unread_lines"] = lines_left  # quoted on the Review screen only: never in a summary, a log or a verified file
+        first = secrets.randbelow(900_000) + 100_000  # the button beside a line, and the row it fills in, go by this number
+        extra["unread_lines"] = [found | {"id": first + n} if "line" in found else found for n, found in enumerate(lines_left)]  # quoted on the Review screen only: never in a summary, a log or a verified file
     if order:  # the dates Review offers in either order, for a person who switches it
         turned = {d.iso for ws in read.words.values() for d in page_dates(ws, skip_dates=births, day_first=not day_first)}
         # What these checks went by, should its order be settled later (date_settle.py).

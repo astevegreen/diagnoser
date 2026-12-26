@@ -766,7 +766,7 @@ From the second combined batch (25 Dec 2026):
 - [ ] **Checking a backup without restoring it still needs a typed command** (technical). `backup --check` could be offered on the page; the first half of Restore a backup already does the same check.
 - [ ] **Try a restore from a USB disk and into a data folder in Google Drive** (technical). Crashes, locked files and unreadable folders were only simulated.
 - [ ] **Take the fixed Pillow once there is one** (technical, low). An open alert says a crafted TIFF can crash a program that divides with `ImageMath`; 13.0.0 is the newest and has no fix. Nothing here or in the installed packages uses `ImageMath`.
-- [ ] **A few layouts can still show a piece of a listed address or name in Review's list of lines that weren't read** (technical, low): one whose other parts are more than three printed rows away or on another page, one printed with a part missing or spelled otherwise than listed (a usual street abbreviation is known), a word cut without a hyphen where the text has fewer than four digits, and an unlisted phone number or street wrapped over two rows.
+- [ ] **A few layouts can still show a piece of a listed address or name in Review's list of lines that weren't read** (technical, low): one whose other parts are more than three printed rows away or on another page, one printed with a part missing or spelled otherwise than listed (a usual street abbreviation is known), a word cut without a hyphen where the text has fewer than four digits, the second half of a word cut with a hyphen when the text is listed only after the reading, and an unlisted phone number or street wrapped over two rows.
 
 Still to check:
 

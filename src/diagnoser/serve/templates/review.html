@@ -173,6 +173,12 @@
       </fieldset>
       {% endif %}
 
+      {% macro row_marks(at, row, emptied) %}
+          {% if row.from_line %}<input type="hidden" name="{{ at }}from_line" value="{{ row.from_line }}">{% endif %}
+          {% if row.emptied %}<input type="hidden" name="{{ at }}emptied" value="{{ row.emptied }}">{% endif %}
+          {% if emptied and emptied.open %}<p class="banner warn">Boxes in this row were emptied: they may have held part of a text you asked to hide. Fill them in again from the paper{% if row.at %}, page {{ row.at }}{% endif %}.</p>{% endif %}
+          {% if emptied and emptied.may_be_none %}<label class="checkbox-row"><input type="checkbox" name="{{ at }}none_printed"{% if row.none_printed == "on" %} checked{% endif %}> The paper prints no {{ emptied.may_be_none | join(" and no ") }} for this row</label>{% endif %}
+      {% endmacro %}
       {% macro render_lab_row(lab) %}
       <fieldset class="lab{% if lab.checks %} flagged{% endif %}" id="lab-{{ lab.i }}">
         <legend>Row {{ lab.i + 1 }}{% if lab.place %}, {{ lab.place }}{% endif %}</legend>
@@ -296,8 +302,7 @@
         {% set at = "labadd-" ~ loop.index0 ~ "-" %}
         <fieldset class="lab">
           <legend>Added lab result {{ loop.index }}</legend>
-          {% if row.from_line %}<input type="hidden" name="{{ at }}from_line" value="{{ row.from_line }}">{% endif %}
-          {% if row.from_line == "emptied" %}<p class="banner warn">Boxes in this row were emptied: they may have held part of a text you asked to hide. Fill them in again from the paper{% if row.at %}, page {{ row.at }}{% endif %}.</p>{% endif %}
+          {{ row_marks(at, row, lab_adds.emptied[loop.index0]) }}
           <div class="grid">
             <label>{% if source_kind == "text" %}Line{% else %}Page{% endif %} <input name="{{ at }}at" value="{{ row.at }}" inputmode="numeric" size="4"></label>
             <label>Test <input name="{{ at }}analyte_raw" value="{{ row.analyte_raw }}"></label>
@@ -345,8 +350,7 @@
         {% set at = "measadd-" ~ loop.index0 ~ "-" %}
         <fieldset class="lab">
           <legend>Added measurement {{ loop.index }}</legend>
-          {% if row.from_line %}<input type="hidden" name="{{ at }}from_line" value="{{ row.from_line }}">{% endif %}
-          {% if row.from_line == "emptied" %}<p class="banner warn">Boxes in this row were emptied: they may have held part of a text you asked to hide. Fill them in again from the paper{% if row.at %}, page {{ row.at }}{% endif %}.</p>{% endif %}
+          {{ row_marks(at, row, adds.emptied[loop.index0]) }}
           <div class="grid other">
             <label>{% if source_kind == "text" %}Line{% else %}Page{% endif %} <input name="{{ at }}at" value="{{ row.at }}" inputmode="numeric" size="4"></label>
             {% for f in ("name", "value_raw", "unit_raw", "site", "method") %}

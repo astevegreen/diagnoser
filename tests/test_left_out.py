@@ -4,6 +4,7 @@ wrongly, and what Review and auto-read do with it. Invented data."""
 from __future__ import annotations
 
 import html
+import itertools
 import json
 import re
 import time
@@ -295,7 +296,7 @@ def test_review_quotes_the_line_and_its_button_fills_a_row_in(report):
     assert sent.status_code == 303 and sent.headers["location"].endswith("?msg=line_added#add-lab_results")
     m = report.screen()
     (row,) = [r for r in m["lab_adds"]["rows"] if r]
-    assert {k: v for k, v in row.items() if v} == {"at": "1", "analyte_raw": "Non-HDL cholesterol", "value_raw": "134", "unit_raw": "mg/dL", "collected_at": "2025-03-14", "from_line": "on"}
+    assert {k: v for k, v in row.items() if v} == {"at": "1", "analyte_raw": "Non-HDL cholesterol", "value_raw": "134", "unit_raw": "mg/dL", "collected_at": "2025-03-14", "from_line": m["unread_lines"][0]["key"]}
     assert m["labs"][0]["values"]["value_raw"] == "92"  # what was typed before is kept
     assert m["unread_lines"][0]["added"] and "Added below" in report.client().get(f"/review/pa/{report.doc}").text
     report.post(**report.form(action=action))  # pressed again on an old page
@@ -404,6 +405,17 @@ def test_an_address_wrapped_in_a_cell_reaches_no_file(report):
     assert staged["unread_lines"] == [{"page": 1}, {"page": 1}] and "Larkspur" not in json.dumps(staged)
 
 
+@pytest.mark.parametrize(("term", "lines", "shown"), [
+    ("1428 Larkspur Lane", [("1428 Larkspur", "Ferritin 48 ng/mL"), ("Lane", "Sodium 140 mmol/L", "1428 Larkspur Lane")], []),
+    ("1428 Larkspur Lane", ["1428 Larkspur Lane", ("Lane", "Sodium 140 mmol/L")], ["Lane Sodium 140 mmol/L"]),  # a shared word alone
+    ("(312) 555-0142", [("312.555", "Ferritin 48 ng/mL"), ("0142", "Sodium 140 mmol/L")], []),
+    ("(312) 555-0142", ["Creatinine 3.12 mg/dL", "Ferritin 555 ng/mL", "Sodium 142 mmol/L"], ["Creatinine 3.12 mg/dL", "Ferritin 555 ng/mL", "Sodium 142 mmol/L"]),
+])
+def test_a_wrapped_text_is_known_beside_a_whole_one_and_with_points(term, lines, shown):
+    found = left_out.left_out_lines([], [], _page(*lines), (), Scrubber([term]))
+    assert [f["line"] for f in found if f.get("line")] == shown
+
+
 def test_a_range_over_a_number_is_no_phone_number():
     """Down a column, "150-400" and "4500" look like one: a shape is looked for in one row only."""
     words = _page(("Platelets", "250", "K/uL", "150-400"), ("4500", "WBC 5.6 K/uL"))
@@ -445,7 +457,7 @@ def test_a_text_listed_later_hides_the_pieces_of_it(report, printed, term, field
 
 @pytest.mark.parametrize(("line", "term", "hidden"), [
     ("Pulse 64 bpm 5512", "5512 Thistlebury Mews", True), ("Mews Height 170 cm", "5512 Thistlebury Mews", True), ("345 678 Weight 70 kg", "AB12 345 678", True), ("B7 512", "QB75 129", True),
-    ("Quimby Weight 70 kg", "Zorblatt-Quimby", True), ("Ferritin 48 ng/mL 30-400", "5512 Thistlebury Mews", False),
+    ("Quimby Weight 70 kg", "Zorblatt-Quimby", True), ("Thistle- Weight 70 kg", "5512 Thistlebury Mews", True), ("Non- HDL 134 mg/dL", "5512 Thistlebury Mews", False), ("Ferritin 48 ng/mL 30-400", "5512 Thistlebury Mews", False),
     ("Ferritin 48 ng/mL 30-400", "AB12 345 678", False), ("Hemoglobin A1c 7.1 % 4.0-5.6", "Zorblatt-Quimby", False),
 ])
 def test_a_line_that_may_hold_an_end_of_a_text_listed_later_is_only_its_page(line, term, hidden):
@@ -479,14 +491,15 @@ def test_a_filled_in_row_loses_only_the_boxes_that_may_hold_the_text_and_the_per
     report.read(printed=[*ROWS[:2], ("5512 Thistlebury Mews", "Weight 70 kg")])
     review.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
     page = report.client().get(f"/review/pa/{report.doc}").text
-    assert 'name="measadd-0-from_line" value="on"' in page and "Boxes in this row were emptied" not in page
+    (key,) = [u["key"] for u in report.screen()["unread_lines"]]
+    assert f'name="measadd-0-from_line" value="{key}"' in page and "Boxes in this row were emptied" not in page
     report.post(**report.form(action="draft", **{**_adds(report), **edit}))  # as the page posts it
     sent = report.client().post(f"/review/pa/{report.doc}/mask", headers={"origin": ORIGIN}, data={
         "term": "5512 Thistlebury Mews", "field": "addresses", "drawn_from": report.screen()["drawn_from"]})
     assert sent.status_code == 303 and "Thistlebury" not in json.dumps(report.staged())
     (row,) = [r for r in report.screen()["adds"]["rows"] if r]
     at = edit.get("measadd-0-at", "1")
-    assert {k: v for k, v in row.items() if v} == {"at": at, "kind": "vital_sign", "value_raw": edit.get("measadd-0-value_raw", "70"), "unit_raw": "kg", "from_line": "emptied"}
+    assert {k: v for k, v in row.items() if v} == {"at": at, "kind": "vital_sign", "value_raw": edit.get("measadd-0-value_raw", "70"), "unit_raw": "kg", "from_line": key, "emptied": "name"}
 
 
 def test_the_page_names_the_paper_whose_boxes_were_emptied(report):
@@ -538,6 +551,127 @@ def test_a_line_with_no_value_filled_in_asks_for_it(report):
     review.add_line(report.root, "pa", report.doc, report.form(**{"labadd-0-value_raw": "450"}), line["key"])  # pressed again
     m = report.screen()
     assert m["lab_adds"]["typed"] == 1 and m["unread_lines"][0]["added"]
+
+
+ALIKE = [("Vitamin B 12 450 pg/mL", "Vitamin B 6 20 ng/mL"), ("Factor 8 : 120 %", "Factor 9 : 95 %", "Factor 7 : 80 %"),
+         ("Interleukin 6 pg/mL 3.2 <7.0", "Interleukin 8 pg/mL 4.1 <7.0"), ("Heart rate 1 64 72 bpm", "Heart rate 2 66 74 bpm", "Heart rate 3 68 76 bpm")]
+
+
+@pytest.mark.parametrize(("lines", "order"), [(lines, order) for lines in ALIKE for order in itertools.permutations(range(len(lines)))])
+def test_one_row_stands_for_one_line(report, lines, order):
+    """Lines of one page whose names read alike and whose values are left open, pressed in any order."""
+    report.read(printed=[*ROWS[:2], *((line,) for line in lines)])
+    keys = [u["key"] for u in report.screen()["unread_lines"]]
+    assert len(set(keys)) == len(lines) and all(u["value"] == "" for u in report.staged()["unread_lines"])
+
+    def added():
+        return {n for n, u in enumerate(report.screen()["unread_lines"]) if u["added"]}
+
+    def rows():
+        return sum(report.screen()[adds]["typed"] for adds in ("lab_adds", "adds"))
+
+    for count, n in enumerate(order, 1):
+        report.post(**{**report.form(action=f"add_line-{keys[n]}"), **_adds(report)})
+        assert added() == set(order[:count]) and rows() == count
+        assert report.client().get(f"/review/pa/{report.doc}").text.count('value="add_line-') == len(lines) - count
+    first = next(k.removesuffix("from_line") for k, v in {**report.form(), **_adds(report)}.items() if k.endswith("from_line") and v == keys[order[0]])
+    name = "name" if first.startswith("meas") else "analyte_raw"
+    report.post(**{**report.form(action="draft"), **_adds(report), f"{first}value_raw": "7", f"{first}{name}": "Typed anew"})  # edited
+    assert added() == set(order)
+    report.post(**{**report.form(action="draft"), **{k: "" if k.startswith(first) and not k.endswith("from_line") else v for k, v in {**report.form(), **_adds(report)}.items()}, "action": "draft"})
+    assert added() == set(order[1:]) and rows() == len(lines) - 1  # its row was cleared
+    report.post(**{**report.form(action=f"add_line-{keys[order[0]]}"), **_adds(report)})
+    assert added() == set(order) and rows() == len(lines)
+
+
+def test_a_row_typed_by_hand_counts_for_a_line_by_name_and_value(report):
+    report.read(printed=[*ROWS[:2], ("Vitamin B 12 450 pg/mL",), ("Ferritin", "48", "ng/mL")])
+    typed = {"labadd-0-at": "1", "labadd-0-analyte_raw": "Vitamin B", "labadd-0-value_raw": "450", "labadd-1-at": "1", "labadd-1-analyte_raw": "Ferritin", "labadd-1-value_raw": "49"}
+    review.save_draft(report.root, "pa", report.doc, report.form(**typed))
+    assert [u["added"] for u in report.screen()["unread_lines"]] == [False, False]
+    review.save_draft(report.root, "pa", report.doc, report.form(**typed | {"labadd-1-value_raw": "48"}))
+    assert [u["added"] for u in report.screen()["unread_lines"]] == [False, True]
+
+
+def test_a_lines_key_says_nothing_of_the_line(report):
+    """It is drawn anew at each reading, so a row filled in from the reading before stands for no line by it."""
+    def keys():
+        report.read(printed=[*ROWS[:2], ("Vitamin B 12 450 pg/mL",), ("Ferritin", "48", "ng/mL")])
+        return {u["key"] for u in report.screen()["unread_lines"]}
+
+    first = keys()
+    assert len(first) == 2 and all(re.fullmatch("[0-9]{6}", k) and Scrubber(LISTED)(k) == k for k in first)
+    path = review.staging_path(report.root, "pa", report.doc)
+    path.unlink()
+    assert not first & keys()
+
+
+def _listed_after(report, term, printed):
+    """A row filled in from a line, then a text listed: the page's fields from before."""
+    report.read(printed=[*ROWS[:2], printed])
+    review.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
+    before = {**report.form(), **_adds(report)}
+    review.mask_and_rescrub(report.root, "pa", term, "addresses", "desktop")
+    return before
+
+
+@pytest.mark.parametrize("action", ["verify", "draft"])
+@pytest.mark.parametrize("cleared", [False, True])
+def test_a_page_from_before_the_masking_cant_put_the_piece_back(report, action, cleared):
+    """Nor when the row had been cleared on another page, so that masking found only the line to hide."""
+    report.read(printed=[*ROWS[:2], ("5512 Thistlebury Mews", "Weight 70 kg")])
+    review.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
+    old = {**report.form(), **_adds(report)}
+    if cleared:
+        review.save_draft(report.root, "pa", report.doc, report.form())
+    review.mask_and_rescrub(report.root, "pa", "5512 Thistlebury Mews", "addresses", "desktop")
+    kept = report.staged()
+    sent = report.post(**old | {"action": action, "measadd-0-value_raw": "71", "lab-0-value_raw": "92"})
+    assert sent.status_code == 409 and "Thistlebury" not in sent.text and "nothing was written" in sent.text
+    assert re.search(r'name="measadd-0-value_raw" value="71"', sent.text) and re.search(r'name="lab-0-value_raw"[^>]*value="92"', sent.text)
+    assert report.staged() == kept and report.verified() is None
+    assert report.post(**{**report.form(action="draft"), **_adds(report)}).status_code == 303  # the page as it is now
+
+
+def test_a_text_that_touches_nothing_here_refuses_no_page(report):
+    """Though it masks a text typed by hand, as the page would when it saves."""
+    _listed_after(report, "88 Elm Road", ("5512 Thistlebury Mews", "Weight 70 kg"))
+    typed = report.form(**_adds(report)) | {"labadd-0-at": "1", "labadd-0-analyte_raw": "77 Quimby Road", "labadd-0-value_raw": "1"}
+    review.save_draft(report.root, "pa", report.doc, typed)
+    before = {**report.form(), **_adds(report)}
+    review.mask_and_rescrub(report.root, "pa", "77 Quimby Road", "addresses", "desktop")
+    assert "Quimby" not in json.dumps(report.staged())
+    assert report.post(**before | {"action": "draft"}).status_code == 303
+
+
+BANNER, NONE = "Boxes in this row were emptied", 'name="labadd-0-none_printed"'
+
+
+@pytest.mark.parametrize(("fill", "ref_text"), [({"labadd-0-ref_text": "70-99"}, "70-99"), ({"labadd-0-none_printed": "on"}, None)])
+def test_an_emptied_range_is_filled_in_or_said_not_to_be_printed(report, fill, ref_text):
+    _listed_after(report, "99 Elm Road", ("Chloride", "101", "mmol/L", "70-99"))
+
+    def page():
+        return html.unescape(report.client().get(f"/review/pa/{report.doc}").text)
+
+    assert BANNER in page() and NONE in page() and "The paper prints no range for this row" in page()
+    sent = report.post(**report.form(action="verify"))
+    assert sent.status_code == 422 and "the range may have held part of a text you asked to hide" in html.unescape(sent.text) and report.verified() is None
+    report.post(**report.form(action="draft", **fill))
+    assert BANNER not in page() and (f"{NONE} checked" in page()) == (ref_text is None)  # a tick can be taken back
+    assert report.post(**report.form(action="verify")).status_code == 303
+    row = report.verified()["lab_results"][-1]
+    assert (row["analyte_raw"], row.get("ref_text")) == ("Chloride", ref_text) and "none_printed" not in json.dumps(report.verified())
+
+
+def test_a_tick_that_nothing_is_printed_holds_for_the_boxes_it_was_given_for(report):
+    """A second text empties another box of the row: the person is asked about that one too."""
+    _listed_after(report, "99 Elm Road", ("Chloride", "101", "mmol/L", "70-99"))
+    review.save_draft(report.root, "pa", report.doc, report.form(**{"labadd-0-none_printed": "on"}))
+    review.mask_and_rescrub(report.root, "pa", "Mmol 12", "identifiers", "desktop")
+    assert report.screen()["lab_adds"]["emptied"] == [{"open": True, "may_be_none": ["range", "unit"]}]
+    with pytest.raises(UserError, match="the range and the unit may have held"):
+        review.verify(report.root, "pa", report.doc, report.form(), "desktop")
 
 
 def test_a_name_listed_later_is_masked_in_the_lines_kept(report):

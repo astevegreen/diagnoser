@@ -354,6 +354,7 @@ _STREET = {
     "bldg": "building", "n": "north", "s": "south", "e": "east", "w": "west", "ne": "northeast", "nw": "northwest", "se": "southeast", "sw": "southwest",
 }
 _NEARBY = 3  # rows up or down in which the rest of a wrapped address or ID is looked for
+_CUT_PHONE = 5  # digits a number with a point has at least to be looked for as a piece of a phone number or an ID ("312.555")
 _DECIMAL = re.compile(r"\W*\d+[.,]\d+\W*")
 _WRAPPED = ("-", "\u00ad", "\u2010", "\u2011")  # what a word cut in two at a cell's edge ends with
 
@@ -414,24 +415,31 @@ def _masked_rows(printed: list[_Row], scrub: Scrubber) -> set[int]:
     In each row the mask looks as in any text. A listed text can also be wrapped inside a cell, with other cells between
     its pieces in whatever order the PDF gives its words. So a row with a part of one is hidden when all the other parts
     stand in the rows nearby. One shared word alone, a "High" or a "30", hides nothing; nor do the parts on a row that
-    holds the whole text, as a letterhead's address, count for the rows beside it."""
-    out, rows_words, rows_cut = set(), [], []
+    holds the whole text, as a letterhead's address, count for the rows beside it, unless it prints them once more."""
+    out, rows_words, rows_cut, rows_points = set(), [], [], []
     for n, r in enumerate(printed):
         text = unicodedata.normalize("NFC", " ".join(r.text))
         if scrub(text) != text or scrub.survivors(text, free_text=True):
             out.add(n)
-        rows_words.append({p for w in r.text if not _DECIMAL.fullmatch(w) for p in _parts(w)})
+        rows_words.append([p for w in r.text if not _DECIMAL.fullmatch(w) for p in _parts(w)])
+        rows_points.append({"".join(_parts(w)) for w in r.text if _DECIMAL.fullmatch(w)})
         rows_cut.append({p for w in r.text if w.endswith(_WRAPPED) for p in _parts(w)[-1:]})
     for term in map(_Term, scrub.terms):
-        words, cut = [set(term.reads(w)) for w in rows_words], [set(term.reads(w)) for w in rows_cut]
+        printed_words = [term.reads(w) for w in rows_words]
+        words, cut = [set(w) for w in printed_words], [set(term.reads(w)) for w in rows_cut]
+        for have, points in zip(words, rows_points) if term.is_id else ():
+            have |= {p for p in points if len(p) >= _CUT_PHONE and p in term.whole}
         used = term.made_of(set().union(*words), set().union(*cut))
         if not used:
             continue
         on = [n for n, w in enumerate(words) if w & used]
         whole = {n for n in on if term.made_of(words[n], cut[n])}
         out |= whole
+        for n in whole:
+            words[n] = {p for p in term.parts if printed_words[n].count(p) > term.parts.count(p)}
+            cut[n] = set()
         for n in on if max(map(len, term.parts)) >= 3 else ():
-            near = [m for m in range(max(0, n - _NEARBY), min(len(words), n + _NEARBY + 1)) if m not in whole]
+            near = range(max(0, n - _NEARBY), min(len(words), n + _NEARBY + 1))
             if n not in whole and words[n] & term.made_of(set().union(*(words[m] for m in near)), set().union(*(cut[m] for m in near))):
                 out.add(n)
     return out
@@ -540,11 +548,14 @@ def check_ranges(table: str, items: list[dict], words_by_page: dict[int, list[Wo
 
 def _may_hold(text: str, terms: Iterable[_Term]) -> bool:
     """Whether a text cut out of its row may hold a part of a listed one, whose rest was cut off. Rather once too often:
-    any word of three letters or number of four digits they share, a piece of a longer number, or an end of the text that
+    any word of three letters or number of four digits they share, the start of a word cut with a hyphen, a piece of a longer number, or an end of the text that
     is the other end of the listed one."""
     words = _parts(text)
+    cut = [p for w in text.split() if w.endswith(_WRAPPED) for p in _parts(w)[-1:] if len(p) >= 3]
     for term in terms:
         have, parts, whole = term.reads(words), term.parts, term.whole
+        if any(part.startswith(p) for p in cut for part in parts):
+            return True
         joined = "".join(have)
         if len(joined) >= 2 and any(have == parts[i : i + len(have)] for i in range(len(parts))):
             return True
