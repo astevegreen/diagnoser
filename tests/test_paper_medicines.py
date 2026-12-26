@@ -1510,3 +1510,36 @@ def test_any_order_of_presses_saves_what_was_confirmed_or_nothing(home, monkeypa
         print(dict(done))
     else:
         assert done["saved change"] and done["refused"] and done["cut"] and done["gone"], done
+
+
+def _offers_nothing_taken(fx, c) -> list[bool]:
+    pages = [c.get(u).text for u in ("/medications?profile=pa", "/?profile=pa")]
+    return ["Confirm: nothing is being taken" in p for p in pages] + [medications.nothing_taken_refused(fx.data_root, "pa", fx.ctx.cache_db) == ""]
+
+
+@pytest.mark.parametrize("later", [False, True])
+def test_nothing_taken_isnt_offered_while_another_papers_line_waits(home, later):
+    """One answer closes the question about a name; the other paper's line still waits, there already or read later."""
+    for kind in ("verified/pa", "events"):
+        for p in (home.data_root / kind).rglob("*.json*"):
+            p.unlink()
+    once = {"name_raw": "Examplol", "dose_raw": "5 mg", "sig_raw": "once a day", "context": "med_list"}
+    twice = once | {"sig_raw": "twice a day"}
+    first, second = (PAPER, OTHER) if later else (OTHER, PAPER)
+    _write(home, first, once if later else twice, day="2026-01-01" if later else "2026-02-01")
+    if not later:
+        _write(home, second, once, day="2026-01-01")
+    _build(home)
+    c = _client(home)
+    (line,) = _step(home, first).paper.waiting
+    _press(c, line, "leave")
+    if later:
+        assert _offers_nothing_taken(home, c) == [True] * 3
+        _write(home, second, twice, day="2026-06-01", at="2026-12-01T00:00:00Z")
+        _build(home)
+    assert _offers_nothing_taken(home, c) == [False] * 3
+    _post(c, "/medications/pa", action="confirm")
+    assert not _events(home, "regimen_list_confirmed")
+    (line,) = _step(home, second).paper.waiting
+    _press(c, line, "leave")
+    assert _offers_nothing_taken(home, c) == [True] * 3

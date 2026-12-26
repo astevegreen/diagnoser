@@ -679,8 +679,6 @@ def _shown(item_id: str, dose: str, since: str) -> str:
     return f"{item_id} {dose}, since {since}"
 
 
-UNLISTED = ("unlogged_mention", "proposed")  # the open differences that name a medicine the list lacks
-
 
 def unlisted_said(n: int) -> str:
     """Why an empty list isn't offered as "nothing is being taken": the person's papers name medicines it lacks."""
@@ -726,6 +724,7 @@ def papers_unsure(root: Path, profile: str, cache_db: Path | None) -> str:
 
 def page_model(root: Path, profile: str, today: str | None = None, cache_db: Path | None = None) -> dict:
     from diagnoser import paper_medicines, reconcile
+    from diagnoser.rxnorm import fold
 
     log = load(root, profile)
     today = today or date.today().isoformat()
@@ -776,7 +775,10 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
     confirmed = log.confirmed.get(profile)
     age = (date.fromisoformat(today) - date.fromisoformat(confirmed["date"])).days if confirmed else None
     open_rows = reconcile.open_rows(cache_db, root, profile)
-    from_papers = sum(r["kind"] in UNLISTED for r in open_rows)
+    # One answer closes a name's question for good, but each paper's line waits for its own answer, so the lines count too.
+    waiting = len({fold(x.name) for p in named for x in p.waiting})
+    kinds = [r["kind"] for r in open_rows]
+    from_papers = max(waiting, kinds.count("unlogged_mention")) + kinds.count("proposed")
     return {
         "from_papers": from_papers, "unlisted": unlisted_said(from_papers),
         "unsure": "" if current else papers_unsure(root, profile, cache_db),
