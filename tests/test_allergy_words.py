@@ -78,6 +78,10 @@ def test_anything_under_a_title_with_an_allergy_word_is_found(title, text):
     # Denials that were read as such before.
     "Patient denies any food or drug allergies.", "No history of allergies", "She isn\u2019t allergic to latex", "Non-allergic rhinitis", "Any allergies? No.", "NKDA. No known drug allergies.",
     "NKDA?", "Allergies: ?", "Allergies:",
+    # A reaction told in none of the searched words: only the denial beside it brings the text up.
+    "Allergies: NKDA. Penicillin causes severe nausea and vomiting.", "NKDA. Gets short of breath with penicillin.", "Bee stings cause large local swelling. NKDA.",
+    "NKDA. Patient should not be given sulfa drugs.", "Patient denies any food or drug allergies. Milk upsets her stomach badly.",
+    "Allergies: NKDA\nVitals: normal\nCodeine: vomiting", "NKDA. Past medical history: penicillin caused wheezing.",
 ])
 def test_a_denial_is_never_interpreted(text):
     (f,) = named_in({"notes": [{"page": 1, "text": text}]})

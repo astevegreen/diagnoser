@@ -1,5 +1,5 @@
-"""The brief's allergies: NKA only on the person's own answer, and only while everything that could name an
-allergy was read and nothing in it does; "not recorded" otherwise (`allergy_log.py`, `allergy_words.py`)."""
+"""The brief's allergies: "NKA (patient's own answer, <day>)" only on the person's own answer, while no allergy is recorded and
+they were shown everything that may name one (`allergy_log.py`, `allergy_words.py`)."""
 
 import json
 import re
@@ -24,10 +24,14 @@ POST = {"Origin": ORIGIN}
 DAY = "2026-11-30"
 DOC = "e000000000000001"
 PEANUT = {"substance": "Synthetic peanut", "basis": "clinician", "page": 1}
-NKA, NOT_RECORDED = "<h3>Allergies: NKA</h3>", "<h3>Allergies: not recorded</h3>"
+NKA, NOT_RECORDED = "<h3>Allergies: NKA (patient&#39;s own answer, 30 Nov 2026)</h3>", "<h3>Allergies: not recorded</h3>"  # the owner's words, 25 Dec 2026
+NOT_CONFIRMED = "<h3>Allergies: not confirmed. Please ask the patient.</h3>"
 
 
 def _act(fx, action, **form):
+    """One form post. "none" comes from a page that was just loaded."""
+    if action == "none":
+        form = {"seen": allergy_log.standing(fx.data_root, "pa").seen} | form
     return allergy_log.act(fx.data_root, "pa", {"action": action, **form}, "desktop", DAY)
 
 
@@ -41,12 +45,6 @@ def _staged(fx, status="staged", text=None, **record):
     folder = fx.data_root / "staging" / "pa"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{DOC}.json").write_text(text or json.dumps({"doc_id": DOC, "profile": "pa", "status": status, "record": record}), encoding="utf-8")
-
-
-@pytest.fixture(autouse=True)
-def nka_on(monkeypatch):
-    """What the brief and the page do once NKA is switched on; `test_brief_nka_off.py` has them as they are now."""
-    monkeypatch.setattr(allergy_log, "NKA_PRINTS", True)
 
 
 @pytest.fixture
@@ -132,7 +130,9 @@ def test_a_correction_that_takes_a_papers_allergy_out_asks_again(afx):
 def test_a_paper_waiting_in_review_that_names_an_allergy_holds_nka(afx, record):
     _act(afx, "none")
     _staged(afx, **record)
-    assert NOT_RECORDED in _printed(afx, rebuild=False)
+    assert NOT_CONFIRMED in _printed(afx, rebuild=False)
+    with pytest.raises(UserError, match="waits in Review names an allergy"):
+        _act(afx, "none")
     _staged(afx, "skipped", **record)  # dismissed: not this person's record
     assert NKA in _printed(afx, rebuild=False)
 
@@ -157,12 +157,21 @@ def test_a_file_that_may_hold_one_and_cant_be_read_holds_nka(afx, where):
         path.write_text(path.read_text(encoding="utf-8") + '{"half\n', encoding="utf-8")
     now = allergy_log.standing(afx.data_root, "pa")
     assert now.none and now.unread and not now.nka
-    assert NOT_RECORDED in _printed(afx, rebuild=False)
+    assert NOT_CONFIRMED in _printed(afx, rebuild=False)
+    with pytest.raises(UserError, match="restore a backup"):  # it may hold a recorded allergy, so no answer covers it
+        _act(afx, "none")
 
 
 def test_a_paper_that_says_nkda_is_never_the_persons_answer(afx):
     _verified(afx, DOC, notes=[{"page": 1, "text": "NKDA"}])
-    assert NOT_RECORDED in _printed(afx)
+    assert NOT_CONFIRMED in _printed(afx)
+
+
+def test_a_logged_denial_with_a_reaction_beside_it_is_a_mention(afx):
+    text = "No known drug allergies. Bee stings cause large local swelling."
+    _event(afx, "checkin_logged", issue_id="is-1", severity=3, note=text)
+    assert [m["text"] for m in allergy_log.standing(afx.data_root, "pa").mentions] == [text]
+    assert NOT_CONFIRMED in _printed(afx)
 
 
 @pytest.mark.parametrize("text", ["none", "NKDA", "NKA", "No known allergies", "no known drug allergies", "N/A"])
@@ -181,10 +190,7 @@ def test_an_added_allergy_reaches_the_cache_and_agents_scrubbed(afx):
     assert [r["substance"] for r in shown["rows"]] == ["Synthetic latex"] and shown["none_known"] is None
 
 
-# ---- everything that could name one was read, and nothing in it does ----------------------------------------------
-
-
-LATER, LATEST = "2099-01-01T09:00:00Z", "2099-01-02T09:00:00Z"  # after any answer given while the test runs
+# ---- an answer covers what the person was shown, and nothing that turned up later ---------------------------------
 
 
 def _event(fx, kind, ts=None, **fields):
@@ -192,37 +198,69 @@ def _event(fx, kind, ts=None, **fields):
 
 
 def _held(fx, message, rebuild=True):
-    """NKA neither prints for an answer given before nor can be said now."""
+    """The answer neither prints nor can be given now."""
     assert "NKA" not in _printed(fx, rebuild=rebuild)
     with pytest.raises(UserError, match=message):
         _act(fx, "none")
 
 
-@pytest.mark.parametrize(("record", "message"), [
-    ({"notes": [{"page": 1, "text": "Allergies: penicillin (anaphylaxis)"}]}, "a text in your records"),
-    ({"notes": [{"page": 1, "text": "I am allergic to penicillin"}], "authored_by": "self"}, "a text in your records"),
-    ({"conditions": [{"page": 1, "label": "Allergy to penicillin", "icd10": "Z88.0"}]}, "one of your papers names an allergy"),
-    ({"ideas": [{"page": 1, "kind": "allergy", "label": "penicillin", "raised_by": "clinician"}]}, "one of your papers names an allergy"),
-    ({"ideas": [{"page": 1, "kind": "allergy", "label": "penicillin", "raised_by": "self"}]}, "one of your papers names an allergy"),
+def _asks_again(fx, new=1, rebuild=True):
+    """What turned up since stops the answer, until the person answers a page that shows it."""
+    now = allergy_log.standing(fx.data_root, "pa")
+    assert now.none and now.asks and len(now.new) == new
+    assert NOT_CONFIRMED in _printed(fx, rebuild=rebuild)
+    with pytest.raises(UserError, match="changed since the page was loaded"):  # a page from before it
+        _act(fx, "none", seen="0" * 16)
+    assert not allergy_log.standing(fx.data_root, "pa").nka
+    _act(fx, "none")
+    assert NKA in _printed(fx, rebuild=False)
+
+
+@pytest.mark.parametrize("record", [
+    {"notes": [{"page": 1, "text": "Allergies: penicillin (anaphylaxis)"}]},
+    {"notes": [{"page": 1, "text": "I am allergic to penicillin"}], "authored_by": "self"},
+    {"notes": [{"page": 1, "text": "Allergies: NKDA, latex"}]},
+    {"notes": [{"page": 1, "section": "Allergies (reviewed)", "text": "Sulfa, penicillin"}]},
+    {"ideas": [{"page": 1, "kind": "allergy", "label": "penicillin", "raised_by": "ai"}]},
+    {"ideas": [{"page": 1, "kind": "allergy", "label": "penicillin", "raised_by": "self", "ruled_out_by": "clinician"}]},
 ])
-def test_an_allergy_anywhere_in_a_verified_paper_holds_nka(afx, record, message):
+def test_a_mention_in_a_new_paper_asks_again(afx, record):
     _act(afx, "none")
     _verified(afx, DOC, **record)
-    _held(afx, message)
+    _asks_again(afx)
+
+
+@pytest.mark.parametrize("record", [
+    {"conditions": [{"page": 1, "label": "Allergy to penicillin", "icd10": "Z88.0"}]},
+    {"ideas": [{"page": 1, "kind": "allergy", "label": "penicillin", "raised_by": "clinician"}]},
+    {"ideas": [{"page": 1, "kind": "allergy", "label": "penicillin", "raised_by": "self"}]},
+])
+def test_an_allergy_recorded_in_a_paper_holds_the_answer(afx, record):
+    _act(afx, "none")
+    _verified(afx, DOC, **record)
+    _held(afx, "one of your papers names an allergy")
+
+
+def test_the_person_can_say_none_whatever_the_papers_mention(afx):
+    """It is their own statement, so a mention they were shown doesn't stand in its way."""
+    _verified(afx, DOC, notes=[{"page": 1, "text": "Rash with sulfa."}])
+    assert NOT_CONFIRMED in _printed(afx)
+    _act(afx, "none")
+    (ev,) = [e for _who, e in events.read(afx.data_root, allergy_log.KINDS, "pa")]
+    (m,) = allergy_log.standing(afx.data_root, "pa").mentions
+    assert ev["shown"] == [m["key"]] and "sulfa" not in json.dumps(ev)  # named by a hash, never quoted
+    assert NKA in _printed(afx)
+
+
+def test_an_answer_from_before_the_shown_list_was_kept_asks_again(afx):
+    _verified(afx, DOC, notes=[{"page": 1, "text": "Rash with sulfa."}])
+    _event(afx, allergy_log.NONE, date=DAY)
+    _asks_again(afx)
 
 
 def test_a_bare_none_under_its_title_doesnt_hold_nka(afx):
     _act(afx, "none")
     _verified(afx, DOC, notes=[{"page": 1, "section": "Allergies", "text": "None"}, {"page": 1, "section": "Plan", "text": "Recheck iron."}])
-    assert NKA in _printed(afx)
-
-
-@pytest.mark.parametrize("idea", [{"raised_by": "ai"}, {"raised_by": "self", "ruled_out_by": "clinician"}])
-def test_an_ais_idea_of_an_allergy_and_one_ruled_out_are_asked_about(afx, idea):
-    _act(afx, "none")
-    _verified(afx, DOC, ideas=[{"page": 1, "kind": "allergy", "label": "penicillin", **idea}])
-    _held(afx, "a text in your records")
-    _answer_all(afx)
     assert NKA in _printed(afx)
 
 
@@ -232,15 +270,14 @@ def test_why_an_allergen_was_ruled_out_is_read(afx):
     _act(afx, "none")
     possibilities.act(afx.data_root, "pa", {"action": "rule_out", "scope": "allergen", "label": "Latex", "basis": "owner_experience", "reason": "It was the penicillin"}, "desktop")
     (m,) = allergy_log.standing(afx.data_root, "pa").mentions
-    assert "Latex" in m["text"] and "It was the penicillin" in m["text"] and "NKA" not in _printed(afx)
-    _answer_all(afx)
-    assert NKA in _printed(afx)
+    assert "Latex" in m["text"] and "It was the penicillin" in m["text"]
+    _asks_again(afx)
 
 
 @pytest.mark.parametrize("line", ["Peanut IgE 12 H", "Rash with sulfa 2010"])
 def test_a_line_left_out_of_a_paper_in_review_is_read(afx, line):
-    _act(afx, "none")
     _staged(afx)
+    _act(afx, "none")
     path = afx.data_root / "staging" / "pa" / f"{DOC}.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     path.write_text(json.dumps(data | {"unread_lines": [{"page": 1, "line": "Sodium 140"}, {"page": 1}]}), encoding="utf-8")
@@ -248,14 +285,14 @@ def test_a_line_left_out_of_a_paper_in_review_is_read(afx, line):
     path.write_text(json.dumps(data | {"unread_lines": [{"page": 1, "line": line, "name": "Peanut IgE", "value": "12"}]}), encoding="utf-8")
     (m,) = allergy_log.standing(afx.data_root, "pa").mentions
     assert m["text"] == line
+    _asks_again(afx, rebuild=False)
 
 
 def test_a_stop_reason_that_tells_an_allergic_reaction_holds_nka(afx):
     _act(afx, "none")
     _item(afx, 1, "Examplecillin", stop="2026-10-05", stop_reason="allergic reaction, throat swelling")
-    html = _printed(afx)
-    assert "throat swelling" in html and "NKA" not in html
-    _held(afx, "a text in your records", rebuild=False)
+    assert "throat swelling" in _printed(afx)
+    _asks_again(afx, rebuild=False)
 
 
 @pytest.mark.parametrize(("kind", "fields"), [
@@ -268,8 +305,7 @@ def test_a_stop_reason_that_tells_an_allergic_reaction_holds_nka(afx):
 def test_what_the_person_logs_is_read_too(afx, kind, fields):
     _act(afx, "none")
     _event(afx, kind, **fields)
-    now = allergy_log.standing(afx.data_root, "pa")
-    assert now.none and not now.nka and len(now.mentions) == 1
+    _asks_again(afx)
 
 
 def test_an_agents_question_holds_nothing_until_it_is_answered(afx):
@@ -281,17 +317,19 @@ def test_an_agents_question_holds_nothing_until_it_is_answered(afx):
 def test_the_persons_own_question_for_the_doctor_is_read_too(afx):
     _act(afx, "none")
     brief_agent.save_owner_questions(afx.data_root, "pa", ["Is my penicillin allergy still real?"])
-    assert not allergy_log.standing(afx.data_root, "pa").nka
+    _asks_again(afx)
 
 
 def test_a_checked_paper_that_isnt_on_this_computer_counts_as_unread(afx):
     _act(afx, "none")
     _event(afx, "document_verified", doc_id=DOC, revision=1)
     now = allergy_log.standing(afx.data_root, "pa")
-    assert now.none and not now.nka and "isn't on this computer" in now.unread[0]["text"]
-    _held(afx, "isn't on this computer")
+    assert "isn't on this computer" in now.unread[0]["text"]
+    _asks_again(afx)
     _verified(afx, DOC)  # Drive brought it
     assert allergy_log.standing(afx.data_root, "pa").nka
+    _verified(afx, DOC, notes=[{"page": 1, "text": "Rash with sulfa."}])
+    _asks_again(afx)
 
 
 @pytest.mark.parametrize("status", ["staged", "needs_review"])
@@ -300,78 +338,55 @@ def test_a_paper_whose_reading_was_refused_counts_as_unread(afx, status):
     folder = afx.data_root / "staging" / "pa"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{DOC}.json").write_text(json.dumps({"doc_id": DOC, "profile": "pa", "status": status, "rejected": [{"at": DAY}]}), encoding="utf-8")
-    _held(afx, "couldn't be read: A paper wasn't read", rebuild=False)
+    assert "A paper wasn't read" in allergy_log.standing(afx.data_root, "pa").unread[0]["text"]
+    _asks_again(afx, rebuild=False)
+
+
+def test_a_paper_that_waits_in_review_asks_again_until_it_was_shown(afx):
+    _act(afx, "none")
+    _staged(afx, notes=[{"page": 1, "text": "Seen today."}])
+    _asks_again(afx, rebuild=False)
+    _verified(afx, DOC, notes=[{"page": 1, "text": "Seen today."}])
+    assert allergy_log.standing(afx.data_root, "pa").nka  # in the database now, and it names none
 
 
 def test_the_saved_draft_of_a_paper_in_review_is_read(afx):
-    _act(afx, "none")
     _staged(afx, med_mentions=[{"name_raw": "Examplecillin", "context": "med_list", "page": 1}])
+    _act(afx, "none")
     assert allergy_log.standing(afx.data_root, "pa").nka
     review.save_draft(afx.data_root, "pa", DOC, {"med-0-name_raw": "Examplecillin", "med-0-context": "allergy"})
     _held(afx, "waits in Review names an allergy", rebuild=False)
 
 
 def test_what_a_second_model_read_of_a_paper_in_review_is_read(afx):
-    _act(afx, "none")
     _staged(afx)
+    _act(afx, "none")
     path = afx.data_root / "staging" / "pa" / f"{DOC}.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     path.write_text(json.dumps(data | {"checks": [{"kind": "second_model_also", "table": "allergies", "second": {"substance": "Latex"}}]}), encoding="utf-8")
-    assert not allergy_log.standing(afx.data_root, "pa").nka
+    assert allergy_log.standing(afx.data_root, "pa").waiting and not allergy_log.standing(afx.data_root, "pa").nka
 
 
-# ---- once ended, an answer stays ended ---------------------------------------------------------------------------
+# ---- two computers, and taking an answer back ---------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("record", [
-    {"med_mentions": [{"name_raw": "Examplecillin", "context": "allergy", "page": 1}]},
-    {"conditions": [{"label": "Allergy to penicillin", "page": 1}]},
-    {"notes": [{"text": "Allergies: penicillin", "page": 1}]},
-])
-def test_dropping_the_row_that_named_an_allergy_doesnt_bring_the_answer_back(afx, record):
-    _act(afx, "none")
-    _verified(afx, DOC, **record)
-    ((table, rows),) = record.items()
-    rec = json.loads((afx.data_root / "verified" / "pa" / f"{DOC}.json").read_text(encoding="utf-8"))
-    _event(afx, rowdrop.KIND, LATER, doc_id=DOC, table=table, row=0, row_key=rowkey.keys(rec, table)[0], status="dropped")
-    assert NOT_RECORDED in _printed(afx) and allergy_log.standing(afx.data_root, "pa").asks
-    _act(afx, "none")
-    assert NKA in _printed(afx)
+@pytest.mark.parametrize("answer_first", [True, False])
+def test_an_answer_and_an_allergy_from_two_computers(afx, answer_first):
+    """The allergy always shows. Taking it off never brings back an answer, given before it or after."""
+    none, added = events.new(allergy_log.NONE, date=DAY, shown=[]), events.new(allergy_log.ADDED, substance="Synthetic latex", date=DAY)
+    first, second = (none, added) if answer_first else (added, none)
+    events.append(afx.data_root, "pa", "laptop", first | {"ts": "2026-11-01T09:00:00Z"})
+    events.append(afx.data_root, "pa", "desktop", second | {"ts": "2026-11-01T09:00:05Z"})
+    html = _printed(afx)
+    assert "Synthetic latex" in html and "NKA" not in html
+    _act(afx, "remove", allergy=added["id"])
+    assert NOT_RECORDED in _printed(afx)
 
 
-def test_correcting_or_verifying_an_allergy_away_doesnt_bring_the_answer_back(afx):
-    was = {"doc_id": DOC, "revision": 1, "conditions": [{"label": "Allergy to penicillin", "page": 1}]}
-    _act(afx, "none")
-    _verified(afx, DOC, revision=2, conditions=[{"label": "Asthma", "page": 1}])
-    assert allergy_log.standing(afx.data_root, "pa").nka
-    _staged(afx, "verified", conditions=[{"label": "Asthma", "page": 1}])
-    path = afx.data_root / "staging" / "pa" / f"{DOC}.json"
-    staging = json.loads(path.read_text(encoding="utf-8"))
-    path.write_text(json.dumps(staging | {"revisions": [was]}), encoding="utf-8")
-    _event(afx, rowkey.REVISED, LATER, doc_id=DOC, revision=2, rows={"conditions": {"0" * 16: "1" * 16}})
-    assert allergy_log.standing(afx.data_root, "pa").none is None  # what it said before is kept, and named one
-    _act(afx, "none")
-    assert allergy_log.standing(afx.data_root, "pa").nka
-    # Read with an allergy that the person took out on the Review screen.
-    path.write_text(json.dumps(staging | {"record": was}), encoding="utf-8")
-    _event(afx, rowkey.REVISED, LATEST, doc_id=DOC, revision=3, rows={})
-    assert allergy_log.standing(afx.data_root, "pa").none is None
-
-
-def test_a_correction_whose_old_version_is_gone_ends_the_answer(afx):
-    _act(afx, "none")
-    _verified(afx, DOC, revision=2)
-    _event(afx, rowkey.REVISED, LATER, doc_id=DOC, revision=2, rows={"notes": {"0" * 16: None}})
-    assert allergy_log.standing(afx.data_root, "pa").none is None
-
-
-def test_dismissing_the_paper_that_named_an_allergy_doesnt_bring_the_answer_back(afx):
-    _act(afx, "none")
-    _staged(afx, allergies=[PEANUT])
-    review.dismiss(afx.data_root, "pa", DOC, "desktop", now=LATER)
-    assert NOT_RECORDED in _printed(afx, rebuild=False)
-    _act(afx, "none")
-    assert NKA in _printed(afx, rebuild=False)
+def test_the_later_answer_counts(afx):
+    for machine, ts, day in (("laptop", "2026-11-02T09:00:00Z", "2026-11-02"), ("desktop", "2026-11-01T09:00:00Z", "2026-11-01")):
+        events.append(afx.data_root, "pa", machine, events.new(allergy_log.NONE, ts, date=day, shown=[]))
+    assert "(patient&#39;s own answer, 2 Nov 2026)" in _printed(afx)
 
 
 def test_undo_ends_every_answer_before_it(afx):
@@ -414,13 +429,14 @@ def test_an_imported_allergy_with_no_name_is_kept_and_holds_nka(fx, resource, ta
     # The same export, imported before such a row was kept: its original still tells.
     rec = json.loads(path.read_text(encoding="utf-8")) | {"extractor_version": f"fhir-import-{version}", table: []}
     path.write_text(json.dumps(rec), encoding="utf-8")
-    _held(fx, "may name an allergy")  # with no row to drop there, it is asked about on Briefs
+    assert NOT_CONFIRMED in _printed(fx)  # with no row to drop there, it is shown on Briefs
     (m,) = allergy_log.standing(fx.data_root, "pa").mentions
     assert name in m["text"] and "left out when it was imported" in m["detail"]
     # Without the original nobody can know, so it counts as unread.
     for old in (fx.data_root / "imports" / "pa" / "fhir").rglob("*.json"):
         old.unlink()
-    _held(fx, "its original is gone")
+    (u,) = allergy_log.standing(fx.data_root, "pa").unread
+    assert "its original is gone" in u["text"] and u["key"]
 
 
 def test_an_import_that_says_no_known_allergies_neither_holds_nka_nor_answers(fx):
@@ -443,8 +459,7 @@ def test_a_condition_with_a_code_and_no_words_counts_as_not_read(fx, coding, old
     now = allergy_log.standing(fx.data_root, "pa")
     if now.mentions:
         assert coding["code"] in now.mentions[0]["text"]
-        _act(fx, "not_mine", sentence=now.mentions[0]["key"])
-        assert allergy_log.standing(fx.data_root, "pa").nka
+        _asks_again(fx)
     else:
         assert now.recorded and coding["code"] == "Z87.892"
 
@@ -495,22 +510,7 @@ def test_importing_the_same_file_again_settles_an_old_import_whose_original_was_
     assert not now.unread and "RxNorm 7980" in now.mentions[0]["text"]
 
 
-# ---- nothing said of an allergy is interpreted, and an answer is for one place and one text -------------------------
-
-
-def _answer_all(fx):
-    for m in allergy_log.standing(fx.data_root, "pa").mentions:
-        assert not allergy_log.standing(fx.data_root, "pa").nka
-        _act(fx, "not_mine", sentence=m["key"])
-
-
-@pytest.mark.parametrize("note", [
-    {"text": "Allergies: NKDA, latex"}, {"text": "No known drug allergies. Foods: peanuts, shellfish"}, {"text": "Allergies: none\nPenicillin"},
-    *({"section": title, "text": "Sulfa, penicillin"} for title in ("ALLERGIES/ADVERSE REACTIONS", "Allergies (reviewed)", "Allergy information", "Patient allergies"))])
-def test_a_denial_with_more_beside_it_holds_nka(afx, note):
-    _act(afx, "none")
-    _verified(afx, DOC, notes=[{"page": 1, **note}])
-    _held(afx, "a text in your records")
+# ---- nothing said of an allergy is interpreted, and a mention is one place and one text ----------------------------
 
 
 @pytest.mark.parametrize("detail", ["just penicillin", "but not sure", None])
@@ -519,11 +519,10 @@ def test_an_answer_to_a_question_about_allergies_is_read_whatever_it_says(afx, d
     _event(afx, "issue_answered", issue_id="is-1", answers={"q": {"question": "Any drug allergies?", "answer": "no"} | ({"detail": detail} if detail else {})})
     (m,) = allergy_log.standing(afx.data_root, "pa").mentions
     assert m["text"].startswith("Any drug allergies? \u00b7 no") and (detail or "") in m["text"]
-    _answer_all(afx)
-    assert allergy_log.standing(afx.data_root, "pa").nka
+    _asks_again(afx)
 
 
-def test_nka_prints_only_when_the_last_mention_was_answered(afx):
+def test_every_kind_of_record_is_searched(afx):
     """Every kind of record at once, each with a denial that something follows."""
     _act(afx, "none")
     text = "No known allergies. Rash with latex"
@@ -533,54 +532,42 @@ def test_nka_prints_only_when_the_last_mention_was_answered(afx):
     _event(afx, "checkin_logged", issue_id="is-1", severity=3, note=text)
     _event(afx, "phone_note", via="phone", response_id="r1", note=text)
     brief_agent.save_owner_questions(afx.data_root, "pa", ["Is it an allergy?"])
-    assert len(allergy_log.standing(afx.data_root, "pa").mentions) == 12
-    _answer_all(afx)
-    assert allergy_log.standing(afx.data_root, "pa").nka and NKA in _printed(afx)
+    _asks_again(afx, new=12)
 
 
 def test_the_same_words_about_a_second_medicine_ask_again(afx):
-    _act(afx, "none")
     _item(afx, 1, "Examplecillin", stop="2026-10-05", stop_reason="allergic reaction")
-    _answer_all(afx)
+    _act(afx, "none")
     assert NKA in _printed(afx)
     _item(afx, 2, "Othersulfa", stop="2026-11-05", stop_reason="allergic reaction")
-    (m,) = allergy_log.standing(afx.data_root, "pa").mentions
-    assert "Othersulfa" in m["detail"] and "NKA" not in _printed(afx)
+    (m,) = allergy_log.standing(afx.data_root, "pa").new
+    assert "Othersulfa" in m["detail"]
+    _asks_again(afx)
 
 
 def test_the_same_words_in_another_section_or_paper_ask_again(afx):
-    _act(afx, "none")
     mother = {"page": 1, "section": "Mother", "text": "Allergic to latex."}
     _verified(afx, DOC, notes=[mother])
-    _answer_all(afx)
+    _act(afx, "none")
     assert allergy_log.standing(afx.data_root, "pa").nka
     _verified(afx, DOC, revision=2, notes=[mother, {"page": 1, "section": "Patient", "text": "Allergic to latex."}])
-    (m,) = allergy_log.standing(afx.data_root, "pa").mentions
+    (m,) = allergy_log.standing(afx.data_root, "pa").new
     assert m["detail"].startswith("Patient")
-    _answer_all(afx)
+    _asks_again(afx)
     _verified(afx, "e000000000000002", notes=[mother])
-    assert len(allergy_log.standing(afx.data_root, "pa").mentions) == 1
+    _asks_again(afx)
 
 
-def test_a_change_far_into_a_long_text_asks_again_and_ends_the_answer(afx):
+def test_a_change_far_into_a_long_text_asks_again(afx):
     start = "Mother is allergic to latex and " + "was seen for a long list of other things and " * 30
-    _act(afx, "none")
     _verified(afx, DOC, notes=[{"page": 1, "text": start + "the patient is well"}])
-    _answer_all(afx)
-    assert allergy_log.standing(afx.data_root, "pa").nka
+    _act(afx, "none")
     now = {"page": 1, "text": start + "the patient is allergic to penicillin"}
     _verified(afx, DOC, revision=2, notes=[now])
-    (m,) = allergy_log.standing(afx.data_root, "pa").mentions
+    (m,) = allergy_log.standing(afx.data_root, "pa").new
     shown = "".join(p for p, _hit in m["shown"])
     assert "latex" in shown and "penicillin" in shown and len(shown) < 600 and "".join(p for p, _hit in m["whole"]) == now["text"]
-    # Corrected to the long text it had before: what differs lies past where a cut would have been.
-    _answer_all(afx)
-    _staged(afx, "verified", notes=[now])
-    _verified(afx, DOC, revision=3, notes=[{"page": 1, "text": start + "the patient is well"}])
-    path = afx.data_root / "staging" / "pa" / f"{DOC}.json"
-    path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | {"revisions": [{"revision": 2, "notes": [now | {"text": now["text"] + "."}]}]}), encoding="utf-8")
-    _event(afx, rowkey.REVISED, LATER, doc_id=DOC, revision=3, rows={"notes": {"0" * 16: "1" * 16}})
-    assert allergy_log.standing(afx.data_root, "pa").none is None
+    _asks_again(afx)
 
 
 def _auto_read(fx, checks=(), **record):
@@ -631,48 +618,53 @@ def test_a_paper_opened_again_elsewhere_with_no_checked_copy_here_counts_as_unre
     assert "isn't on this computer" in u["text"] and u["links"]
 
 
-def test_a_checked_paper_that_never_comes_is_settled_by_the_person_until_it_is_checked_again(afx):
+def test_a_checked_paper_that_never_comes_asks_again_when_it_is_checked_again(afx):
     _act(afx, "none")
     _event(afx, "document_verified", "2026-01-01T09:00:00Z", doc_id=DOC, revision=1)
-    _held(afx, "isn't on this computer")
-    _act(afx, "not_mine", sentence=allergy_log.standing(afx.data_root, "pa").unread[0]["key"])
-    assert NKA in _printed(afx)
+    _asks_again(afx)
     _event(afx, rowkey.REVISED, "2026-01-02T09:00:00Z", doc_id=DOC, revision=2, rows={})
-    assert allergy_log.standing(afx.data_root, "pa").unread
+    _asks_again(afx)
 
 
-def test_every_reason_says_what_to_do_and_leads_to_where(afx):
-    _act(afx, "none")
+def test_every_reason_says_what_to_do_and_an_answer_never_covers_a_damaged_file(afx):
     _refused(afx)
     _event(afx, "document_verified", doc_id="e000000000000002", revision=1)
     _verified(afx, "e000000000000003", source_kind="fhir", extractor_version="fhir-import-6")
+    _act(afx, "none")
     (afx.data_root / "verified" / "pa" / "e000000000000004.json").write_text("half a", encoding="utf-8")
     path = next((afx.data_root / "events" / "pa").rglob("*.jsonl"))
     path.write_text(path.read_text(encoding="utf-8") + '{"half\n', encoding="utf-8")
-    unread = allergy_log.standing(afx.data_root, "pa").unread
-    assert len(unread) == 5 and all(u["links"] for u in unread)
-    for u in unread:  # what only the person can still read, they can answer for; nothing else
-        if "key" in u:
-            _act(afx, "not_mine", sentence=u["key"])
     now = allergy_log.standing(afx.data_root, "pa")
-    assert len(now.unread) == 2 and len(now.not_mine) == 3 and not now.nka
+    assert len(now.unread) == 5 and all(u["links"] for u in now.unread)
+    assert sum(bool(u["key"]) for u in now.unread) == 3 and not now.new and not now.nka and now.maybe
 
 
-def test_papers_nobody_sent_to_be_read_are_counted_and_hold_nothing(fx):
+def test_a_paper_nobody_sent_to_be_read_asks_again_until_it_was_shown(fx):
     from diagnoser import inventory
 
-    assert allergy_log.not_read(fx.data_root, "pa") == 0  # nothing scanned yet
-    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
     _act(fx, "none")
-    before = allergy_log.not_read(fx.data_root, "pa")
-    assert before and allergy_log.standing(fx.data_root, "pa").nka
+    assert allergy_log.standing(fx.data_root, "pa").nka  # nothing scanned yet
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    pending = allergy_log.standing(fx.data_root, "pa").pending
+    assert pending and all(p["new"] and p["name"] and not p["waiting"] for p in pending)
+    _asks_again(fx, new=len(pending))
     inv = inventory.Inventory.load_or_empty(fx.data_root / "private" / "inventory.json")
     owners = inventory.root_owners(fx.data_root)
-    doc_id = next(d for d, e in inv.entries.items() if e.is_document and not e.missing and inventory.profile_of(e, owners) == "pa")
+    doc_id = next(p["doc_id"] for p in pending if inventory.profile_of(inv.entries[p["doc_id"]], owners) == "pa")
+    _staged_as(fx, doc_id)
+    now = allergy_log.standing(fx.data_root, "pa")
+    assert now.nka and len(now.pending) == len(pending) and [p["doc_id"] for p in now.pending if p["waiting"]] == [doc_id]  # shown once is enough
+    (fx.data_root / "staging" / "pa" / f"{doc_id}.json").unlink()
     _verified(fx, doc_id)
-    assert allergy_log.not_read(fx.data_root, "pa") == before - 1
+    now = allergy_log.standing(fx.data_root, "pa")
+    assert now.nka and len(now.pending) == len(pending) - 1
     (fx.data_root / "private" / "inventory.json").write_text("half a", encoding="utf-8")
-    assert allergy_log.not_read(fx.data_root, "pa") is None
+    _held(fx, "can't be read now", rebuild=False)
+
+
+def _staged_as(fx, doc_id):
+    _staged(fx)
+    (fx.data_root / "staging" / "pa" / f"{DOC}.json").rename(fx.data_root / "staging" / "pa" / f"{doc_id}.json")
 
 
 # ---- the page ----------------------------------------------------------------------------------------------------
@@ -686,21 +678,39 @@ def page(afx):
     return afx, client
 
 
-def test_the_question_is_on_the_page_and_the_preview_until_answered(page):
+def _box(client, url="/briefs?profile=pa"):
+    html = client.get(url).text
+    return html[html.index('<section id="allergies">'):].split("</section>")[0]
+
+
+def _press_none(client):
+    """The button on the page as it stands now."""
+    box = _box(client)
+    assert box.count("No known allergies</button>") == 1 and "checkbox" not in box
+    seen = re.search(r'name="seen" value="([0-9a-f]{16})"', box).group(1)
+    return client.post("/briefs/pa/allergies", data={"action": "none", "seen": seen}, headers=POST)
+
+
+def _today():
+    return f"<h3>Allergies: {allergy_log.nka_words(date.today().isoformat())}</h3>"
+
+
+def test_the_question_is_on_the_page_until_answered(page):
     _, client = page
-    for url in ("/briefs?profile=pa", "/briefs/pa/preview"):
-        html = client.get(url).text
-        assert "Any allergies?" in html and "No known allergies" in html and "Add an allergy" in html
-    r = client.post("/briefs/pa/allergies", data={"action": "none", "return_to": "preview", "hide": "labs", "view": "printed"}, headers=POST)
-    assert r.status_code == 303 and r.headers["location"] == "/briefs/pa/preview?hide=labs&view=printed#allergies"
-    html = client.get("/briefs/pa/preview").text
-    assert NKA in html and "Any allergies?" not in html
-    html = client.get("/briefs?profile=pa").text
-    assert f"You said on {date.today().isoformat()}: no known allergies." in html and "Any allergies?" not in html
-    ident = re.search(r'name="answer" value="([^"]+)"', html).group(1)
+    box, preview = _box(client), _box(client, "/briefs/pa/preview")
+    assert "Any allergies?" in box and "The search can miss some" in box and "Add an allergy" in box
+    assert "Any allergies?" in preview and "Answer on the Briefs page" in preview and "<button" not in preview  # never without what was found
+    r = _press_none(client)
+    assert r.status_code == 303 and r.headers["location"] == "/briefs?profile=pa&msg=allergies_none#allergies"
+    preview = _box(client, "/briefs/pa/preview")
+    assert _today() in unescape(preview) and "Any allergies?" not in preview
+    box = unescape(_box(client))
+    assert f"You said on {allergy_log.day_words(date.today().isoformat())}: no known allergies." in box and "Any allergies?" not in box
+    assert allergy_log.nka_words(date.today().isoformat()) in box
+    ident = re.search(r'name="answer" value="([^"]+)"', box).group(1)
     r = client.post("/briefs/pa/allergies", data={"action": "undo_none", "answer": ident}, headers=POST)
     assert r.headers["location"] == "/briefs?profile=pa&msg=allergies_none_undone#allergies"
-    assert "Any allergies?" in client.get("/briefs/pa/preview").text
+    assert "Any allergies?" in _box(client, "/briefs/pa/preview") and "Any allergies?" in _box(client)
 
 
 def test_adding_taking_off_and_putting_back_on_the_page(page):
@@ -720,44 +730,67 @@ def test_adding_taking_off_and_putting_back_on_the_page(page):
 
 def test_the_page_says_why_nka_is_held(page):
     fx, client = page
-    _act(fx, "none")
+    _press_none(client)
     _staged(fx, allergies=[PEANUT])
-    assert "names an allergy. Check that paper" in client.get("/briefs?profile=pa").text
+    box = _box(client)
+    assert "names an allergy. Check that paper" in box and "You said on" in box and "No known allergies</button>" not in box
     _staged(fx, text="half a")
-    html = client.get("/briefs?profile=pa").text
-    assert "A saved document can&#39;t be opened." in html and 'href="/setup/restore/review"' in html
+    box = unescape(_box(client))
+    assert "A saved document can't be opened." in box and 'href="/setup/restore/review"' in box and "You can't answer" in box and "No known allergies</button>" not in box
+    assert NOT_CONFIRMED in _box(client, "/briefs/pa/preview")
 
 
-def test_the_person_can_say_a_text_isnt_an_allergy_of_theirs_and_take_it_back(page):
+def test_the_page_shows_each_mention_before_the_answer_and_asks_again_for_a_new_one(page):
     fx, client = page
-    _act(fx, "none")
     _verified(fx, DOC, doc_type="clinic_note", notes=[{"page": 1, "text": "Mother is allergic to latex."}])
-    html = client.get("/briefs?profile=pa").text
-    assert 'Mother is <mark class="hit">allergic</mark> to latex.' in html and f'href="/review/pa/{DOC}/rows">clinic note, 2025-05-01</a>' in html
-    assert "This isn't an allergy of mine</button>" in html
-    r = client.post("/briefs/pa/allergies", data={"action": "none"}, headers=POST)
-    assert r.status_code == 422 and "a text in your records may name an allergy" in r.text  # said at once
-    key = re.search(r'name="sentence" value="([0-9a-f]{16})"', html).group(1)
-    r = client.post("/briefs/pa/allergies", data={"action": "not_mine", "sentence": key}, headers=POST)
-    assert r.headers["location"] == "/briefs?profile=pa&msg=allergy_not_mine#allergies"
-    assert NKA in _printed(fx)
-    assert "latex" not in json.dumps([e for _who, e in events.read(fx.data_root, allergy_log.KINDS, "pa")])  # named by a hash, never quoted
-    assert "Not an allergy of yours (1)" in client.get("/briefs?profile=pa").text
-    client.post("/briefs/pa/allergies", data={"action": "undo_not_mine", "sentence": key}, headers=POST)
-    assert NOT_RECORDED in _printed(fx)
-    r = client.post("/briefs/pa/allergies", data={"action": "not_mine", "sentence": "0" * 16}, headers=POST)
-    assert r.status_code == 422 and "that text changed" in r.text
+    run_rebuild(fx.ctx, fx.cfg)
+    box = _box(client)
+    assert 'Mother is <mark class="hit">allergic</mark> to latex.' in box and f'href="/review/pa/{DOC}/rows">clinic note, 2025-05-01</a>' in box
+    assert box.index("to latex.") < box.index("No known allergies</button>") and "The search can miss some" in box and ">New<" not in box
+    r = client.post("/briefs/pa/allergies", data={"action": "none"}, headers=POST)  # not from a page that showed it
+    assert r.status_code == 422 and "changed since the page was loaded" in r.text and not events.read(fx.data_root, allergy_log.KINDS, "pa")
+    assert _press_none(client).status_code == 303
+    assert _today() in unescape(_box(client, "/briefs/pa/preview"))
+    box = _box(client)
+    assert "What you were shown (1)" in box and "to latex." in box and "No known allergies</button>" not in box
+    _event(fx, "checkin_logged", issue_id="is-1", severity=3, note="Hives after zindol")
+    run_rebuild(fx.ctx, fx.cfg)
+    assert NOT_CONFIRMED in _box(client, "/briefs/pa/preview")
+    box = _box(client)
+    assert box.count(">New</span>") == 1 and "New</span>" in box[box.index("after zindol"):] and box.index("after zindol") < box.index("to latex.")
+    assert "marked New below" in box and "You said on" in box
+    assert _press_none(client).status_code == 303 and _today() in unescape(_box(client, "/briefs/pa/preview"))
+
+
+def test_a_mention_that_turns_up_while_the_page_is_open_isnt_answered(page):
+    fx, client = page
+    seen = re.search(r'name="seen" value="([0-9a-f]{16})"', _box(client)).group(1)
+    _verified(fx, DOC, notes=[{"page": 1, "text": "Rash with sulfa."}])
+    r = client.post("/briefs/pa/allergies", data={"action": "none", "seen": seen}, headers=POST)
+    assert r.status_code == 422 and '<mark class="hit">Rash</mark> with sulfa.' in r.text
+    assert not events.read(fx.data_root, allergy_log.KINDS, "pa")
+
+
+def test_adding_an_allergy_on_the_page_ends_the_answer(page):
+    fx, client = page
+    _press_none(client)
+    client.post("/briefs/pa/allergies", data={"action": "add", "substance": "Synthetic latex"}, headers=POST)
+    preview, box = _box(client, "/briefs/pa/preview"), _box(client)
+    assert "Synthetic latex" in preview and "NKA" not in preview and "You said on" not in box and "No known allergies</button>" not in box
+    ident = re.search(r'name="allergy" value="([^"]+)"', box).group(1)
+    client.post("/briefs/pa/allergies", data={"action": "remove", "allergy": ident}, headers=POST)
+    assert NOT_RECORDED in _box(client, "/briefs/pa/preview") and "Any allergies?" in _box(client)
 
 
 @pytest.mark.parametrize("record", [{"allergies": [PEANUT]}, {"conditions": [{"page": 1, "label": "Latex allergy"}]}])
 def test_a_recorded_allergy_is_settled_on_its_paper_never_here(page, record):
     fx, client = page
     _verified(fx, DOC, **record)
-    html = client.get("/briefs?profile=pa").text  # before the database has it
-    assert "This isn't an allergy of mine" not in html and f'href="/review/pa/{DOC}/rows"' in html
+    html = _box(client)  # before the database has it
+    assert "No known allergies</button>" not in html and f'href="/review/pa/{DOC}/rows"' in html
 
 
-def test_the_page_groups_by_paper_and_offers_one_button_each(page):
+def test_the_page_groups_by_paper_and_quotes_each_mention(page):
     fx, client = page
     long = "Seen today and feels well. " * 40
     _verified(fx, DOC, doc_type="clinic_note", notes=[{"page": 1, "section": "Allergies", "text": "NKDA, latex"}, {"page": 2, "text": f"{long}Rash with sulfa. {long}"}])
@@ -765,34 +798,29 @@ def test_the_page_groups_by_paper_and_offers_one_button_each(page):
     html = client.get("/briefs?profile=pa").text
     at = html.index('<section id="allergies">')
     box = html[at:html.index("</section>", at)]
-    assert box.count("This isn't an allergy of mine</button>") == 3 and "checkbox" not in box and "all of" not in box.casefold()
+    assert box.count('class="hit"') >= 3 and box.count("No known allergies</button>") == 1 and "checkbox" not in box
     assert box.count(f'href="/review/pa/{DOC}/rows">clinic note') == 1 and "Allergies, page 1" in box and "What you logged: a check-in" in box
     assert '<mark class="hit">Rash</mark> with sulfa.' in box and box.count("Show the whole text") == 1 and "&lt;b&gt;again" in box
 
 
-def test_a_paper_whose_reading_keeps_being_refused_is_settled_on_the_page(page):
+@pytest.mark.parametrize("why", ["refused", "waits in Review", "not read"])
+def test_a_paper_that_couldnt_be_read_or_isnt_in_the_database_is_shown_and_asks_again(page, monkeypatch, why):
     fx, client = page
-    _act(fx, "none")
-    _refused(fx)
-    html = client.get("/briefs?profile=pa").text
-    assert "Read it yourself" in html and 'href="/setup/run/extract#waiting"' in html
-    key = re.search(r'name="sentence" value="([0-9a-f]{16})"', html).group(1)
-    assert client.post("/briefs/pa/allergies", data={"action": "not_mine", "sentence": key}, headers=POST).status_code == 303
-    assert NKA in _printed(fx)
-
-
-def test_the_papers_not_read_are_told_beside_the_question_and_beside_nka(page, monkeypatch):
-    fx, client = page
-    monkeypatch.setattr(allergy_log, "not_read", lambda *_: 3)
-    said = "3 papers that were found haven't been read yet"
-    for url in ("/briefs?profile=pa", "/briefs/pa/preview"):
-        assert said in unescape(client.get(url).text)
-    _act(fx, "none")
-    for url in ("/briefs?profile=pa", "/briefs/pa/preview"):
-        assert said in unescape(client.get(url).text)
-    assert said not in _printed(fx)  # never on the paper itself
-    monkeypatch.setattr(allergy_log, "not_read", lambda *_: 0)
-    assert "been read yet" not in client.get("/briefs/pa/preview").text
+    _press_none(client)
+    if why == "refused":
+        _refused(fx)
+    elif why == "waits in Review":
+        _staged(fx, doc_type="clinic_note", notes=[{"page": 1, "text": "Seen today."}])
+    else:
+        real = allergy_log._pending
+        monkeypatch.setattr(allergy_log, "_pending", lambda *a: [*real(*a), {"key": "0" * 16, "name": "scan-1.pdf", "doc_id": DOC, "waiting": False}])
+    assert NOT_CONFIRMED in _box(client, "/briefs/pa/preview")
+    box = unescape(_box(client))
+    assert ">New</span>" in box and "marked New below" in box
+    assert {"refused": "A paper wasn't read", "waits in Review": f'href="/review/pa/{DOC}">clinic note</a>', "not read": "scan-1.pdf"}[why] in box
+    assert ("1 paper isn't in the database yet" in box) == (why != "refused")
+    assert _press_none(client).status_code == 303
+    assert _today() in unescape(_box(client, "/briefs/pa/preview"))
 
 
 def test_another_site_cant_answer(page):

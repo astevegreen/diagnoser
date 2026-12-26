@@ -20,6 +20,13 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
     Compare the names, reactions and severities under Allergies on the brief with the list your clinic or its portal shows, and add what is missing under Allergies on **Briefs**. Type the severity together with the reaction, such as "hives, severe": the form has no box for it, and the old entry stays on a line of its own.
   - **Every medicine you take now is on the brief**, with its whole name, dose and how often. It used to stop at 10, and at 4 on a full page. The other sections give way first, and each says how many it leaves out; a brief that needs a second page anyway keeps them at their normal length.
   - **A medicine with planned dates still to come** has its own list, "Planned, not taken today", with its dose and next date. When its dose changed on a date you know only to the month, the brief shows the new dose alone.
+  - **Some normal results print too:** those that go with an abnormal one, such as free T4 beside an abnormal TSH, and a B12 of 200 to 350 pg/mL or an A1c of 5.7 to 6.4%. Each says why it is there ("shown with TSH", "near a limit") and nothing about what it means.
+  - **No allergies?** Say so under Allergies on **Briefs**, and the brief prints "NKA (patient's own answer, 25 Dec 2026)", with the day you answered. NKA is short for "no known allergies".
+    - The page first shows every text in your records that may name an allergy, as a reminder. The search can miss some, so go by what you know.
+    - If something new turns up that may name one, or a paper isn't in the database yet, the brief says "Allergies: not confirmed. Please ask the patient." until you answer again. The page marks what is new.
+      - A new paper that mentions no allergy only holds the answer until it is read, checked and in the database. Then "NKA" prints again by itself.
+      - The usual reason to be asked again is a routine clinic note that mentions a rash, even "no rash".
+    - You can take the answer back, and adding an allergy ends it. A recorded allergy is always listed.
   - After an import, the preview says it is out of date and Save as PDF is refused, until you run Update database.
   - **Medicines you stopped in the last 6 months** are listed with the day you stopped.
   - **Questions kept from an earlier visit** come with "Still want to ask these?", so an old question isn't printed without your say.

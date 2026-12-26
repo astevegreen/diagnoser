@@ -11,8 +11,8 @@ button) checked by its hash. A brief's pages are
 drawn as images from its `brief.pdf`, so the page shows exactly what was
 printed and the strict policy stays as it is (`brief.html` has inline styles,
 which that policy refuses). Allergies are added and taken off here (`allergy_log`);
-"Any allergies?" and its "No known allergies" are asked only once
-`allergy_log.NKA_PRINTS` is on, which it isn't. Of the questions saved on an earlier
+"Any allergies?" is asked here too, below everything that may name one, and never
+on the preview. Of the questions saved on an earlier
 day this page and the preview ask "Still want to ask these?"
 (`brief_agent.answer_earlier`), and Save as PDF waits for the answers. The PDF itself opens from a link. The name and
 date of birth are on it, as on every page of the owner's own here.
@@ -181,9 +181,9 @@ def router(state) -> APIRouter:
         """Where the person's allergies stand, and the ones their documents record, as the cache has them. Worked out once for
         a page, which hands it to the brief: it reads every document."""
         if not base or not profile:
-            return {"allergy": None, "paper_allergies": [], "not_read": 0}
+            return {"allergy": None, "paper_allergies": [], "instead": ""}
         now, papers = brief.allergies_now(base, state.ctx.cache_db, profile)
-        return {"allergy": now, "paper_allergies": papers, "not_read": allergy_log.not_read(base, profile) if allergy_log.NKA_PRINTS else 0}
+        return {"allergy": now, "paper_allergies": papers, "instead": brief.MAY_BE_ONE if now.maybe else f"{brief.NOT_RECORDED}."}
 
     def _page(request: Request, cfg, profile: str, status: int = 200, message=None, error: str | None = None, **typed):
         base = cfg.data_root if cfg is not None and cfg.data_root else None

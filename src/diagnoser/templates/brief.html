@@ -147,11 +147,12 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <table>{{ cols([21, 10, 8, 8, 9, 16, 18, 10]) }}
     <tr><th>Test</th><th>Date</th><th>Value</th><th>Unit</th><th>Range</th><th>Flag</th><th>Earlier</th><th>Page</th></tr>
     {% for r in sec.rows %}
-    <tr><td>{{ r.name }}{% if r.specimen %} ({{ r.specimen }}){% endif %}</td><td>{{ r.day or "" }}</td><td>{{ r.value }}</td><td>{{ r.unit }}</td><td{% if view == "set" %} class="full"{% endif %}>{{ r.range }}</td><td class="full">{{ r.flag }}</td><td>{{ r.prior | join("; ") }}</td><td>{{ r.cite or "" }}</td></tr>
+    <tr><td>{{ r.name }}{% if r.specimen %} ({{ r.specimen }}){% endif %}</td><td>{{ r.day or "" }}</td><td>{{ r.value }}</td><td>{{ r.unit }}</td><td{% if view == "set" %} class="full"{% endif %}>{{ r.range }}</td><td class="full">{{ [r.flag, r.shown] | select | join("; ") }}</td><td>{{ r.prior | join("; ") }}</td><td>{{ r.cite or "" }}</td></tr>
     {% endfor %}
   </table>
   {% endif %}
   {{ tail(sec) }}
+  {% if sec.extras_more %}<div class="more">+{{ sec.extras_more }} related or near-limit result(s) not shown</div>{% endif %}
 </section>
 {% endif %}
 
@@ -203,21 +204,13 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <div{% if not sec.rows %} class="two"{% endif %}>
     <div>
       {% if not sec.rows %}{# never a bare dash, which reads as "none" (owner, 25 Dec 2026) #}
-      <h3>Allergies: {{ "NKA" if sec.none_known else sec.instead }}</h3>
+      <h3>Allergies: {{ sec.instead }}</h3>
       {% if preview and preview.allergy %}
       {% if preview.allergy.asks %}
       <div class="ask no-print">
-        <p><b>Any allergies?</b> To a medicine, a food or anything else.</p>
-        <form method="post" action="/briefs/{{ brief.profile }}/allergies"><input type="hidden" name="action" value="none">{{ came_from() }}
-          <button type="submit">No known allergies</button></form>
-        <a href="/briefs?profile={{ brief.profile }}#allergies">Add an allergy</a>
+        <p><b>Any allergies?</b> To a medicine, a food or anything else. {% if preview.allergy.none %}Your earlier answer doesn't cover everything found since.{% endif %}</p>
+        <a href="/briefs?profile={{ brief.profile }}#allergies">Answer on the Briefs page</a>{# which first shows what may name one #}
       </div>
-      {% endif %}
-      {% if (preview.allergy.asks or sec.none_known) and preview.not_read != 0 %}
-      <p class="empty no-print">{% if preview.not_read is none %}The list of papers can't be read now, so some may not have been read.{% else %}{{ preview.not_read }} paper{{ " that was found hasn't" if preview.not_read == 1 else "s that were found haven't" }} been read yet. <a href="/setup/run/extract">Read new papers</a>{% endif %}</p>
-      {% endif %}
-      {% if not preview.allergy.on %}
-      <p class="empty no-print"><a href="/briefs?profile={{ brief.profile }}#allergies">Add an allergy</a></p>
       {% elif preview.allergy.held %}
       <p class="empty no-print">The <a href="/briefs?profile={{ brief.profile }}#allergies">Briefs page</a> says why, under Allergies.</p>
       {% endif %}

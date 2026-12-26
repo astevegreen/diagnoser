@@ -213,7 +213,7 @@ def test_a_reaction_beside_a_denial_is_an_allergy_to_check(afx):  # noqa: F811
 def test_a_denial_typed_as_an_allergy_is_refused_with_what_to_do(page, typed):  # noqa: F811
     _fx, client = page
     r = client.post("/briefs/pa/allergies", data={"action": "add", "substance": typed}, headers=POST)
-    assert r.status_code == 422 and "leave the list empty" in r.text
+    assert r.status_code == 422 and "press No known allergies" in r.text
 
 
 # ---- an allergy recorded somewhere else ------------------------------------------------------------------------------
