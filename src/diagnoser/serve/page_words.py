@@ -36,7 +36,12 @@ _PHRASES = [(re.compile(pattern), words) for pattern, words in (
     (r"Update Diagnoser on this computer \(`git pull`, then `uv sync`\), start it again", "Ask the person who set this up to update Diagnoser on this computer"),
     (r"cleaned up by init and rebuild", "tidied away by Update database on Setup"),
     (rf"Run {_ANY}{_WHERE}, or make the key", "Make the key"),
-    (rf"\s*\((?:or |[Tt]erminal: ?)(?:run )?{_ANY}\)", ""),
+    (r"run `uv run diagnoser doctor` and `uv run diagnoser rebuild`", f"{HELPER} to check it, and press Update database on Setup"),
+    (rf"The page and {_ANY}'s log say where", "The page says where"),
+    (rf"on the page only: {_ANY}, then Share check", "on the page only, under Share check"),
+    (rf"Run {_ANY}{_WHERE}: it asks for the backup's secret key at a hidden prompt", f"{HELPER[:1].upper()}{HELPER[1:]} to check it, with the backup's secret key"),
+    (rf"set-gemini-key reads the key only from your own terminal, at a hidden prompt\. Run {_ANY} there", "Put a key in under AI reader key on Setup"),
+    (rf"\s*\((?:(?:or |[Tt]erminal: ?)(?:run )?)?{_ANY}\)", ""),
     (rf",? or run {_ANY}{_WHERE}", ""),
 )]
 _RUN = re.compile(rf"(?:the owner (?:runs|stores a new one with)|(?P<run>[Rr])un) {_CMD}{_WHERE}(?P<first> first)?")
@@ -52,6 +57,14 @@ def _run(m: re.Match) -> str:
     if m["run"] == "R":
         said = said[:1].upper() + said[1:]
     return said + (" first" if m["first"] and not said.lower().startswith(HELPER) else "")
+
+
+def unplaced(text: str) -> list[str]:
+    """The commands of `text` that no phrase above covers and that aren't something to run. The words that replace a command are
+    an instruction, so where it stands as a thing ("the log of `...`") they would break the sentence: such a text needs its own phrase."""
+    for pattern, words in _PHRASES:
+        text = pattern.sub(words, text)
+    return [m[0] for m in _BARE.finditer(_RUN.sub("", text))]
 
 
 def page_words(text: str) -> str:

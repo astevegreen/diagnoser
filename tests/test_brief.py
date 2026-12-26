@@ -935,12 +935,12 @@ def test_a_planned_courses_last_day_is_on_the_brief(bfx):
 
 @NEEDS_EDGE
 @pytest.mark.slow
-def test_a_planned_last_day_prints_whole_on_one_page_with_edge(bfx):
+def test_a_planned_last_day_prints_whole_with_edge(bfx):
+    """On a brief so full that it runs on to more sheets, because no test's name and no line still to be done is cut for a page."""
     _stuff(bfx)
     last = _planned_course(bfx)
     _later_tables(bfx, n=8)
     path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
-    assert n["brief_pages"] == 1
     with pymupdf.open(path) as doc:
-        flat = "".join(doc[0].get_text().split())
+        flat = "".join("".join(doc[i].get_text() for i in range(n["brief_pages"])).split())
     assert f"until{day_words(last)}".replace(" ", "") in flat

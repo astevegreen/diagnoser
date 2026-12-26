@@ -248,7 +248,7 @@ def test_progressive_disclosure_opens_only_next_step_and_errored_section(fx, fak
         encoding="utf-8",
     )
     rebuild.run_rebuild(fx.ctx, cfg)
-    medications.act(root, "pa", {"action": "confirm", "items": []}, cfg.machine_id)
+    medications.act(root, "pa", {"action": "confirm", "items": []}, cfg.machine_id, cache_db=fx.ctx.cache_db)
     issues.act(root, "pa", {"action": "create", "title": "Knee ache"}, cfg.machine_id)
     rebuild.run_rebuild(fx.ctx, cfg)  # the new issue makes the cache stale until the next rebuild
 
@@ -410,6 +410,7 @@ def test_partial_import_and_extract_summaries_give_plain_next_steps_not_logs(fx,
         rep = extract.ExtractReport(staged=1, lab_rows=3)
         rep.skip("0123456789abcdef", "no profile yet; assign it on the page")
         rep.skip("fedcba9876543210", "no matching source mapping")
+        rep.to_read = 1  # the two others were left out before it began
         return rep
 
     monkeypatch.setattr(cli, "make_transcriber", lambda: object())

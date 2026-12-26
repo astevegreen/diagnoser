@@ -11,7 +11,7 @@ import pytest
 import diagnoser
 from diagnoser import brief, config, gates, setup_page, versioning
 from diagnoser.serve import banner_links, tasks
-from diagnoser.serve.page_words import INSTEAD, page_words
+from diagnoser.serve.page_words import HELPER, INSTEAD, page_words, unplaced
 
 SRC = Path(diagnoser.__file__).parent
 COMMAND = re.compile(r"uv run|git pull|uv sync|[Tt]erminal")
@@ -39,12 +39,34 @@ def _texts():
                 yield path.name, text
 
 
+# An instruction starts its sentence or its clause, and nothing hangs on its end as on a thing's name.
+_PUT_IN = "|".join(re.escape(w) for w in sorted({HELPER, *INSTEAD.values()}, key=len, reverse=True))
+_CLAUSE = re.compile(rf"(?:^|[.;:!]\s|,\s|\s\(|\b(?:then|and|or)\s)(?:{_PUT_IN})(?=$|[.,;:)]|\s(?:to|first|if|and|or|then)\b)", re.IGNORECASE)
+_SUBJECT = re.compile(rf"\b(?:the|a|this|your)\s\w+\s(?:and|or)\s(?:{_PUT_IN})", re.IGNORECASE)  # "the page and ask ..."
+
+
+def _broken(said):
+    """Whether an instruction put in place of a command stands where a sentence can't take one."""
+    return len(re.findall(_PUT_IN, said, re.IGNORECASE)) != len(_CLAUSE.findall(said)) or bool(_SUBJECT.search(said))
+
+
 def test_every_message_with_a_command_reads_without_one_on_the_page():
     texts = list(_texts())
     assert len(texts) > 30
     for name, text in texts:
         said = page_words(text)
         assert "uv run" not in said and "uv sync" not in said, f"{name}: {said}"
+        assert not unplaced(text), f"{name}: {unplaced(text)} isn't something to run there; give the text a phrase of its own in page_words"
+        assert not _broken(said), f"{name}: {said}"
+
+
+def test_the_guard_sees_a_sentence_that_a_substitution_breaks():
+    for text in ("The page and `uv run diagnoser rebuild`'s files say where.", "It is in the log of `uv run diagnoser doctor`.", "`uv run diagnoser serve` shows it."):
+        assert unplaced(text), text
+    for said in (f"The page and {HELPER}'s log say where.", f"It is in the log of {HELPER}.", f"The page and {HELPER}, both say where.",
+                 f"Ask {HELPER} shows it."):
+        assert _broken(said), said
+    assert not _broken(f"There is no key; {HELPER} to check the paths, then press Update database on Setup first.")
 
 
 @pytest.mark.parametrize("path", sorted((SRC / "serve" / "templates").glob("*.html")), ids=lambda p: p.name)
@@ -60,6 +82,7 @@ def test_no_page_shows_a_command(path):
     ("there is no cache yet; run `uv run diagnoser rebuild` first", "there is no cache yet; press Update database on Setup first"),
     ("this machine has no config yet: run `uv run diagnoser init <data root>` first", "this machine has no config yet: ask the person who set this up"),
     ("the data root fails the check (1 unexpected). Run `uv run diagnoser doctor`.", "the data root fails the check (1 unexpected). Ask the person who set this up."),
+    ("Three files were left out. The page and `uv run diagnoser doctor`'s log say where. Mend them.", "Three files were left out. The page says where. Mend them."),
     ("health terms (no cache: run `uv run diagnoser rebuild`)", "health terms (no cache: press Update database on Setup)"),
     ("Gemini refused the API key; the owner stores a new one with `uv run diagnoser set-gemini-key`.", "Gemini refused the API key; put a key in under AI reader key on Setup."),
     ("No backup key yet. Make one on Setup under Encrypted backup, or run `uv run diagnoser backup --new-key` in your own terminal.",

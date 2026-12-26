@@ -231,6 +231,8 @@
   </form>
   {% elif from_papers and not files_skipped %}
   <p id="confirm" class="dash-note warn" {{ tour("med-confirm") }}><span>No medicine is on the list as taken now, but {{ unlisted }}. Answer each one under <a href="#reconcile">Differences to sort out</a>. After that you can confirm the list here.</span></p>
+  {% elif unsure and not files_skipped %}
+  <p id="confirm" class="dash-note warn" {{ tour("med-confirm") }}><span>No medicine is on the list as taken now, but {{ unsure | linked }}.</span></p>
   {% else %}
   <form id="confirm" method="post" action="/medications/{{ profile }}" {{ tour("med-confirm") }}>
     <input type="hidden" name="action" value="confirm">

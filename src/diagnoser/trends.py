@@ -173,11 +173,13 @@ def held_rows(conn: sqlite3.Connection, profile: str) -> int:
 
 def tests(conn: sqlite3.Connection, profile: str) -> list[dict]:
     """One entry per LOINC code with a series: its most common printed name, standard unit, count and latest point."""
+    # The set range only settles how many decimals the latest value needs (`_shown`), so that the list and both charts agree.
+    judged = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('set_ranges', 'set_range_verdicts')").fetchone()[0] == 2
     rows = conn.execute(
-        """
+        f"""
         SELECT r.loinc, r.analyte_raw, r.unit_std, substr(r.collected_at, 1, 10) AS day, r.value_std, r.comparator, r.trust,
-               r.unit_raw, r.value_raw, r.value_num
-        FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+               r.unit_raw, r.value_raw, r.value_num, r.ref_low_std, r.ref_high_std{", v.status AS set_status, s.low AS set_low, s.high AS set_high" if judged else ""}
+        FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id){_SET_JOINS if judged else ""}
         WHERE p.token = ? AND r.loinc IS NOT NULL AND r.duplicate_of IS NULL AND r.value_std IS NOT NULL
           AND r.collected_at IS NOT NULL AND r.collected_at != ''
         ORDER BY r.loinc, day, r.id
@@ -265,11 +267,21 @@ def _name(rows) -> str:
 
 
 def _shown(r: sqlite3.Row) -> str:
-    """A point's value in the standard unit, with no more decimals than its paper's number supports."""
+    """A point's value in the standard unit, with no more decimals than its paper's number supports, or than it takes to stand
+    on the right side of the lab's limits and of the set range that judged it."""
     from diagnoser import normalize
 
-    value = normalize.as_exact_as_printed(r["loinc"], r["unit_raw"], r["value_raw"], r["value_num"], r["value_std"])
-    return f"{r['comparator'] or ''}{value:g}"
+    limits = [r["ref_low_std"], r["ref_high_std"]]
+    if "set_status" in r.keys() and r["set_status"] in _JUDGED:
+        limits += [r["set_low"], r["set_high"]]
+    return f"{r['comparator'] or ''}{normalize.shown_value(r['loinc'], r['unit_raw'], r['value_raw'], r['value_num'], r['value_std'], limits)}"
+
+
+def _limit(value: float) -> str:
+    """A set range's bound, with every digit it has: the values beside it are rounded to suit it."""
+    from diagnoser import normalize
+
+    return normalize.number_words(value)
 
 
 def check_view(view: str | None) -> str:
@@ -475,7 +487,7 @@ def _add_set_bounds(fig, rows: list, days: list[str], on_chart: dict) -> None:
                                    ("My set range, high", "set_high", "set_high_inclusive", ("<", "≤"))):
         ys = [r[key] if j else None for r, j in zip(rows, judged)]
         if any(y is not None for y in ys):
-            text = [f"{label}: {sign[bool(r[rule])]} {y:g} · {_cite(r)}" if y is not None else "" for r, y in zip(rows, ys)]
+            text = [f"{label}: {sign[bool(r[rule])]} {_limit(y)} · {_cite(r)}" if y is not None else "" for r, y in zip(rows, ys)]
             fig.add_trace(go.Scatter(
                 x=days, y=ys, name=label, mode="lines+markers", connectgaps=False, text=text,
                 line={"width": 1.5, "shape": "hv", "color": _SET_LINE},
@@ -509,9 +521,9 @@ def _set_note(r) -> str:
     if status in _JUDGED:
         bounds = []
         if r["set_low"] is not None:
-            bounds.append(f"{'≥' if r['set_low_inclusive'] else '>'} {r['set_low']:g}")
+            bounds.append(f"{'≥' if r['set_low_inclusive'] else '>'} {_limit(r['set_low'])}")
         if r["set_high"] is not None:
-            bounds.append(f"{'≤' if r['set_high_inclusive'] else '<'} {r['set_high']:g}")
+            bounds.append(f"{'≤' if r['set_high_inclusive'] else '<'} {_limit(r['set_high'])}")
         return f"my set range: {' and '.join(bounds)} · {_cite(r)}"
     if status == "cant_judge":
         return f"can't judge (missing: {', '.join(plain(m) for m in _missing(r['set_missing'])) or 'not recorded'})"

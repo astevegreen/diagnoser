@@ -1032,9 +1032,11 @@ def _form_day(form: dict, key: str, label: str) -> str | None:
     return v
 
 
-def _form_onset(form: dict) -> str | None:
+def _form_onset(form: dict, stored: str | None = None) -> str | None:
+    """The start date typed. A day ahead is refused, unless it is the one `stored` before such a day was refused: the rest of
+    that issue can still be corrected."""
     v = _form_day(form, "onset", "start date")
-    if is_ahead(v):
+    if is_ahead(v) and v != stored:
         raise UserError(f"{not_yet(v)}. Give the day the problem started, or leave the date empty if you don't know it")
     return v
 
@@ -1302,7 +1304,7 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
     if action == "update":
         fields = {"title": _form_text(form, "title", required="an issue needs a title"), "body_site": _form_text(form, "body_site"),
                   "notes": _form_text(form, "notes", NOTE_MAX)}
-        onset = _form_onset(form)
+        onset = _form_onset(form, issue["onset"])
         _clean(root, fields)
         new = {"issue": fields["title"], "body_site": fields["body_site"], "onset": onset, "notes": fields["notes"]}
         old = {"issue": issue["title"], "body_site": issue["body_site"], "onset": issue["onset"], "notes": issue["notes"]}

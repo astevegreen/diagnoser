@@ -173,6 +173,7 @@ class ExtractReport:
     second_same: bool = False  # Gemini said the second model is the first one under another name
     stopped: str = ""  # why the run stopped early on Gemini errors: a key, a quota, or Gemini unavailable
     to_read: int = 0  # documents the run set out to read; `staged` of them were
+    unread: dict[str, int] = field(default_factory=dict)  # of `skipped`, the reasons of documents it had set out to read
     unanswered: dict[str, int] = field(default_factory=dict)  # the kinds of Gemini failure met (`GeminiError.kind`) -> documents
     left: int = 0  # documents the stop left unread (a key or quota stop counts the one it hit); they wait for the next run
 
@@ -189,6 +190,8 @@ class ExtractReport:
 
     def skip(self, doc_id: str, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
+        if self.to_read:  # counted once the run knows what it sets out to read
+            self.unread[reason] = self.unread.get(reason, 0) + 1
         self.problems.append(f"{doc_id}: {reason}")
 
 

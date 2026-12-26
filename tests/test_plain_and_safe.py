@@ -3,14 +3,18 @@ list that isn't empty offered as empty, a value with false decimals, a done test
 Synthetic records only."""
 
 import json
+import os
+import random
 import re
+import time
 from datetime import date, timedelta
 from html import unescape
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import brief, events, issues, medications, normalize, regimen, setup_page, trends
+from diagnoser import brief, events, issues, medications, normalize, regimen, set_ranges, setup_page, trends
 from diagnoser.dates import day_words, not_yet
 from diagnoser.errors import UserError
 from diagnoser.fixtures import write_demo_history
@@ -98,10 +102,70 @@ def test_a_medicine_taken_every_few_weeks_is_never_counted_as_daily(fx, c, often
     assert row["dose"] == f"1000 mcg {often}"
 
 
+def test_an_empty_list_is_not_confirmed_while_the_database_cannot_say_what_the_papers_name(fx, c):
+    empty = "Confirm: nothing is being taken"
+
+    def refused(pages=("/medications?profile=pa", "/?profile=pa")):
+        for url in pages:
+            html = unescape(c.get(url).text)
+            assert empty not in html and "the app can't tell yet whether your papers name a medicine that isn't on this list" in html, url
+            assert '<a href="/setup#update-database">Update database on Setup</a>, then confirm the list.' in html, url
+        r, html = _post(c, "/medications/pa", action="confirm")  # a page left open from before
+        assert r.status_code in (422, 503) and "Update database on Setup" in html
+        assert not medications.load(fx.data_root, "pa").confirmed
+
+    refused()  # no database yet
+    run_rebuild(fx.ctx, fx.cfg)
+    assert empty in c.get("/medications?profile=pa").text and empty in c.get("/?profile=pa").text
+    paper = fx.data_root / "verified" / "pa" / f"{'e' * 16}.json"
+    paper.write_text(json.dumps({"doc_id": "e" * 16, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-05-01", "pages": 1,
+                                 "lab_results": []}), encoding="utf-8")
+    refused()  # a paper checked since
+    run_rebuild(fx.ctx, fx.cfg)
+    assert empty in c.get("/medications?profile=pa").text
+    os.utime(paper, (time.time() + 2, time.time() + 2))  # corrected since
+    refused()
+    fx.ctx.cache_db.write_bytes(b"not a database, " * 64)
+    refused(pages=("/?profile=pa",))  # damaged: Medications shows the fault instead of the page
+    assert empty not in c.get("/medications?profile=pa").text
+
+
+def test_a_list_with_a_medicine_on_it_is_confirmed_without_a_database(fx, c):
+    _post(c, "/medications/pa", action="add", name="Examplestatin", item_kind="rx", date="2024-03-06", taking_now="yes")
+    fx.ctx.cache_db.unlink(missing_ok=True)
+    (now,) = medications.page_model(fx.data_root, "pa")["current"]
+    r, html = _post(c, "/medications/pa", action="confirm", shown=now["shown"], items=now["item"]["item_id"])
+    assert r.status_code == 303 and medications.load(fx.data_root, "pa").confirmed, html
+
+
+def test_an_issue_already_stored_with_a_day_ahead_can_still_be_corrected(fx, c):
+    r, html = _post(c, "/issues/pa", action="create", title="Knee ache")
+    assert r.status_code == 303, html
+    ((_pa, iid),) = issues.load(fx.data_root, "pa").issues
+    (at,) = (fx.data_root / "events" / "pa").rglob(f"*-{events.now()[:10]}.jsonl")  # the file the page wrote, so the edit follows it
+    events.append(fx.data_root, "pa", at.stem[:-11], events.new(issues.UPDATED, issue_id=iid, onset=AHEAD))  # from before such a day was refused
+    r, html = _post(c, "/issues/pa", action="update", issue_id=iid, title="Left knee ache", onset=AHEAD, notes="worse on stairs")
+    assert r.status_code == 303, html
+    kept = issues.load(fx.data_root, "pa").issues["pa", iid]
+    assert (kept["title"], kept["notes"], kept["onset"]) == ("Left knee ache", "worse on stairs", AHEAD)
+    later = (date.fromisoformat(AHEAD) + timedelta(days=1)).isoformat()
+    r, html = _post(c, "/issues/pa", action="update", issue_id=iid, title="Left knee ache", onset=later)
+    assert r.status_code == 422 and "hasn't come yet" in html
+    r, _html = _post(c, "/issues/pa", action="update", issue_id=iid, title="Left knee ache", onset="2024-05-01")
+    assert r.status_code == 303 and issues.load(fx.data_root, "pa").issues["pa", iid]["onset"] == "2024-05-01"
+
+
+def test_the_phone_form_guide_lists_every_frequency(fx):
+    guide = (Path(__file__).parent.parent / "docs" / "phone-form.md").read_text(encoding="utf-8")
+    (line,) = [ln for ln in guide.splitlines() if ln.strip().startswith("| Frequency |")]
+    assert [x.casefold() for x in re.findall(r"`([^`]+)`", line)] == [k for k in regimen.FREQUENCIES if k]
+
+
 def test_a_list_with_a_medicine_still_to_answer_is_not_offered_as_empty(fx, c, run):
     from conftest import confirm_settings
 
     empty = "Confirm: nothing is being taken"
+    run_rebuild(fx.ctx, fx.cfg)
     assert empty in c.get("/medications?profile=pa").text and empty in c.get("/?profile=pa").text
     doc = "e" * 16
     (fx.data_root / "verified" / "pa" / f"{doc}.json").write_text(json.dumps(
@@ -120,6 +184,7 @@ def test_a_list_with_a_medicine_still_to_answer_is_not_offered_as_empty(fx, c, r
 
 
 def test_a_list_of_planned_medicines_is_confirmed_as_none_taken_today(fx, c):
+    run_rebuild(fx.ctx, fx.cfg)
     _post(c, "/medications/pa", action="add", name="Exampleject", item_kind="rx", plan_from_1=AHEAD, plan_to_1=AHEAD)
     for url in ("/medications?profile=pa", "/?profile=pa"):
         html = c.get(url).text
@@ -133,6 +198,68 @@ def test_a_list_of_planned_medicines_is_confirmed_as_none_taken_today(fx, c):
 def test_a_converted_value_shows_no_more_decimals_than_were_printed(raw, num, std, shown):
     assert normalize.as_exact_as_printed("2160-0", "umol/L", raw, num, std) == shown
     assert normalize.as_exact_as_printed("2160-0", "mg/dL", "0.859712", 0.859712, 0.859712) == 0.859712  # printed so: left alone
+
+
+@pytest.mark.parametrize(("loinc", "unit", "num", "limits", "shown"), [
+    ("2160-0", "umol/L", 115.0, (None, 1.3), "1.301"),  # 1.30088, above the limit
+    ("2345-7", "mmol/L", 5.55, (70.0, 100.0), "99.99"),  # just within "< 100"
+    ("2160-0", "umol/L", 115.0, (0.6, 1.4), "1.3"),
+    ("2160-0", "umol/L", 76.0, (), "0.86"),
+])
+def test_a_rounded_value_stays_on_its_side_of_a_limit(loinc, unit, num, limits, shown):
+    std = num * normalize.factor(loinc, unit)[1]
+    assert normalize.shown_value(loinc, unit, f"{num:g}", num, std, limits) == shown
+
+
+def test_no_value_is_ever_shown_on_the_wrong_side_of_a_limit():
+    rnd = random.Random(20261226)
+    units = [(code, unit) for code, (_std, factors) in normalize.UNITS.items() for unit, by in factors.items() if by not in (0, 1)]
+    side = lambda a, b: (a > b) - (a < b)  # noqa: E731
+    shorter = 0
+    for _ in range(20_000):
+        code, unit = rnd.choice(units)
+        by = normalize.factor(code, unit)[1]
+        places = rnd.randrange(4)
+        num = round(rnd.choice((1, 10, 1000)) * rnd.random(), places) + 10 ** -places
+        raw, std = f"{num:.{places}f}", float(f"{num:.{places}f}") * by
+        near = [round(std, rnd.randrange(5)), std, std * (1 + rnd.choice((-1, 1)) * 10 ** -rnd.randrange(1, 9)),
+                round(num + rnd.choice((-1, 0, 1)) * 10 ** -places, places) * by, round(std * rnd.uniform(0.5, 2), 1), None]
+        limits = rnd.sample(near, 3)
+        if any(at is not None and at != std and abs(at - std) < 1e-13 * abs(std) for at in limits):
+            continue  # nearer than print can tell apart: the next test
+        said = normalize.shown_value(code, unit, raw, float(raw), std, limits)
+        for at in limits:
+            if at is not None:
+                assert side(float(said), float(normalize.number_words(at))) == side(std, at), (code, unit, raw, std, at, said)
+        shorter += len(said) < len(repr(std))
+    assert shorter > 10_000  # and most are still rounded
+
+
+def test_a_value_judged_apart_from_a_limit_by_the_dust_of_its_conversion_shows_every_digit():
+    std = 4.555 * 60  # 273.29999999999995, judged below 273.3
+    assert std < 273.3 and normalize.shown_value("2157-6", "ukat/L", "4.555", 4.555, std, [273.3]) == repr(std)
+    assert normalize.shown_value("2157-6", "ukat/L", "4.555", 4.555, std, [std]) == "273.3"  # the lab's own limit, converted alike
+
+
+def test_trends_shows_a_value_on_its_side_of_the_set_limit_in_the_list_and_on_the_chart(fx, c):
+    doc = "e" * 15 + "3"
+    row = {"page": 1, "collected_at": "2025-05-01", "analyte_raw": "Creatinine", "loinc": "2160-0", "value_raw": "115", "value_num": 115.0,
+           "unit_raw": "umol/L", "specimen": "serum"}
+    (fx.data_root / "verified" / "pa" / f"{doc}.json").write_text(json.dumps(
+        {"doc_id": doc, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-05-01", "pages": 1, "lab_results": [row]}), encoding="utf-8")
+    set_ranges.accept(fx.data_root, "pa", "laptop", {
+        "range_id": "rg-0000000c", "loinc": "2160-0", "unit": "mg/dL", "low": 0.6, "high": 1.3, "kind": "reference", "conditions": {},
+        "body": "Synthetic Body", "document": "Synthetic guidance", "source_year": 2024}, ts="2026-12-01T10:00:00Z")
+    run_rebuild(fx.ctx, fx.cfg)
+    conn = trends.open_cache(fx.ctx.cache_db)
+    try:
+        (listed,) = [t["latest"] for t in trends.tests(conn, "pa") if t["loinc"] == "2160-0"]
+        rows = trends.series(conn, "pa", "2160-0", "set")
+        assert rows[-1]["set_status"] == "above"
+        text = trends.figure("2160-0", rows, view="set").data[-1].text[-1]
+    finally:
+        conn.close()
+    assert listed == "1.301" and text.startswith("1.301 mg/dL") and "≤ 1.3 ·" in text
 
 
 def test_trends_shows_the_rounded_value_and_the_database_keeps_its_own(fx, c):

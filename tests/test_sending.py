@@ -943,8 +943,10 @@ def test_a_longer_privacy_list_during_the_run_stops_the_next_clinics_text(home):
     inventory.write(home.fx.cfg, inventory.scan(home.fx.cfg).inventory)
     sending.set_authors(home.root, {home.note: "provider", sha256_file(other)[:16]: "provider"})
     home.fake = Meanwhile(lambda: home.hide("Vitamin Testperson"))
-    said = _action(home)
-    assert len(home.fake.calls) == 1 and "changed since: press Add new papers" in said
+    with pytest.raises(setup_page.NotAllRead) as stop:
+        _action(home)
+    assert len(home.fake.calls) == 1 and (stop.value.read, stop.value.total) == (1, 2)
+    assert "changed since: press Add new papers" in str(stop.value) and stop.value.fix.href == "/setup#checklist"
 
 
 def test_ticking_keep_here_isnt_refused_for_texts_the_page_asked_about(home):

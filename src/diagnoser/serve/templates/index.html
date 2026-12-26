@@ -222,6 +222,8 @@
       {% endif %}
       {% elif dash.meds_unlisted %}
       <p class="muted">No medicine is on the list yet, but {{ dash.meds_unlisted }}. <a href="/medications?profile={{ active_profile }}#reconcile">Answer each one under Differences to sort out</a>.</p>
+      {% elif dash.meds_unsure %}
+      <p class="muted">No medicine is on the list as taken now, but {{ dash.meds_unsure | linked }}.</p>
       {% else %}
       <form method="post" action="/medications/{{ active_profile }}" id="home-med-confirm">
         <input type="hidden" name="action" value="confirm">

@@ -2508,18 +2508,18 @@ _NO_ANSWER = ("The AI reader is too busy or isn't answering just now. Wait a whi
 _GEMINI_TROUBLE = {
     transcribe.KEY_REJECTED: ("The AI reader key saved on this computer was refused, so no paper can be read with it. "
                               "Put in a new key on Setup, then read the papers again.", _NEW_KEY),
-    transcribe.QUOTA_REACHED: ("The AI reader's limit is used up for now: the number of papers it reads in a day, or the money set aside for it. "
-                               "Try again tomorrow. If it says the same then, ask the person who set this up to look at the limit.", _AGAIN),
-    "network": ("This computer couldn't reach the AI reader over the internet. Check that the internet works, then try again.", _AGAIN),
+    transcribe.QUOTA_REACHED: ("The AI reader has reached its limit for now. Wait a few minutes, then try again. If it says the same, try again tomorrow. "
+                               "If it still says so then, ask the person who set this up to look at the limit.", _AGAIN),
+    "network": ("This computer couldn't reach the AI reader over the internet, or the connection broke off. Check that the internet works, then try again.", _AGAIN),
     transcribe.UNAVAILABLE: _NO_ANSWER,
     "timeout": _NO_ANSWER,
     "request": ("The AI reader refused what was sent. Try again. If it says the same, ask the person who set this up.", _AGAIN),
 }
 
 
-def gemini_trouble(rep: extract.ExtractReport) -> tuple[str, FixAction] | None:
-    """Why Gemini left papers unread, for the page, and the one thing that helps; None when it answered for each."""
-    return next((said for kind, said in _GEMINI_TROUBLE.items() if kind in rep.unanswered), None)
+def gemini_trouble(rep: extract.ExtractReport) -> list[tuple[str, FixAction]]:
+    """Why Gemini left papers unread, for the page, each reason once with the one thing that helps; none when it answered for each."""
+    return list(dict.fromkeys(said for kind, said in _GEMINI_TROUBLE.items() if kind in rep.unanswered))
 
 
 def _skip_hints(skipped: dict[str, int]) -> list[tuple[str, FixAction]]:
@@ -2542,10 +2542,12 @@ def _skip_hints(skipped: dict[str, int]) -> list[tuple[str, FixAction]]:
 
 
 def _not_all_read(rep: extract.ExtractReport, more: str) -> NotAllRead | None:
-    """What to say of a run that didn't do what it set out to, or None for one that did. `more` is said of the papers read."""
+    """What to say of a run that didn't read every paper it set out to, or None for one that did. `more` is said of the papers read.
+
+    The main reason and its page come first, then the other reasons, then what to do about files it never set out to read."""
     total, read = rep.to_read, min(rep.staged, rep.to_read)
-    trouble, hints = gemini_trouble(rep), _skip_hints(rep.skipped)
-    if not trouble and (read or rep.staged or (not total and not hints)):
+    hints = _skip_hints(rep.skipped)
+    if read == total and (total or not hints):
         return None
     if not total:
         first = "No papers were read."
@@ -2553,12 +2555,16 @@ def _not_all_read(rep: extract.ExtractReport, more: str) -> NotAllRead | None:
         first = f"{read} of {total} papers {'was' if read == 1 else 'were'} read, and {total - read} {'was' if total - read == 1 else 'were'} not."
     else:
         first = "The paper wasn't read." if total == 1 else f"None of the {total} papers were read."
-    if trouble:
-        why, fix = trouble
-    elif hints:
-        why, fix = ". ".join(h for h, _ in hints) + ".", hints[0][1]
-    else:
-        why, fix = "Something went wrong with the files themselves. Try again. If it says the same, ask the person who set this up.", _AGAIN
+    trouble, of_these = gemini_trouble(rep), _skip_hints(rep.unread) if total else hints
+    reasons = trouble + [(f"{h}.", fix) for h, fix in of_these]
+    if not reasons:
+        them = "it" if total - read == 1 else "them"
+        reasons = [(f"Something went wrong while reading {them}. Try again. If it says the same, ask the person who set this up.", _AGAIN)]
+    (why, fix), others = reasons[0], " ".join(said for said, _ in reasons[1:])
+    if others:
+        why += f" For some of them it was something else: {others}" if trouble else f" {others}"
+    if left_out := [f"{h}." for h, fix_ in hints if (h, fix_) not in of_these]:
+        why += f" Other papers were left out from the start: {' '.join(left_out)}"
     rest = f"What was read is ready for your review.{more} The rest stay on the list, so nothing is lost." if read else "Nothing is lost: what wasn't read stays on the list."
     return NotAllRead(f"{first} {why} {rest}", fix, read, total)
 

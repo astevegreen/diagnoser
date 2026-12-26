@@ -75,6 +75,7 @@ from __future__ import annotations
 
 import re
 import secrets
+import sqlite3
 from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -477,7 +478,10 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         return "med_stop_undone"
     if action == "confirm":
         today = date.today().isoformat()
-        seen = page_model(root, profile, today, cache_db)
+        try:
+            seen = page_model(root, profile, today, cache_db)
+        except sqlite3.DatabaseError:  # damaged: the list itself is in the saved entries
+            seen = page_model(root, profile, today)
         if seen["files_skipped"]:
             raise UserError(f"{seen['files_said']} just now, so the list may lack something and can't be confirmed; "
                             "reload the page in a moment, then confirm it")
@@ -487,6 +491,8 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         if not now and seen["from_papers"]:
             raise UserError(f"{unlisted_said(seen['from_papers'])}. Answer each one under Differences to sort out on Medications, "
                             "then confirm the list")
+        if seen["unsure"]:
+            raise UserError(seen["unsure"])
         ticked = sorted({c["item"]["item_id"] for c in now} & set(form.get("items", [])))
         ev = events.new(regimen.CONFIRMED, date=today, items=ticked)
         _write(root, log, profile, machine, [ev])
@@ -660,6 +666,30 @@ def unlisted_said(n: int) -> str:
     return f"your papers name {n} medicine{'' if n == 1 else 's'} that {'is' if n == 1 else 'are'} not on this list yet"
 
 
+UNSURE = ("the app can't tell yet whether your papers name a medicine that isn't on this list. Press Update database on Setup, "
+          "then confirm the list")
+
+
+def papers_unsure(root: Path, profile: str, cache_db: Path | None) -> str:
+    """Why an empty list can't be called empty yet, or "": the papers are known from the database alone, so with none, a damaged
+    one, one of another version, or papers checked since it was made, a medicine they name would go unsaid."""
+    from diagnoser import brief, evidence, versioning
+    from diagnoser.trends import open_cache
+
+    try:
+        conn = open_cache(cache_db) if cache_db else None
+        if conn is None:
+            return UNSURE
+        try:
+            if skew := versioning.cache_skew(cache_db, evidence.SCHEMA_VERSION):
+                return versioning.cache_refusal(skew) if skew == "newer" else UNSURE
+            return UNSURE if brief.papers_behind(conn, root, cache_db, profile) else ""
+        finally:
+            conn.close()
+    except (sqlite3.DatabaseError, OSError):
+        return UNSURE
+
+
 def page_model(root: Path, profile: str, today: str | None = None, cache_db: Path | None = None) -> dict:
     from diagnoser import reconcile
 
@@ -714,6 +744,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
     from_papers = sum(r["kind"] in UNLISTED for r in open_rows)
     return {
         "from_papers": from_papers, "unlisted": unlisted_said(from_papers),
+        "unsure": "" if current else papers_unsure(root, profile, cache_db),
         "current": current, "planned": planned, "ended": ended, "history": history, "not_started": not_started, "stopped": stopped,
         "past_starts": past_starts, "never_taken": {p["item_id"] for p in never} - taken,
         "confirmed": confirmed, "confirmed_age": age, "stale": age is None or age > STALE_DAYS,
