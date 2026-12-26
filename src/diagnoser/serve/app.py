@@ -232,6 +232,7 @@ MESSAGES = {
     "issue_closed": ("ok", "Issue closed. It stays below, and can be reopened."),
     "issue_reopened": ("ok", "Issue reopened."),
     "checkin_logged": ("ok", "Check-in saved."),
+    "note_issue_started": ("ok", "Saved: a new issue, with your note as its first check-in. See it, or add to it, on the Issues page."),
     "checkin_attached": ("ok", "Check-in attached to the issue."),
     "answers_saved": ("ok", "Answers saved. The next differential on this issue reads them."),
     "ask_dismissed": ("ok", "Set aside: the differential won't ask those questions again."),
@@ -1146,6 +1147,11 @@ def create_app(state: ServeState) -> FastAPI:
             try:
                 book = issues.load(cfg.data_root, profile)
                 issue_id = str(form.get("issue_id") or "")
+                if issue_id == "new":
+                    issues.note_on_a_new_issue(cfg.data_root, profile, form, cfg.machine_id,
+                                               form_id if re.fullmatch(r"[0-9a-f]{16}", form_id) else secrets.token_hex(8))
+                    _auto_rebuild(state, cfg)
+                    return RedirectResponse(f"/?profile={profile}&msg=note_issue_started#home-quick-note", status_code=303)
                 if (profile, issue_id) not in book.issues:
                     raise UserError("pick the issue this note is about")
                 sent = {"form_id": form_id} if re.fullmatch(r"[0-9a-f]{16}", form_id) else {}

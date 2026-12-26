@@ -1194,6 +1194,19 @@ def _write(root: Path, book: Book, profile: str, machine: str, out: list[dict], 
         out.append(ev)
 
 
+def note_on_a_new_issue(root: Path, profile: str, form: dict, machine: str, form_id: str) -> None:
+    """Home's quick note when no issue fits it: a new issue under the name the form gives, and the note as its first
+    check-in, checked and written as one save. The issue's id comes from the form's, so a second press adds nothing."""
+    title = _form_text(form, "title", required="give the new issue a short name")
+    _clean(root, {"title": title})
+    book, issue_id = load(root, profile), f"is-{form_id}"
+    checkin = checkin_event(root, issue_id, form, None, form_id=form_id)
+    if already_logged(root, profile, book, checkin) is not None:
+        return
+    new = [] if (profile, issue_id) in book.issues else [events.new(REPORTED, issue_id=issue_id, issue=title)]
+    _write(root, book, profile, machine, [], *new, checkin)
+
+
 def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] | None = None, cache_db: Path | None = None) -> str:
     """Apply one form post; returns the message key, and puts the event written in `written`. Raises UserError with a reason the page shows.
     `cache_db` is where a lab pick's ticks are checked against the profile's tests; `tests` in `form` is the list of ticks."""
