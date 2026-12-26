@@ -70,11 +70,11 @@
   {% if undo_restores %}
   <input type="hidden" name="action" value="restore_checkin">
   <span>Removed the wrong one?</span>
-  <button type="submit" class="secondary">Bring it back</button>
+  <button type="submit" class="secondary undo">Bring it back</button>
   {% else %}
   <input type="hidden" name="action" value="remove_checkin">
   <span>Wrong issue or wrong date?</span>
-  <button type="submit" class="secondary">Undo this check-in</button>
+  <button type="submit" class="secondary undo">Undo this check-in</button>
   {% endif %}
 </form>
 {% endif %}
@@ -303,9 +303,9 @@
           {% else %}check-in{% if t.source == "phone" %} (phone){% endif %}:
             {{ checkin_text(t) }}
             {% if t.event_id %}
-            <form method="post" action="/issues/{{ profile }}" class="inline row-undo">
+            <form method="post" action="/issues/{{ profile }}" class="inline">
               <input type="hidden" name="action" value="remove_checkin"><input type="hidden" name="checkin_id" value="{{ t.event_id }}">
-              <button type="submit" class="secondary" aria-label="Remove this check-in from {{ t.local_date or (t.ts | local_day) }}">Remove</button>
+              <button type="submit" class="secondary undo" aria-label="Remove this check-in from {{ t.local_date or (t.ts | local_day) }}">Remove</button>
             </form>
             {% endif %}
           {% endif %}</td></tr>
@@ -346,9 +346,9 @@
       </form>
       {% endif %}
       {% if t.event_id %}
-      <form method="post" action="/issues/{{ profile }}" class="inline row-undo">
+      <form method="post" action="/issues/{{ profile }}" class="inline">
         <input type="hidden" name="action" value="remove_checkin"><input type="hidden" name="checkin_id" value="{{ t.event_id }}">
-        <button type="submit" class="secondary" aria-label="Remove this check-in from {{ t.local_date or (t.ts | local_day) }}">Remove</button>
+        <button type="submit" class="secondary undo" aria-label="Remove this check-in from {{ t.local_date or (t.ts | local_day) }}">Remove</button>
       </form>
       {% endif %}
     </li>
@@ -404,7 +404,7 @@
       <label for="reopen-{{ i.issue_id }}-reason">Why are you reopening it? (optional)</label>
       <input id="reopen-{{ i.issue_id }}-reason" name="reason" size="24" placeholder="e.g., returned after a long run">
     </div>
-    <button type="submit" class="secondary">Reopen</button>
+    <button type="submit" class="secondary undo">Reopen</button>
   </form>
   {% endfor %}
   {% else %}

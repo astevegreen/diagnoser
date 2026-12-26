@@ -2282,7 +2282,7 @@ def run_import_action(state: Any, cfg: MachineConfig, *, on_progress=None, cance
         if cancel is not None and cancel.is_set():
             raise TaskCancelled(f"Import cancelled after {done_steps} of {len(cli.importers())} step(s).")
 
-    run = cli.run_all_imports(cfg, on_step=on_progress, check_cancel=_check_cancel)
+    run = cli.run_all_imports(cfg, on_step=on_progress, check_cancel=_check_cancel, cache_db=state.ctx.cache_db)
     notes = run.failure_notes()
     problems = run.problems() + notes
     if problems:

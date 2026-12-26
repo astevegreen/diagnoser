@@ -619,7 +619,7 @@ def test_history_answers_print_under_their_issue(bfx):
         "more": 0,
     }
     html = brief.render_html(_assemble(bfx))
-    assert ('<tr class="history"><td colspan="5" class="full"><b>History:</b> laterality: left &middot; Yes: radiation (down the shin) '
+    assert ('<tr class="history"><td colspan="5"><b>History:</b> laterality: left &middot; Yes: radiation (down the shin) '
             "&middot; No: nocturnal symptoms; swelling or effusion &middot; Not sure: constitutional symptoms</td></tr>") in html
     assert "pruritus" not in html  # a question the system doesn't ask
 
@@ -718,15 +718,6 @@ def test_long_doses_wrap_and_print_whole_on_as_many_pages_as_they_need_with_edge
     rows = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))["sections"]["medications"]["rows"]
     assert len(rows) == 19 and flat.count("ENDOFDOSE") == 12  # 6 and vitamin D beside them
     assert all("".join(r["dose"].split()) in flat for r in rows)
-
-
-def test_what_wraps_on_the_brief_is_what_must_never_be_cut(bfx):
-    """An issue's name and place, a medicine's name and dose, a test's name and flag, and a line still to be done."""
-    _long_doses(bfx, n=1)
-    html = brief.render_html(_assemble(bfx))
-    assert f'<td class="full">1 drop twice a day, {LONG_DOSE}</td>' in html and '<td class="full">Aaa item 0</td>' in html
-    s = _assemble(bfx)["sections"]
-    assert html.count('class="full"') == 2 * len(s["issues"]["rows"]) + 2 * len(s["medications"]["rows"]) + 2 * len(s["labs"]["rows"]) + len(s["open_loops"]["rows"])
 
 
 @NEEDS_EDGE

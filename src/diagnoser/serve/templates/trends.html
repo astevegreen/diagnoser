@@ -17,11 +17,11 @@
   {% if undo_restores %}
   <input type="hidden" name="action" value="restore">
   <span>Removed the wrong one?</span>
-  <button type="submit" class="secondary">Bring it back</button>
+  <button type="submit" class="secondary undo">Bring it back</button>
   {% else %}
   <input type="hidden" name="action" value="remove">
   <span>Mistyped?</span>
-  <button type="submit" class="secondary">Undo this reading</button>
+  <button type="submit" class="secondary undo">Undo this reading</button>
   {% endif %}
 </form>
 {% endif %}

@@ -78,7 +78,7 @@ def test_an_allergy_the_person_adds_ends_the_answer_for_good(afx):
     _act(afx, "none")
     _act(afx, "add", substance="Synthetic latex", reaction="rash")
     html = _printed(afx, rebuild=False)
-    assert '<td class="full">Synthetic latex</td><td class="full">rash</td>' in html and "NKA" not in html
+    assert '<td>Synthetic latex</td><td>rash</td>' in html and "NKA" not in html
     assert _printed(afx).count("Synthetic latex") == 1  # not twice once the cache holds it too
     with pytest.raises(UserError, match="is on the list"):
         _act(afx, "none")
@@ -429,7 +429,7 @@ def test_an_imported_allergy_with_no_name_is_kept_and_holds_nka(fx, resource, ta
     # The same export, imported before such a row was kept: its original still tells.
     rec = json.loads(path.read_text(encoding="utf-8")) | {"extractor_version": f"fhir-import-{version}", table: []}
     path.write_text(json.dumps(rec), encoding="utf-8")
-    assert f'<td class="full">{name} (not confirmed)</td>' in _printed(fx)  # with no row to drop there, it waits on Briefs
+    assert f'<td>{name} (not confirmed)</td>' in _printed(fx)  # with no row to drop there, it waits on Briefs
     now = allergy_log.standing(fx.data_root, "pa")
     assert now.to_settle == 1 and not now.mentions and now.older[0].waiting[0].file["substance"] == name
     with pytest.raises(UserError, match="waits for you"):

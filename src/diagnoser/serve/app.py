@@ -311,7 +311,7 @@ class ServeState:
     demo_base: Path | None = None
     launch_tour: Callable[[], None] | None = None  # the real page's Take the tour: starts the demo window
     setup_notice: tuple[str, str] | None = None
-    home_notice: tuple[str, str] | None = None
+    home_notice: tuple[str, str, str] | None = None  # level, text, and the card it is said on (its id; "" is the top of the page)
     rebuild_notice: tuple[str, str] | None = None
     # What waits on the upkeep pages, kept for the sidebar (upkeep.py): (key, when, statuses).
     upkeep_reading: tuple | None = None
@@ -402,11 +402,11 @@ class ServeState:
             notice, self.setup_notice = self.setup_notice, None
             return notice
 
-    def set_home_notice(self, level: str, text: str) -> None:
+    def set_home_notice(self, level: str, text: str, card: str = "") -> None:
         with self._lock:
-            self.home_notice = (level, text)
+            self.home_notice = (level, text, card)
 
-    def pop_home_notice(self) -> tuple[str, str] | None:
+    def pop_home_notice(self) -> tuple[str, str, str] | None:
         with self._lock:
             notice, self.home_notice = self.home_notice, None
             return notice
@@ -2595,7 +2595,7 @@ def create_app(state: ServeState) -> FastAPI:
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             model = _medications_model(request, cfg, profile)
             if model.get("unread") and form.get("return_to") == "home":  # back to where it was sent from, which says so too
-                state.set_home_notice("fail", f"Not saved: {reason}.")
+                state.set_home_notice("fail", f"Not saved: {reason}.", "dash-medications")
                 return RedirectResponse(f"/?profile={profile}#dash-medications", status_code=303)
             if form.get("action") == "add":  # keep what was typed: it isn't saved anywhere yet
                 model["typed"] = medications.shown_again(cfg.data_root, form)
@@ -2699,7 +2699,7 @@ def create_app(state: ServeState) -> FastAPI:
 
         tokens = [t for t, _ in _profiles(cfg.data_root)]
         chosen = _resolve_profile(request, tokens, profile)
-        return {"profiles": tokens, "profile": chosen, **(phone_queue.page_model(cfg.data_root, chosen) if chosen else {})}
+        return {"profiles": tokens, "profile": chosen, **(phone_queue.page_model(cfg.data_root, chosen, state.ctx.cache_db) if chosen else {})}
 
     @app.get("/phone")
     async def phone_page(request: Request, profile: str = "", msg: str = ""):

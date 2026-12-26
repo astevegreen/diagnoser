@@ -488,11 +488,8 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         now = seen["current"]  # a confirmation is saved only about the list the owner saw
         if set(form.get("shown", [])) != {c["shown"] for c in now}:
             raise UserError("the list isn't the one the page you confirmed from showed; check the list, then confirm it again")
-        if not now and seen["from_papers"]:
-            raise UserError(f"{unlisted_said(seen['from_papers'])}. Answer each one under Differences to sort out on Medications, "
-                            "then confirm the list")
-        if seen["unsure"]:
-            raise UserError(seen["unsure"])
+        if not now and (why := _not_empty_yet(seen["from_papers"], seen["unsure"])):
+            raise UserError(why)
         ticked = sorted({c["item"]["item_id"] for c in now} & set(form.get("items", [])))
         ev = events.new(regimen.CONFIRMED, date=today, items=ticked)
         _write(root, log, profile, machine, [ev])
@@ -664,6 +661,19 @@ UNLISTED = ("unlogged_mention", "proposed")  # the open differences that name a 
 def unlisted_said(n: int) -> str:
     """Why an empty list isn't offered as "nothing is being taken": the person's papers name medicines it lacks."""
     return f"your papers name {n} medicine{'' if n == 1 else 's'} that {'is' if n == 1 else 'are'} not on this list yet"
+
+
+def _not_empty_yet(from_papers: int, unsure: str) -> str:
+    return (f"{unlisted_said(from_papers)}. Answer each one under Differences to sort out on Medications, then confirm the list" if from_papers else unsure)
+
+
+def nothing_taken_refused(root: Path, profile: str, cache_db: Path | None) -> str:
+    """Why "nothing is being taken" can't be saved for this person now, in the page's words, or "": for what the phone sent."""
+    try:
+        from_papers = page_model(root, profile, cache_db=cache_db)["from_papers"]
+    except sqlite3.DatabaseError:  # damaged, so `papers_unsure` says it
+        from_papers = 0
+    return _not_empty_yet(from_papers, papers_unsure(root, profile, cache_db))
 
 
 UNSURE = ("the app can't tell yet whether your papers name a medicine that isn't on this list. Press Update database on Setup, "

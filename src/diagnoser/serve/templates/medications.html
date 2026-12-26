@@ -179,7 +179,7 @@
 <form method="post" action="/medications/{{ profile }}" class="undo-bar" aria-label="Undo">
   <input type="hidden" name="action" value="undo_stop"><input type="hidden" name="item_id" value="{{ undo_stops[undo_id].item_id }}"><input type="hidden" name="stop_id" value="{{ undo_id }}">
   <span>Didn't mean to stop {{ undo_stops[undo_id].name }}?</span>
-  <button type="submit" class="secondary">Undo the stop</button>
+  <button type="submit" class="secondary undo">Undo the stop</button>
 </form>
 {% endif %}
 {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
@@ -386,7 +386,7 @@
       {% for n in units_iu %}
       <li><strong>{{ n }}</strong> <form method="post" action="/medications/{{ profile }}" class="inline">
         <input type="hidden" name="action" value="units_iu_undo"><input type="hidden" name="ingredient" value="{{ n }}">
-        <button type="submit" class="secondary" aria-label="Undo: units and IU are the same for {{ n }}">Undo</button>
+        <button type="submit" class="secondary undo" aria-label="Undo: units and IU are the same for {{ n }}">Undo</button>
       </form></li>
       {% endfor %}
     </ul>

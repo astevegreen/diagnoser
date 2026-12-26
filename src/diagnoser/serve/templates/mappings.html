@@ -111,7 +111,7 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
     {% for line in a.wont_convert %}<p><span class="tag warn">{{ line }}</span></p>{% endfor %}
     <label>LOINC code <input name="loinc" value="{{ a.loinc }}" pattern="\d{1,7}-\d" size="10" required></label>
     <button type="submit" name="action" value="confirm" class="secondary">Override in map</button>
-    <button type="submit" name="action" value="undo_auto" class="secondary" formnovalidate>Not this test</button>
+    <button type="submit" name="action" value="undo_auto" class="secondary undo" formnovalidate>Not this test</button>
   </form>
   {% endfor %}
 </section>

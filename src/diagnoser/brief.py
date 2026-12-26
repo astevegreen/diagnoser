@@ -49,9 +49,7 @@ Three steps, each its own function so tests can run them apart:
    the brief cites from it.
 2. **`render_html`** fills the Jinja template (autoescape on). The page has a
    CSP allowing no requests, and print CSS for one Letter page whose content
-   also fits A4. A medication's name and dose, a lab's flag, everything of an allergy
-   and an issue's history line wrap and are never cut off; the other cells are
-   one line, cut with an ellipsis.
+   also fits A4. Every cell wraps, so nothing on the page is cut off.
 3. **`html_to_pdf`** prints it with headless Microsoft Edge, in a throwaway
    browser profile, and **`append_pages`** appends the cited original pages
    with PyMuPDF, found the way the review screen finds them (the inventory,
@@ -60,7 +58,7 @@ Three steps, each its own function so tests can run them apart:
    wait for its mapped columns (M1.4 S4), since the raw cells are never shown:
    until then they count as not found.
 
-**One page:** wrapped doses and flags make the page's height depend on the text, so
+**One page:** wrapped cells make the page's height depend on the text, so
 `render` prints it, counts the pages, and while there are two or more prints
 again at the next step of `FITS`: smaller type first, then fewer rows of the
 other sections. No step takes away a current or planned medicine or an allergy. When they
@@ -1383,23 +1381,21 @@ def _tabular_rows(root: Path, doc_id: str) -> list[dict] | None:
 
 
 def tabular_pages(label: str, doc_id: str, rows: list[dict], runs: list[list[int]]) -> list[str]:
-    """The cited lines of a mapped lab table, rendered from its mapped columns only."""
+    """The cited lines of a mapped lab table, rendered from its mapped columns only. What is wider than its column goes on
+    below in it: a value or a range that is cut reads as another one."""
     import textwrap
+    from itertools import zip_longest
 
     cited_rows = [r for r in rows if any(a <= (r.get("line") or 0) <= b for a, b in runs)]
-    body: list[str] = ["Line  Test                 Value       Unit      Range          Flag  Collected"]
+    widths = (4, 20, 10, 8, 13, 4, 10)
+    heads = ("Line", "Test", "Value", "Unit", "Range", "Flag", "Collected")
+    body: list[str] = ["  ".join(h.ljust(w) for h, w in zip(heads, widths)).rstrip()]
     body.append("-" * len(body[0]))
     for r in cited_rows:
-        line_s = f"{r.get('line', ''):>4}"
-        test_s = str(r.get("analyte_raw") or "")[:20].ljust(20)
-        val_s = str(r.get("value_raw") or "")[:10].ljust(10)
-        unit_s = str(r.get("unit_raw") or "")[:8].ljust(8)
-        rng_s = str(r.get("ref_text") or "")[:13].ljust(13)
-        flg_s = str(r.get("flag") or "")[:4].ljust(4)
-        col_s = str(r.get("collected_at") or "")[:10]
-        row_txt = f"{line_s}  {test_s} {val_s}  {unit_s}  {rng_s}  {flg_s}  {col_s}".rstrip()
-        parts = textwrap.wrap(row_txt, _TEXT_WIDTH, drop_whitespace=False) or [""]
-        body.extend(parts)
+        cells = [str(r.get("line", "")).rjust(4), *(str(r.get(k) or "") for k in ("analyte_raw", "value_raw", "unit_raw", "ref_text", "flag")),
+                 str(r.get("collected_at") or "")[:10]]
+        for parts in zip_longest(*(textwrap.wrap(c, w, drop_whitespace=i > 0) or [""] for i, (c, w) in enumerate(zip(cells, widths))), fillvalue=""):
+            body.append("  ".join(p.ljust(w) for p, w in zip(parts, widths)).rstrip())
     stamp = f"{label}  {doc_id} lines {_runs_label(runs)}"
     per = _TEXT_LINES - 2
     return ["\n".join([stamp, "", *body[k:k + per]]) for k in range(0, max(len(body), 1), per)]

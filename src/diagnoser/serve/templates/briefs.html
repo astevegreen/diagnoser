@@ -122,7 +122,7 @@
   <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
     <input type="hidden" name="action" value="undo_none">
     <input type="hidden" name="answer" value="{{ a.none.id }}">
-    <button type="submit" class="secondary">Undo</button>
+    <button type="submit" class="secondary undo">Undo</button>
   </form>
 </div>
 {% endmacro %}
@@ -133,7 +133,7 @@
   <input type="hidden" name="doc_id" value="{{ doc }}">
   <input type="hidden" name="seen" value="{{ seen }}">
   <input type="hidden" name="choice" value="{{ choice }}">
-  <button type="submit"{% if secondary %} class="secondary"{% endif %} aria-label="{{ label }}: {{ about }}">{{ label }}</button>
+  <button type="submit"{% if secondary %} class="secondary{% if choice == "undo" %} undo{% endif %}"{% endif %} aria-label="{{ label }}: {{ about }}">{{ label }}</button>
 </form>
 {% endmacro %}
 {% macro older_allergies(older) %}
@@ -267,7 +267,7 @@
         <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
           <input type="hidden" name="action" value="restore">
           <input type="hidden" name="allergy" value="{{ a.id }}">
-          <button type="submit" class="secondary" aria-label="Put back {{ a.substance }}">Put back</button>
+          <button type="submit" class="secondary undo" aria-label="Put back {{ a.substance }}">Put back</button>
         </form></li>
       {% endfor %}
     </ul>

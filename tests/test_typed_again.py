@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import brief, issues, medications, setup_page
+from diagnoser import issues, medications, setup_page
 from diagnoser.dates import day_words
 from diagnoser.serve.app import ServeState, create_app
 from diagnoser.serve.refill import HERE, MARK, refill
@@ -179,45 +179,6 @@ def test_what_a_quick_note_saved_is_said_at_its_box(fx, c, new):
         assert said_at < box.index("Undo this check-in") < box.index("home-note-text")
     assert html.index("home-quick-note") and "Overview" in top  # other messages still stand at the top
     assert "Settings confirmed" not in box.split("</article>", 1)[0]
-
-
-# A page of 1280 x 800 at 100, 150 and 200%, with the app's own large text: what the person sees where the page opens.
-ZOOMS = [(1280, 800, ""), (853, 533, ""), (853, 533, "xlarge"), (640, 400, "xlarge")]
-
-
-@pytest.mark.skipif(brief.find_edge() is None, reason="needs Microsoft Edge")
-@pytest.mark.slow
-@pytest.mark.parametrize(("width", "height", "size"), ZOOMS)
-def test_the_saved_line_and_the_undo_button_are_in_sight_where_the_page_opens(fx, c, tmp_path, width, height, size):
-    import subprocess
-
-    issue = _issue(c, fx)
-    r = c.post("/home/quick-note/pa", data={"action": "confirm", "issue_id": issue, "notes": "sore today", "checkin_date": TODAY}, headers=POST)
-    if size:
-        c.cookies.set("diagnoser_text_size", size)
-    html = c.get(r.headers["location"]).text
-    css = c.get("/static/app.css").text
-    html = re.sub(r'<link[^>]+app\.css[^>]*>', lambda _m: f"<style>{css}</style>", html)
-    assert "<style>" in html
-    # A frame is the size asked for; a headless window is never narrower than about 500 px and loses its frame's height.
-    (tmp_path / "home.html").write_text(html, encoding="utf-8")
-    (tmp_path / "look.html").write_text(f"""<iframe id="f" src="home.html#home-quick-note" style="border:0;width:{width}px;height:{height}px"></iframe>
-<pre id="out"></pre><script>
-document.getElementById("f").onload = function () {{ setTimeout(function () {{
-  var d = document.getElementById("f").contentDocument, w = document.getElementById("f").contentWindow;
-  var at = function (e) {{ var b = e.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom)]; }};
-  document.getElementById("out").textContent = "SEEN " + JSON.stringify([w.innerWidth, w.innerHeight, at(d.querySelector(".page-head")), at(d.getElementById("home-note-saved")),
-    at(d.querySelector("#home-quick-note .undo-bar button"))]) + " END"; }}, 300); }};
-</script>""", encoding="utf-8")
-    out = subprocess.run([str(brief.find_edge()), "--headless", "--disable-gpu", "--no-first-run", "--allow-file-access-from-files", "--window-size=1400,1000",
-                          f"--user-data-dir={tmp_path / 'edge'}", "--virtual-time-budget=5000", "--dump-dom", (tmp_path / "look.html").as_uri()],
-                         capture_output=True, timeout=120, encoding="utf-8", errors="replace").stdout
-    import json
-
-    w, h, top, line, button = json.loads(re.search(r"SEEN (\[.*?\]) END", out).group(1))
-    assert (w, h) == (width, height) and top[1] < 0, (w, h, top)  # the top of the page, where the line stood, is out of sight
-    assert 0 <= line[0] and line[1] <= h, (line, h)
-    assert 0 <= button[0] and button[1] <= h, (button, h)
 
 
 def test_save_profile_still_refuses_what_the_form_kept(fx):

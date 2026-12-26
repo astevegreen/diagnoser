@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from datetime import date
 
@@ -87,10 +88,10 @@ GOLDEN_CASES = {
     "fewest, 6.5pt, no identity": ({}, 6.5, ("questions", "open_loops")),
 }
 # (length, sha256) of the printed page as origin/main rendered GOLDEN_BRIEF before the set view (e945d6d), with the allergies as they
-# print since 25 Dec 2026 (the whole width, every cell wrapped, the negatives in a line below): the golden.
+# print since 25 Dec 2026 (the whole width, the negatives in a line below), less its style block and the cells' class: the golden.
 GOLDEN = {
-    "everything, 8pt": (6361, "996557af73fe68cf12956be585a680f3f7cc0c07f1fc69e5e5006d4f0d8b2dba"),
-    "fewest, 6.5pt, no identity": (5864, "6e823317a4072e637d1a5a33caa49d20829784353f20bda52b0ab25a8e6fd403"),
+    "everything, 8pt": (3746, "65611e640d46b060aac1673d248d8c80038c3b9bc1c9d846bd2eb7bf27427a92"),
+    "fewest, 6.5pt, no identity": (3243, "e610034c84a353702e5ab77d6fa76f1180b7890fa29d2ae55e03e31e76026739"),
 }
 
 
@@ -177,8 +178,9 @@ def page(fx) -> TestClient:
 def test_the_printed_page_is_what_it_was_but_for_the_ranges_line(case, ready, monkeypatch):
     """The golden: the printed page as main rendered it, with "Ranges: as printed by each lab" added to the labs
     heading, that heading now "Abnormal labs" (it was "Abnormal or drifting labs"), "Open loops" now "Still to be done", dates with the month
-    as a word and a wider Earlier column to hold them, an issue's name and place, a test's name and a line still to be done wrapped, the differences with the papers in plain words, the
-    person's token only where the name isn't printed, and nothing else, whether or not the owner's words are in."""
+    as a word and a wider Earlier column to hold them, the differences with the papers in plain words, the
+    person's token only where the name isn't printed, and nothing else, whether or not the owner's words are in. What each cell looks like is in
+    `test_brief_nothing_cut.py`, so the style block isn't part of it, nor the class that some cells had while others were one line."""
     if ready:
         monkeypatch.setattr(brief, "SET_FLAG_WORDS", dict(WORDS))
     who, size, hidden = GOLDEN_CASES[case]
@@ -188,11 +190,6 @@ def test_the_printed_page_is_what_it_was_but_for_the_ranges_line(case, ready, mo
     assert html.count(line) == 1 and f"<h2>{brief.TITLES['labs']}{line}</h2>" in html
     was = html.replace(line, "", 1).replace("<h2>Abnormal labs</h2>", "<h2>Abnormal or drifting labs</h2>", 1)
     was = was.replace("<h2>Still to be done</h2>", "<h2>Open loops</h2>", 1)
-    was = was.replace('<td class="full">Synthetic issue</td><td class="full">left zindle</td>', "<td>Synthetic issue</td><td>left zindle</td>")
-    for cell in ("Synthetic enzyme", "Synthetic marker", "Repeat the synthetic panel."):
-        was = was.replace(f'<td class="full">{cell}</td>', f"<td>{cell}</td>")
-    was = was.replace("a test's name, a lab's flag, a line still to be done, everything of an allergy, an issue's name and place, and its history line wrap,",
-                      "a lab's flag, everything of an allergy and an issue's history line wrap,")
     now, then = ("".join(f'<col style="width: {w}%">' for w in widths) for widths in ((20, 10, 8, 8, 9, 15, 20, 10), (21, 10, 8, 8, 9, 16, 18, 10)))
     assert was.count(now) == 1
     was = was.replace(now, then, 1)
@@ -201,6 +198,7 @@ def test_the_printed_page_is_what_it_was_but_for_the_ranges_line(case, ready, mo
     if who:
         assert "profile pa" not in was
         was = was.replace("</div>\n</header>", " &middot; profile pa</div>\n</header>", 1)
+    was = re.sub(r"<style>.*?</style>", "", was, flags=re.S)
     assert (len(was), hashlib.sha256(was.encode("utf-8")).hexdigest()) == GOLDEN[case]
 
 
@@ -260,8 +258,8 @@ def test_the_set_page_says_which_range_and_marks_the_printed_ones(sfx, words):
     html = brief.render_html(_assemble(sfx, "set"))
     assert f"<small>{SET_LINE.replace(chr(39), '&#39;')}</small></h2>" in html
     assert PRINTED_LINE not in html
-    assert '<td class="full">&lt;5 †</td>' in html and '<td class="full">7-55 S1</td>' in html
-    assert '<td class="full">w-above</td>' in html and "can&#39;t judge (missing: birth month)" in html
+    assert '<td>&lt;5 †</td>' in html and '<td>7-55 S1</td>' in html
+    assert '<td>w-above</td>' in html and "can&#39;t judge (missing: birth month)" in html
 
 
 def test_bounds_read_as_the_range_holds_them(monkeypatch):
@@ -554,7 +552,7 @@ def test_the_owners_words_are_in_so_the_set_view_is_offered(sfx):
     for path in ("/briefs?profile=pa", "/briefs/pa/preview"):
         assert '<input type="radio" name="view" value="set">' in client.get(path).text
     html = client.get("/briefs/pa/preview", params={"view": "set"}).text
-    assert '<td class="full">within set range</td>' in html and '<td class="full">above set range</td>' in html
+    assert '<td>within set range</td>' in html and '<td>above set range</td>' in html
 
 
 # ---- agents ---------------------------------------------------------------------------------------------------------

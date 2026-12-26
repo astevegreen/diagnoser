@@ -66,7 +66,7 @@ def _settle(fx, choice, n=0):
 def _rows(html):
     """Each allergy the brief prints: what it is, its reaction and its severity, in the alphabet's order."""
     section = html.split('<section id="allergies">')[1].split("</section>")[0]
-    return sorted(tuple(unescape(c) for c in re.findall(r'<td class="full">(.*?)</td>', row)[:3]) for row in re.findall(r"<tr>(<td.*?)</tr>", section))
+    return sorted(tuple(unescape(c) for c in re.findall(r'<td>(.*?)</td>', row)[:3]) for row in re.findall(r"<tr>(<td.*?)</tr>", section))
 
 
 def _db(fx, sql="SELECT substance, reaction, severity, certainty FROM allergies ORDER BY id"):

@@ -13,11 +13,21 @@
   {% endif %}
 </header>
 
-{# After a quick note the page opens at its box, far below: what was saved is said there. #}
-{% set note_saved = message and active_profile and msg_key in ("checkin_logged", "note_issue_started") %}
-{% if message and not note_saved %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
-{% if home_notice %}<p class="banner {{ home_notice[0] }}" role="status">{{ home_notice[1] | linked }}</p>{% endif %}
-{% if rebuild_notice and not note_saved %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
+{# After a quick note, or the medicines on their card, the page opens at that card, far below: what was saved is said there (`said_at` is its id). #}
+{% set said_at = "" %}
+{% if active_profile %}
+{% if message and msg_key in ("checkin_logged", "note_issue_started") %}{% set said_at = "home-quick-note" %}
+{% elif message and msg_key == "med_confirmed" %}{% set said_at = "dash-medications" %}
+{% elif home_notice and home_notice[2] %}{% set said_at = home_notice[2] %}{% endif %}
+{% endif %}
+{% macro said_here(place) %}
+{% if place == said_at %}
+{% if message %}<p class="banner {{ message[0] }}"{% if place %} role="status" id="home-said"{% endif %}>{{ message[1] | linked }}</p>{% endif %}
+{% if home_notice %}<p class="banner {{ home_notice[0] }}" role="{{ 'alert' if place else 'status' }}"{% if place and not message %} id="home-said"{% endif %}>{{ home_notice[1] | linked }}</p>{% endif %}
+{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
+{% endif %}
+{% endmacro %}
+{{ said_here("") }}
 
 {% if cfg and profiles and not cfg_error %}
 <section class="add-papers" id="add-papers" aria-labelledby="add-papers-title">
@@ -189,6 +199,7 @@
       {% endif %}
       {% endif %}
     </header>
+    {{ said_here("dash-medications") }}
     {% if not active_profile %}
     <p class="muted">Add a person on Setup (<code>private/profiles.toml</code>) to track medications.</p>
     {% elif dash.meds_unread %}
@@ -262,15 +273,14 @@
       <h2>Quick note</h2>
     </header>
     <div class="dash-card-body">
-      {% if note_saved %}<p class="banner {{ message[0] }}" role="status" id="home-note-saved">{{ message[1] | linked }}</p>
-      {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}{% endif %}
+      {{ said_here("home-quick-note") }}
       {% if home_note_error %}<p class="banner fail" role="alert">Not saved: {{ home_note_error | linked }}.</p>{% endif %}
       {% if undo_checkin %}
       <form method="post" action="/issues/{{ active_profile }}" class="undo-bar" aria-label="Undo">
         <input type="hidden" name="action" value="remove_checkin">
         <input type="hidden" name="checkin_id" value="{{ undo_checkin }}">
         <span>Wrong issue or wrong date?</span>
-        <button type="submit" class="secondary">Undo this check-in</button>
+        <button type="submit" class="secondary undo">Undo this check-in</button>
       </form>
       {% endif %}
       <p class="muted">Plain rules on this PC (no AI, no network). Nothing is saved until you press Save, and a medicine named here never changes the medication list.</p>
