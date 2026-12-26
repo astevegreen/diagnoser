@@ -257,7 +257,9 @@ def not_charted(conn: sqlite3.Connection, profile: str, suggested: list[dict], c
 
 def _as_printed(r: sqlite3.Row) -> str:
     """A result as its paper prints it, with a sign such as "<" kept in front once."""
-    said = str(r["value_raw"] or r["value_text"] or ("" if r["value_num"] is None else f"{r['value_num']:g}")).strip()
+    from diagnoser import normalize
+
+    said = str(r["value_raw"] or r["value_text"] or ("" if r["value_num"] is None else normalize.number_words(r["value_num"]))).strip()
     sign = r["comparator"] or ""
     return said if not sign or said.startswith(sign) else f"{sign}{said}"
 

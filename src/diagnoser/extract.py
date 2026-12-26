@@ -1316,10 +1316,12 @@ class Batch:
     `model` is the transcriber's, or None when there is none.
     `promised` maps each document that may be read to how it goes (`sending.way`): the ones a page named and checked.
     Any other, or one that would go another way by its turn, is skipped. Naming them so doesn't read any again.
-    A run without a page's promise holds what it sends to what held when it began (`hold`)."""
+    A run without a page's promise holds what it sends to what held when it began (`hold`).
+    `again`: the page's button to send papers again whose paid reply couldn't be used, as naming them does."""
 
-    def __init__(self, cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_types=None, limit=None, reading=None, promised=None):
+    def __init__(self, cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_types=None, limit=None, reading=None, promised=None, again=False):
         self.root = root = cfg.data_root
+        self.again = again
         self.reading = reading  # note_reading.Reading: the one named document is a local note, verified or not
         self._listed: tuple[bytes | None] | None = None  # what `read_lists` last read
         self.inv = Inventory.load_or_empty(root / "private" / "inventory.json")
@@ -1451,7 +1453,7 @@ class Batch:
         if entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):
             return "every page is blank" if entry.source_kind == BLANK else "pages not classified; run the inventory again"
         if (
-            not self.named and self.model is not None and uses_gemini(entry, self.text_as_note)
+            not self.named and not self.again and self.model is not None and uses_gemini(entry, self.text_as_note)
             and is_rejected(root, doc_id, entry.sha256, self.model, entry.approved)
         ):
             return REJECTED_SKIP
@@ -1636,20 +1638,22 @@ def run_extract(
     reading=None,
     second_transcriber: Transcriber | None = None,
     promised: dict[str, str] | None = None,
+    again: bool = False,
 ) -> ExtractReport:
     """Extract the given documents (again, if already staged), or every inventoried one not yet staged or verified.
 
     `engine` is the local OCR engine for scans: RapidOCR unless a test hands in another.
     With `text_as_note=True`, text, Word and web-page files are staged locally as scrubbed notes without calling Gemini.
     `reading` (note_reading.Reading) reads its one local note for results; only the page's confirm screen makes one.
-    `promised` holds the run to the documents a page named, each going as it said (Batch).
+    `promised` holds the run to the documents a page named, each going as it said (Batch); `again` sends the ones among them
+    whose earlier reply couldn't be used.
     `second_transcriber` is the owner's second model; it is used only once it and `transcriber` have passed the reading test.
     """
     root = cfg.data_root
     engine = engine or make_engine()
     rep = ExtractReport()
     batch = Batch(cfg, transcriber.model if transcriber is not None else None, doc_ids,
-                  text_as_note=text_as_note, file_types=file_types, limit=limit, reading=reading, promised=promised)
+                  text_as_note=text_as_note, file_types=file_types, limit=limit, reading=reading, promised=promised, again=again)
     inv, wanted, skip_reason = batch.inv, batch.wanted, batch.skip_reason
     batch.read_lists()
     for doc_id in batch.waiting_pictures:

@@ -45,7 +45,7 @@ def read_note(state, cfg, note: note_reading.Held, transcriber, *, on_progress=N
         raise tasks.TaskCancelled("Cancelled. The note is as it was. If Gemini had already answered, its reply is kept and reading again is free.")
     if not rep.staged:
         if trouble := setup_page.gemini_trouble(rep):
-            why, fix = trouble
+            why, fix = trouble[0]  # one document, so one reason
             if fix.href == "/setup/run/extract":  # a note is read again from its own page
                 fix = setup_page.FixAction("Back to this document", f"/review/{note.profile}/{note.doc_id}")
             raise setup_page.NotAllRead(f"The document wasn't read. {why} The note is as it was.", fix, 0, 1)

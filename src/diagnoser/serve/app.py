@@ -282,6 +282,18 @@ _SCRIPT_PAGE_PATH = re.compile(rf"/(?:medications|issues)(?:/{PROFILE})?|/setup(
 MAX_FIELDS = 20_000
 
 
+def _has_checkin(root: Path, profile: str, checkin_id: str) -> bool:
+    """Whether the check-in is on this person's log now: an old address, or another person's, says nothing was saved."""
+    from diagnoser import issues
+
+    if not profile or not _EVENT_ID_RE.fullmatch(checkin_id):
+        return False
+    try:
+        return issues.load(root, profile).find_checkin(profile, checkin_id) is not None
+    except (UserError, OSError):
+        return False
+
+
 @lru_cache(maxsize=1)
 def _enhance_integrity() -> str:
     body = (HERE / "static" / "enhance.js").read_bytes()
@@ -1049,10 +1061,12 @@ def create_app(state: ServeState) -> FastAPI:
             enc = model.get("enc")
             blocked = not cfg.agent_settings.settled or bool(enc and cfg.portable and not enc.ok)
             loose = loose_ends.build(state, cfg, active, upkeep.reading(state, cfg, fresh=True), blocked)
+        of_a_note = msg in ("checkin_logged", "note_issue_started")
+        saved_here = of_a_note and cfg is not None and bool(cfg.data_root) and _has_checkin(cfg.data_root, active, undo)
         resp = _render(
             "index.html",
             status,
-            message=MESSAGES.get(msg),
+            message=MESSAGES.get(msg) if saved_here or not of_a_note else None,
             home_notice=state.pop_home_notice(),
             rebuild_notice=state.pop_rebuild_notice(),
             msg_key=msg,
@@ -1062,7 +1076,7 @@ def create_app(state: ServeState) -> FastAPI:
             home_note=home_note,
             home_note_error=home_note_error,
             home_note_typed=home_note_typed,
-            undo_checkin=undo if msg == "checkin_logged" and _EVENT_ID_RE.fullmatch(undo) else "",
+            undo_checkin=undo if msg == "checkin_logged" and saved_here else "",
             tour_offer=_tour.offer(state, request, active),
             active_profile=active,
             nav=build_nav_context(state, request, cfg, active),
@@ -1095,7 +1109,7 @@ def create_app(state: ServeState) -> FastAPI:
             inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
             owners = inventory.root_owners(cfg.data_root)
             waiting_author = setup_page.waiting_for_owner(cfg.data_root, inv)
-            if preview.total_ready > 0 or preview.unmapped_csv > 0 or waiting_author > 0:
+            if preview.total_ready > 0 or preview.unmapped_csv > 0 or waiting_author > 0 or preview.refused:
                 return RedirectResponse("/setup/run/extract", status_code=303)
             if inventory.unowned_folders(inv, owners):
                 return RedirectResponse("/inventory#whose-folder", status_code=303)
@@ -1161,10 +1175,10 @@ def create_app(state: ServeState) -> FastAPI:
                 book = issues.load(cfg.data_root, profile)
                 issue_id = str(form.get("issue_id") or "")
                 if issue_id == "new":
-                    issues.note_on_a_new_issue(cfg.data_root, profile, form, cfg.machine_id,
-                                               form_id if re.fullmatch(r"[0-9a-f]{16}", form_id) else secrets.token_hex(8))
+                    saved = issues.note_on_a_new_issue(cfg.data_root, profile, form, cfg.machine_id,
+                                                       form_id if re.fullmatch(r"[0-9a-f]{16}", form_id) else secrets.token_hex(8))
                     _auto_rebuild(state, cfg)
-                    return RedirectResponse(f"/?profile={profile}&msg=note_issue_started#home-quick-note", status_code=303)
+                    return RedirectResponse(f"/?profile={profile}&msg=note_issue_started&undo={saved}#home-quick-note", status_code=303)
                 if (profile, issue_id) not in book.issues:
                     raise UserError("pick the issue this note is about")
                 sent = {"form_id": form_id} if re.fullmatch(r"[0-9a-f]{16}", form_id) else {}

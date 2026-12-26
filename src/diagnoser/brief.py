@@ -122,7 +122,7 @@ from diagnoser.checks import outside
 from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, iter_files
-from diagnoser.normalize import analyte_key, specimen_key
+from diagnoser.normalize import analyte_key, number_words, specimen_key
 from diagnoser.paths import atomic_write_bytes, atomic_write_text, tmp_name
 from diagnoser.place import place
 from diagnoser.trends import SET_COLUMNS
@@ -400,7 +400,7 @@ def _value(r: dict) -> str:
     if r["value_raw"]:
         return f"{r['comparator'] or ''}{r['value_raw']}" if r["comparator"] and not r["value_raw"].startswith(r["comparator"]) else r["value_raw"]
     if r["value_num"] is not None:
-        return f"{r['comparator'] or ''}{r['value_num']:g}"
+        return f"{r['comparator'] or ''}{number_words(r['value_num'])}"
     return r["value_text"] or ""
 
 
@@ -409,11 +409,11 @@ def _range(r: dict) -> str:
         return r["ref_text"]
     lo, hi = r["ref_low"], r["ref_high"]
     if lo is not None and hi is not None:
-        return f"{lo:g}-{hi:g}"
+        return f"{number_words(lo)}-{number_words(hi)}"
     if hi is not None:
-        return f"<{hi:g}"
+        return f"<{number_words(hi)}"
     if lo is not None:
-        return f">{lo:g}"
+        return f">{number_words(lo)}"
     return ""
 
 
@@ -640,9 +640,9 @@ def _set_bounds(r: dict) -> str:
     low, high = r["set_low"], r["set_high"]
     low_in, high_in = bool(r["set_low_inclusive"]), bool(r["set_high_inclusive"])
     if low is not None and high is not None and low_in and high_in:
-        return f"{low:g}-{high:g}"
-    parts = ([f"{'≥' if low_in else '>'}{low:g}"] if low is not None else []) + (
-        [f"{'≤' if high_in else '<'}{high:g}"] if high is not None else [])
+        return f"{number_words(low)}-{number_words(high)}"
+    parts = ([f"{'≥' if low_in else '>'}{number_words(low)}"] if low is not None else []) + (
+        [f"{'≤' if high_in else '<'}{number_words(high)}"] if high is not None else [])
     return ", ".join(parts)
 
 

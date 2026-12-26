@@ -356,7 +356,7 @@ def test_a_reply_off_the_contract_is_paid_for_once_and_only_a_named_rerun_sends_
     extract.run_extract(efx.cfg, fake, None, limit=50)  # a batch skips it too
     assert sum(c.sha256 == nfd for c in fake.calls) == 1
     _, preview = setup_page.select_extract_candidates(efx.cfg)
-    assert any("didn't fit" in k for k in preview.skipped)
+    assert preview.refused == 1
 
     rep = extract.run_extract(efx.cfg, fake, [_doc_id(efx, "nfd")])  # named: sent again
     assert sum(c.sha256 == nfd for c in fake.calls) == 2 and rep.staged == 0
@@ -1022,10 +1022,11 @@ def test_the_page_says_first_what_was_not_read_and_the_one_way_to_go_on(efx):
         assert said.startswith(none + "The AI reader is too busy or isn't answering just now")
     for answer in (httpx.ConnectError("synthetic"), httpx.ReadError("synthetic"), httpx.RemoteProtocolError("synthetic")):
         said, stop = stopped(answer)
-        assert said.startswith(none + "This computer couldn't reach the AI reader over the internet, or the connection broke off. Check that the internet works")
+        assert said.startswith(none + "This computer couldn't reach the AI reader over the internet, or the connection broke off. Check that the internet works, "
+                               "then try again. A paper that was being read may be charged again. ")
     said, stop = stopped({"not": "the contract"})  # a reply that can't be used is no fault of the paper's
-    assert said.startswith(none + "Something went wrong while reading them. Try again.") and stop.fix.href == "/setup/run/extract"
-    assert "files themselves" not in said
+    assert said.startswith(none + "The AI reader answered, but its answer couldn't be used. ") and stop.fix.href == "/setup/run/extract#send-again"
+    assert "Sending a paper again may cost money again." in said and "files themselves" not in said
 
 
 @pytest.mark.parametrize("error", [httpx.ReadError("x"), httpx.WriteError("x"), httpx.RemoteProtocolError("x"), httpx.ProxyError("x"), 504], ids=str)
@@ -1072,6 +1073,13 @@ def test_every_reason_is_said_the_main_one_first():
                                        "Run Scan record folders again to refresh changed files.", "Other papers were left out from the start: Some skipped files need a person",
                                        "What was read is ready")]
     assert at == sorted(at) and stop.fix.href == "/setup/run/extract"
+    # The papers that no reason covers are counted too: 4 weren't read, and the reasons account for 3.
+    assert "Something went wrong while reading the other one. Try again." in str(stop) and str(stop).index("the other one") > at[2]
+    stop = setup_page._not_all_read(_report(0, 6, unanswered=["network"], unread=["Gemini unreachable (network); try later"] + ["Gemini's reply wasn't JSON"] * 5), "")
+    assert "Something went wrong while reading the other 5." in str(stop)
+    covered = _report(0, 4, unanswered=["quota reached"])  # the stop leaves the rest unread for the same reason
+    covered.left = 4
+    assert "Something went wrong" not in str(setup_page._not_all_read(covered, ""))
     # What was left out from the start is never given as the reason for the papers it tried.
     stop = setup_page._not_all_read(_report(1, 3, before=["no profile assigned"], unread=["Gemini's reply wasn't JSON"] * 2), "")
     assert str(stop).index("Something went wrong while reading them") < str(stop).index("left out from the start")

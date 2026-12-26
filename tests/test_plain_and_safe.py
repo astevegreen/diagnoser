@@ -155,6 +155,18 @@ def test_an_issue_already_stored_with_a_day_ahead_can_still_be_corrected(fx, c):
     assert r.status_code == 303 and issues.load(fx.data_root, "pa").issues["pa", iid]["onset"] == "2024-05-01"
 
 
+def test_a_very_small_or_large_number_is_written_in_full_digits():
+    for value, words in ((1e-05, "0.00001"), (2.5e-07, "0.00000025"), (-3e-06, "-0.000003"), (1.2e16, "12000000000000000"),
+                         (0.1 + 0.2, "0.3"), (1234567.0, "1234567"), (5.0, "5"), (0.0, "0")):
+        assert normalize.number_words(value) == words
+    assert normalize.shown_value(None, None, None, 1e-05, 1e-05) == "0.00001"
+    code, unit = next((code, unit) for code, (_std, factors) in normalize.UNITS.items() for unit, f in factors.items() if f not in (0, 1))
+    assert "e" not in normalize.shown_value(code, unit, None, 1e-05, 1e-05 * normalize.factor(code, unit)[1])  # with nothing printed
+    row = {"value_raw": None, "comparator": "<", "value_num": 1e-05, "value_text": None, "ref_text": None, "ref_low": 0.00002, "ref_high": 1234567.0}
+    assert brief._value(row) == "<0.00001" and brief._range(row) == "0.00002-1234567"
+    assert trends._as_printed(row) == "<0.00001"
+
+
 def test_the_phone_form_guide_lists_every_frequency(fx):
     guide = (Path(__file__).parent.parent / "docs" / "phone-form.md").read_text(encoding="utf-8")
     (line,) = [ln for ln in guide.splitlines() if ln.strip().startswith("| Frequency |")]

@@ -393,7 +393,7 @@ def test_partial_import_and_extract_summaries_give_plain_next_steps_not_logs(fx,
 
     monkeypatch.setattr(garmin, "run_import", lambda root: types.SimpleNamespace(imported=1, problems=["bad zip"]))
     monkeypatch.setattr(fhir, "run_import", lambda root, mid, zones=None: fhir.ImportReport(already=1, to_check={"pa": 1}, problems=["unmatched bundle"]))
-    monkeypatch.setattr(phone, "run_import", lambda root, mid: types.SimpleNamespace(imported=2, problems=["unmatched item"]))
+    monkeypatch.setattr(phone, "run_import", lambda root, mid, cache_db=None: types.SimpleNamespace(imported=2, problems=["unmatched item"]))
     monkeypatch.setattr(phone, "write_choices", lambda root: None)
 
     r_imp = client.post("/setup/run/import", headers=POST)

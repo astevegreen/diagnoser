@@ -40,6 +40,8 @@ def test_a_note_with_no_issue_is_saved_as_a_new_one_with_one_press(fx, c):
     for _press in range(2):  # a second press adds nothing
         r = _send(c, **sent)
         assert r.status_code == 303 and "msg=note_issue_started" in r.headers["location"]
+        said = "Saved: a new issue, with your note as its first check-in."
+        assert said in c.get(r.headers["location"]).text and said not in c.get("/?profile=pa&msg=note_issue_started").text
     book = issues.load(fx.data_root, "pa")
     (checkin,) = book.ordered_checkins()
     assert [i["title"] for i in book.issues.values()] == ["Dizzy when standing up"]
