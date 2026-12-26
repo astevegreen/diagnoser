@@ -34,7 +34,15 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
   - **Questions kept from an earlier visit** come with "Still want to ask these?", so an old question isn't printed without your say.
   - Update every computer: an older version doesn't know the allergies you add there, nor what you chose for an imported file.
   - When the database is from another version of Diagnoser, the message says which one is older, and what to do.
+- **Trends says what isn't on a chart.** Above the tests it names each result that has none, and below them it gives the latest value, the lab's flag, the date and why: the test isn't confirmed yet, there is no date, the unit is unknown, or the result isn't a number. Where Diagnoser thinks it knows the test, one press confirms it there and the chart appears.
+- **Plainer words** on Home, Review, Briefs and Trends:
+  - A save no longer adds "Database refreshed". The page's own message says it is saved, and a refresh that failed is still reported.
+  - Home asks whether you use Claude or Antigravity, and says what they can read and when. The technical details are in one line below.
+  - Pages name the person instead of showing "profile pa". The box for hiding a name says what hiding does.
+  - The brief says "1 difference between this list and the patient's papers is not checked yet", and the preview links to where you check it.
+  - Briefs says that the saved PDF is a short summary and then copies of the pages it cites, and how many of each.
 - **Medications page:**
+  - **Stop it** and **New dose** come first when you open a medicine, above the corrections and planned dates.
   - **Correct the name** of an entry. Its history, dates and links stay, and safety rules still know it by the earlier name. Update every computer before you correct a name: an older version doesn't know the correction.
   - **Two entries with one name:** a stop, dose change or list from the phone goes to the one that was on your list on that date. If that fits both, or it is a start, it waits on the Phone queue page, which shows what was sent and the entries it fits. You make the change on Medications and then remove it there. Before, it went to the entry added last. The phone Form shows such a name once.
   - **A medicine's own name now comes before a name you saved on the Phone queue page.** A saved name that is no longer used says "not used" there.
