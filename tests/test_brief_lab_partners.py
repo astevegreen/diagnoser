@@ -172,6 +172,13 @@ def test_a_result_nobody_checked_is_neither_partner_nor_reason(afx):  # noqa: F8
     assert [r["name"] for r in labs["needs_confirmation"]] == ["T potassium"]
 
 
+def test_a_partner_with_a_mark_nobody_can_judge_is_named_only_where_the_table_leaves_it_out(afx):  # noqa: F811
+    rows = [_r("tsh", 90), _r("free_t4") | {"flag": "See note"}]
+    shown, cut = (_brief(afx, *rows, limits=limits)["sections"]["labs"] for limits in ({}, {"lab_extras": 0}))
+    assert [r["name"] for r in shown["rows"]][-1] == "T free_t4" and "T free_t4" not in (shown["unjudged"] or "")
+    assert cut["extras_more"] == 1 and 'T free_t4' in cut["unjudged"] and 'marked "See note"' in cut["unjudged"]
+
+
 # ---- a full brief ----------------------------------------------------------------------------------------------------
 
 

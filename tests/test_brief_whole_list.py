@@ -46,8 +46,8 @@ def _lists(fx, **kw) -> tuple[list[list[str]], list[list[str]], str]:
     return ([[r[0], *r[2:]] for r in _printed_rows('<section id="medications">' + part)] for part in (now, planned)), html
 
 
-# The dose before it is printed too, unless the day of the change isn't known at all (2).
-SAID = {n: "5mgonceaday" + ("" if n == 2 else "(before:20mgonceaday)") for n in (1, 2, 3, 4)}
+# The dose before it is printed too, unless the change may have come on the first day (2, no date; 3, a year alone).
+SAID = {n: "5mgonceaday" + ("" if n in (2, 3) else "(before:20mgonceaday)") for n in (1, 2, 3, 4)}
 
 
 @pytest.mark.parametrize("agents", [False, True])
