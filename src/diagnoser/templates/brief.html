@@ -90,7 +90,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
     <input type="hidden" name="view" value="{{ view }}">
     <button type="submit">Save as PDF</button>
   </form>
-  <span class="note">This is today's brief as it would print. Save as PDF adds the cited pages after it and keeps a copy under Briefs; Print (or Ctrl+P) prints this page only.</span>
+  <span class="note">This is today's summary as it would print. Save as PDF puts copies of the pages it cites from your papers after it, so that PDF can be longer, and keeps it under Briefs. Print (or Ctrl+P) prints the summary only.</span>
   {% if brief.papers_behind %}
   <span class="note stale" role="status"><b>This preview is out of date.</b> Papers were added or changed since the database was last updated, so an allergy or a result may be missing here, and Save as PDF is refused. Run Update database on <a href="/setup">Setup</a>, then update the preview. If that update fails, the message it shows there says what to put right first.</span>
   {% endif %}
@@ -109,7 +109,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 {% endmacro %}
 <header>
   <div class="who">Name: <span>{{ who.name or " " }}</span> Date of birth: <span class="dob">{{ who.birth_date or " " }}</span></div>
-  <div class="meta">Prepared by the patient &middot; not medical advice &middot; {{ brief.generated }} &middot; profile {{ brief.profile }}</div>
+  <div class="meta">Prepared by the patient &middot; not medical advice &middot; {{ brief.generated }}{% if not who.name %} &middot; profile {{ brief.profile }}{% endif %}</div>
 </header>
 
 {% if "issues" not in hidden %}
@@ -191,7 +191,8 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   {% endif %}
   {% if sec.stopped.more %}<div class="more">+{{ sec.stopped.more }} more stopped, not shown</div>{% endif %}
   {% endif %}
-  {% if sec.open_reconciliation %}<div class="more">{{ sec.open_reconciliation }} record mention(s) not yet reconciled with this list</div>{% endif %}
+  {% if sec.open_reconciliation %}<div class="more">{{ sec.open_reconciliation }} difference{{ "" if sec.open_reconciliation == 1 else "s" }} between this list and the patient's papers {{ "is" if sec.open_reconciliation == 1 else "are" }} not checked yet</div>
+  {% if preview %}<p class="empty no-print">Check {{ "it" if sec.open_reconciliation == 1 else "them" }} under <a href="/medications?profile={{ brief.profile }}#reconcile">Differences to sort out on Medications</a>, and this line goes.</p>{% endif %}{% endif %}
 </section>
 {% endif %}
 

@@ -4,7 +4,7 @@
 {% block body %}
 <header class="page-head">
   <h1>Briefs</h1>
-  <p class="page-lede">A one-page brief of the records: preview it, choose its sections, then save it as a PDF.</p>
+  <p class="page-lede">A short summary of the records for a doctor, on one page where it fits. Preview it, choose its sections, then save it as a PDF, which also holds copies of the pages it cites from your papers.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
@@ -15,7 +15,7 @@
 {% if profile %}
 <section id="make" {{ tour("brief-make") }}>
   <h2>Today's brief</h2>
-  <p class="muted">See the one-page brief in your browser before you save it. Untick a section to leave it out of both the preview and the PDF.</p>
+  <p class="muted">See the summary in your browser before you save it. Untick a section to leave it out of both the preview and the PDF.</p>
   <form method="get" action="/briefs/{{ profile }}/preview" class="brief-sections">
     <fieldset>
       <legend>Sections</legend>
@@ -39,7 +39,7 @@
       <button type="submit">Preview the brief</button>
       <button type="submit" class="secondary" formmethod="post" formaction="/briefs/{{ profile }}/render">Save as PDF</button>
     </div>
-    <p class="muted hint">Save as PDF prints the brief with Microsoft Edge, adds the cited pages after it, and keeps it in the list below. It can take a minute.</p>
+    <p class="muted hint">Save as PDF makes the summary with Microsoft Edge, puts copies of the pages it cites from your papers after it, and keeps the whole PDF in the list below. It can take a minute.</p>
   </form>
 </section>
 
@@ -276,7 +276,7 @@
 
 <section id="questions">
   <h2>Questions for the doctor</h2>
-  <p class="muted">Write up to 5 questions or short points of your own to print in the brief's Questions box. They print first. On a later day you are asked whether you still want them. AI tools you use can read these questions through <code>brief show</code>, with listed names masked.</p>
+  <p class="muted">Write up to 5 questions or short points of your own to print in the brief's Questions box. They print first. On a later day you are asked whether you still want them. If you let AI tools read your records (on <a href="/#agent-data">Home</a>), they can read these questions too, with the names on your privacy lists hidden.</p>
   {% if questions_unread %}
   <p class="banner warn" role="alert">Your saved questions aren't shown: {{ questions_unread }}. A brief made now says they are missing. Reload this page to try again. If this stays, restore that file from a backup, or move it out of its folder in the data folder and write your questions again.</p>
   {% endif %}

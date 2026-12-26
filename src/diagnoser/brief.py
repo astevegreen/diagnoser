@@ -1473,7 +1473,7 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
            hidden: tuple[str, ...] = (), view: str = "printed") -> tuple[Path, dict[str, int]]:
     """Assemble, render and save the brief with its appendix, less the `hidden` sections, its labs in the range `view`.
     Returns the PDF's path and counts. A second brief on the same day replaces the first, and its `brief.json` records
-    the view it was made in (`range_view`). In the set view it also holds the brief as agents may see it (`FOR_AGENTS`),
+    the view it was made in (`range_view`) and how many pages come before the appendix (`brief_pages`). In the set view it also holds the brief as agents may see it (`FOR_AGENTS`),
     the only part of it `brief show` prints. Refuses, with nothing written, while papers changed since the cache was made
     (`papers_behind`), as `current` does for a late log entry."""
     from diagnoser.pdflib import pymupdf
@@ -1509,6 +1509,7 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
             break
     data, appended, missing = append_pages(cfg, data, brief["cited"])
     atomic_write_bytes(folder / PDF, data)
+    atomic_write_text(folder / INPUT, json.dumps(brief | extra | {"brief_pages": brief_pages}, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
     return folder / PDF, counts(brief) | {"brief_pages": brief_pages, "appended": appended, "not_found": missing}
 
 

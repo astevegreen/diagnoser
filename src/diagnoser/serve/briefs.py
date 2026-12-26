@@ -100,6 +100,25 @@ def page_count(path: Path) -> int | None:
         return None
 
 
+def holds(root: Path, profile: str, day: str, pages: int | None) -> str:
+    """What a saved brief's PDF holds, in words: the summary's pages, then the copied ones. A brief saved before `render`
+    kept how many are the summary's says so without the number."""
+    if not pages:
+        return ""
+    try:
+        own = brief_agent.saved(root, profile, day).get("brief_pages")
+    except UserError:
+        own = None
+    if pages == 1:
+        return "1 page: the summary"
+    if type(own) is not int or not 1 <= own <= pages:
+        return f"{pages} pages: the summary first, then copies of any pages it cites from your papers"
+    copies, summary = pages - own, f"{own} page{'' if own == 1 else 's'} of summary"
+    if not copies:
+        return summary
+    return f"{pages} pages: {summary}, then {copies} page{'' if copies == 1 else 's'} copied from your papers"
+
+
 def page_png(path: Path, n: int) -> bytes | None:
     from diagnoser.pdflib import pymupdf
 
@@ -341,12 +360,14 @@ def router(state) -> APIRouter:
         path = pdf_path(base, profile, day) if base else None
         if path is None:
             return missing()
+        pages = page_count(path)
         return _render(
             "brief_view.html",
             mode=state.mode,
             profile=profile,
             day=day,
-            pages=page_count(path),
+            pages=pages,
+            holds=holds(base, profile, day, pages),
             file_name=file_name(profile, day),
             saved=saved == "1",
             allergies_unchecked=_allergies_unchecked(base, profile, day),

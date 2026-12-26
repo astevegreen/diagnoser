@@ -247,7 +247,7 @@ def test_setup_progress_is_below_the_cards_and_a_blocking_item_above_them(demo):
     cfg.agent_settings.confirmed_at = ""
     demo.ctx.save(cfg)
     home = _home(demo)
-    assert home.index("Agent data settings need confirmation") < home.index('id="loose-ends"')
+    assert home.index("Do you use Claude or Antigravity on this computer?") < home.index('id="loose-ends"')
 
 
 @pytest.mark.parametrize("why", ["encryption", "agent settings"])

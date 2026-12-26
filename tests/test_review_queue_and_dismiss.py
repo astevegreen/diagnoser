@@ -315,7 +315,7 @@ def test_review_queue_dismiss_and_auto_rebuild_flow(fx):
     after = c.get(r_dis.headers["location"])
     assert after.status_code == 200
     assert "Dismissed from the review queue" in after.text
-    assert '<p class="banner ok" role="status">Database refreshed.</p>' in after.text
+    assert "Database refreshed" not in after.text
     assert "(1 dismissed)" in after.text
 
     # Dismissing the last doc from the review screen redirects to /review?msg=dismissed and shows review_done
@@ -331,7 +331,7 @@ def test_review_queue_dismiss_and_auto_rebuild_flow(fx):
     assert done.status_code == 200
     assert "Nothing is waiting" in done.text
     assert "(2 dismissed)" in done.text
-    assert '<p class="banner ok" role="status">Database refreshed.</p>' in done.text
+    assert "Database refreshed" not in done.text
 
     # Dismissed doc cannot be opened directly
     assert c.get(f"/review/pa/{doc1}").headers["location"] == "/review"
@@ -351,11 +351,10 @@ def test_review_page_dismiss_advances_to_next_when_queue_non_empty(fx):
     assert r_next.status_code == 303
     assert r_next.headers["location"] == f"/review/pb/{doc2}?msg=dismissed&undo=pa/{doc1}"
 
-    # rebuild_notice preserved across /review/next and popped on /review/pb/{doc2}
     page = c.get(r_next.headers["location"])
     assert page.status_code == 200
     assert "Dismissed from the review queue" in page.text
-    assert '<p class="banner ok" role="status">Database refreshed.</p>' in page.text
+    assert "Database refreshed" not in page.text
 
 
 def test_dismiss_route_handles_errors_cleanly_with_422_and_no_path_leak(fx, monkeypatch):

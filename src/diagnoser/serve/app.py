@@ -116,6 +116,7 @@ _env.filters["doc_label"] = docname.label  # a document by its type and date, ne
 _env.filters["local_day"] = local_day  # a ruling's UTC stamp, shown as the day it was here (as the brief and record-differential)
 _env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
 _env.filters["linked"] = banner_links.linked  # a banner's text, with the pages it names as links
+_env.filters["person"] = lambda token, nav: next((p["display_name"] for p in (nav or {}).get("profiles_meta", ()) if p["token"] == token), token)
 _env.globals["backup_due"] = backup_due
 _env.globals["scan_value"] = body_scans.shown
 _env.globals["unchecked"] = lambda mark: Markup(' <span class="badge info">{}</span>').format(mark) if mark else ""  # beside a value nobody checked (`trust.mark`)
@@ -128,10 +129,10 @@ CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self';
 SCRIPT_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 MESSAGES = {
-    "confirmed": ("ok", "Confirmed. The agent read commands can now run on this machine."),
-    "agent_not_used": ("ok", "Saved: you don't use Claude or Antigravity on this computer. Agent read commands stay blocked until you confirm those settings."),
+    "confirmed": ("ok", "Confirmed. AI tools you use on this computer can now read your records through Diagnoser, with what is on your privacy lists hidden."),
+    "agent_not_used": ("ok", "Saved: you don't use Claude or Antigravity on this computer. AI tools can't read your records through Diagnoser until you confirm the two settings."),
     "profile_saved": ("ok", "Saved."),
-    "revoked": ("warn", "Confirmation removed. The agent read commands refuse again on this machine."),
+    "revoked": ("warn", "Confirmation removed. AI tools can't read your records through Diagnoser on this computer any more."),
     "both": ("warn", "Tick both boxes, after checking both settings, to confirm."),
     "noconfig": ("warn", "This computer isn't set up yet. Run `uv run diagnoser init <data root>` first."),
     "reextracted": ("ok", "Re-extracted under the current mapping; check the rows below."),
@@ -252,7 +253,7 @@ MESSAGES = {
     "phone_note_dismissed": ("ok", "That note is set aside for good; nothing went on the log."),
     "phone_dismissed": ("ok", "Dismissed. What the phone sent under that name is set aside, and nothing on your medication list changed."),
     "identities_saved": ("ok", "Privacy list saved."),
-    "masked_saved": ("ok", "Privacy list updated."),
+    "masked_saved": ("ok", "Added to the privacy list."),
     "setup_profile_saved": ("ok", "Saved."),
     "setup_profile_saved_ranges": ("ok", "Saved. My set range uses the new birth date or sex from the next Update database."),
     "profile_added": ("ok", "New person added. Next, fill in their privacy list below, so their names and details are removed from extracted records, text files and what AI tools read. Scans, photos and clinic PDFs sent to Google's Gemini reader still go as they are."),
@@ -744,7 +745,7 @@ def _auto_rebuild(state: ServeState, cfg: MachineConfig) -> None:
             "Your change is safe; click Update database on Setup to retry.",
         )
     else:
-        state.set_rebuild_notice("ok", "Database refreshed.")
+        state.pop_rebuild_notice()  # the page's own message says it is saved; an earlier refresh that failed is made up for
     finally:
         state.run_lock.release()
 
@@ -1620,17 +1621,15 @@ def create_app(state: ServeState) -> FastAPI:
                 nav=build_nav_context(state, request, cfg, profile),
                 **model,
             )
-        counts_msg = (
-            f"Added to privacy list and re-scrubbed {res['staged_updated']} staged and "
-            f"{res['verified_updated']} verified record(s)."
-        )
+        n = res["staged_updated"] + res["verified_updated"]
+        counts_msg = f"Now hidden in {n} paper{'' if n == 1 else 's'} Diagnoser had already read." if n else "No paper that Diagnoser had already read needed a change."
         if res["verified_updated"] > 0:
             _auto_rebuild(state, cfg)
             rb = state.pop_rebuild_notice()
             if rb and rb[0] == "warn":
                 state.set_rebuild_notice("warn", f"{counts_msg} {rb[1]}")
             else:
-                state.set_rebuild_notice("ok", f"{counts_msg} Database refreshed.")
+                state.set_rebuild_notice("ok", counts_msg)
         else:
             state.set_rebuild_notice("ok", counts_msg)
         if note := review.emptied_note(res["emptied"]):
