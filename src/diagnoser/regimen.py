@@ -441,6 +441,26 @@ class Log:
             return "current", now[-1]
         return "planned", next((x for x in pieces if bounds(x["start_date"], x["start_precision"])[0] > today), None)
 
+    def unbroken(self, item_id: str, piece: dict) -> list[dict]:
+        """The pieces of an item's log that lead up to `piece` (as `state` gives it) without a break, oldest first: a dose
+        change opens a new period, not a new course.
+
+        Without a break: the dose before ran until the very change that opened the next, or, on another course or planned
+        range, until the same known day. A stop and a start known only to one month may have a gap between them."""
+        def ends(p: dict) -> tuple:
+            return p.get("course"), p["start_date"], p["start_precision"], p["stop_date"], p["stop_precision"]
+
+        mine = [p for p in self.effective() if p["item_id"] == item_id]
+        at = next((n for n in reversed(range(len(mine))) if ends(mine[n]) == ends(piece)), 0)
+        first = at
+        while first > 0:
+            before, after = mine[first - 1], mine[first]
+            same_day = (before["stop_date"], before["stop_precision"]) == (after["start_date"], after["start_precision"])
+            if not same_day or (before["course"] != after["course"] and after["start_precision"] != "day"):
+                break
+            first -= 1
+        return mine[first:at]
+
     def waits(self, item_id: str, today: str) -> tuple[str, str] | None:
         """("stop" or "change", its date) when a stop or dose change stored for a later day hasn't taken effect, so
         nothing more can be logged for the item until then; else None."""
@@ -675,8 +695,9 @@ def _cached_log(conn: sqlite3.Connection) -> Log:
 
 def standings(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
     """How each of a profile's items stands on `today`, as `Log.state` says it, so that a list of what is taken now has one
-    row for an item, the one the Medications page shows: [{"item_id", "name_entered", "kind", "state", "piece", "dose"}].
-    `dose` is the period to read the dose from: the piece, or the open period when a planned course has no next piece."""
+    row for an item, the one the Medications page shows: [{"item_id", "name_entered", "kind", "state", "piece", "dose", "earlier"}].
+    `dose` is the period to read the dose from: the piece, or the open period when a planned course has no next piece.
+    `earlier` is `Log.unbroken` for an item taken now, else empty."""
     found = conn.execute("SELECT profile_id FROM profiles WHERE token = ?", (profile,)).fetchone()
     log = _cached_log(conn)
     out = []
@@ -684,7 +705,8 @@ def standings(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
         if found is not None and it["profile"] == found[0]:
             state, piece = log.state(item_id, today)
             out.append({"item_id": item_id, "name_entered": it["name_entered"], "kind": it["kind"], "state": state, "piece": piece,
-                        "dose": piece or log.open.get(item_id)})
+                        "dose": piece or log.open.get(item_id),
+                        "earlier": log.unbroken(item_id, piece) if state == "current" and piece else []})
     return out
 
 

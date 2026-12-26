@@ -161,11 +161,11 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 <section id="medications">
   <h2>{{ brief.titles.medications }}</h2>
   {% if sec.rows %}
-  {# A planned last day needs a wider date column, taken from the two that wrap. #}
-  <table>{{ cols([37, 9, 39, 15] if sec.rows | selectattr("until") | list else [39, 9, 41, 11]) }}
+  {# A planned last day, or an earlier start beside a new dose, needs a wider date column, taken from the two that wrap. #}
+  <table>{{ cols([35, 9, 32, 24] if sec.rows | selectattr("taking_since") | list else [37, 9, 39, 15] if sec.rows | selectattr("until") | list else [39, 9, 41, 11]) }}
     <thead><tr><th>Name</th><th>Kind</th><th>Dose</th><th>Since</th></tr></thead>
     {% for r in sec.rows %}
-    <tr><td class="full">{{ r.name }}</td><td>{{ r.kind }}</td><td class="full">{{ r.dose }}</td><td>{{ r.since }}{% if r.until %}<br>until {{ r.until }}{% endif %}</td></tr>
+    <tr><td class="full">{{ r.name }}</td><td>{{ r.kind }}</td><td class="full">{{ r.dose }}{% if r.dose_before %} (before: {{ r.dose_before }}){% endif %}</td><td{% if r.taking_since %} class="full"{% endif %}>{{ r.since }}{% if r.taking_since %}; {% if r.taking_since == "date unknown" %}taken before then too, start date unknown{% else %}taking it since {{ r.taking_since }}{% endif %}{% endif %}{% if r.until %}<br>until {{ r.until }}{% endif %}</td></tr>
     {% endfor %}
   </table>
   {% endif %}

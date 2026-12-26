@@ -30,6 +30,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
     - You can take the answer back, and adding an allergy ends it. A recorded allergy is always listed.
   - After an import, the preview says it is out of date and Save as PDF is refused, until you run Update database.
   - **Medicines you stopped in the last 6 months** are listed with the day you stopped.
+  - **A dose change no longer looks like a new medicine.** The brief gives the day of this dose and since when you have been taking it, such as "2027-02-28; taking it since 2024-04". For six months it also gives the dose before: "100 mcg once a day (before: 75 mcg once a day)". After a break, or when there may have been one, it gives the later start alone.
   - **Questions kept from an earlier visit** come with "Still want to ask these?", so an old question isn't printed without your say.
   - Update every computer: an older version doesn't know the allergies you add there, nor what you chose for an imported file.
   - When the database is from another version of Diagnoser, the message says which one is older, and what to do.

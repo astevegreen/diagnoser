@@ -170,6 +170,7 @@ LABEL_MAX = 120
 # What follows "Allergies:" on a brief that lists none and has no answer of the person's to print. The second is for when a paper, or a sentence
 # of the person's, may name an allergy that isn't confirmed (`Standing.maybe`): the owner's words (25 Dec 2026).
 NOT_RECORDED, MAY_BE_ONE = "not recorded", "not confirmed. Please ask the patient."
+CHANGED_MONTHS = 6  # how far back a change of dose also prints the dose before it
 STOPPED_MONTHS = 6  # how far back a stopped medicine is listed (owner, 25 Dec 2026)
 CHECKINS_SHOWN = 5  # the latest severities shown as an issue's trajectory
 PRIOR_SHOWN = 2  # earlier values shown beside a lab result
@@ -641,7 +642,10 @@ def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int],
     today = today or date.today().isoformat()
     items = sorted(regimen.standings(conn, profile, today), key=lambda i: (i["name_entered"] or "").casefold())
     # `until`: a planned course's last day in the range it is in today; None without a plan, or when a logged stop ends it first.
+    # `taking_since`: when an earlier dose of it began, if it was taken without a break up to this one, which began on `since`.
+    # `dose_before`: the dose it had until its last change, when that was in the last `CHANGED_MONTHS` months.
     rows = [{"name": i["name_entered"], "kind": i["kind"], "dose": _dose(p), "since": p["start_date"] or "date unknown",
+             "taking_since": _taking_since(p, i["earlier"]), "dose_before": _dose_before(p, i["earlier"], today),
              "until": regimen.planned_last_day(p)} for i in items if i["state"] == "current" for p in [i["piece"]]]
     out = _section(rows, None)
     out["planned"] = _section([{"name": i["name_entered"], "kind": i["kind"], "dose": _dose(i["dose"]) if i["dose"] else "dose not given",
@@ -655,6 +659,29 @@ def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int],
     out["open_reconciliation"] = n
     out["stopped"] = _section(_stopped(conn, profile, today), limits["stopped"])
     return out
+
+
+def _taking_since(piece: dict, earlier: list[dict]) -> str | None:
+    """When the run of doses before `piece` began (`regimen.Log.unbroken`), or None when that says no more than its own start."""
+    if not earlier or (earlier[0]["start_date"], earlier[0]["start_precision"]) == (piece["start_date"], piece["start_precision"]):
+        return None
+    return earlier[0]["start_date"] or "date unknown"
+
+
+def _dose_before(piece: dict, earlier: list[dict], today: str) -> str | None:
+    """The dose taken until the last change of dose, when that change may fall in the last `CHANGED_MONTHS` months. None when
+    its date isn't known, or when either dose wasn't given."""
+    from diagnoser import regimen
+
+    now, changed = _dose(piece), piece
+    for p in reversed(earlier):
+        before = _dose(p)
+        if before != now:
+            known = changed["start_precision"] != "unknown" and "dose not given" not in (before, now)
+            latest = regimen.bounds(changed["start_date"], changed["start_precision"])[1]
+            return before if known and latest >= _months_before(today, CHANGED_MONTHS) else None
+        changed = p
+    return None
 
 
 def _months_before(day: str, months: int) -> str:
