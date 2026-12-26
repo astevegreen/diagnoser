@@ -83,7 +83,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from diagnoser import events, regimen
-from diagnoser.dates import day_words, normalize_compact_date, resolve_date_form
+from diagnoser.dates import day_words, local_day, normalize_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 
 STALE_DAYS = 30  # the stale-log gate (owner, 9a)
@@ -270,6 +270,8 @@ def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[d
     batch = [*evs, *after]
     for ev, ts in zip(batch, _stamps(root, profile, len(batch))):
         ev["ts"] = ts
+        if ev["kind"] in (regimen.CHANGED, regimen.STOPPED):
+            ev["local_date"] = local_day(ts)  # so that every computer reads it as saved on the same day (`regimen.no_later`)
         events.append(root, profile, machine, ev)
 
 
