@@ -17,7 +17,9 @@ letter. A segment knows the heading it stands under (medicines, allergies, or a 
   repeats the line doesn't count.
 - What a paper denies isn't worked out. An allergy that was read, where every item that names it holds a word such as "no", gets
   a mark that shows the line and claims nothing (`no_word_near_allergy`). One that wasn't read is quoted, unless the whole item
-  is a plain denial of one thing ("Penicillin allergy: No").
+  looks like a plain denial of one thing ("Penicillin allergy: No"). With single spaces between two things that can be wrong,
+  and an unread allergy then shows nowhere ("Allergies: Penicillin Medications: None"; docs/follow-ups.md lists the known ones).
+  So Review says on every paper that the app can miss an allergy.
 
 What a paper prints of the past ("was 40 mg"), a date, a pack size or a laboratory's number isn't asked for. The same amount
 written another way (1/2 or half, 0,5 or 0.5, 7 pm or 19:00, BID or twice daily) is the same.
@@ -668,7 +670,7 @@ def _items(text: str) -> list[str]:
     return out
 
 
-# A plain denial of one thing: "Penicillin allergy: No", "Allergic to latex? No", "No known penicillin allergy".
+# What looks like a plain denial of one thing: "Penicillin allergy: No", "Allergic to latex? No", "No known penicillin allergy".
 _ONE = r"([^\W\d_][\w'-]*(?: [^\W\d_][\w'-]*){0,2}?)"
 _ANY = (r"(?:(?:known|any|an?|the|have|had|has|been|be|being|is|to be|to have|true|documented|reported|recorded|previous|prior|past|personal|history of|evidence of|record of|signs? of|currently?|"
         r"found|thought|drug|food) )*")
@@ -690,7 +692,8 @@ _ASKED_OF_ALL = re.compile(rf"{_ASKS}{_AN_ALLERGY}{_THEN}{_IS_NO}")
 _ALLERGIES_LABEL = re.compile(r"^(?:(?:known|drug|food|medication) )*allergies\s*:\s*(?=\w)")
 _ONE_LABEL = re.compile(r"\W*[A-Z][a-z]+(?: [a-z][\w'-]*)+\s*[?:]")  # "Fall risk: No"
 _TESTED_NEGATIVE = re.compile(r"[^:?]{2,60}(?::| -| {2,}| )\s*negative")
-# Names of one thing in more than one word. Any others are quoted: "Penicillin Smoker: No" holds two.
+# Names of one thing in more than one word. Most others are quoted, as "Penicillin Smoker: No" holds two. Not all are: "Penicillin
+# Medications: None" passes for one thing (docs/follow-ups.md).
 _ONE_IN_WORDS = re.compile(
     r"(?:tree|ground|brazil) nuts?|(?:bee|wasp|insect|hornet) (?:stings?|venom|bites?)|(?:contrast|x-?ray|iv|iodine|iodinated) (?:dye|contrast|media|medium|agents?)|"
     r"(?:adhesive|surgical|medical) (?:tape|plasters?|adhesives?)|(?:house )?dust mites?|(?:cat|dog|pet|animal|horse) (?:hair|dander|fur)|cow'?s milk|egg whites?|(?:grass|tree|weed) pollen|"
@@ -698,7 +701,7 @@ _ONE_IN_WORDS = re.compile(
 
 
 def _plain_no(item: str, tested: bool = False, cut: bool = False) -> bool:
-    """Whether the whole of an item says that there is no allergy, or none to the one thing it names. `tested`: it stands in a
+    """Whether the whole of an item looks as if it says that there is no allergy, or none to the one thing it names. `tested`: it stands in a
     laboratory's report, whose "negative" is a result. `cut`: it was cut off what stands before it, so its label is all its own."""
     said = re.sub(r"^\W*(?:\d+[.)]\s*)?|[\s.,;:!-]+$", "", " ".join(_ticked(_plain(item)).split()))
     said = _ALLERGIES_LABEL.sub("", said)
@@ -1440,7 +1443,7 @@ def lines_not_read(page: Page, read: Read, marked: list[tuple[int, str, list[Seg
     for s in page.segments:
         if id(s) in of_results or _is_result(s, read.results, loose):
             continue
-        # A plain denial of one thing names no allergy. Whatever else holds a "no" is quoted like any other line.
+        # What looks like a plain denial of one thing isn't quoted. Whatever else holds a "no" is taken like any other line.
         items = _items(s.text)
         kept = [i for n, i in enumerate(items) if not _plain_no(i, headings_only, n > 0)] if s.kind != MEDICINE or _SPEAKS_OF_ONE.search(s.plain) else items
         if items and not kept:

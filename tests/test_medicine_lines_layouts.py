@@ -239,7 +239,8 @@ def test_a_no_in_the_next_cell_is_about_something_else(head, other):
 
 @pytest.mark.parametrize("other", ["Smoker: No", "Latex: No", "Pregnant? No", "Latex allergy: No", "Latex allergy? No", "Food allergies: None", "ISOLATION: NONE"])
 @pytest.mark.parametrize("head", ["Allergies: Penicillin", "Drug allergies? Yes Penicillin", "Allergies? Yes Penicillin", "Penicillin allergy", "ALLERGIES: PENICILLIN"])
-def test_with_single_spaces_the_line_is_shown_and_the_allergy_is_quoted(head, other):
+def test_with_single_spaces_these_lines_are_shown_and_quoted(head, other):
+    """Not every such line is: medicine_lines.py says where the ones known to go unquoted are listed."""
     assert _both(f"{head} {other}", ["penicillin"])[0] == [(0, NO_NEAR)]
     marks, quoted = _both(f"{head} {other}")
     assert not marks and len(quoted) == 1 and "enicillin" in quoted[0].lower()
@@ -262,7 +263,7 @@ def test_a_plain_denial_of_one_thing_is_not_quoted(line):
 
 
 @pytest.mark.parametrize("line", ["Allergies: Bees Smoker: No", "Allergies: Peanut, egg: No", "Allergies: Penicillin Latex: No", "No known allergies to latex, penicillin"])
-def test_a_denial_that_may_name_two_things_is_quoted(line):
+def test_these_denials_that_may_name_two_things_are_quoted(line):
     marks, quoted = _both(line)
     assert not marks and len(quoted) == 1
 

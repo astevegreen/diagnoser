@@ -10,7 +10,7 @@ import re
 import pytest
 from starlette.testclient import TestClient
 
-from diagnoser import extract, inventory, medicine_lines, review, trust
+from diagnoser import extract, inventory, medicine_lines, rebuild, review, trust
 from diagnoser.inventory import sha256_file
 from diagnoser.medicine_lines import ALLERGY, MEDICINE, NAME, NO_NEAR, NUMBER, STATUS
 from diagnoser.ocr import Word
@@ -617,8 +617,8 @@ def test_a_medicine_named_beside_a_denied_allergy_is_still_quoted():
     "No doubt about his penicillin allergy.", "Denies chest pain, penicillin allergy as before", "No diabetes, asthma, penicillin allergy", "No new meds, allergy to penicillin unchanged",
     "Not for penicillin, allergy causes rash.", "Allergies: Penicillin Smoker: No", "Penicillin allergy: not severe", "He is allergic to penicillin, which gave him a rash, and takes no antibiotics.", "Penicillin Smoker: No allergy",
 ])
-def test_a_line_whose_no_may_be_about_anything_is_marked_when_read_and_quoted_when_not(line):
-    """What the line means isn't worked out."""
+def test_these_lines_whose_no_may_be_about_anything_are_marked_when_read_and_quoted_when_not(line):
+    """What the line means isn't worked out. Some other such lines are known to go unquoted (medicine_lines.py says where they are listed)."""
     assert _found([line], allergies=[_allergy("penicillin", "rash")])[0] == [(0, NO_NEAR)]
     if line != "Penicillin Smoker: No allergy":  # under no heading
         marks, quoted = _found([line])
@@ -763,6 +763,39 @@ def test_review_marks_the_row_with_its_crop_and_quotes_the_missed_allergy(paper)
     box = page.split('id="unread-medicines"')[1].split("</fieldset>")[0]
     assert "missed" not in box and "Not read" not in box
     assert 'id="unchecked-medicines"' not in page and 'id="unread-lines"' not in page
+
+
+CAUTION = "The app can miss an allergy. Compare the allergies with the paper yourself."
+
+
+@pytest.mark.parametrize("printed", [
+    ["Visit note", "Seen for a cough."],  # no allergy, no mark and no quote
+    ["Visit note", "Allergies: Penicillin Medications: None"],  # a known gap: nobody read it, and nothing says so
+])
+def test_review_says_on_every_paper_that_the_app_can_miss_an_allergy(paper, printed):
+    staged = paper.read(printed, [])
+    assert not staged["checks"] and "unread_medicines" not in staged and "unchecked_medicine_pages" not in staged
+    page = paper.shown()
+    assert page.count(CAUTION) == 1 and page.index('id="compare-allergies"') < page.index('value="verify"')
+    assert 'id="unread-medicines"' not in page
+
+
+def test_the_caution_stands_once_below_the_quoted_lines_and_comes_back_on_a_correction(paper):
+    paper.read(allergies=[_allergy("Latex")])
+    page = paper.shown()
+    assert page.count(CAUTION) == 1 and page.index('id="unread-medicines"') < page.index(CAUTION) < page.index('value="verify"')
+    assert paper.verify().status_code == 303
+    review.reopen(paper.root, "pa", paper.doc, "desktop")
+    assert paper.shown().count(CAUTION) == 1
+
+
+def test_a_strength_read_wrong_is_not_called_a_missing_name_in_the_medicine_step(paper):
+    paper.read(["Visit note", "Medications", "Examplopa 25/100 mg twice daily"], [_med("Examplopa 25/250 mg", "twice daily")])
+    assert paper.verify().status_code == 303
+    rebuild.run_rebuild(paper.fx.ctx, paper.fx.ctx.load())
+    page = " ".join(html.unescape(paper.client().get(f"/review/pa/{paper.doc}/medicines").text).split())
+    assert "This line was marked on Review: Check this against the paper: a number, a strength or a time read here isn't printed beside this medicine." in page
+    assert "name isn't" not in page
 
 
 def test_the_marks_change_nothing_and_dont_block_verify(paper):

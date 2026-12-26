@@ -839,7 +839,13 @@ Measured on invented papers read right: 3 marks on the 71 playtest papers (61 me
   - extra marks: a table with a column for each weekday (a warfarin plan), a "Last given" column, whose time is quoted, "1 AM, 1 PM" in a sentence (taken for the hours), and "Night" as a shift's heading over what was given;
   - "we chose doxycycline" where it was read as started, as "chose" isn't one of the words for it;
   - "how to take it" that is neither a number, a time nor "how often": by mouth, with food, before meals, a reason, a side of the body;
-  - a misread allergy marks a row only when the line has a word such as "no" near it: otherwise the printed line is quoted when its name or its reaction wasn't read. A misread severity shows nowhere, nor does an allergy taken back without such a word ("penicillin is fine now", "tolerated penicillin", "de-labelled", or German "keine Penicillinallergie" in one word);
+  - a misread allergy marks a row only when the line has a word such as "no" near it: otherwise the printed line is quoted when its name or its reaction wasn't read, apart from the lines named below. A misread severity shows nowhere, nor does an allergy taken back without such a word ("penicillin is fine now", "tolerated penicillin", "de-labelled", or German "keine Penicillinallergie" in one word);
+  - **an allergy that wasn't read and gets no warning**, all with single spaces, as the line passes for a plain denial of one thing. The caution on every paper in Review is there for these (owner, 26 Dec 2026: both warnings go in, with that caution):
+    - "Allergies: Penicillin Medications: None", also with Medication, Medicines or Drugs, and No (`_ONE_IN_WORDS` takes "penicillin medications" for one name);
+    - "Allergies: Penicillin Reaction: None", also with Adverse reactions, Allergic reactions, Intolerance or Sensitivity (the fourth pattern of `_PLAIN_NO`);
+    - "Sex: F. Allergies: Latex Smoker: No", for a name that is no usual medicine's (the `cut` branch of `_plain_no`);
+    - "Allergies - Penicillin Smoker: No", with a dash after the heading;
+    - "NKDA except Latex";
   - extra neutral marks on an allergy read right, as what the line means isn't worked out: "allergic to penicillin, which gave him a rash, and takes no antibiotics", "Penicillin - reaction not known", "do not give penicillin (allergic)", and single spaces between two things ("Allergies: Penicillin Smoker: No");
   - extra quotes for an allergy the paper denies in a sentence that says more or names two things: "has no allergy to penicillin and lives alone", "Not allergic to latex, penicillin or eggs", and "Latex", "No" in two cells of a table;
   - an allergy and its "no" in two cells ("Penicillin", "No") get no mark, as the second cell may be about something else;

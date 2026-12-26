@@ -197,6 +197,7 @@ def test_a_verified_note_stays_in_force_until_verify_then_its_rows_reach_the_cac
 
     page = doc.client.get(doc.url).text
     assert "Results read from your note" in page and "My own words about this letter." in page and BUTTON not in page
+    assert page.count("The app can miss an allergy. Compare the allergies with the paper yourself.") == 1
     assert "Gemini read the date as 2025-03-15" in page and "Gemini read the type as Lab report" in page
     assert f"{doc.url}/results/set-aside" in page and "Dismiss / Not a health record" not in page
     model = review.screen(doc.fx.data_root, "pa", doc.id, cfg=doc.fx.cfg)

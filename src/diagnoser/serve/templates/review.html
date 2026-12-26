@@ -119,6 +119,8 @@
         <p class="muted">If one of them is a medicine or allergy that isn't in the rows below, add it: a medicine under Medications, an allergy under Briefs. You can still verify.</p>
       </fieldset>
       {% endif %}
+      {# On every paper, whatever was found: the check on allergies misses some (owner, 26 Dec 2026). #}
+      <p class="banner warn" id="compare-allergies">The app can miss an allergy. Compare the allergies with the paper yourself.</p>
       {% if source_kind == "tabular" %}
       <p class="muted">Type: <code>{{ doc.doc_type }}</code> · Date: <code>{{ doc.doc_date }}</code></p>
       <h2>Lab results</h2>
