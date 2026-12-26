@@ -98,7 +98,7 @@ def test_the_sidebar_is_home_the_health_pages_with_data_and_one_upkeep_link(demo
     fx = demo_base
     _, c = _client(fx)
     common = [("/", "Home"), ("/issues?profile={p}", "Issues"), ("/medications?profile={p}", "Medications"),
-              ("/trends?profile={p}", "Trends"), ("/briefs?profile={p}", "Briefs"),
+              ("/trends?profile={p}", "Trends"), ("/diaries?profile={p}", "Diaries"), ("/briefs?profile={p}", "Briefs"),
               ("/possibilities?profile={p}", "Possibilities")]
     # The demo's pa has watch data and pb has none; neither has Genome reports.
     for token, extra in (("pa", [("/garmin?profile={p}", "Garmin")]), ("pb", [])):

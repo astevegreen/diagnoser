@@ -32,7 +32,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from diagnoser import allergy_log, brief, brief_agent, gates, older_imports, papers_left
+from diagnoser import allergy_log, brief, brief_agent, diaries, gates, older_imports, papers_left
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DATE, PROFILE
 
@@ -56,7 +56,7 @@ def hidden_from(form_values: dict[str, list[str]]) -> tuple[str, ...]:
     """The sections to leave out: the preview's toggles send the ticked ones as `show` (with `picked`), Save as PDF sends `hide`."""
     if form_values.get("picked"):
         shown = set(form_values.get("show", []))
-        return brief.hidden_sections(n for n in brief.SECTIONS if n not in shown)
+        return brief.hidden_sections(n for n in (*brief.SECTIONS, brief.DIARIES) if n not in shown)
     return brief.hidden_sections(form_values.get("hide", []))
 
 
@@ -197,6 +197,9 @@ def router(state) -> APIRouter:
             out.append(item | {"row_key": rk, "crop_url": crops.get(("lab_results", file_idx))})
         return out
 
+    def _kept(base: Path, profile: str) -> dict:
+        return diaries.for_brief(base, profile, date.today().isoformat())
+
     def _questions(base: Path | None, profile: str) -> dict:
         """The owner's own questions for the box, the AI draft listed under it, and the earlier ones to keep or remove."""
         if not base or not profile:
@@ -223,7 +226,7 @@ def router(state) -> APIRouter:
             profiles=[t for t, _ in _profiles(base)],
             profile=profile,
             days=days(base, profile) if base else [],
-            sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
+            sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS] + ([(brief.DIARIES, "Diaries")] if base and profile and _kept(base, profile)["rows"] else []),
             offer_set=brief.set_view_ready(),
             may_be_one=brief.MAY_BE_ONE,
             papers_said=papers_left.lines(papers_left.waiting(cfg, profile)) if base and profile else [],
@@ -308,7 +311,9 @@ def router(state) -> APIRouter:
         now = _allergies(cfg.data_root, profile)
         made = brief.current(cfg.data_root, state.ctx.cache_db, profile, hidden=hidden, view=brief.check_view(q.get("view")),
                              stale_ok=True, said=now["allergy"], papers=papers_left.waiting(cfg, profile))
-        html = brief.render_html(made, brief.identity(cfg.data_root, profile), preview={
+        kept = _kept(cfg.data_root, profile)
+        html = brief.render_html(made, brief.identity(cfg.data_root, profile), kept=None if brief.DIARIES in hidden else kept, preview={
+            "diaries": bool(kept["rows"]),
             "script_sri": preview_js()[1],
             "earlier": brief_agent.for_page(cfg.data_root, profile, date.today().isoformat())["waiting"],
         } | now)

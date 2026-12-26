@@ -946,7 +946,7 @@ Wanted by several testers, for the owner to pick from (scope):
 - [ ] **A quicker way to check a pile of papers.** One tester had 14, checked one and gave up. 43 results are 43 blocks of boxes.
 - [ ] **Keep one paper from being sent to the AI reader** ("keep this one here"). A tester claimed to have written a letter so that it wouldn't be sent. Also asked for: a record of what was sent.
 - [ ] **Delete a paper and everything made from it.**
-- [ ] **A diary by the clock**, with meals, sleep, fever and how the tablets are working; clock times and half tablets that are more than typed words.
+- [ ] **A diary by the clock** (a later step of the shared diaries, below), with meals, sleep, fever and how the tablets are working; clock times and half tablets that are more than typed words.
 - [ ] **Reminders** on the right day, and a due date worked out from "in six months".
 - [ ] **What a test means**, in plain words (medical).
 - [ ] **Before and after:** one page of every result of two papers side by side, normal ones too; history by date.
@@ -1001,3 +1001,17 @@ Technical, no owner decision needed:
 - [ ] **An answer on another letter also ends the reminder that a paper was corrected** (small). When an issue was added from words that were corrected since, the page asks to check it until the person says which line it is. The same new words, answered with that issue on another letter, end it too, though the note at the top of `paper_diagnoses.py` says that the person must say so on this paper. Change one of the two.
 - [ ] **The picture beside a medicine or a diagnosis is hard to read in a narrow window** (small). It is as wide as the paper, so its print gets very small. "See the whole page" is beside it; the picture itself can't be opened larger.
 - [ ] **"Tick Drop" on a page that has no Drop** (wording, small). The mark for a relative's illness is written for Review, and the diagnoses page repeats it. "Correct it on Review" on that page leads there.
+
+## From the shared diaries (`feat/diaries`, 26 Dec 2026)
+
+The owner chose one shared base with the bowel and headache diaries first (option 1); the rules are in `PLAN.md` §6 M2b. Later steps, in the agreed order, each a PR of its own:
+
+- [ ] **Entry from the phone**, through the Form, as check-ins and medicines already come in.
+- [ ] **More diaries:** food and symptoms, cycle (its dates hidden from agents), baby kicks, and Parkinson's by the clock. Each should be a definition and nothing else; the wording of its questions is the owner's (medical).
+- [ ] **Import from a spreadsheet or another app**, with clock times.
+- [ ] **A diary the person makes**, with questions of their own.
+
+Owner decisions, none urgent:
+
+- [ ] **Should a diary say anything after an answer such as "Blood seen"?** (medical). Today the page shows the emergency words above the form for everyone and says nothing about the answer. Options: 1. leave it so (recommended until a doctor has seen the page); 2. a sentence in your words after such an entry.
+- [ ] **Should AI helpers see a diary?** Options: 1. no, as now (recommended); 2. the counts only; 3. every entry, scrubbed like a home reading.

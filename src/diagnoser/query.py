@@ -23,6 +23,7 @@
   ID masked too (`home_readings.agent_device`). Their events still aren't copied, neither the kind nor the time
   (`home_readings.KINDS`, `ROWS_LEFT_OUT`): they would say a reading was removed. The events left are numbered afresh,
   so no gap says where one was (`COPIED_AS`).
+- **Diaries:** agents see nothing of one (`diaries.KINDS`, `ROWS_LEFT_OUT`): no table holds its entries, and its events aren't copied.
 - **Read-only, twice over:** the cache is opened with `mode=ro` and `PRAGMA query_only`, and closed before the
   agent's SQL runs. An authorizer, as a second layer, allows only `SELECT` and reads of what `READABLE` lists.
   Writes, `ATTACH`, `PRAGMA` and the schema tables are refused. It can't be the only layer: SQLite never asks it
@@ -54,7 +55,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from diagnoser import genome_reports, home_readings, ideas, measurements, set_ranges
+from diagnoser import diaries, genome_reports, home_readings, ideas, measurements, set_ranges
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.scrub import MASK, Scrubber
@@ -182,14 +183,14 @@ CLEANED_BY = {("home_readings", "device"): home_readings.agent_device}
 # as NULL it would pass for a range of anyone, so the whole row stays out. The measurements of a pregnancy scan's
 # document would date the pregnancy; `rebuild` numbers them last, so the ids that are left have no gap.
 # A home reading typed on the page is read in `home_readings`; its events would say when it was saved, or that one was
-# removed. The owner's pages read the cache itself, so the copy, not `rebuild`, closes the gap those events leave (`COPIED_AS`).
+# removed. A diary isn't for agents at all (owner, 26 Dec 2026). The owner's pages read the cache itself, so the copy, not `rebuild`, closes the gap those events leave (`COPIED_AS`).
 # The text of a document an AI wrote can hold its guesses: all of it when the document was kept as a local note, which
 # "Read results from this" leaves in place beside the rows read. A section's name is the owner's to edit, so the author
 # alone decides.
 ROWS_LEFT_OUT = {
     "notes": f"doc_id IN (SELECT doc_id FROM documents WHERE authored_by = '{ideas.AI}')",
     "set_ranges": "pregnancy IS NOT NULL OR menopause IS NOT NULL", **dict.fromkeys(measurements.WITHHELD_TABLES, "withheld = 1"),
-    "events": f"""COALESCE(kind, '') IN ({", ".join(f"'{k}'" for k in home_readings.KINDS)})""",
+    "events": f"""COALESCE(kind, '') IN ({", ".join(f"'{k}'" for k in (*home_readings.KINDS, *diaries.KINDS))})""",
 }
 # The SQL functions a query may call: an allowlist, because the scrubber sees only the final text. A function
 # that splits, joins, encodes or rewrites text (substr, group_concat(x, ''), hex, replace, char, printf, quote,

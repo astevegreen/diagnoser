@@ -4,6 +4,13 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Diaries: keep a bowel diary or a headache diary,** on the new Diaries page.
+  - The bowel diary asks for the time, the stool type (1 to 7, with pictures) and what applied: blood, urgency, pain or straining. The headache diary asks for the start and end, how bad it was, where it was, what came with it, what you took and whether it helped.
+  - Every question can be left empty. You can correct an entry, remove it and bring it back.
+  - You can say that a day had none. A day you leave blank counts as "not recorded", never as none.
+  - Each diary has a chart by day, and can be kept with an issue to show on its timeline.
+  - The doctor brief counts the last 90 days of each diary, without your typed notes. You can leave it off.
+  - A diary records and counts; it doesn't say what anything means. AI tools can't see it.
 - **The emergency words stand in large type at the top of Home.** They are the same words as beside each box where you type a symptom.
 - **Medications says that Diagnoser doesn't check whether medicines go together,** and to ask a pharmacist.
 - **After you type a blood pressure in pregnancy,** Diagnoser says that it doesn't judge it and to ask your doctor or midwife. It does so when one of your active issues says that you are pregnant.

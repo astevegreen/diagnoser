@@ -23,6 +23,7 @@ Panels that share one time axis, each drawn only when it has something:
   the machine's zone, so an evening save west of UTC stays on that evening;
 - **home readings typed on Trends** have a row of their own in that panel, with an open marker, so they never pass
   for a document's vital signs: one per day, naming each sign and the count. A removed reading has none;
+- **a diary the person keeps with this issue** (diaries.py) has a row of its own there too, with one marker per day that has an entry;
 - **medications**: the strip the lab charts have (`trends._add_strip`).
 
 The window starts 12 months before the onset (its earliest day), the first
@@ -46,7 +47,7 @@ import sqlite3
 from collections import Counter
 from datetime import date, datetime, timedelta
 
-from diagnoser import dates, history_form, issue_timeline_phone, measurements, regimen, trends, trust
+from diagnoser import dates, diaries, history_form, issue_timeline_phone, measurements, regimen, trends, trust
 from diagnoser.home_readings import Log
 from diagnoser.issues import Book, day_of, labs_said, onset_shape
 from diagnoser.records import HAPPENED
@@ -56,6 +57,7 @@ LAB_ROW, IMAGING_ROW, CHECKIN_ROW, HISTORY_ROW = "lab results", "imaging", "chec
 MEASURED_ROW = "scans and measures"
 TYPED_ROW = "home readings you typed"
 LABS_CHOSEN_ROW = "labs you chose"
+DIARY_ROW = "{} diary"  # one row for each diary the person keeps with this issue
 VACCINE_ROW, PROCEDURE_ROW = "vaccinations", "procedures"
 
 
@@ -153,9 +155,10 @@ def _rows(conn: sqlite3.Connection, sql: str, *args) -> list[dict]:
         return []
 
 
-def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: str, today: str, typed: Log | None = None) -> dict | None:
+def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: str, today: str, typed: Log | None = None,
+          kept: diaries.Book | None = None) -> dict | None:
     """Everything the chart draws for one issue of this profile, or None when it isn't on the profile's list. `typed` holds the
-    profile's typed home readings (`home_readings.load`)."""
+    profile's typed home readings (`home_readings.load`), `kept` their diaries (`diaries.load`)."""
     issue = book.issues.get((profile, issue_id))
     if issue is None:
         return None
@@ -166,6 +169,8 @@ def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: s
            "answers": _answers(book, profile, issue), "labs_chosen": [h for h in history if h["labs"] and first <= _when(h["ts"]) <= last], "labs": [], "imaging": [], "measured": [], "immunizations": [], "procedures": [], "typed": [], "typed_unread": typed.unread if typed else 0, "no_day": 0, "home_no_day": 0, "load": [], "periods": [], "cache": conn is not None}
     counted = Counter((r.taken_at[:10], r.sign.label) for r in typed.readings.values()) if typed else {}
     out["typed"] = [{"day": day, "sign": sign, "n": n} for (day, sign), n in sorted(counted.items()) if first <= day <= last]
+    out["diaries"] = [(DIARY_ROW.format(d.label.lower()), days) for d in diaries.linked(kept, issue_id) if (days := _diary_days(kept, d, first, last))] if kept else []
+    out["diary_unread"] = kept.unread if kept and out["diaries"] else 0
     if conn is not None:
         out["labs"] = _rows(conn, _LABS, profile, first, last)
         out["imaging"] = _rows(conn, _IMAGING, profile, first, last)
@@ -184,6 +189,12 @@ def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: s
         out["load"] = [w for w in weeks if w["monday"].isoformat() <= last and (w["monday"] + timedelta(days=6)).isoformat() >= first]
         out["periods"] = trends.med_periods(conn, profile, first, last)
     return out
+
+
+def _diary_days(kept: diaries.Book, diary: diaries.Diary, first: str, last: str) -> list[tuple[str, str]]:
+    """(day, hover text) for each day with an entry. A day said to have none has no marker, as a marker would read as one."""
+    held, _none = diaries.by_day(kept.of(diary), first, last)
+    return [(day, trends.plain(f"{len(es)} {diary.one if len(es) == 1 else diary.many} you noted")) for day, es in held.items()]
 
 
 def _severity_hover(c: dict) -> str:
@@ -254,6 +265,7 @@ def chart_html(m: dict, theme: str = "", text: str = "") -> str:
         (CHECKIN_ROW, "circle-open", _by_day([(_at(c), _severity_hover(c)) for c in unrated])),
         (HISTORY_ROW, "diamond", _by_day([(_when(s["ts"]), _answers_hover(s)) for s in m["answers"]])),
         (LABS_CHOSEN_ROW, "square-open", _by_day([(_when(h["ts"]), f"{_clock(h['ts'])}a differential sees {labs_said(h['labs'])}") for h in m["labs_chosen"]])),
+        *((label, "circle-open", days) for label, days in m["diaries"]),
     ]
     records = [r for r in records if r[2]]
     meds = len({p["name_entered"] for p in m["periods"]})
@@ -309,6 +321,8 @@ def chart_html(m: dict, theme: str = "", text: str = "") -> str:
         notes.append(f"{m['home_no_day']} value(s) measured at home without a date not shown")
     if m["typed_unread"]:
         notes.append(f"{m['typed_unread']} typed home reading(s) this version can't read not shown")
+    if m["diary_unread"]:
+        notes.append(f"{m['diary_unread']} diary entr{'y' if m['diary_unread'] == 1 else 'ies'} this version can't read not shown")
     title = m["issue"]["title"]
     fig.update_xaxes(type="date", range=[m["first"], (date.fromisoformat(m["last"]) + timedelta(days=2)).isoformat()], automargin=True)
     fig.update_yaxes(automargin=True)

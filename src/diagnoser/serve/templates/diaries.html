@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% from "_diary_pictures.html" import picture %}
+{% block title %}Diaries · Diagnoser{% endblock %}
+{% set post_to = "/diaries/" ~ profile ~ "/" ~ diary.key ~ "?days=" ~ days %}
+{% set here = "/diaries?profile=" ~ profile ~ "&diary=" ~ diary.key ~ "&days=" ~ days %}
+{% macro first(key) %}{{ (form.get(key) or [""])[0] }}{% endmacro %}
+{% macro rows(entries) %}
+<div class="scroll">
+<table>
+  <tr><th>When</th><th>What you noted</th><th></th></tr>
+  {% for e in entries %}
+  <tr id="{{ e.id }}">
+    <td>{{ e.when }}</td><td>{{ e.said or "nothing more" }}{% if e.corrected %} <span class="muted">(corrected)</span>{% endif %}</td>
+    <td class="nowrap">{% if not e.none %}<a href="{{ here }}&amp;correct={{ e.id }}#add-entry" aria-label="Correct {{ e.when }}">Correct</a> {% endif %}
+      <form method="post" class="inline" action="{{ post_to }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="entry_id" value="{{ e.id }}"><button type="submit" class="secondary" aria-label="Remove {{ e.when }}">Remove</button></form></td>
+  </tr>
+  {% endfor %}
+</table>
+</div>
+{% endmacro %}
+{% block body %}
+<header class="page-head">
+  <h1>Diaries</h1>
+  <p class="page-lede">Keep track of something day by day, to see it over time and show a doctor. A diary records and counts what you type; it doesn't say what it means.</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
+{% if undo %}
+<form method="post" action="{{ post_to }}" class="undo-bar" aria-label="Undo">
+  <input type="hidden" name="entry_id" value="{{ undo }}">
+  {% if undo_restores %}
+  <input type="hidden" name="action" value="restore"><span>Removed the wrong one?</span><button type="submit" class="secondary undo">Bring it back</button>
+  {% else %}
+  <input type="hidden" name="action" value="remove"><span>Mistyped?</span><button type="submit" class="secondary undo">Undo this entry</button>
+  {% endif %}
+</form>
+{% endif %}
+
+{% if not profile %}
+<p class="banner warn">No person has been added yet.</p>
+<p><a href="/setup#add-person" class="btn-link big">Add the first person</a></p>
+{% else %}
+{% if problem %}<p class="banner warn">Some entries may be missing here: {{ problem | linked }}.</p>{% endif %}
+{% if unread %}<p class="banner warn">{{ unread }} diary entr{{ "y" if unread == 1 else "ies" }} can't be read by this version of Diagnoser, and {{ "isn't" if unread == 1 else "aren't" }} shown or counted. If another computer saved {{ "it" if unread == 1 else "them" }}, update this one.</p>{% endif %}
+
+<nav class="segmented" aria-label="Which diary">
+  {% for d in diaries %}<a href="/diaries?profile={{ profile }}&amp;diary={{ d.key }}"{% if d.key == diary.key %} aria-current="page"{% endif %}>{{ d.label }}{% if kept[d.key] %} ({{ kept[d.key] }}){% endif %}</a>
+  {% endfor %}
+</nav>
+
+<section id="add-entry">
+  <h2>{{ "Correct an entry" if correcting else diary.label ~ " diary: add an entry" }}</h2>
+  {% include "_emergency.html" %}
+  <p class="muted">{{ diary.intro }}</p>
+  <form method="post" action="{{ post_to }}" class="diary-form" id="diary-form" autocomplete="off">
+    <input type="hidden" name="action" value="{{ "correct" if correcting else "save" }}">{% if correcting %}<input type="hidden" name="entry_id" value="{{ correcting }}">{% endif %}
+    <div class="diary-when">
+      <label>{{ "Started on" if diary.span == "stretch" else "Date" }} <input type="date" name="at_date" required max="{{ today }}" value="{{ first("at_date") }}"></label>
+      {% if diary.span != "day" %}<label>{{ "at" if diary.span == "stretch" else "Time" }} (empty if you don't know) <input type="time" name="at_time" value="{{ first("at_time") }}"></label>{% endif %}
+      {% if diary.span == "stretch" %}
+      <label>Ended on (optional) <input type="date" name="until_date" max="{{ today }}" value="{{ first("until_date") }}"></label>
+      <label>at <input type="time" name="until_time" value="{{ first("until_time") }}"></label>
+      {% endif %}
+    </div>
+    {% for f in diary.fields %}
+    {% set name, given = "f:" ~ f.key, form.get("f:" ~ f.key) or [] %}
+    {% if f.kind in ("choice", "ticks") %}
+    <fieldset class="qa"><legend>{{ f.label }}</legend>
+      {% if f.hint %}<p class="muted hint">{{ f.hint }}</p>{% endif %}
+      <div class="{{ "diary-options" if f.picture else "qa-choices" }}">
+        {% for key, words in f.options %}
+        <label><input type="{{ "radio" if f.kind == "choice" else "checkbox" }}" name="{{ name }}" value="{{ key }}"{% if key in given %} checked{% endif %}> {{ picture(f.picture, key) if f.picture }}<span>{{ words }}</span></label>
+        {% endfor %}
+        {% if f.kind == "choice" %}<label><input type="radio" name="{{ name }}" value=""{% if not given or not given[0] %} checked{% endif %}> <span>No answer</span></label>{% endif %}
+      </div>
+    </fieldset>
+    {% elif f.kind == "text" %}
+    <p><label>{{ f.label }} (optional){% if f.hint %}, <span class="muted">{{ f.hint }}</span>{% endif %} <input name="{{ name }}" maxlength="{{ text_max }}" value="{{ given[0] if given else "" }}"></label></p>
+    {% else %}
+    <p><label>{{ f.label }}{% if f.hint %} <span class="muted">({{ f.hint }})</span>{% endif %} <input type="number" name="{{ name }}" min="{{ "%g" | format(f.low) }}" max="{{ "%g" | format(f.high) }}" step="{{ "1" if f.kind == "scale" else "any" }}" value="{{ given[0] if given else "" }}">{% if f.unit %} {{ f.unit }}{% endif %}</label></p>
+    {% endif %}
+    {% endfor %}
+    {% if copies and not asked %}<p><label><input type="checkbox" name="again" value="{{ copies }}"> Save it again: this is another one</label></p>{% endif %}
+    <p><button type="submit">{{ "Save the correction" if correcting else "Save entry" }}</button>{% if correcting %} <a href="{{ here }}">Leave it as it was</a>{% endif %}</p>
+    {% if diary.source %}<p class="muted">{{ diary.source }}</p>{% endif %}
+  </form>
+  {% if not correcting %}
+  <form method="post" action="{{ post_to }}" class="fuclose" id="diary-none">
+    <input type="hidden" name="action" value="save"><input type="hidden" name="none" value="1">
+    <label>{{ diary.nothing }} <input type="date" name="at_date" required max="{{ today }}" value="{{ today }}" aria-label="Day with none"></label>
+    <button type="submit" class="secondary">Save a day with none</button>
+    <p class="muted">A day you leave blank counts as not recorded, never as none.</p>
+  </form>
+  {% endif %}
+  <p class="muted">AI tools can't see your diaries: not here, and not on the brief.</p>
+</section>
+
+{% if newest %}
+<section id="diary-summary">
+  <h2>What you recorded</h2>
+  <nav class="segmented" aria-label="How far back">
+    {% for n, words in periods %}<a href="/diaries?profile={{ profile }}&amp;diary={{ diary.key }}&amp;days={{ n }}#diary-summary"{% if n == days %} aria-current="page"{% endif %}>{{ words }}</a>
+    {% endfor %}
+  </nav>
+  {% if said %}
+  <p><b>{{ summary.first | day_words }} to {{ summary.last | day_words }}</b></p>
+  <ul>{% for line in said %}<li>{{ line }}</li>{% endfor %}</ul>
+  <p><a href="/trends/{{ profile }}/diary/{{ diary.key }}.html?days={{ days }}" target="_blank" rel="noopener">Chart by day</a></p>
+  {% else %}
+  <p class="muted">Nothing was recorded in this period.</p>
+  {% endif %}
+  <p class="muted">The last 90 days go on the <a href="/briefs?profile={{ profile }}">brief</a> for a doctor in this form, without your typed notes. You can leave them off there.</p>
+</section>
+
+<section id="diary-entries">
+  <h2>Your entries</h2>
+  {{ rows(newest) }}
+  {% if older %}<details class="sub"><summary>Older entries ({{ older | length }})</summary>{{ rows(older) }}</details>{% endif %}
+</section>
+{% else %}
+<div class="empty-state"><p class="empty-state-title">Nothing in this diary yet</p><p>Your entries, a count and a chart by day show here after the first one.</p></div>
+{% endif %}
+
+{% if removed %}
+<details class="sub" id="removed-entries"{% if asked %} open{% endif %}>
+  <summary>Removed entries ({{ removed | length }})</summary>
+  <p class="muted">These aren't counted, charted or searched.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>When</th><th>What you noted</th><th></th></tr>
+    {% for e in removed %}
+    {% set too = copies and asked == e.id %}
+    <tr><td>{{ e.when }}</td><td>{{ e.said or "nothing more" }}</td>
+      <td><form method="post" class="inline" action="{{ post_to }}"><input type="hidden" name="action" value="restore"><input type="hidden" name="entry_id" value="{{ e.id }}">{% if too %}<input type="hidden" name="again" value="{{ copies }}">{% endif %}<button type="submit" class="secondary undo" aria-label="Bring back {{ e.when }}">{{ "Bring it back too" if too else "Bring it back" }}</button></form></td></tr>
+    {% endfor %}
+  </table>
+  </div>
+</details>
+{% endif %}
+
+{% if issues or linked %}
+<section id="diary-issue">
+  <h2>Keep it with an issue</h2>
+  <p class="muted">{% if linked %}This diary is kept with <a href="/issues?profile={{ profile }}#issue-{{ linked.issue_id }}">{{ linked.title }}</a>, and shows on its timeline chart.{% else %}Pick an issue to show this diary on its timeline chart.{% endif %}</p>
+  <form method="post" action="{{ post_to }}" class="fuclose">
+    <input type="hidden" name="action" value="link">
+    <label>Issue <select name="issue_id"><option value="">none</option>{% for i in issues %}<option value="{{ i.issue_id }}"{% if linked and i.issue_id == linked.issue_id %} selected{% endif %}>{{ i.title }}</option>{% endfor %}</select></label>
+    <button type="submit" class="secondary">Save</button>
+  </form>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

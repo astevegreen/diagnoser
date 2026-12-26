@@ -36,6 +36,7 @@ steps ask you to do something yourself; the panel in the corner says what, and m
 # Pages the tour leaves out, and why. A new page, in the sidebar or on Records & setup, goes in the tour or here.
 [skip]
 "/garmin" = "Watch data shows on the issue's timeline chart, which the story opens."
+"/diaries" = "A diary is for a person who wants to keep one; its form says what to do."
 "/genome" = "Genome reports are listed as written; there is nothing to do there day to day."
 "/review" = "Reading and checking new paperwork is the set-up person's job, covered in Setup."
 "/spot-check" = "A check of imported records, for the set-up person."

@@ -81,6 +81,9 @@ Which results the set view lists (`SET_VIEW_LISTS`) and whether the lab's flag s
 stored verdicts are for the owner's page and PDF: `brief show`, the agents' side, gets the set view with the verdicts of
 `set_ranges.for_agents` instead (`agents=True`), and `render` saves that version beside the owner's in `brief.json`.
 
+**Diaries** (owner, 26 Dec 2026): what each diary counted over the last 90 days (`diaries.for_brief`), without the typed
+notes. Agents see nothing of a diary, so it is in `brief.html` and `brief.pdf` only.
+
 Nothing here interprets a value: the brief shows what the records and the log
 hold, and the headings are PLAN's section names. The header says "Prepared by
 the patient" and "not medical advice" (owner, 1 Dec 2026).
@@ -115,7 +118,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from diagnoser import allergy_log, allergy_words, history_form, ideas, issues, lab_partners, older_imports, papers_left, regimen
+from diagnoser import allergy_log, allergy_words, diaries, history_form, ideas, issues, lab_partners, older_imports, papers_left, regimen
 from diagnoser.agent_scrub import birth_date
 from diagnoser.checks import outside, range_ends_inside, range_in_another_unit
 from diagnoser.dates import day_words, local_day
@@ -132,6 +135,9 @@ TEMPLATES = Path(__file__).resolve().parent / "templates"
 # In the order they print: what the person wants to ask, then their issues (owner, 26 Dec 2026).
 SECTIONS = ("questions", "issues", "labs", "medications", "allergies", "possibilities", "open_loops")
 # Printed only with something in them (owner, 26 Dec 2026). The others say in words what is missing.
+# What the person's diaries counted (diaries.py). Not one of `SECTIONS`: agents see nothing of a diary, so it goes from the event files
+# straight into the page (`render_html`) and never into the brief `assemble` makes, which `brief.json` keeps and `brief show` prints.
+DIARIES = "diaries"
 HIDDEN_WHEN_EMPTY = ("questions", "issues", "possibilities", "open_loops")
 TITLES = {
     "questions": "Questions",
@@ -1078,7 +1084,7 @@ def _questions(draft: dict | None) -> dict:
 def hidden_sections(values) -> tuple[str, ...]:
     """The sections to leave out, from a form's `hide` values: known names only, in the brief's order."""
     asked = {str(v) for v in (values or ())}
-    return tuple(name for name in SECTIONS if name in asked)
+    return tuple(name for name in (*SECTIONS, DIARIES) if name in asked)
 
 
 def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
@@ -1096,7 +1102,7 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
     view = check_view(view)
     require_profile(conn, profile)
     today = today or date.today().isoformat()
-    hidden = hidden_sections(hidden)
+    hidden = tuple(name for name in hidden_sections(hidden) if name in SECTIONS)
     cites = _Cites()
     unused = _Cites()  # a hidden section cites into this one, so its pages are neither labelled nor appended
 
@@ -1213,8 +1219,8 @@ def identity(root: Path, profile: str) -> dict[str, str]:
 
 
 def render_html(brief: dict, who: dict[str, str] | None = None, size: float = FITS[0][0], preview: dict | None = None,
-                view: str | None = None) -> str:
-    """The page, in type of `size` points. `who` (from `identity`) fills the name and date of birth; without it they are blank lines.
+                view: str | None = None, kept: dict | None = None) -> str:
+    """The page, in type of `size` points. `kept` is what the diaries counted (`diaries.for_brief`), None when they are left out. `who` (from `identity`) fills the name and date of birth; without it they are blank lines.
 
     `view` is the range view the page shows: the one the brief was assembled in (`range_view`), which it defaults to.
     `preview` (the page's Briefs preview) adds a toolbar that never prints, and drops the file's own policy for the page's;
@@ -1224,7 +1230,8 @@ def render_html(brief: dict, who: dict[str, str] | None = None, size: float = FI
         raise ValueError(f"the brief was assembled in the {made} view, not the {view} view")
     left_empty = [TITLES[n] for n in HIDDEN_WHEN_EMPTY if n not in brief.get("hidden", []) and not brief["sections"][n]["rows"]]
     return _env().get_template("brief.html").render(
-        brief=brief, s=brief["sections"], left_empty=left_empty, who=who or {}, size=size, hidden=brief.get("hidden", []), preview=preview,
+        brief=brief, s=brief["sections"], left_empty=left_empty, who=who or {}, size=size, hidden=[*brief.get("hidden", []), *([DIARIES] if kept is None else [])],
+        kept=kept or {"rows": [], "unread": 0}, preview=preview,
         view=made, ranges=ranges_line(brief), dagger=DAGGER, offer_set=set_view_ready(), may_be_one=MAY_BE_ONE, papers_said=papers_left.lines(brief.get("papers")),
     )
 
@@ -1619,10 +1626,11 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
     said, _papers = allergies_now(cfg.data_root, cache_db, profile)
     if view == "set":  # at the full caps: the step that fits the owner's page follows the owner's verdicts
         extra = {FOR_AGENTS: current(cfg.data_root, cache_db, profile, today, open_loops, None, hidden, view, agents=True, said=said, papers=left)}
+    kept = None if DIARIES in hidden_sections(hidden) else diaries.for_brief(cfg.data_root, profile, today)
     html = None
     for size, limits in FITS:
         brief = current(cfg.data_root, cache_db, profile, today, open_loops, limits, hidden, view, said=said, papers=left)
-        if (now := render_html(brief, who, size, view=view)) == html:
+        if (now := render_html(brief, who, size, view=view, kept=kept)) == html:
             continue  # the step had nothing to cut, so it would print the same pages
         html = now
         folder.mkdir(parents=True, exist_ok=True)

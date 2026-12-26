@@ -25,7 +25,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request
 
-from diagnoser import docname, events, home_readings, ideas, inventory, issues, measurements, medications, pages, phone_queue, questionnaires, rebuild, review, rowkey, safety_rules, trends, trust, versioning
+from diagnoser import diaries, docname, events, home_readings, ideas, inventory, issues, measurements, medications, pages, phone_queue, questionnaires, rebuild, review, rowkey, safety_rules, trends, trust, versioning
 from diagnoser.dates import local_day
 from diagnoser.errors import UserError
 from diagnoser.place import place
@@ -40,7 +40,7 @@ KINDS = (
     ("results", "Results"), ("notes", "Notes"), ("medications", "Medications"), ("conditions", "Conditions and allergies"),
     ("symptoms", "Symptoms"), ("ideas", "Ideas, not facts"),
     ("measurements", "Measurements"), ("imaging", "Imaging"), ("immunizations", "Vaccinations"), ("procedures", "Procedures"), ("family_history", "Family history"),
-    ("questionnaires", "Questionnaires"), ("cultures", "Cultures and antibiotics"), ("follow_ups", "Follow-ups"), ("issues", "Issues"),
+    ("questionnaires", "Questionnaires"), ("cultures", "Cultures and antibiotics"), ("follow_ups", "Follow-ups"), ("issues", "Issues"), ("diaries", "Diaries"),
 )
 _FIELD_END = "\x00"  # between two fields: words typed as one ("25-hydroxy") never match across it
 
@@ -308,6 +308,12 @@ def _typed_readings(log: home_readings.Log, profile: str, find: _Finder) -> None
         ], detail=r.value, date=r.taken_at[:10], source="typed on Trends", href=f"/trends?profile={profile}#{r.id}")
 
 
+def _diaries(book: diaries.Book, profile: str, find: _Finder) -> None:
+    for e in book.entries.values():
+        said = [("Answer", e.said)] if e.none else [(a.question, a.words) for a in e.answers.values()]
+        find.add("diaries", f"{e.diary.label} diary", said, detail=e.when, date=e.day, source="typed on Diaries", href=f"/diaries?profile={profile}&diary={e.diary.key}#{e.id}")
+
+
 def _event(r: dict, table: str, profile: str) -> tuple[str, dict]:
     """(its status in words, its date and link) of a vaccination or procedure: always with the status, and with no date
     unless the record gives one, since the document's would read as the day it was done."""
@@ -561,6 +567,13 @@ def run(state, root: Path | None, profile: str, pats: list[re.Pattern], today: s
         _attempt(state, answer, "Typed home readings", lambda: _typed_readings(typed, profile, find))
         if typed.unread:
             answer.problems.append("Typed home readings: some saved entries can't be read by this version")
+
+    kept = _attempt(state, answer, "Diaries", lambda: diaries.load(root, profile))
+    if kept is not None:
+        answer.searched = True
+        _attempt(state, answer, "Diaries", lambda: _diaries(kept, profile, find))
+        if kept.unread:
+            answer.problems.append("Diaries: some saved entries can't be read by this version")
 
     left = _attempt(state, answer, "Documents not read in yet", lambda: _not_read_in(root, profile), "they couldn't be counted")
     # `review.queue`, which the count uses, leaves out a staged file it can't read.

@@ -1,0 +1,11 @@
+{# A drawing beside each option of a question whose definition names one (`Field.picture`). The words beside it say the same, so it is hidden from a screen reader. #}
+{% macro picture(name, key) %}
+{%- if name == "stool" and key in "1234567" %}<svg class="diary-picture" viewBox="0 0 96 32" width="96" height="32" aria-hidden="true" focusable="false">
+{%- if key == "1" %}<circle cx="12" cy="17" r="7"/><circle cx="31" cy="13" r="6"/><circle cx="48" cy="20" r="7"/><circle cx="66" cy="13" r="6"/><circle cx="84" cy="18" r="7"/>
+{%- elif key == "2" %}<path d="M8 17c0-8 9-11 14-7 4-5 12-5 16 0 5-5 13-4 16 0 5-5 13-4 16 1 8-3 18 1 18 7s-8 10-15 7c-4 5-13 5-17 1-5 4-12 4-16 0-5 4-13 4-17-1-8 2-15-2-15-8z"/>
+{%- elif key == "3" %}<rect x="6" y="8" width="84" height="16" rx="8"/><path class="crack" d="M24 9l3 6-3 4M44 9l-3 5 4 5M64 9l3 6-3 4M78 10l-2 5"/>
+{%- elif key == "4" %}<path d="M8 20C8 12 18 9 30 10s22 5 34 3 24-5 25 3-11 9-24 10-22-3-34-3S8 27 8 20z"/>
+{%- elif key == "5" %}<ellipse cx="14" cy="17" rx="10" ry="7"/><ellipse cx="38" cy="13" rx="10" ry="6"/><ellipse cx="60" cy="20" rx="10" ry="7"/><ellipse cx="83" cy="14" rx="9" ry="6"/>
+{%- elif key == "6" %}<path d="M4 18l4-6 5 2 4-5 6 4 5-2 1 6 4 3-6 4-6-1-5 3-6-3-5 1zM40 14l5-5 6 2 5-3 5 4 5 1-2 5 3 4-7 2-5 3-6-3-6 1 1-5zM70 19l3-6 6-1 5-3 4 5 4 3-3 4 1 4-7 1-6 2-4-4z"/>
+{%- else %}<path d="M4 20c6-6 16-3 24-6s14-6 22-3 14 1 22 0 20 2 20 8-12 7-22 7-14 3-24 2-14-2-24-1S-1 25 4 20z"/>{% endif %}</svg>{% endif %}
+{% endmacro %}

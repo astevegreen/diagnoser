@@ -15,7 +15,7 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, followups, issues, medications, phone_queue, rebuild, records, regimen, rowdrop, rowkey
+from diagnoser import diaries, events, followups, issues, medications, phone_queue, rebuild, records, regimen, rowdrop, rowkey
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import launcher, loose_ends, search
 from diagnoser.serve.app import CSP, ServeState, create_app
@@ -84,6 +84,7 @@ def full(demo):
     _log(demo, regimen.ADDED, "2026-09-10T10:00:00Z", item_id="it-00000000000000f1", name=f"{WORD} capsules", item_kind="supplement",
          ingredients=["plain filler"])
     _log(demo, issues.CHECKIN, "2026-09-11T10:00:00Z", issue_id=ISSUE, severity=3, notes=f"Worse after {WORD}.")
+    _log(demo, diaries.LOGGED, "2026-09-12T10:00:00Z", diary="bowel", at="2026-09-12", answers=[{"k": "notes", "q": "Notes", "a": f"After {WORD}", "w": f"After {WORD}"}])
     _rebuild(demo)
     return demo
 
@@ -127,11 +128,11 @@ def test_every_kind_is_found_with_its_date_and_a_link_that_lands_on_it(full):
     html = _post(full, WORD)
     dates = {"results": "2025-02-01", "notes": "2025-02-03", "medications": "2025-02-03", "conditions": "2025-02-03", "symptoms": "2025-02-03", "ideas": "2025-02-03",
              "measurements": "2025-01-30", "imaging": "2025-02-03", "immunizations": "2019-05", "procedures": "2024-12-02", "family_history": "2025-02-03",
-             "questionnaires": "2025-01-20", "cultures": "2025-01-21", "follow_ups": "2025-02-03", "issues": "2026-09-11"}
+             "questionnaires": "2025-01-20", "cultures": "2025-01-21", "follow_ups": "2025-02-03", "issues": "2026-09-11", "diaries": "2026-09-12"}
     assert list(dates) == [k for k, _ in search.KINDS] == re.findall(r'class="search-group" id="search-([a-z_]+)"', html)
     for key, day in dates.items():
         assert day in _group(html, key), key
-    assert len(_links(html)) == 18  # two in medications (the log and a document), in conditions (with the allergy) and in cultures (with the antibiotic)
+    assert len(_links(html)) == 19  # two in medications (the log and a document), in conditions (with the allergy) and in cultures (with the antibiotic)
     client = _client(full)
     for href in _links(html):
         path, anchor = href.split("#")
