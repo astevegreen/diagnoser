@@ -297,6 +297,69 @@ def test_a_line_that_a_correction_elsewhere_only_tidied_is_not_taken_as_theirs(f
     assert _rows(_printed(fx)) == [("Peanut", "Rash on the arms", "mild"), ("Penicillin" + MARK, "[X] Hives", "")]
 
 
+@pytest.mark.parametrize("gone", [False, True])
+@pytest.mark.parametrize("how", ["no entry here", "tidied"])
+def test_a_line_that_matches_nothing_waits_after_a_correction_even_with_no_severity(fx, how, gone):
+    """The first version took in an allergy that the file rules out."""
+    ruled_out = {"code": {"text": "Synthetic latex "}, "verificationStatus": {"coding": [{"code": "refuted"}]}}
+    path = _older(fx, [{"substance": "Synthetic latex" + " " * (how == "tidied"), "basis": "clinician"}, OLD_PEANUT], ruled_out, PEANUT, version=1, **({"revision": 2} if how != "tidied" else {}))
+    if how == "tidied":
+        _correct(fx, path, **{"allergy-1-reaction": "Rash on the arms", "allergy-1-severity": "severe"})
+    if gone:
+        _lose(fx)
+        imp = _imp(fx)
+        assert "Synthetic latex" in [r["substance"] for r in imp.unsure_rows]
+    assert ("Synthetic latex" + MARK, "", "") in _rows(_printed(fx))
+    if gone:
+        _act(fx, "settle", doc_id=imp.doc_id, seen=imp.key, choice="recorded")
+    else:
+        _settle(fx, "recorded", [i.entry for i in _imp(fx).waiting].index(None))
+
+    def answered():
+        imp = _imp(fx)
+        return ("Synthetic latex", "", "") in _rows(_printed(fx)) and not imp.unchecked and all(i.recorded["substance"] == "Peanut" for i in imp.waiting)
+
+    assert answered()
+    _correct(fx, path, **{"allergy-1-reaction": "Rash on the legs"})
+    assert answered()  # another correction doesn't ask again
+
+
+def test_a_picked_answer_stands_when_the_other_of_two_same_lines_is_dropped(fx):
+    path = _older(fx, [OLD_PENICILLIN, OLD_PENICILLIN], PENICILLIN, PENICILLIN)
+    _settle(fx, "file")
+    _settle(fx, "file")
+    _correct(fx, path, **{"allergy-0-drop": "on"})  # the second line's key counts from the first
+    assert not _imp(fx).waiting and _rows(_printed(fx)) == [("Penicillin", RIGHT, "")]
+    _lose(fx)
+    assert not _imp(fx).waiting and ("Penicillin", RIGHT, "") in _rows(_printed(fx))
+
+
+def test_the_file_s_words_can_be_picked_again_after_a_correction_when_the_file_is_gone(fx):
+    path = _older(fx, [OLD_PENICILLIN], PENICILLIN)
+    _settle(fx, "file")
+    _correct(fx, path, **{"allergy-0-reaction": "Hives and worse"})
+    _lose(fx)
+    assert _imp(fx).waiting
+    _settle(fx, "file")
+    assert not _imp(fx).waiting and _rows(_printed(fx)) == [("Penicillin", RIGHT, "")]
+    _settle(fx, "undo")
+    assert ("Penicillin", RIGHT, "") not in _rows(_printed(fx))
+
+
+def test_a_line_that_waits_by_itself_is_not_also_in_the_list_for_a_file_that_is_gone(fx):
+    path = _older(fx, [OLD_PENICILLIN, OLD_PEANUT], PENICILLIN, PEANUT)
+    _settle(fx, "file")
+    _correct(fx, path, **{"allergy-0-reaction": "Hives and worse", "allergy-0-severity": ""})
+    _lose(fx)
+    imp = _imp(fx)
+    assert [i.row for i in imp.waiting] == [0] and [r["substance"] for r in imp.unsure_rows] == ["Peanut"]
+    _settle(fx, "recorded")
+    imp = _imp(fx)
+    _act(fx, "settle", doc_id=imp.doc_id, seen=imp.key, choice="recorded")
+    assert not _imp(fx).waiting and not _imp(fx).unchecked
+    assert _rows(_printed(fx)) == [("Peanut", "Rash", "mild"), ("Penicillin", "Hives and worse", "")]
+
+
 def test_a_dropped_line_that_cannot_be_traced_is_asked_about_and_not_printed(fx):
     path = _older(fx, [OLD_PENICILLIN | {"reaction": "[X]; Anaphylaxis"}, OLD_PEANUT], PENICILLIN, PEANUT)  # the privacy list changed since
     _correct(fx, path, **{"allergy-0-drop": "on"})

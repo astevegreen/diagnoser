@@ -151,7 +151,7 @@
   {% for i in doc.waiting %}
   <li><div>
     <p>In the file: {% if i.file %}{{ said(i.file) }}{% else %}nothing there matches the line below.{% endif %}</p>
-    <p>Recorded: {% if i.recorded %}{{ said(i.recorded) }}{% if i.theirs %} <span class="muted">&middot; as you corrected it. The brief prints your words until you choose.</span>{% endif %}{% elif i.withheld %}nothing now. You changed or dropped a line of this document that may have been this one, so the brief doesn't print it. It says "Allergies: {{ may_be_one }}" until you choose.{% elif i.loose %}no line is certain to be this one. Look at the ones below that match nothing in the file.{% else %}nothing. The older version left it out.{% endif %}</p>
+    <p>Recorded: {% if i.recorded %}{{ said(i.recorded) }}{% if i.theirs %} <span class="muted">&middot; as it reads since you corrected this document. The brief prints these words until you choose.</span>{% endif %}{% elif i.withheld %}nothing now. You changed or dropped a line of this document that may have been this one, so the brief doesn't print it. It says "Allergies: {{ may_be_one }}" until you choose.{% elif i.loose %}no line is certain to be this one. Look at the ones below that match nothing in the file.{% else %}nothing. The older version left it out.{% endif %}</p>
     <div class="setup-btn-row">
       {% if i.file %}{{ settle(doc.doc_id, i.key, "file", "Use what the file says" if i.recorded else "Add it", i.file.substance, false) }}{% endif %}
       {% if i.recorded %}{{ settle(doc.doc_id, i.key, "recorded", "Keep the recorded line", i.recorded.substance) }}{% else %}{{ settle(doc.doc_id, i.key, "leave_out", "Leave it out", i.file.substance) }}{% endif %}

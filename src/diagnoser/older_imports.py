@@ -22,6 +22,7 @@ A line they dropped stays dropped, and isn't asked about. One exception: the fil
 they dropped ("Drug allergy", where the file also names penicillin), so they never saw that one. A line they corrected
 prints in their words, though it is asked about; while a part of it that the file has otherwise, such as the severity, is still
 the older importer's, it is marked "not confirmed" too, also when they had picked the file's words before they corrected it.
+A line they corrected that no allergy in the file matches, or whose file is gone, is marked and asked about whatever it says.
 When a line they corrected or dropped can't be traced to an allergy in the file, one that no line matches may be that line
 (`Item.withheld`): it is asked about, and the brief says only that the allergies aren't confirmed. A spot check of an import
 looks at a sample and settles nothing here.
@@ -125,7 +126,7 @@ class Import:
     covered: set[int] = field(default_factory=set)  # the lines that answer was about
     by_none: bool = False  # by their "No known allergies", given when they were shown that it is gone
     theirs: set[int] = field(default_factory=set)  # the lines they corrected
-    doubted: set[int] = field(default_factory=set)  # those of them that may still have a part that the older importer read wrongly
+    doubted: set[int] = field(default_factory=set)  # those of them that may still be, or have a part, as the older importer read it wrongly
     changed: bool = False  # they corrected or dropped something in it
     items: list[Item] = field(default_factory=list)
     texts: set[str] = field(default_factory=set)  # what `fhir.left_out_allergies` calls its allergies
@@ -150,8 +151,8 @@ class Import:
 
     @property
     def together(self) -> list[int]:
-        """The lines of a file that is gone that one answer covers: all but those settled one by one or corrected with no severity left."""
-        done = {i.row for i in self.settled} | (self.theirs - self.doubted)
+        """The lines of a file that is gone that one answer covers: all but those asked about one by one."""
+        done = {i.row for i in self.items}
         return [n for n in self.kept if n not in done and _said(self.rows[n])]
 
     @property
@@ -220,7 +221,7 @@ class _Pairs:
     rows: dict[int, int | None] = field(default_factory=dict)  # entry -> its recorded line, None for one a correction dropped
     origin: dict[int, dict] = field(default_factory=dict)  # entry -> that line as it was imported, when that is known
     theirs: set[int] = field(default_factory=set)  # the lines the person corrected
-    doubted: set[int] = field(default_factory=set)  # those of them with a part that may still be the older importer's and isn't the file's
+    doubted: set[int] = field(default_factory=set)  # those of them that match nothing, or have a part that may still be the older importer's and isn't the file's
     loose: set[int] = field(default_factory=set)  # entries that a line which matches nothing may come from
     withheld: set[int] = field(default_factory=set)  # those of them where the person changed or dropped such a line
 
@@ -286,7 +287,7 @@ def _pair(entries: list[tuple[int, dict, list[dict]]], rows: list[dict], kept: l
     elif not every:
         out.loose = out.withheld = set(left)
 
-    out.doubted = {n for n in out.theirs if rows[n].get("severity") and n not in out.rows.values()}
+    out.doubted = out.theirs - set(out.rows.values())  # nothing says what the importer made of these, or that the person changed more than a space
     for entry, file, _was in entries:
         if (n := out.rows.get(entry)) not in out.theirs:
             continue
@@ -343,9 +344,11 @@ def _compare(imp: Import, rec: dict, evs: list[dict], history: rowkey.History, e
     def settled(item: Item, ev: dict | None) -> Item:
         if ev is None:
             return item
-        if ev["action"] == FILE and item.row is not None and imp.keys[item.row].split(".", 1)[1] != str(ev["row_key"]).split(".", 1)[1]:
+        if ev["action"] == FILE and item.row is not None and imp.keys[item.row].split(".")[1] != str(ev["row_key"]).split(".")[1]:
             item.again = entries is None or item.row not in imp.theirs or item.row in imp.doubted  # they corrected the line since
             item.choice = "" if item.again else RECORDED
+            if item.again:
+                item.row_key = imp.keys[item.row]  # the next answer is about the line as it is now
         else:
             item.choice, item.picked = ev["action"], ev["read"] or None
         return item
@@ -389,7 +392,7 @@ def _compare(imp: Import, rec: dict, evs: list[dict], history: rowkey.History, e
             imp.items.append(settled(item, ev if ev is not None and ev["action"] != RECORDED else None))
     alone = {line(ev["row_key"]): ev for at, ev in places.items() if isinstance(at, str)}
     for n in imp.kept:
-        if n not in pairs.rows.values() and (n not in imp.theirs or n in imp.doubted) and _said(imp.rows[n]) is not None:
+        if n not in pairs.rows.values() and _said(imp.rows[n]) is not None:
             ev = alone.get(n)
             imp.items.append(settled(Item(imp.doc_id, None, None, imp.rows[n], n, ev["row_key"] if ev else imp.keys[n], n in imp.theirs), ev))
 
