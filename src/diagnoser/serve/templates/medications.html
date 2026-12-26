@@ -249,25 +249,7 @@
 
   {% for c in current + planned if not c.waits %}
   <details class="med-card">
-    <summary>{{ c.item.name_entered }}: correct the name or start date, change the dose, stop, or plan the dates</summary>
-    {{ rename_form(c.item) }}
-    {{ fix_start_form(c.item.item_id, c.course_start) }}
-    <form method="post" action="/medications/{{ profile }}">
-      <input type="hidden" name="action" value="change"><input type="hidden" name="item_id" value="{{ c.item.item_id }}">
-      <fieldset><legend>New dose (the whole dose, from this date)</legend>
-        {{ dose_fields("change-" ~ c.item.item_id) }}
-        <div class="form-group">
-          <label for="change-{{ c.item.item_id }}-date">From date</label>
-          {{ date_pair("change-" ~ c.item.item_id, "date", today, hint_id="change-" ~ c.item.item_id ~ "-date-hint") }}
-          <span class="muted hint" id="change-{{ c.item.item_id }}-date-hint">Pick a date, or type YYYY-MM or YYYY.</span>
-        </div>
-        <div class="form-group">
-          <label for="change-{{ c.item.item_id }}-notes">Reason for change (optional)</label>
-          <input id="change-{{ c.item.item_id }}-notes" name="notes" size="24" placeholder="e.g., dose adjusted after lab test">
-        </div>
-        <button type="submit" class="secondary">Save the new dose</button>
-      </fieldset>
-    </form>
+    <summary>{{ c.item.name_entered }}: stop it, change the dose, correct the name or start date, or plan the dates</summary>
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="stop"><input type="hidden" name="item_id" value="{{ c.item.item_id }}">
       <fieldset><legend>Stop</legend>
@@ -284,6 +266,24 @@
         <button type="submit" class="secondary">Stop it</button>
       </fieldset>
     </form>
+    <form method="post" action="/medications/{{ profile }}">
+      <input type="hidden" name="action" value="change"><input type="hidden" name="item_id" value="{{ c.item.item_id }}">
+      <fieldset><legend>New dose (the whole dose, from this date)</legend>
+        {{ dose_fields("change-" ~ c.item.item_id) }}
+        <div class="form-group">
+          <label for="change-{{ c.item.item_id }}-date">From date</label>
+          {{ date_pair("change-" ~ c.item.item_id, "date", today, hint_id="change-" ~ c.item.item_id ~ "-date-hint") }}
+          <span class="muted hint" id="change-{{ c.item.item_id }}-date-hint">Pick a date, or type YYYY-MM or YYYY.</span>
+        </div>
+        <div class="form-group">
+          <label for="change-{{ c.item.item_id }}-notes">Reason for change (optional)</label>
+          <input id="change-{{ c.item.item_id }}-notes" name="notes" size="24" placeholder="e.g., dose adjusted after lab test">
+        </div>
+        <button type="submit" class="secondary">Save the new dose</button>
+      </fieldset>
+    </form>
+    {{ rename_form(c.item) }}
+    {{ fix_start_form(c.item.item_id, c.course_start) }}
     {{ plan_form(c.item.item_id, c.plan, "Planned dates" if c.plan else "Planned dates (optional)") }}
   </details>
   {% endfor %}
