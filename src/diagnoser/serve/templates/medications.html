@@ -93,7 +93,7 @@
 {% macro rename_form(it) -%}
 {% set fix = last_fix(it) %}
 {% if it.renames %}
-<p class="muted">Name history: {% for r in it.renames %}{{ r.from }} → {{ r.to }} ({{ r.ts[:10] }}{% if r.undo %}, correction taken back{% elif r.wrong %}, the wrong medicine was entered{% if r.undone %}; taken back since{% endif %}{% endif %}){% if not loop.last %}; {% endif %}{% endfor %}.</p>
+<p class="muted">Name history: {% for r in it.renames %}{{ r.from }} → {{ r.to }} ({{ r.ts|local_day }}{% if r.undo %}, correction taken back{% elif r.wrong %}, the wrong medicine was entered{% if r.undone %}; taken back since{% endif %}{% endif %}){% if not loop.last %}; {% endif %}{% endfor %}.</p>
 {% endif %}
 {% if fix %}
 <form method="post" action="/medications/{{ profile }}">
