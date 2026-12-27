@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Set ranges take pregnancy and menopause periods,** in your words: not pregnant, a trimester, recently gave birth, or not sure; before, around or after menopause, or not sure. Each period has its own dates. A day marked "Not sure", or one no period covers, reads "can't judge", never a guess. AI tools still see no period. A blood pressure typed during a pregnancy period brings the sentence about pregnancy too.
 - **Diaries: keep a bowel diary or a headache diary,** on the new Diaries page.
   - The bowel diary asks for the time, the stool type (1 to 7, with pictures) and what applied: blood, urgency, pain or straining. The headache diary asks for the start and end, how bad it was, where it was, what came with it, what you took and whether it helped.
   - Every question can be left empty. You can correct an entry, remove it and bring it back.

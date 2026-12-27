@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from diagnoser import dates, events, issues
+from diagnoser import dates, events, issues, set_ranges
 from diagnoser.dates import is_iso_day, normalize_compact_date
 from diagnoser.errors import UserError
 from diagnoser.scrub import MASK, Scrubber
@@ -303,12 +303,15 @@ _NOT_NOW = re.compile(
 
 
 def in_pregnancy(root: Path, profile: str, reading: Reading) -> bool:
-    """Whether the reading is a blood pressure of someone with an active issue that says they are pregnant. Its onset isn't looked
-    at: it can be the day a sickness in the pregnancy began."""
+    """Whether the reading is a blood pressure of someone with an active issue that says they are pregnant, or taken on a day a
+    pregnancy period on Set ranges may cover (one of the three pregnant states; "Recently gave birth" and "Not sure" don't count).
+    An issue's onset isn't looked at: it can be the day a sickness in the pregnancy began."""
     if reading.sign.key != "blood-pressure":
         return False
-    return any(i["status"] == "active" and _PREGNANT.search(_NOT_NOW.sub(" ", i["title"].replace("\u2019", "'")))
-               for i in issues.load(root, profile).issues.values())
+    if any(i["status"] == "active" and _PREGNANT.search(_NOT_NOW.sub(" ", i["title"].replace("\u2019", "'")))
+           for i in issues.load(root, profile).issues.values()):
+        return True
+    return set_ranges.may_be_pregnant(set_ranges.decisions_now(root, profile).periods.values(), reading.taken_at)
 
 
 def reading_event(root: Path, form: dict, now: datetime | None = None) -> dict:

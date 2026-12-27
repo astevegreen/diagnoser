@@ -11,8 +11,10 @@ pre-commit guard blocks `.csv`, `.tsv` and `.jsonl`.
 tailored to anyone's records. A number appears only where the cited page itself states it; a test for which no US
 body publishes one population interval is `lab_established` (CLSI EP28) and the assay-dependent enzymes are
 `method_dependent`, both with no numbers, so the lab's printed range stands. A condition appears only where the
-source states it; the pregnancy and menopause vocabularies are empty, so a row the source gives for pregnancy is
-left out and a row for people who aren't pregnant says so in its note. A draft can't be made without its source,
+source states it. The rows were drafted while the pregnancy and menopause vocabularies were empty, so a row the
+source gives for pregnancy is left out and a row for people who aren't pregnant says so in its note; the vocabularies
+exist since 26 Dec 2026, and redrafting those rows is its own step (docs/follow-ups.md, "Pregnancy rows"), since a
+changed note changes the draft's hash. A draft can't be made without its source,
 in its test's standard unit, with its conditions in the owner's vocabularies (`set_ranges`). `NAMES` gives each code
 a plain name for the page, apart from the drafts, so renaming a test never changes a draft's hash.
 """
@@ -90,6 +92,8 @@ class Draft:
             raise ValueError("a draft's pregnancy value must come from the owner's vocabulary")
         if self.menopause is not None and self.menopause not in set_ranges.MENOPAUSE_VALUES:
             raise ValueError("a draft's menopause value must come from the owner's vocabulary")
+        if self.pregnancy in set_ranges.UNSURE or self.menopause in set_ranges.UNSURE:
+            raise ValueError("a draft can't be conditioned on not being sure")
         if self.sex == "male" and (self.pregnancy is not None or self.menopause is not None):
             raise ValueError(f"a male draft can't be conditioned on {' or '.join(set_ranges.FEMALE_ONLY)}")
         if self.fasting is not None and not isinstance(self.fasting, bool):
