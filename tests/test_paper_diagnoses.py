@@ -205,8 +205,18 @@ def test_a_doubt_from_review_and_a_line_nobody_checked_are_said(letter):
     kept = json.loads(staged.read_text(encoding="utf-8"))
     assert kept["checks"] == [] and kept["diagnosis_marks"] == [{"line": _lid(DIAB), "kind": "may_be_relatives"}]
     a, b = _step(letter).paper.lines
-    assert a.marks == [review.CHECK_LABELS["may_be_relatives"]] and b.marks == [paper_diagnoses.NOT_CHECKED]
-    assert _page(_client(letter)).count("Marked on Review") == 2
+    assert a.marks == [paper_diagnoses.here(review.CHECK_LABELS["may_be_relatives"])] and b.marks == [paper_diagnoses.NOT_CHECKED]
+    page = _page(_client(letter))
+    assert page.count("Marked on Review") == 2
+
+
+def test_a_mark_written_for_review_leads_there_from_this_page_which_has_no_drop(letter):
+    _write(letter, PAPER, DIAB)
+    _doubt(letter, PAPER, DIAB)
+    page = _text(_page(_client(letter)))
+    assert "tick Drop" not in page
+    assert 'if it isn\'t the person\'s own illness, open the paper on Review and tick its Drop box there and add it to the family history' in page
+    assert "Correct it on Review" in page
 
 
 # ---- the answers -----------------------------------------------------------------------------
@@ -423,6 +433,21 @@ def test_saying_that_the_corrected_words_are_that_issue_ends_the_reminder(letter
     assert "Named on your paper" in _text(c.get("/issues?profile=pa").text)
 
 
+def test_an_answer_on_another_letter_doesnt_end_the_reminder_on_this_one(letter):
+    """The person says on this paper that its new words are the issue added from it."""
+    c = _client(letter)
+    _add(c, DIAB)
+    corrected = {"label": "Type II diabetes"}
+    _write(letter, PAPER, corrected, revision=2)
+    other = "e0000000000000d2"
+    _write(letter, other, corrected)
+    _post(c, _url(corrected, other), do="listed", issue_id=_titles(letter)["Type 2 diabetes"]["issue_id"])
+    assert _states(letter, other) == ["listed"]
+    assert _states(letter) == ["waiting"] and "Check these on your list" in _page(c) and _step(letter).paper.gone
+    _post(c, _url(corrected), do="listed", issue_id=_titles(letter)["Type 2 diabetes"]["issue_id"])
+    assert "Check these on your list" not in _page(c) and _step(letter).paper.gone == []
+
+
 def test_a_paper_filed_under_the_other_person_waits_for_them_and_comes_back_answered(rfx):  # noqa: F811
     root, doc = rfx.data_root, _id(rfx, "letterhead")
     review.verify(root, "pa", doc, _form(review.screen(root, "pa", doc)), "desktop")
@@ -451,7 +476,7 @@ def test_a_doubted_diagnosis_keeps_its_mark_with_the_next_person(rfx):  # noqa: 
     kept["record"]["conditions"], kept["checks"] = [DIAB], [{"table": "conditions", "index": 0, "page": 1, "kind": "may_be_relatives"}]
     sp.write_text(json.dumps(kept), encoding="utf-8")
     vp.write_text(json.dumps(json.loads(vp.read_text(encoding="utf-8")) | {"conditions": [{"page": 1, **DIAB}]}), encoding="utf-8")
-    said = [review.CHECK_LABELS["may_be_relatives"]]
+    said = [paper_diagnoses.here(review.CHECK_LABELS["may_be_relatives"])]
     assert paper_diagnoses.step(root, "pa", doc).paper.lines[0].marks == said
     not_mine.take_out(root, "pa", doc, "desktop", to="pb")
     review.verify(root, "pb", doc, _form(review.screen(root, "pb", doc)), "desktop")

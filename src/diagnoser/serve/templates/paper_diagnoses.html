@@ -55,7 +55,7 @@
     {% if others and not waiting %}<a class="btn-link secondary big" href="{{ others_href }}">Diagnoses on another paper ({{ others | length }} to do)</a>{% endif %}
   </div>
   {% if waiting %}<p class="muted">You can stop at any time. What you answered is saved, and the rest waits for you on Home and on Issues.</p>
-  {% if not locked %}<form method="post" action="/review/{{ profile }}/{{ paper.doc_id }}/reopen"><p>Was something read wrong, or left out? <button type="submit" class="secondary big">Correct it on Review</button></p></form>{% endif %}{% endif %}
+  {% if not locked %}<form method="post" action="/review/{{ profile }}/{{ paper.doc_id }}/reopen"><p>Was something read wrong, or left out? <button type="submit" class="secondary big">{{ to_review }}</button></p></form>{% endif %}{% endif %}
 
   {% if paper.settled %}
   <details class="more-fields" id="settled-lines"{% if not waiting %} open{% endif %}>

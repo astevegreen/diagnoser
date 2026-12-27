@@ -73,7 +73,7 @@ def router(state) -> APIRouter:
             files_said=events.files_said(step.files_skipped) if step.files_skipped else "", nav=build_nav_context(state, request, cfg, profile),
             # An OSError's text can hold a path, so it gets a fixed message.
             error=exc and (str(exc) if isinstance(exc, UserError) else _WRITE_FAILED),
-            beside=beside(cfg, profile, step.paper, [ctx["line"]] if "line" in ctx else step.paper.lines), day=paper_diagnoses.plain_day, **ctx)
+            beside=beside(cfg, profile, step.paper, [ctx["line"]] if "line" in ctx else step.paper.lines), day=paper_diagnoses.plain_day, to_review=paper_diagnoses.TO_REVIEW, **ctx)
 
     def lines(request: Request, cfg, profile: str, step, status: int = 200, exc: Exception | None = None, **ctx):
         return page(request, cfg, profile, step, "paper_diagnoses.html", status, exc, rebuild_notice=state.pop_rebuild_notice(), **ctx)
