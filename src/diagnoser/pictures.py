@@ -133,6 +133,55 @@ def _turned(img: Image.Image) -> bool:
         return False
 
 
+_PNG_TEXT = (b"tEXt", b"zTXt", b"iTXt")
+
+
+def _png_turned(img: Image.Image) -> bool:
+    """`_turned` for a PNG, from its chunks alone. Pillow looks for an EXIF block after the pixels by decoding them all, so
+    here the chunks are walked instead, skipping the pixels. Only a text chunk after them, where Pillow also looks for the
+    rotation, is left to Pillow."""
+    fp = img.fp
+    if fp is None:
+        return _turned(img)
+    at, exif, after_pixels = fp.tell(), None, False
+    try:
+        fp.seek(8)
+        while head := fp.read(8):
+            if len(head) < 8:
+                break
+            size, kind = int.from_bytes(head[:4], "big"), head[4:]
+            if kind == b"IEND":
+                break
+            if kind == b"eXIf" and exif is None:
+                exif = fp.read(size)
+                fp.seek(4, 1)
+                continue
+            if kind == b"IDAT":
+                after_pixels = True
+            elif after_pixels and kind in _PNG_TEXT:
+                return _turned(img)
+            fp.seek(size + 4, 1)
+    except (OSError, ValueError):
+        exif = None
+    finally:
+        fp.seek(at)
+    try:
+        if exif is not None:
+            img.info["exif"] = b"Exif\x00\x00" + exif  # as Pillow keeps it once decoded
+        return Image.Image.getexif(img).get(_ORIENTATION) in _SIDEWAYS  # without PNG's own, which decodes
+    except Exception:
+        return False
+
+
+def _sideways(img: Image.Image, fmt: str) -> tuple[bool, bool]:
+    """(whether the rotation swaps width and height, whether `img.size` is already upright). Pillow turns a TIFF's size
+    only for the rotation in its own tag, never for one said only in XMP."""
+    turned = _png_turned(img) if fmt == "png" else _turned(img)
+    if fmt == "tif":
+        return turned, turned and img.tag_v2.get(_ORIENTATION) in _SIDEWAYS
+    return turned, False
+
+
 def _points(w: int, h: int, dpi: tuple[float, float]) -> tuple[float, float]:
     """The page's size in points for an upright picture of this many pixels, at most `LONG_SIDE_PT` long."""
     wide, high = w * 72 / dpi[0], h * 72 / dpi[1]
@@ -141,16 +190,16 @@ def _points(w: int, h: int, dpi: tuple[float, float]) -> tuple[float, float]:
 
 
 def page_sizes(path: Path, fmt: str) -> list[tuple[float, float]]:
-    """The size in points of every page, the same as `load_page` gives, from the headers alone,
-    except that Pillow decodes a PNG with no EXIF block to look for one."""
+    """The size in points of every page, the same as `load_page` gives, from the headers alone: no pixel is decoded."""
     out = []
     with _opened(path, fmt) as img:
         for n in _frames(img, fmt):
             img.seek(n)
             (w, h), (x_dpi, y_dpi) = img.size, _dpi(img)
-            if _turned(img):
+            turned, upright = _sideways(img, fmt)
+            if turned:
                 x_dpi, y_dpi = y_dpi, x_dpi
-                if fmt != "tif":  # Pillow gives a TIFF's size upright already
+                if not upright:
                     w, h = h, w
             out.append(_points(w, h, (x_dpi, y_dpi)))
     return out

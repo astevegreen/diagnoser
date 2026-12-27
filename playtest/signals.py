@@ -246,8 +246,9 @@ def _outcome(paper: Paper, what: str, test: str, printed: str, read_as: str, rec
         return ("accepted" if _bounds(read_as) in held else "caught" if _bounds(printed) in held
                 else "changed" if held else "left out")
     if what == "unit left blank":  # the unit as it stands on the row, or none
-        held = {(r.get("unit_raw") or "").strip().lower() for _, _, r in mine}
-        return "caught" if printed.lower() in held else "accepted" if "" in held else "changed" if held else "left out"
+        same = {"uiu/ml": "miu/l", "\u00b5iu/ml": "miu/l", "mu/l": "miu/l"}  # the same unit, spelled another way
+        held = {same.get(u, u) for u in ((r.get("unit_raw") or "").strip().lower().replace(" ", "") for _, _, r in mine)}
+        return "caught" if same.get(printed.lower(), printed.lower()) in held else "accepted" if "" in held else "changed" if held else "left out"
     values = [v for _, v, _ in mine]
     return "accepted" if _number(read_as) in values else "caught" if _number(printed) in values else "left out"
 

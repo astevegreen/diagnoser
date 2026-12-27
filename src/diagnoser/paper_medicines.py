@@ -506,7 +506,7 @@ def _known_names(found: list[Paper]) -> dict[str, set[str]]:
 def marks(root: Path, profile: str, doc_id: str) -> dict[str, list[str]]:
     """line id -> what Review doubts, or doubted, about those very words. Verify keeps the checks beside the rows as they were read
     (review.py), so words the person put right there carry no mark, and those they left alone keep theirs."""
-    from diagnoser import review
+    from diagnoser import paper_diagnoses, review
 
     out: dict[str, list[str]] = {}
     for path in (review.staging_path(root, profile, doc_id), review.verified_path(root, profile, doc_id)):
@@ -516,7 +516,7 @@ def marks(root: Path, profile: str, doc_id: str) -> dict[str, list[str]]:
         except OSError:
             continue
         for lid, kind in found:
-            said = review.CHECK_LABELS.get(kind, kind.replace("_", " "))
+            said = paper_diagnoses.here(review.CHECK_LABELS.get(kind, kind.replace("_", " ")))  # this page has no Drop box either
             if said not in out.setdefault(lid, []):
                 out[lid].append(said)
     return out

@@ -24,11 +24,22 @@ def held(reports, monkeypatch):  # noqa: F811
     reports.doc, reports.patch = reports.add(), monkeypatch
     assert reports.staged(reports.doc)["date_order"]["hold"] and reports.verified(reports.doc) is None
 
-    def no_model(*a, **k):
-        raise AssertionError("a model was asked")
-
-    monkeypatch.setattr(extract, "transcribe_cached", no_model)
+    monkeypatch.setattr(extract, "transcribe_cached", _kept_only)
     return reports
+
+
+def _kept_only(transcriber, request, *a, **k):
+    """`transcribe_cached` with a reader that fails the test if it is asked: a kept reply is still used."""
+    from diagnoser import transcribe
+
+    class Refuse:
+        model = transcriber.model
+
+        def transcribe(self, request):
+            raise AssertionError("a model was asked")
+
+    kept = isinstance(transcriber, extract.KeptReplies)  # that one refuses by itself, unpaid
+    return transcribe.transcribe_cached(transcriber if kept else Refuse(), request, *a, **k)
 
 
 def _rewrite(reports, doc, **new):  # noqa: F811
@@ -187,7 +198,7 @@ def _never_said(r):
     review.staging_path(r.root, "pa", r.doc).write_text(json.dumps(staging), encoding="utf-8")
 
 
-@pytest.mark.parametrize("gate", [_name_never_compared, _moved_here_by_hand, _checked_for_another, _name_listed_since, _never_said, _off, _draft, _unqualified, _new_checks, _old_prompt, _checked_row, _unread, _wrong, _several_dates,
+@pytest.mark.parametrize("gate", [_name_never_compared, _moved_here_by_hand, _checked_for_another, _off, _draft, _unqualified, _new_checks, _old_prompt, _checked_row, _unread, _wrong, _several_dates,
                                   _read_from_a_note, _a_verified_file_held, _a_waiting_file_held, _an_event_file_held, _another_author, _dismissed, _new_lab, _no_range])
 def test_every_other_gate_still_holds_it(held, gate):
     gate(held)
@@ -195,12 +206,71 @@ def test_every_other_gate_still_holds_it(held, gate):
     assert held.staged(held.doc)["status"] != "auto_read"
 
 
-def test_a_birth_date_saved_with_the_setting_holds_the_report(held):
-    """The page may print that birth date, which would prove its order: only a new look at the page can tell."""
+@pytest.mark.parametrize("change", [_name_listed_since, _never_said])
+def test_a_report_checked_before_the_privacy_list_changed_is_checked_again_from_its_file(held, change):
+    """The name check and the order are made again on the original file, with the reply kept for it: no model is asked."""
+    change(held)
+    assert _save(held) == [held.doc]
+    staging = held.staged(held.doc)
+    assert staging["status"] == "auto_read" and staging["checked_with"] == date_settle.known_people(held.root)
+    assert held.verified(held.doc)["reading"] and "waits_for" not in staging
+
+
+def test_a_birth_date_saved_with_the_setting_is_looked_for_on_the_page_again(held):
+    """The page may print that birth date, which would prove its order: a new look at the page tells."""
     read: list[str] = []
     setup_page.save_profile(held.root, "pa", SAVED | {"date_order": MONTH_FIRST, "birth_date": "1980-07-04"}, held.fx.cfg, read)
-    assert read == [] and held.verified(held.doc) is None
+    assert read == [held.doc] and _day(held.verified(held.doc)) == MAY
+
+
+def test_a_switch_on_a_report_checked_before_a_name_was_listed_keeps_the_order_the_person_gave(held):
+    _name_listed_since(held)
+    assert date_settle.switch(held.root, "pa", held.doc, DAY_FIRST, held.fx.cfg)[0] == held.doc
+    rec = held.verified(held.doc)
+    assert _day(rec) == MARCH and rec["date_order_basis"] == "person"
+
+
+def test_a_switch_waits_when_the_new_check_asks_whose_paper_it_is(held, monkeypatch):
+    """The person gave the order only: a doubt the new check raises about whose paper it is still waits for a person."""
+    from diagnoser import whose_paper
+
+    _name_listed_since(held)
+    redo = extract.redo_from_kept
+
+    def doubted(cfg, doc_id, model):
+        done = redo(cfg, doc_id, model)
+        staging = held.staged(doc_id)  # the page now prints a birth date that isn't this person's
+        staging[whose_paper.FIELD] = {"why": [whose_paper.BIRTH_DATE], "like": [], "key": "k"}
+        review.staging_path(held.root, "pa", doc_id).write_text(json.dumps(staging), encoding="utf-8")
+        return done
+
+    monkeypatch.setattr(extract, "redo_from_kept", doubted)
     assert date_settle.switch(held.root, "pa", held.doc, DAY_FIRST, held.fx.cfg) == []
+    assert held.verified(held.doc) is None and held.staged(held.doc)["status"] == "staged"
+
+
+@pytest.mark.parametrize("why", ["changed", "gone", "no reply"])
+def test_a_report_that_cant_be_checked_again_waits_and_says_why(held, why):
+    _name_listed_since(held)
+    entry = json.loads((held.root / "private" / "inventory.json").read_text(encoding="utf-8"))
+    if why == "no reply":
+        staging = held.staged(held.doc)
+        del staging["transcripts"]
+        review.staging_path(held.root, "pa", held.doc).write_text(json.dumps(staging), encoding="utf-8")
+    else:
+        path = _original(held)
+        path.write_bytes(path.read_bytes() + b"\n%changed") if why == "changed" else path.unlink()
+    assert entry and _save(held) == [] and held.verified(held.doc) is None
+    staging = held.staged(held.doc)
+    assert staging["waits_for"] == date_settle.NOT_RECHECKED and staging["status"] == "staged"
+    assert date_settle.WAITS[date_settle.NOT_RECHECKED] in held.screen(held.doc)["doc_checks"]
+
+
+def _original(r):
+    from diagnoser.inventory import Inventory
+
+    entry = Inventory.load_or_empty(r.root / "private" / "inventory.json").entries[r.doc]
+    return extract.locate(r.fx.cfg.raw_roots[entry.root], entry.path)
 
 
 def test_a_staging_file_that_cant_be_written_leaves_nothing_behind(held, monkeypatch):

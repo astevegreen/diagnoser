@@ -250,6 +250,8 @@ MESSAGES = {
     "med_planned": ("ok", "Planned dates saved. The item counts as current only inside them."),
     "med_plan_cleared": ("ok", "Planned dates taken away. The item counts as current until it is stopped."),
     "med_renamed": ("ok", "Name saved. Its history, dates and links stay with it."),
+    "med_name_fixed": ("ok", "Name put right. The earlier name no longer counts for warnings, marks or lookups; its history keeps both names."),
+    "med_name_fix_undone": ("ok", "Correction taken back. The entry has its earlier name again, and that name counts as before."),
     "rec_dismissed": ("ok", "Dismissed, with your reason kept."),
     "rec_confirmed": ("ok", "Confirmed: it is on the log, marked as taken from your records, and the suggestion is answered."),
     "units_iu_named": ("ok", "Saved: units and IU now count as the same for that ingredient, so its doses that differed only by them match."),
@@ -299,7 +301,8 @@ MESSAGES |= paper_medicines.MESSAGES | paper_diagnoses.MESSAGES | lab_marks.MESS
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
     for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-              "med_renamed", "med_stop_undone", "med_entry_undone", "rec_confirmed", "paper_added", "phone_mapped", "phone_mapped_once", "phone_added")
+              "med_renamed", "med_name_fixed", "med_name_fix_undone", "med_stop_undone", "med_entry_undone", "rec_confirmed", "paper_added",
+              "phone_mapped", "phone_mapped_once", "phone_added")
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _PICTURE_FIELD = re.compile(rf"pic-({DOC_ID})")
@@ -1668,6 +1671,13 @@ def create_app(state: ServeState) -> FastAPI:
                 review.apply_date_order(cfg.data_root, profile, doc_id, form, order)
                 return RedirectResponse(f"/review/{profile}/{doc_id}?msg=order_applied", status_code=303)
             review.save_draft(cfg.data_root, profile, doc_id, form)
+            if (term := form.get("term", "").strip()) and action == "draft":
+                # Enter in "Text to mask" presses the review form's Save draft: keep the text there, and mask nothing yet.
+                return _render(
+                    "review.html", 200, mode=state.mode, lock=None, mask_term=term, mask_field=form.get("field", ""),
+                    message=("ok", "Draft saved. Nothing is masked yet: press Mask this everywhere to add the text in its box to the privacy list."),
+                    nav=build_nav_context(state, request, cfg, profile), **review.screen(cfg.data_root, profile, doc_id, cfg=cfg),
+                )
         except review.RecordChanged as exc:
             return refused(exc)
         except (UserError, OSError) as exc:
@@ -1738,21 +1748,36 @@ def create_app(state: ServeState) -> FastAPI:
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
             return RedirectResponse("/review", status_code=303)
-        form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
+        form = {k: v for k, v in (await request.form(max_fields=MAX_FIELDS)).multi_items() if isinstance(v, str)}
+        form.setdefault("drawn_from", "")
         term = form.get("term", "")
         field = form.get("field", "")
+        rows_sent = form.get("action") == "mask"  # the review form's button: what was typed in the rows comes with it
         try:
-            review.check_page(cfg.data_root, profile, doc_id, {"drawn_from": form.get("drawn_from", "")})
-        except review.RecordChanged:
+            review.check_page(cfg.data_root, profile, doc_id, form)
+        except review.RecordChanged as exc:
             return _render(
                 "review.html", 409, mode=state.mode, message=None, error_prefix="Not masked: ", lock=None, mask_term=term, mask_field=field,
-                error="This document changed since you opened this page, so nothing was written. It is shown below as it is now, "
-                      "with your text still in the box: press Mask this everywhere again. Fields you had changed and not saved aren't "
-                      "shown; your browser's Back button may still have them",
-                nav=build_nav_context(state, request, cfg, profile), **review.screen(cfg.data_root, profile, doc_id, cfg=cfg),
+                error=f"{exc}. Nothing was masked either: open the document as it is now, then type the text to mask again"
+                if rows_sent else
+                "This document changed since you opened this page, so nothing was written. It is shown below as it is now, "
+                "with your text still in the box: press Mask this everywhere again. Fields you had changed and not saved aren't "
+                "shown; your browser's Back button may still have them",
+                nav=build_nav_context(state, request, cfg, profile),
+                **(review.refused_screen(cfg.data_root, profile, doc_id, form) if rows_sent else review.screen(cfg.data_root, profile, doc_id, cfg=cfg)),
             )
         verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
+            if rows_sent:  # kept as a draft first, so the masking below reaches what was typed by the same rules as the rest
+                try:
+                    review.save_draft(cfg.data_root, profile, doc_id, form)
+                except OSError as exc:  # nothing is masked yet, so what was typed can be shown again as it was
+                    state.log(exc)
+                    return _render(
+                        "review.html", 422, mode=state.mode, message=None, lock=None, error_prefix="Not masked: ",
+                        error="a file couldn't be written; what you typed is only in the fields below, so keep this page open and try again",
+                        nav=build_nav_context(state, request, cfg, profile), **review.screen(cfg.data_root, profile, doc_id, typed=form, cfg=cfg),
+                    )
             res = review.mask_and_rescrub(cfg.data_root, profile, term, field, cfg.machine_id)
         except (UserError, OSError) as exc:
             if isinstance(exc, OSError):
@@ -2738,6 +2763,16 @@ def create_app(state: ServeState) -> FastAPI:
         for many in ("items", "shown"):
             form[many] = [v for v in raw.getlist(many) if isinstance(v, str)]
         try:
+            if form.get("action") == "rename" and form.get("which") == "wrong" and form.get("confirmed") != "yes":
+                # the wrong medicine entered: the old and new name side by side, and what changes, before anything is saved
+                log = medications.load(cfg.data_root, profile)
+                item_id = str(form.get("item_id") or "")
+                if item_id not in log.items:
+                    raise UserError("that item isn't on this profile's log")
+                name = medications._new_name(cfg.data_root, profile, form, log, log.items[item_id])
+                return _render("medication_rename.html", headers={"Content-Security-Policy": SCRIPT_CSP}, mode=state.mode,
+                               nav=build_nav_context(state, request, cfg, profile), profile=profile,
+                               check=medications.rename_check(cfg.data_root, profile, item_id, name))
             msg = medications.act(cfg.data_root, profile, form, cfg.machine_id, cache_db=state.ctx.cache_db)
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
@@ -2766,7 +2801,7 @@ def create_app(state: ServeState) -> FastAPI:
             return _refilled(resp, cfg.data_root, f"/medications/{profile}", sent, fill=form.get("action") != "add")
         _refresh_form(state, cfg)
         _auto_rebuild(state, cfg)
-        if form.get("action") in ("add", "rename", "reconcile_confirm"):
+        if form.get("action") in ("add", "rename", "undo_rename", "reconcile_confirm"):
             _maybe_start_bg_med_lookup(state, cfg)
         if form.get("return_to") == "home":
             return RedirectResponse(f"/?profile={profile}&msg={msg}#dash-medications", status_code=303)

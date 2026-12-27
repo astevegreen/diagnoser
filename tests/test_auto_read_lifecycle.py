@@ -157,12 +157,13 @@ def test_extract_maybe_auto_read_off_and_on(fx):
     def write(**more):
         _write_json(staging_path, json.loads(staging_path.read_text(encoding="utf-8")) | more)
 
-    # A paper whose name was never compared with the household's waits for a person, and so does one filed here by hand.
-    for more in ({}, {"name_looked_at": True, "filed_by_hand": True}):
+    # A paper whose name was never compared with the household's waits for a person, and so does one filed here by hand,
+    # and one staged by a version that didn't check its medicines and allergies against the paper.
+    for more in ({}, {"name_looked_at": True, "filed_by_hand": True}, {"filed_by_hand": False}, {"checks_run": []}):
         write(**more)
         assert extract._maybe_auto_read(root, "pa", doc_id, staging_path, model="fake-1", unread=[], candidates=["2026-03-14"], wrong=[],
                                         scrub=scrub, machine="desktop") is False
-    write(filed_by_hand=False)
+    write(checks_run=list(extract.STAGED_CHECKS))
 
     promoted = extract._maybe_auto_read(
         root, "pa", doc_id, staging_path,
@@ -207,7 +208,8 @@ def test_extract_maybe_auto_read_off_and_on(fx):
             "authored_by": "provider",
             "lab_results": [_lab("Glucose", 91.0)],
         } | overrides
-        _write_json(sp, {"doc_id": did, "profile": "pa", "sha256": "c" * 64, "status": "staged", "checks": [], "record": rec_payload})
+        _write_json(sp, {"doc_id": did, "profile": "pa", "sha256": "c" * 64, "status": "staged", "checks": [], "record": rec_payload,
+                         "name_looked_at": True, "checks_run": list(extract.STAGED_CHECKS)})
         assert extract._maybe_auto_read(
             root, "pa", did, sp,
             model="fake-1",
@@ -227,7 +229,8 @@ def test_extract_maybe_auto_read_off_and_on(fx):
     did_susp = "3333333333333333"
     sp_susp = root / "staging" / "pa" / f"{did_susp}.json"
     _write_json(sp_susp, {
-        "doc_id": did_susp, "profile": "pa", "sha256": "d" * 64, "status": "staged", "checks": [],
+        "doc_id": did_susp, "profile": "pa", "sha256": "d" * 64, "status": "staged", "checks": [], "name_looked_at": True,
+        "checks_run": list(extract.STAGED_CHECKS),
         "record": {
             "doc_id": did_susp, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2026-03-14",
             "facility": "SynthLab", "pages": 1, "authored_by": "provider", "lab_results": [_lab("Glucose", 91.0)],

@@ -375,7 +375,7 @@ def test_a_switch_turns_the_whole_document_and_teaches_the_lab(reports):
     reports.switch(first, DAY_FIRST)
     m = reports.screen(first)
     assert m["doc"]["doc_date"] == "2025-03-05" and {lab["values"]["collected_at"] for lab in m["labs"]} == {"2025-03-05"}
-    assert m["doc_date_how"] == ", day first, as a person said for this document" and m["labs"][0]["date_read"] == "05/03/2025"
+    assert m["doc_date_how"] == ", day first, as you said on this page" and m["labs"][0]["date_read"] == "05/03/2025"
     assert reports.staged(first)["record"]["doc_date"] == "2025-05-03"  # a draft: the reading itself stays
     rec = reports.verify(first)
     assert (rec["date_order"], rec["date_order_basis"]) == (DAY_FIRST, "person") and _day(rec) == MARCH
@@ -740,7 +740,7 @@ def test_the_review_page_switches_the_order_in_one_press(reports):
     got = client.post(f"/review/pa/{doc}", data=reports.form(doc) | {"action": "read_day_first"}, headers={"origin": ORIGIN})
     assert got.status_code == 303 and got.headers["location"].endswith("msg=order_applied")
     page = html.unescape(client.get(f"/review/pa/{doc}").text)
-    assert "Read as 2025-03-05 from 05/03/2025, day first, as a person said for this document." in page
+    assert "Read as 2025-03-05 from 05/03/2025, day first, as you said on this page." in page
     assert 'name="date_order" value="day_first"' in page and 'name="date_order_said" value="on"' in page
     # A verify that is refused shows the page again with the choice kept.
     got = client.post(f"/review/pa/{doc}", data=reports.form(doc) | {"action": "verify", "doc_date": "soon"}, headers={"origin": ORIGIN})

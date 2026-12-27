@@ -71,7 +71,7 @@ def _hits(fx):
 
 
 def _rename(page, item, name):
-    return _send(page, {"action": "rename", "item_id": item, "name": name})
+    return _send(page, {"action": "rename", "item_id": item, "name": name, "which": "same"})
 
 
 def test_a_corrected_name_keeps_the_red_flag_it_raised(fx, page):

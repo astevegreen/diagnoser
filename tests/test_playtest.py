@@ -537,7 +537,8 @@ def test_a_unit_left_blank_is_followed(tmp_path):
     assert outcome(("TSH", "5.8", "")) == ["accepted"]
     assert outcome(("TSH", "5.8", "mIU/L")) == ["caught"]
     assert outcome(("TSH", "5.8", "miu/l")) == ["caught"]
-    assert outcome(("TSH", "5.8", "uIU/mL")) == ["changed"]
+    assert outcome(("TSH", "5.8", "uIU/mL")) == ["caught"]  # the same unit, spelled another way
+    assert outcome(("TSH", "5.8", "ng/dL")) == ["changed"]
     assert outcome() == ["left out"]
     reply = PAPERS["thyroid_1"] and world.notes()["replies"][world.notes()["papers"]["thyroid_1"]["sha"]]
     assert "unit" not in reply["lab_results"][0] and reply["lab_results"][0]["analyte"] == "TSH"
@@ -991,7 +992,7 @@ def test_the_report_covers_a_crash_and_a_finished_tester():
 
 @pytest.mark.slow
 def test_the_browser_is_kept_between_visits(tmp_path):
-    """In headless Edge: a cookie set at one visit is still there at the next, as the text size and the person picked are."""
+    """In headless Edge: a cookie set at one visit is still there at the next, as the text size is; a session cookie, as the person picked is, is not."""
     pytest.importorskip("playwright.sync_api")
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from threading import Thread

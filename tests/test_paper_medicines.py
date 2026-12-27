@@ -587,6 +587,14 @@ def _mark(fx, kind, *rows, index=0):
     (folder / f"{PAPER}.json").write_text(json.dumps(kept), encoding="utf-8")
 
 
+def test_a_mark_that_says_tick_drop_leads_to_review_as_this_page_has_no_drop_box(home):
+    row = {"page": 1, "name_raw": "Metformin", "dose_raw": "1000 mg", "sig_raw": "twice a day", "context": "med_list"}
+    _mark(home, "says_nothing", row)
+    line, c = _one(home), _client(home)
+    page = _text(c.get(f"/review/pa/{PAPER}/medicines").text)
+    assert "open the paper on Review and tick its Drop box there" in page and "or tick Drop" not in page
+
+
 def test_a_mark_from_review_is_shown_here_and_fills_no_dose(home):
     row = {"page": 1, "name_raw": "Metformin", "dose_raw": "1000 mg", "sig_raw": "twice a day", "context": "med_list"}
     _mark(home, "name_not_on_page", {"name_raw": "Dropped"}, row, index=1)  # rows dropped on Review leave the places as they were read
