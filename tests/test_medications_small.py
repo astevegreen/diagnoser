@@ -1,5 +1,6 @@
 """Small things on Medications, Home and the phone Form (follow-ups, 26 Dec 2026). Synthetic entries only."""
 
+import html
 from datetime import date, timedelta
 
 from fastapi.testclient import TestClient
@@ -61,6 +62,22 @@ def test_a_planned_medicine_started_on_its_first_planned_day_can_be_cancelled_to
     assert item in model["never_taken"] and not [r for r in model["current"] + model["planned"] if r["item"]["item_id"] == item]
     (h,) = [h for h in model["history"] if h["name"] == "Examplecillin"]
     assert h["never_taken"] and h["stop"] == "before the first planned day" and h["stop_reason"] == "not needed"
+
+
+def test_a_typed_stop_date_before_the_first_planned_day_isnt_lost_without_a_word(fx):
+    c = _client(fx)
+    today = date.today()
+    first = (today + timedelta(days=5)).isoformat()
+    _post(c, {"action": "add", "name": "Examplecillin", "item_kind": "rx", "dose_amount": "5", "dose_unit": "mg",
+              "plan_from_1": first, "plan_to_1": (today + timedelta(days=20)).isoformat()})
+    item = _item_id(fx, "Examplecillin")
+    for typed in ((today - timedelta(days=3)).isoformat(), str(today.year - 1)):
+        r = c.post("/medications/pa", data={"action": "stop", "item_id": item, "date": typed}, headers={"Origin": ORIGIN})
+        assert r.status_code == 422 and "can't keep its own date" in html.unescape(r.text) and first in r.text, typed
+    assert not [ev for _, ev in events.read(fx.data_root, (regimen.STOPPED,), "pa") if ev["item_id"] == item]
+    _post(c, {"action": "stop", "item_id": item, "date": today.isoformat()})  # today's date, as the form fills it in
+    (stop,) = [ev for _, ev in events.read(fx.data_root, (regimen.STOPPED,), "pa") if ev["item_id"] == item]
+    assert (stop.get("date"), stop["precision"]) == (None, "unknown")
 
 
 def test_a_stop_before_the_start_is_still_refused_when_it_isnt_a_plan_that_never_began(fx):

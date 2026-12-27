@@ -7,7 +7,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 - **"I haven't started it yet" on a paper's medicines page,** for a medicine you will start later, such as when the pharmacy has it. The line keeps waiting under Not started yet, and "Leave my list as it is" for the other lines leaves it waiting.
 - **Medications and Home say since when you have taken a medicine,** beside the day its present dose began, when the two differ.
 - **Small things on Medications.**
-  - A planned medicine can be cancelled with today's date before its first planned day. Past medications says it was stopped before the first planned day.
+  - A planned medicine can be cancelled with today's date before its first planned day. Past medications says it was stopped before the first planned day. A stop date typed before that day is refused with a sentence that says why, rather than dropped.
   - Past medications no longer lists a dose that was put right the same day.
   - With nothing on the list, a paper's medicine that the list has as planned or stopped is no longer called "not on this list yet".
   - Confirming an AI tool's suggestion again after a save that was cut short is refused when the details differ from what was saved, and works again after its start was taken back.
