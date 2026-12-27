@@ -236,6 +236,8 @@ MESSAGES = {
     "tour_opening": ("ok", "The tour opens in a window of its own in a few seconds, on made-up records. This window stays on yours."),
     "tour_failed": ("fail", "The tour window couldn't be started. Try once more, or ask the person who set this up."),
     "med_added": ("ok", "Added to the log."),
+    "med_added_name": ("ok", "Added to the log. Is its name right? The question is at the top of the page."),
+    "med_name_kept": ("ok", "Noted: the name is right. It won't be asked about again."),
     "med_started": ("ok", "Started. It is on the current list."),
     "med_start_corrected": ("ok", "Start date corrected."),
     "med_start_corrected_planned": ("ok", "Start date saved. The page still shows a planned first day, because an item with planned dates counts only inside them. If that day is wrong, change its planned dates."),
@@ -300,7 +302,7 @@ MESSAGES |= paper_medicines.MESSAGES | paper_diagnoses.MESSAGES | lab_marks.MESS
 # A medication save that raises a red flag says so after its own message (`medications.FLAGGED`).
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
-    for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
+    for k in ("med_added", "med_added_name", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
               "med_renamed", "med_name_fixed", "med_name_fix_undone", "med_stop_undone", "med_entry_undone", "rec_confirmed", "paper_added",
               "phone_mapped", "phone_mapped_once", "phone_added")
 }

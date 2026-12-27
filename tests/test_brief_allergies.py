@@ -878,3 +878,17 @@ def _two_pages():
         doc.new_page()
         doc.new_page()
         return doc.tobytes()
+
+
+def test_the_name_is_right_is_no_new_mention_of_a_medicines_name(afx):
+    """`regimen_name_kept` repeats a medicine's name, which a person already saw on Medications: it doesn't ask again."""
+    from diagnoser import name_doubts
+
+    _event(afx, regimen.ADDED, item_id="it-00000000000000d1", name="Zindle allergy relief", item_kind="otc", ingredients=["Zindle allergy relief"])
+    assert allergy_log.standing(afx.data_root, "pa").mentions
+    _act(afx, "none")
+    assert NKA in _printed(afx)
+    _event(afx, name_doubts.KEPT, item_id="it-00000000000000d1", name="Zindle allergy relief")
+    now = allergy_log.standing(afx.data_root, "pa")
+    assert now.nka and not now.asks and not now.new
+    assert NKA in _printed(afx)
