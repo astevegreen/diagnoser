@@ -72,6 +72,7 @@ _WHY = {
     CONFLICT: "but what is known about this document's dates doesn't agree",
     PERSON: "as a person said for this document",
 }
+SAID_HERE = "as you said on this page"  # the order picked on the page, before Verify keeps it
 
 _NUMBERS_RE = re.compile(r"(?<![A-Za-z0-9])([0-9]{1,2})([/.-])([0-9]{1,2})\2((?:19|20)[0-9]{2}|[0-9]{2})(?:(?=T[0-9])|(?![A-Za-z0-9]|\2[0-9]))")
 _YEAR_FIRST_RE = re.compile(r"(?<![0-9A-Za-z])((?:19|20)[0-9]{2})([/-])([0-9]{1,2})\2([0-9]{1,2})(?:(?=T[0-9])|(?![0-9A-Za-z]))")
@@ -757,7 +758,7 @@ def how(staging: dict, printed: str | None, said: bool = False) -> str:
     if fact is None or got is None or got.first == got.second:
         return ""
     words = f", {_WORDS[fact['order']]}"
-    return f"{words}, {_WHY[PERSON if said else fact['basis']]}" if got.either else words
+    return f"{words}, {SAID_HERE if said else _WHY[fact['basis']]}" if got.either else words
 
 
 def shown(staging: dict, said: bool = False) -> dict | None:
@@ -771,7 +772,7 @@ def shown(staging: dict, said: bool = False) -> dict | None:
     apart = sum((_place(staging["record"], r) or {}).get(r.get("field")) != r.get("iso") for r in either)
     return {
         "apart": apart, "standing": len(either) - apart,
-        "order": order, "words": _WORDS[order], "why": _WHY[PERSON if said else fact["basis"]],
+        "order": order, "words": _WORDS[order], "why": SAID_HERE if said else _WHY[fact["basis"]],
         "other": OTHER[order], "other_words": _WORDS[OTHER[order]], "said": said, "unsure": bool(fact.get("hold")) and not said,
         "examples": [{"printed": r["printed"], "now": r["iso"], "other": read(r["table"], r["printed"], OTHER[order], _on(staging))[0]} for r in either[:1]],
     }

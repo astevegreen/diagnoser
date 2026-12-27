@@ -162,12 +162,12 @@ def test_review_screen_highlights_redacted_pills_and_preserves_raw_padding(fx):
     assert f"   3  Patient {pill} doing well." in r.text
     assert f"   5  Hemoglobin A1c 5.4 %" in r.text
     assert "personal detail(s) masked" in r.text
-    # Mask box is outside main verify form and has autocomplete="off"
+    # Mask box sits after the main form but posts with it (so typing in the rows is kept), and has autocomplete="off"
     assert "</form>" in r.text
     after_main_form = r.text.split("</form>", 1)[1]
     assert 'class="mask-box"' in after_main_form
-    assert f'action="/review/pa/{doc_id}/mask"' in after_main_form
-    assert 'name="term" autocomplete="off" spellcheck="false" writingsuggestions="false"' in after_main_form
+    assert f'form="review-form" formaction="/review/pa/{doc_id}/mask"' in after_main_form
+    assert 'name="term" form="review-form" autocomplete="off" spellcheck="false" writingsuggestions="false"' in after_main_form
     # The privacy attributes stay off the free-text notes beside it.
     main_form = r.text.split("</form>", 1)[0]
     notes = re.findall(r"<textarea[^>]*>", r.text)
@@ -493,6 +493,43 @@ def test_post_mask_route_security_auto_rebuild_and_zero_term_leak(fx):
     assert "at least 2 characters" in r_bad.text
     for log_file in fx.ctx.logs_dir.glob("*"):
         assert secret_term not in log_file.read_text(encoding="utf-8", errors="replace")
+
+
+def test_post_mask_keeps_what_was_typed_in_the_rows_masked_by_the_same_rules(fx):
+    doc = "d000000000000004"
+    term = "Quillbrand"
+    _stage_custom(fx, "pa", doc, {
+        "source_kind": "digital", "doc_type": "visit_note", "doc_date": "2025-04-01", "pages": 1,
+        "notes": [{"page": 1, "section": "Plan", "text": "Follow up next month."}],
+        "lab_results": [
+            {"page": 1, "analyte_raw": "Glucose", "value_raw": "5.0", "value_num": 5.0},
+            {"page": 1, "analyte_raw": "TSH", "value_raw": "2.1", "value_num": 2.1},
+        ],
+    })
+    typed = {
+        "doc_type": "visit_note", "doc_date": "2025-04-01",
+        "note-0-section": "Plan", "note-0-text": f"Call {term} about the results.",
+        "lab-0-analyte_raw": "Glucose", "lab-0-value_raw": "5.4",
+        "lab-1-analyte_raw": f"{term} TSH", "lab-1-value_raw": "2.1",
+    }
+    _, c = _client(fx, mode="fixtures")
+
+    # Enter in "Text to mask" presses the review form's hidden Save draft: the text stays in its box, nothing is masked.
+    r = c.post(f"/review/pa/{doc}", data=typed | {"action": "draft", "term": term, "field": "names"} | drawn(fx.data_root, doc), headers=POST)
+    assert r.status_code == 200
+    assert "Nothing is masked yet" in r.text
+    assert f'value="{term}"' in r.text
+    assert term not in (fx.data_root / "private" / "identities.json").read_text(encoding="utf-8")
+
+    r = c.post(f"/review/pa/{doc}/mask", data=typed | {"action": "mask", "term": term, "field": "names"} | drawn(fx.data_root, doc), headers=POST)
+    assert r.status_code == 303
+    assert term not in r.headers["location"]
+    draft = review.load(fx.data_root, "pa", doc)["review"]["draft"]
+    assert draft["lab-0-value_raw"] == "5.4"  # the typing is kept
+    assert draft["note-0-text"] == "Call [redacted] about the results."  # and masked like a saved draft
+    assert draft["lab-1-analyte_raw"] == "[redacted] TSH" and not any(term in v for v in draft.values() if isinstance(v, str))
+    page = c.get(r.headers["location"])
+    assert term not in page.text and 'value="5.4"' in page.text
 
 
 # ---- 3. "See what AI sees" scrubbed preview ----------------------------------------------------

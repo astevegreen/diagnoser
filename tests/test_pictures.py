@@ -120,6 +120,47 @@ def test_page_sizes_come_from_the_header_and_match_the_page_drawn(tmp_path, monk
         assert len(got) == len(sizes) and all(g == pytest.approx(s) for g, s in zip(got, sizes)), path.name
 
 
+def _png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:
+    out, at = [], 8
+    while at < len(data):
+        size = int.from_bytes(data[at:at + 4], "big")
+        out.append((data[at + 4:at + 8], data[at:at + 12 + size]))
+        at += 12 + size
+    return out
+
+
+def test_a_pngs_room_is_found_without_decoding_it_wherever_its_rotation_is(tmp_path, monkeypatch):
+    """No EXIF block, one after the pixels (where Pillow decodes them all to find it), and a rotation said only in XMP."""
+    xmp = b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description tiff:Orientation="6"/></x:xmpmeta>'
+    plain = save(tmp_path / "plain.png")
+    before = save(tmp_path / "before.png", exif=exif(6))
+    chunks = _png_chunks(before.read_bytes())
+    assert [k for k, _ in chunks].index(b"eXIf") < [k for k, _ in chunks].index(b"IDAT")
+    moved = [c for k, c in chunks if k not in (b"eXIf", b"IEND")] + [c for k, c in chunks if k == b"eXIf"] + [c for k, c in chunks if k == b"IEND"]
+    after = tmp_path / "after.png"
+    after.write_bytes(before.read_bytes()[:8] + b"".join(moved))
+    info = PngInfo()
+    info.add_itxt("XML:com.adobe.xmp", xmp.decode())
+    in_xmp = save(tmp_path / "xmp.png", pnginfo=info)
+    drawn = {p: pictures.load_page(p, "png", 1)[1] for p in (plain, after, in_xmp)}
+    assert drawn[plain][0] > drawn[plain][1] and drawn[after][0] < drawn[after][1] and drawn[in_xmp][0] < drawn[in_xmp][1]
+    monkeypatch.setattr(ImageFile.ImageFile, "load", lambda img: pytest.fail("the picture was decoded"))
+    for path, size in drawn.items():
+        assert pictures.page_sizes(path, "png") == [pytest.approx(size)], path.name
+
+
+def test_a_tiff_whose_rotation_is_only_in_xmp_gets_its_room_sideways(tmp_path, monkeypatch):
+    xmp = b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description tiff:Orientation="6"/></x:xmpmeta>'
+    path = tmp_path / "xmp.tif"
+    tags = TiffImagePlugin.ImageFileDirectory_v2()
+    tags[700] = xmp
+    slip().save(path, tiffinfo=tags)
+    px, size = pictures.load_page(path, "tif", 1)
+    assert px.size == (300, 600) and red(px) == ["top right"]
+    monkeypatch.setattr(ImageFile.ImageFile, "load", lambda img: pytest.fail("the picture was decoded"))
+    assert pictures.page_sizes(path, "tif") == [pytest.approx(size)]
+
+
 def test_a_tiffs_reduced_copy_is_not_a_page(tmp_path):
     small = slip(60, 30)
     info = TiffImagePlugin.ImageFileDirectory_v2()
