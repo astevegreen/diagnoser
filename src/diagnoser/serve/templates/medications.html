@@ -91,14 +91,29 @@
 {# What "Date you stopped" stores, said beside it: the log counts a stop from the first day without the medicine. #}
 {% macro stop_day_hint() -%}The first day you no longer took it. If your last dose was on the 4th, give the 5th.{%- endmacro %}
 {% macro rename_form(it) -%}
+{% set fix = last_fix(it) %}
+{% if it.renames %}
+<p class="muted">Name history: {% for r in it.renames %}{{ r.from }} → {{ r.to }} ({{ r.ts[:10] }}{% if r.undo %}, correction taken back{% elif r.wrong %}, the wrong medicine was entered{% if r.undone %}; taken back since{% endif %}{% endif %}){% if not loop.last %}; {% endif %}{% endfor %}.</p>
+{% endif %}
+{% if fix %}
+<form method="post" action="/medications/{{ profile }}">
+  <input type="hidden" name="action" value="undo_rename"><input type="hidden" name="item_id" value="{{ it.item_id }}"><input type="hidden" name="rename_id" value="{{ fix.id }}">
+  <p>Put right from {{ fix.from }} as the wrong medicine. <button type="submit" class="secondary">Take this correction back</button></p>
+</form>
+{% endif %}
 <form method="post" action="/medications/{{ profile }}">
   <input type="hidden" name="action" value="rename"><input type="hidden" name="item_id" value="{{ it.item_id }}">
   <fieldset><legend>Correct the name</legend>
     <div class="form-group">
       <label for="rename-{{ it.item_id }}-name">Name</label>
       <input id="rename-{{ it.item_id }}-name" name="name" size="28" value="{{ it.name_entered }}" required aria-describedby="rename-{{ it.item_id }}-name-hint">
-      <span class="muted hint" id="rename-{{ it.item_id }}-name-hint">Only for the same medicine: its dates, doses and links stay. If you take a different medicine now, stop this one and add the other.{% if it.former_names %} Earlier name{{ "" if it.former_names | length == 1 else "s" }}: {{ it.former_names | join(", ") }}.{% endif %}</span>
+      <span class="muted hint" id="rename-{{ it.item_id }}-name-hint">Its dates, doses and links stay.{% if it.former_names %} Earlier name{{ "" if it.former_names | length == 1 else "s" }}: {{ it.former_names | join(", ") }}.{% endif %}</span>
     </div>
+    <fieldset class="choice"><legend>Which is it?</legend>
+      <label class="checkbox-row" for="rename-{{ it.item_id }}-same"><input type="radio" id="rename-{{ it.item_id }}-same" name="which" value="same" required> {{ which.same }}. The earlier name still counts for warnings.</label>
+      <label class="checkbox-row" for="rename-{{ it.item_id }}-wrong"><input type="radio" id="rename-{{ it.item_id }}-wrong" name="which" value="wrong"> {{ which.wrong }}. You see what changes first, before anything is saved.</label>
+    </fieldset>
+    <p class="muted">If you take a different medicine now, as well or instead, stop this one and add the other.</p>
     <button type="submit" class="secondary">Save the name</button>
   </fieldset>
 </form>

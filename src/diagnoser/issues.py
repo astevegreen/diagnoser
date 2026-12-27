@@ -429,6 +429,8 @@ class Book:
                 item_id = str(ev.get("item_id"))
                 dated[item_id] = self.regimen.items[item_id]
                 if ev["kind"] == regimen.RENAMED:  # a rule may know the medicine by the corrected name only
+                    if (before := self.regimen.wrong_fix(ev)) is not None:
+                        self._drop_mistaken(profile, dated[item_id], before)
                     for start in self._starts:
                         if start["item"] is dated[item_id]:
                             self._safety_start(start)
@@ -436,6 +438,24 @@ class Book:
             self._hold_untaken(first)
         for item in dated.values():
             self._reread_checkins(profile, item)
+
+    def _drop_mistaken(self, profile, item: dict, before: dict) -> None:
+        """The entry was the wrong medicine (`regimen_item_renamed` with `wrong_medicine`): what a rule raised only because of
+        the names it had before goes, on its starts and on the check-ins. A rule that the new name, or another medicine on the
+        list, still trips stays, and so does every other banner. Taking the fix back raises them again, with the same keys,
+        so an acknowledgement still counts."""
+        was = {**item, **before}
+        mine = [i for i in self.regimen.items.values() if i["profile"] == profile]
+
+        def gone(h: dict) -> bool:
+            drugs = (h.get("clause") or {}).get("drugs")
+            if h["profile"] != profile or not drugs or not safety_rules.item_matches(was, drugs):
+                return False
+            if "start" in h:
+                return h["start"]["item"] is item and not safety_rules.item_matches(item, drugs)
+            return h["trigger"] == "checkin" and not any(safety_rules.item_matches(i, drugs) for i in mine)
+
+        self._hits = [h for h in self._hits if not gone(h)]
 
     def _hold_untaken(self, first: int) -> None:
         """A save is in: hold back what its starts (those from `first` on) raised when their course surely had no day taken,

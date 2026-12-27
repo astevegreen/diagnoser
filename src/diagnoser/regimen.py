@@ -54,6 +54,11 @@ The event kinds, each under `events/<profile>/`:
 - `regimen_item_renamed`: `item_id`, `name`, and `ingredients` when the item listed none but its own name, so the
   corrected name is the ingredient too. The medicine is the same one: its id, history and links stay, and its earlier
   names go on counting for the red flags (`former_names`, an ingredient's `aka`).
+  With `wrong_medicine: true` (owner, 26 Dec 2026) the entry was the wrong medicine: its names and ingredients before go
+  (kept in `mistaken_names`, for the history only), and it has the new name as its one ingredient, with no code until the
+  name lookup gives it one. With `undoes` (the id of the item's last such fix) the fix is taken back, and the item has
+  the names it had before it. An older version reads both as an ordinary correction, so the earlier names go on
+  counting there: it can show a warning the fix took away, never lose one. `renames` keeps each correction in order.
 
 The entries one form on the page saves share a `save_id`; the log ignores it, and the red flags read them as one
 (`issues.replay`).
@@ -383,6 +388,7 @@ class Log:
         self.entries: dict[str, list[dict]] = {}
         self.withdrawn: set[str] = set()  # the items whose every start was taken back
         self.undone: set[str] = set()  # the ids of the starts, dose changes and stops that were taken back
+        self.name_fixes: dict[str, dict] = {}  # a wrong-medicine fix's id -> the item's names just before it
         self.confirmed: dict[object, dict] = {}  # profile -> the last list-confirmed event
         self.plans: dict[int, tuple[tuple[str, str], ...]] = {}  # course -> its planned (first, last) days
         self.courses = 0
@@ -405,7 +411,8 @@ class Log:
     def copy(self) -> Log:
         """A copy to try entries on; the original doesn't change."""
         trial = Log()
-        trial.items = {k: dict(v) for k, v in self.items.items()}
+        trial.items = {k: dict(v, renames=[dict(r) for r in v.get("renames", ())]) for k, v in self.items.items()}
+        trial.name_fixes = dict(self.name_fixes)
         trial.periods = [dict(p) for p in self.periods]
         same = {id(p): q for p, q in zip(self.periods, trial.periods)}
         trial.open = {k: same.get(id(v)) or dict(v) for k, v in self.open.items()}
@@ -591,7 +598,7 @@ class Log:
                 "item_id": item_id, "profile": profile, "name_entered": name,
                 "kind": ev["item_kind"],
                 "rxcui_ingredients": [{"name": " ".join(i.split()), "rxcui": None} for i in ingredients],
-                "form_route": _text(ev, "form_route"), "former_names": [],
+                "form_route": _text(ev, "form_route"), "former_names": [], "mistaken_names": [], "renames": [],
             }
         elif kind == STARTED:
             item = self._item(profile, ev)
@@ -733,7 +740,26 @@ class Log:
             if not isinstance(ingredients, list) or not all(isinstance(i, str) and i.strip() for i in ingredients):
                 raise Skip("the ingredients aren't a list of names")
             entered = item["name_entered"]
+            said = {"id": ev.get("id"), "ts": str(ev.get("ts") or ""), "from": entered, "to": name}
+            last = item["renames"][-1] if item["renames"] else None
+            undoes = ev.get("undoes")
             # changed in place: a start already read holds this same item (`issues.Book`)
+            if undoes and last and last["id"] == undoes and last.get("wrong") and not last.get("undone") and undoes in self.name_fixes:
+                item.update(json.loads(json.dumps(self.name_fixes[undoes])))
+                last["undone"] = True
+                item["renames"].append(said | {"to": item["name_entered"], "undo": True})
+                return
+            if ev.get("wrong_medicine") is True:
+                self.name_fixes[str(ev.get("id"))] = json.loads(json.dumps(
+                    {k: item[k] for k in ("name_entered", "former_names", "mistaken_names", "rxcui_ingredients")}))
+                gone = [entered, *item["former_names"], *(n for i in item["rxcui_ingredients"] for n in (i["name"], *i.get("aka", ())))]
+                item["mistaken_names"] = [n for n in dict.fromkeys([*item["mistaken_names"], *gone]) if fold_name(n) != fold_name(name)]
+                item["former_names"] = []
+                item["name_entered"] = name
+                item["rxcui_ingredients"] = [{"name": " ".join(name.split()), "rxcui": None}]
+                item["renames"].append(said | {"wrong": True})
+                return
+            item["renames"].append(said)
             item["former_names"] = [n for n in dict.fromkeys([*item["former_names"], entered]) if n != name]
             item["name_entered"] = name
             if ingredients:
@@ -743,6 +769,13 @@ class Log:
                 item["rxcui_ingredients"] = [{"name": n, "rxcui": None} | ({"aka": aka} if aka and len(new) == 1 else {}) for n in new]
         else:
             raise Skip("not a regimen event")
+
+    def wrong_fix(self, ev: dict) -> dict | None:
+        """The item's names just before `ev`, when `ev` was applied as a wrong-medicine fix (`issues.Book` drops the
+        warnings those names raised)."""
+        item = self.items.get(str(ev.get("item_id")))
+        last = item["renames"][-1] if item and item["renames"] else None
+        return self.name_fixes.get(str(ev.get("id"))) if last and last["id"] == ev.get("id") and last.get("wrong") else None
 
     @staticmethod
     def _not_before(current: dict, day: str | None, precision: str) -> None:
@@ -885,6 +918,10 @@ def standings(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
                         "dose": piece or log.open.get(item_id),
                         "earlier": log.unbroken(item_id, piece) if state == "current" and piece else []})
     return out
+
+
+def fold_name(name: str) -> str:
+    return " ".join(str(name).split()).casefold()
 
 
 def apply(conn: sqlite3.Connection) -> dict[str, int]:

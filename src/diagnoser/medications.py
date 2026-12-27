@@ -34,8 +34,12 @@ The forms:
 - **correct a start date:** the first start of the course being taken, or of
   the last one that has stopped (`past`), between the stop before it and its
   first dose change or stop;
-- **correct a name:** the same medicine under another name; its history, start date and links stay, and the earlier name
-  still counts for the red flags (`regimen_item_renamed`);
+- **correct a name:** the page asks which it is (`which`). The same medicine under another name: its history, start date
+  and links stay, and the earlier name still counts for the red flags (`regimen_item_renamed`). The wrong medicine
+  entered (owner, 26 Dec 2026): the page first shows the old and the new name side by side, with the warnings and the
+  marks beside lab charts that came from the old name and stop, and those the new name brings (`rename_check`); saved
+  with `confirmed` and the check it showed (`seen`), the old names and their code stop counting (`wrong_medicine`). The
+  item's last such fix can be taken back (`undo_rename`);
 - **confirm:** the current list, as ticked boxes; only ticked items are
   confirmed (an unticked item stays on the log until it is stopped). The page
   sends what it showed of each item (`shown`: the item, dose and start), and
@@ -429,8 +433,9 @@ def _open_flags(root: Path, profile: str) -> set[str]:
 
 # The saves that can raise a red flag: a start, or a change of the days an item was taken. `<key>_flag` is the message then.
 FLAGGED = ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-           "med_renamed", "med_stop_undone", "med_entry_undone", "rec_confirmed", "paper_added", "phone_mapped", "phone_mapped_once", "phone_added")
-_MAY_FLAG = ("add", "start", "fix_start", "plan", "rename", "undo_stop", "take_back", "reconcile_confirm")
+           "med_renamed", "med_name_fixed", "med_name_fix_undone", "med_stop_undone", "med_entry_undone", "rec_confirmed", "paper_added",
+           "phone_mapped", "phone_mapped_once", "phone_added")
+_MAY_FLAG = ("add", "start", "fix_start", "plan", "rename", "undo_rename", "undo_stop", "take_back", "reconcile_confirm")
 
 
 def say_flag(root: Path, profile: str, save: Callable[[], str]) -> str:
@@ -478,10 +483,12 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         _write(root, log, profile, machine, evs)
         return "med_added"
     item_id = str(form.get("item_id") or "")
-    if action in ("start", "change", "stop", "undo_stop", "take_back", "plan", "fix_start", "rename") and item_id not in log.items:
+    if action in ("start", "change", "stop", "undo_stop", "take_back", "plan", "fix_start", "rename", "undo_rename") and item_id not in log.items:
         raise UserError("that item isn't on this profile's log")
     if action == "rename":
         return _rename(root, profile, form, machine, log, log.items[item_id])
+    if action == "undo_rename":
+        return _undo_rename(root, profile, form, machine, log, log.items[item_id])
     if action == "fix_start":
         past = form.get("past") == "yes"
         if past and item_id in log.open:
@@ -577,9 +584,11 @@ def _cancels_plan(log: regimen.Log, item_id: str, day: str | None, precision: st
         and regimen.bounds(day, precision)[1] < current["start_date"]
 
 
-def _rename(root: Path, profile: str, form: dict, machine: str, log: regimen.Log, item: dict) -> str:
-    """Correct an item's name. An item with no ingredients of its own, or only its name, takes the new name as its ingredient,
-    so lookups ask for the corrected one; listed ingredients stay as they are."""
+WHICH = {"same": "The same medicine: misspelled, or written another way", "wrong": "The wrong medicine was entered"}
+
+
+def _new_name(root: Path, profile: str, form: dict, log: regimen.Log, item: dict) -> str:
+    """The corrected name, refused when it is the name already, another item's, or one the phone uses for another medicine."""
     from diagnoser import phone
 
     name = _text(form, "name", "give the item a name")
@@ -593,9 +602,93 @@ def _rename(root: Path, profile: str, form: dict, machine: str, log: regimen.Log
     if alias and alias != item["item_id"]:
         raise UserError("the phone already uses that name for another medicine; change or remove it on the Phone queue page first")
     _refuse_identifiers(root, [name])
+    return name
+
+
+def _which(form: dict) -> str:
+    which = str(form.get("which") or "")
+    if which not in WHICH:
+        raise UserError("say which it is: the same medicine written another way, or the wrong medicine entered")
+    return which
+
+
+def _rename(root: Path, profile: str, form: dict, machine: str, log: regimen.Log, item: dict) -> str:
+    """Correct an item's name. For the same medicine, an item with no ingredients of its own, or only its name, takes the new
+    name as its ingredient, so lookups ask for the corrected one; listed ingredients stay as they are. For the wrong medicine,
+    only after the check before saving (`rename_check`), unchanged since it was shown."""
+    from diagnoser import phone
+
+    name = _new_name(root, profile, form, log, item)
+    which = _which(form)
+    if which == "wrong":
+        if form.get("confirmed") != "yes" or str(form.get("seen") or "") != rename_check(root, profile, item["item_id"], name)["seen"]:
+            raise UserError("the list or its warnings changed since the check was shown; correct the name again to see it as it is now")
+        _write(root, log, profile, machine, [events.new(regimen.RENAMED, item_id=item["item_id"], name=name, ingredients=[name], wrong_medicine=True)])
+        return "med_name_fixed"
     own = [phone.fold(i["name"]) for i in item["rxcui_ingredients"]] in ([], [phone.fold(item["name_entered"])])
     _write(root, log, profile, machine, [events.new(regimen.RENAMED, item_id=item["item_id"], name=name, **({"ingredients": [name]} if own else {}))])
     return "med_renamed"
+
+
+def last_fix(item: dict) -> dict | None:
+    """The item's last correction when it was a wrong-medicine fix not taken back: the one that can be taken back."""
+    last = item["renames"][-1] if item.get("renames") else None
+    return last if last and last.get("wrong") and not last.get("undone") else None
+
+
+def _undo_rename(root: Path, profile: str, form: dict, machine: str, log: regimen.Log, item: dict) -> str:
+    """Take back the item's last wrong-medicine fix: it has the names it had before. The event names the old name too, so an
+    older version reads it as one more correction and keeps both names counting."""
+    from diagnoser import phone
+
+    fix = last_fix(item)
+    if item["profile"] != profile or not fix or fix["id"] != str(form.get("rename_id") or ""):
+        raise UserError("that correction can't be taken back now; reload the page to see the list as it is")
+    before = log.name_fixes[fix["id"]]
+    if any(phone.fold(o["name_entered"]) == phone.fold(before["name_entered"]) for o in log.items.values()
+           if o["profile"] == profile and o is not item):
+        raise UserError("another item on the list has the earlier name now, so the correction can't be taken back")
+    ingredients = [i["name"] for i in before["rxcui_ingredients"]] or None
+    _write(root, log, profile, machine, [events.new(regimen.RENAMED, item_id=item["item_id"], name=before["name_entered"],
+                                                    ingredients=ingredients, undoes=fix["id"])])
+    return "med_name_fix_undone"
+
+
+def rename_check(root: Path, profile: str, item_id: str, name: str) -> dict:
+    """What saving `name` as a wrong-medicine fix changes, for the page to show before it is saved: the old and new name and
+    ingredients, the open warnings (red flags) that came from the old name and stop and those the new name raises, and the
+    same for the accepted signals that mark lab charts. `seen` sums it up, so a save from a check that no longer holds is
+    refused."""
+    import hashlib
+    import json
+
+    from diagnoser import issues, rxnorm, safety_rules
+
+    log = load(root, profile)
+    item = log.items[item_id]
+    ev = events.new(regimen.RENAMED, item_id=item_id, name=name, ingredients=[name], wrong_medicine=True)
+    evs, _ = events.read_counted(root, issues.REPLAY_KINDS, profile)
+    banners = lambda book: {h["key"]: h.get("banner") or h["rule_id"] for h in book.open_hits(profile)}  # noqa: E731
+    now, then = banners(issues.replay(evs)), banners(issues.replay([*evs, (profile, ev)]))
+    after = log.copy()
+    after.apply(profile, ev)
+    rules = safety_rules.decisions_now(root, profile).signals
+
+    def marks(it: dict) -> dict[str, str]:
+        rows = [{"name": i["name"], "aka": i.get("aka", []),
+                 "rxcui": next((x for n in (i["name"], *i.get("aka", ())) if (x := rxnorm._one(root, n))), None)}
+                for i in it["rxcui_ingredients"] or [{"name": it["name_entered"]}]]
+        return {h["signal_id"]: h["effect"] for h in safety_rules.signal_hits([{"item_id": item_id, "ingredients": rows}], rules)}
+
+    was, will = marks(item), marks(after.items[item_id])
+    out = {
+        "item_id": item_id, "old": item["name_entered"], "new": name,
+        "old_names": [n for n in dict.fromkeys([item["name_entered"], *item["former_names"], *(i["name"] for i in item["rxcui_ingredients"])])],
+        "flags_stop": sorted(v for k, v in now.items() if k not in then), "flags_start": sorted(v for k, v in then.items() if k not in now),
+        "marks_stop": sorted(v for k, v in was.items() if k not in will), "marks_start": sorted(v for k, v in will.items() if k not in was),
+    }
+    out["seen"] = hashlib.sha256(json.dumps(out, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+    return out
 
 
 def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.Log, cache_db: Path | None) -> str:
@@ -881,6 +974,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         "undo_stops": {stop: {"item_id": k, "name": items[k]["name_entered"]} for k, stop in log.stops.items() if k in items},
         "typed": {},  # what a refused add form held
         "startable": not_started + stopped + withdrawn, "plan_blank_rows": PLAN_BLANK_ROWS,
+        "last_fix": last_fix, "which": WHICH,
     }
 
 
