@@ -122,7 +122,8 @@ def test_a_first_dose_with_no_start_was_taken_only_if_saved_before_the_change(af
     _ev(afx, regimen.CHANGED, "2026-11-30T12:01:00Z", item_id=item, date="2026-11-28", precision="day", **_mg(5))
     if planned:
         _ev(afx, regimen.PLANNED, "2026-11-30T12:02:00Z", item_id=item, ranges=[{"from": "2026-11-01", "to": "2026-12-25"}])
-    assert _said(afx)["Blankmed"] == (_dose(5), "2026-11-28", "2026-11-01" if planned else NOT_GIVEN, before and _dose(before))
+    # "Taken before then too" only for an entry saved before the change (owner, 26 Dec 2026): else it may be a slip put right.
+    assert _said(afx)["Blankmed"] == (_dose(5), "2026-11-28", "2026-11-01" if planned else NOT_GIVEN if before else None, before and _dose(before))
     assert [(c["dose"], c["since"]) for c in _page(afx)["current"]] == [(_dose(5), "2026-11-28")]
 
 

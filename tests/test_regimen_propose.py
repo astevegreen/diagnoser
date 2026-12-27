@@ -557,3 +557,38 @@ def test_a_proposal_naming_an_item_with_a_later_stop_says_nothing_can_be_logged_
     _propose(pfx, run, "Atorvastatin", "--kind", "rx", "--start", "2025-01")
     page = _client(pfx).get("/medications").text
     assert "nothing can be logged for it until its stop on 1 Jan 2099" in page
+
+
+def test_a_retry_with_another_dose_than_the_first_try_saved_is_refused(pfx, run, monkeypatch):
+    key = _propose(pfx, run, *VITD)
+    c = _client(pfx)
+    form = ADD | {"key": key, "date": "2026-01-05", "stop_date": "2026-02-05"}
+    restore = _fails_at(monkeypatch, 3)  # the item and its start are in, the stop isn't
+    assert _post(c, form).status_code == 422
+    restore()
+    before = events.read(pfx.data_root, regimen.EVENT_KINDS, "pa")
+    for other in ({"dose_amount": "4000"}, {"date": "2026-01-06"}):
+        r = _post(c, form | other)
+        assert r.status_code == 422 and "cut short after it saved part of it on Vitamin D3" in r.text
+    assert events.read(pfx.data_root, regimen.EVENT_KINDS, "pa") == before and _answers(pfx) == []
+    assert _post(c, form | {"name": "vitamin d3"}).status_code == 303  # the same form, a name as the phone matches it
+    (p,) = [p for p in _log(pfx).periods if p["source"] == "reconciled"]
+    assert (p["start_date"], p["stop_date"], p["dose_amount"]) == ("2026-01-05", "2026-02-05", 2000)
+
+
+def test_a_retry_after_the_first_try_was_taken_back_saves_it_again(pfx, run, monkeypatch):
+    key = _propose(pfx, run, *VITD)
+    c = _client(pfx)
+    form = ADD | {"key": key, "date": "2026-01-05", "stop_date": ""}
+    restore = _fails_at(monkeypatch, 3)  # the item and its start are in, the answer isn't
+    assert _post(c, form).status_code == 422
+    restore()
+    (first,) = [k for k, v in _log(pfx).items.items() if v["name_entered"] == "Vitamin D3"]
+    (start,) = _log(pfx).entries[first]
+    assert _post(c, {"action": "take_back", "item_id": first, "entry_id": start["id"], "newest": start["id"]}).status_code == 303
+    assert first in _log(pfx).withdrawn
+    assert _post(c, form).status_code == 303
+    log = _log(pfx)
+    (p,) = [p for p in log.periods if p["source"] == "reconciled"]
+    assert p["item_id"] != first and p["start_date"] == "2026-01-05" and p["item_id"] in log.open
+    assert [(e["action"], e["item_id"]) for e in _answers(pfx)] == [("confirm", p["item_id"])]

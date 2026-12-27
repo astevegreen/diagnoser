@@ -2756,7 +2756,8 @@ def create_app(state: ServeState) -> FastAPI:
                 **model,
             )
             # A refused confirmation shows the list as it is now, to be read again; the add form is filled in by its template.
-            sent = {} if form.get("action") == "confirm" else form
+            # "Leave my list as it is" for several papers has nothing typed to keep.
+            sent = {} if form.get("action") in ("confirm", "papers_leave") else form
             return _refilled(resp, cfg.data_root, f"/medications/{profile}", sent, fill=form.get("action") != "add")
         _refresh_form(state, cfg)
         _auto_rebuild(state, cfg)
