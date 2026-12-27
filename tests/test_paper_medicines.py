@@ -1715,3 +1715,26 @@ def test_an_older_version_reads_a_line_not_started_yet_as_waiting(home):
         assert x.waiting and not x.later
     finally:
         paper_medicines.CHOICES = real
+
+
+def test_a_line_not_started_yet_doesnt_hold_back_an_empty_list(home):
+    """A paper prescribes something to start later and nothing is taken yet: once the line is answered "I haven't started it
+    yet", the empty list can be confirmed, and the line is no longer counted as one to answer."""
+    for kind in ("verified/pa", "events"):
+        for p in (home.data_root / kind).rglob("*.json*"):
+            p.unlink()
+    _write(home, PAPER, {"name_raw": "Examplecillin", "dose_raw": "5 mg", "context": "med_list"})
+    _build(home)
+    c = _client(home)
+    assert _offers_nothing_taken(home, c) == [False] * 3
+    (line,) = _step(home).paper.waiting
+    _later(c, line)
+    assert _offers_nothing_taken(home, c) == [True] * 3
+    meds = _text(c.get("/medications?profile=pa").text)
+    assert "Papers with a medicine not started yet (1)" in meds and "line to answer" not in meds
+    with sqlite3.connect(home.ctx.cache_db) as conn:
+        assert paper_medicines.waiting_count(conn, home.data_root, "pa") == 0
+    _post(c, "/medications/pa", action="confirm")
+    assert _events(home, "regimen_list_confirmed")
+    (x,) = _step(home).paper.lines
+    assert x.waiting and x.later  # still waits for its own answer

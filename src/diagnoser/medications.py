@@ -850,7 +850,8 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
     age = (date.fromisoformat(today) - date.fromisoformat(confirmed["date"])).days if confirmed else None
     open_rows = reconcile.open_rows(cache_db, root, profile)
     # One answer closes a name's question for good, but each paper's line waits for its own answer, so the lines count too.
-    waiting = {fold(x.name): x.name for p in named for x in p.waiting}
+    # A line answered "I haven't started it yet" waits under its own heading and isn't one still to answer.
+    waiting = {fold(x.name): x.name for p in named for x in p.to_answer}
     kinds = [r["kind"] for r in open_rows]
     from_papers = max(len(waiting), kinds.count("unlogged_mention")) + kinds.count("proposed")
     # With nothing taken now, a line about a medicine that the list has as planned or stopped isn't one that it lacks.
@@ -870,7 +871,8 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         # a question about a paper's medicine line is asked on that paper's page, but for the naming of units that only this page has
         "reconcile": [_row(r, items, log, today) for r in open_rows
                       if r["kind"] not in reconcile.MENTION_KINDS or r.get("units_iu")],
-        "papers": [p for p in named if p.waiting], "papers_settled": [p for p in named if not p.waiting],
+        "papers": [p for p in named if p.to_answer], "papers_settled": [p for p in named if not p.waiting],
+        "papers_not_started": [p for p in named if p.waiting and not p.to_answer],
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),
         "undo_stops": {stop: {"item_id": k, "name": items[k]["name_entered"]} for k, stop in log.stops.items() if k in items},
         "typed": {},  # what a refused add form held

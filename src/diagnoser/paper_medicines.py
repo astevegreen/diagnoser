@@ -453,13 +453,14 @@ def papers(cache_db: Path | None, root: Path, profile: str, log: regimen.Log | N
 
 
 def waiting_mentions(conn: sqlite3.Connection, root: Path, profile: str) -> set[int]:
-    """The cache ids of the mentions whose line waits for an answer, for the reconciliation queue."""
-    return {m for p in read(conn, root, profile) for x in p.waiting for m in x.mentions}
+    """The cache ids of the mentions whose line waits for an answer, for the reconciliation queue. A line not started yet
+    (`Line.later`) waits for none."""
+    return {m for p in read(conn, root, profile) for x in p.to_answer for m in x.mentions}
 
 
 def waiting_count(conn: sqlite3.Connection, root: Path, profile: str) -> int:
-    """How many lines wait for an answer, over all papers."""
-    return sum(len(p.waiting) for p in read(conn, root, profile))
+    """How many lines wait for an answer, over all papers; a line not started yet isn't counted."""
+    return sum(len(p.to_answer) for p in read(conn, root, profile))
 
 
 # ---- the names ----------------------------------------------------------------------------------

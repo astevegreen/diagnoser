@@ -4,7 +4,7 @@
 {% block main_attrs %} class="wide"{% endblock %}
 {# After Verify: every medicine line of a paper beside the person's list (paper_medicines.py). The person says what each one is. #}
 {% block body %}
-{% set waiting = paper.waiting %}
+{% set waiting = paper.to_answer %}
 {% set later = waiting or step.behind %}
 {% set to_look_at = paper.gone | selectattr("stands") | list %}
 {% macro onward() -%}

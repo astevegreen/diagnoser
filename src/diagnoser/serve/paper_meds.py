@@ -101,7 +101,7 @@ def router(state, look_up_names) -> APIRouter:
         from diagnoser import review
 
         shown = [ctx["line"]] if "line" in ctx else step.paper.lines
-        others = [p for p in step.papers if p.waiting and p.doc_id != step.paper.doc_id]
+        others = [p for p in step.papers if p.to_answer and p.doc_id != step.paper.doc_id]
         skipped = step.log.files_skipped
         diagnoses = paper_diagnoses.path(profile, step.paper.doc_id) if paper_diagnoses.waits(state, cfg, profile, step.paper.doc_id) else ""
         return _render(
