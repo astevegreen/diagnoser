@@ -250,6 +250,8 @@ MESSAGES = {
     "med_planned": ("ok", "Planned dates saved. The item counts as current only inside them."),
     "med_plan_cleared": ("ok", "Planned dates taken away. The item counts as current until it is stopped."),
     "med_renamed": ("ok", "Name saved. Its history, dates and links stay with it."),
+    "med_name_fixed": ("ok", "Name put right. The earlier name no longer counts for warnings, marks or lookups; its history keeps both names."),
+    "med_name_fix_undone": ("ok", "Correction taken back. The entry has its earlier name again, and that name counts as before."),
     "rec_dismissed": ("ok", "Dismissed, with your reason kept."),
     "rec_confirmed": ("ok", "Confirmed: it is on the log, marked as taken from your records, and the suggestion is answered."),
     "units_iu_named": ("ok", "Saved: units and IU now count as the same for that ingredient, so its doses that differed only by them match."),
@@ -299,7 +301,8 @@ MESSAGES |= paper_medicines.MESSAGES | paper_diagnoses.MESSAGES | lab_marks.MESS
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
     for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-              "med_renamed", "med_stop_undone", "med_entry_undone", "rec_confirmed", "paper_added", "phone_mapped", "phone_mapped_once", "phone_added")
+              "med_renamed", "med_name_fixed", "med_name_fix_undone", "med_stop_undone", "med_entry_undone", "rec_confirmed", "paper_added",
+              "phone_mapped", "phone_mapped_once", "phone_added")
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _PICTURE_FIELD = re.compile(rf"pic-({DOC_ID})")
@@ -2738,6 +2741,16 @@ def create_app(state: ServeState) -> FastAPI:
         for many in ("items", "shown"):
             form[many] = [v for v in raw.getlist(many) if isinstance(v, str)]
         try:
+            if form.get("action") == "rename" and form.get("which") == "wrong" and form.get("confirmed") != "yes":
+                # the wrong medicine entered: the old and new name side by side, and what changes, before anything is saved
+                log = medications.load(cfg.data_root, profile)
+                item_id = str(form.get("item_id") or "")
+                if item_id not in log.items:
+                    raise UserError("that item isn't on this profile's log")
+                name = medications._new_name(cfg.data_root, profile, form, log, log.items[item_id])
+                return _render("medication_rename.html", headers={"Content-Security-Policy": SCRIPT_CSP}, mode=state.mode,
+                               nav=build_nav_context(state, request, cfg, profile), profile=profile,
+                               check=medications.rename_check(cfg.data_root, profile, item_id, name))
             msg = medications.act(cfg.data_root, profile, form, cfg.machine_id, cache_db=state.ctx.cache_db)
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
@@ -2766,7 +2779,7 @@ def create_app(state: ServeState) -> FastAPI:
             return _refilled(resp, cfg.data_root, f"/medications/{profile}", sent, fill=form.get("action") != "add")
         _refresh_form(state, cfg)
         _auto_rebuild(state, cfg)
-        if form.get("action") in ("add", "rename", "reconcile_confirm"):
+        if form.get("action") in ("add", "rename", "undo_rename", "reconcile_confirm"):
             _maybe_start_bg_med_lookup(state, cfg)
         if form.get("return_to") == "home":
             return RedirectResponse(f"/?profile={profile}&msg={msg}#dash-medications", status_code=303)

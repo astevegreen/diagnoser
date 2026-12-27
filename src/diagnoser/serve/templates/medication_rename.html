@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Put the name right · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/medications?profile={{ profile }}">← Medications</a></p>
+  <h1>Put the name right</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+<main>
+<section id="name-check">
+  <p>You said that the wrong medicine was entered. Check what changes, then save. Nothing is saved yet.</p>
+  <table class="compare">
+    <thead><tr><th scope="col"></th><th scope="col">Now</th><th scope="col">After saving</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Name</th><td>{{ check.old }}</td><td>{{ check.new }}</td></tr>
+      <tr><th scope="row">Counted as</th><td>{{ check.old_names | join(", ") }}</td><td>{{ check.new }} only</td></tr>
+    </tbody>
+  </table>
+  <p>Its dates, doses and links stay. The earlier name stops counting for warnings, for marks beside lab charts, for lookups and for what AI tools read. The new name has no drug code until the name lookup finds one.</p>
+  <h2>Warnings</h2>
+  {% if check.flags_stop %}<p>These warnings came from the earlier name and stop:</p>
+  <ul>{% for f in check.flags_stop %}<li>{{ f }}</li>{% endfor %}</ul>{% endif %}
+  {% if check.flags_start %}<p>These warnings come with the new name, as soon as you save:</p>
+  <ul>{% for f in check.flags_start %}<li>{{ f }}</li>{% endfor %}</ul>{% endif %}
+  {% if not check.flags_stop and not check.flags_start %}<p class="muted">No warning shown now changes.</p>{% endif %}
+  <h2>Marks beside lab charts</h2>
+  {% if check.marks_stop %}<p>These marks came from the earlier name and stop:</p>
+  <ul>{% for m in check.marks_stop %}<li>{{ m }}</li>{% endfor %}</ul>{% endif %}
+  {% if check.marks_start %}<p>These marks come with the new name:</p>
+  <ul>{% for m in check.marks_start %}<li>{{ m }}</li>{% endfor %}</ul>{% endif %}
+  {% if not check.marks_stop and not check.marks_start %}<p class="muted">No mark changes.</p>{% endif %}
+  <p>You can take this back later on Medications. The history keeps both names.</p>
+  <form method="post" action="/medications/{{ profile }}">
+    <input type="hidden" name="action" value="rename"><input type="hidden" name="item_id" value="{{ check.item_id }}">
+    <input type="hidden" name="which" value="wrong"><input type="hidden" name="confirmed" value="yes">
+    <input type="hidden" name="name" value="{{ check.new }}"><input type="hidden" name="seen" value="{{ check.seen }}">
+    <div class="form-actions">
+      <button type="submit" class="big">Save {{ check.new }} in place of {{ check.old }}</button>
+      <a class="btn-link secondary big" href="/medications?profile={{ profile }}">Go back without saving</a>
+    </div>
+  </form>
+</section>
+</main>
+{% endblock %}
