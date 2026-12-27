@@ -1021,9 +1021,9 @@ Owner decisions, none urgent:
 `ARCHITECTURE.md` marks each place where the code doesn't meet a rule yet with *Today*. The plan was agreed with Antigravity over agent-bridge.
 
 - [ ] **Delete Diagnoser's copy of a paper for good.** Decided 27 Dec 2026, the owner: hide by default, plus a buried, confirmed "Delete Diagnoser's copy for good" that deletes the paper's files in `staging/` and `verified/`, leaves `events/` as it is, and says plainly what stays outside Diagnoser. To settle when it is built, because the two folders aren't the only places inside Diagnoser that hold the paper:
-  - saved briefs in `exports/` can hold its pages, and a portal file is kept whole in `imports/`: delete these too, or name them on the page;
+  - saved briefs in `exports/` can hold its pages, recorded possibilities in `differentials/` can hold its results, and a portal file is kept whole in `imports/`: delete these too, or name them on the page;
   - the database holds its rows until the next update, and the log keeps what was typed about it;
-  - a paper that was moved keeps both people's files inside the other's copy (`not_mine`);
+  - a paper that was taken out or moved keeps the first person's files whole, in their own staging file (`not_mine`) and in the other person's (`moved_from`), and more than one deep after several moves;
   - its file is still in the person's folder, so the app must not offer to read it again;
   - backups, the original file and the synced folder's own bin are outside, and the page says so.
 - [ ] **Owner: fix names and formats before 1.0?** It is the cheapest time, since nobody else has records yet: the `verified/` folder, which also holds accepted papers; finding a row by its position when it has no key (`rowkey.py`); the order of `LATER`. Each needs a check of its own. Options: 1. (recommended) list what each would cost, then choose; 2. leave them.

@@ -111,7 +111,7 @@ Being a medical device is a non-goal. Whether these limits are enough once the a
 - A page runs no scripts unless it is on a short list. Charts have a policy of their own, for the chart library only.
 
 **5.7 No health words in an address, a title or a log.** Browsers and Windows keep those. *Today* some do:
-- a chart's title names the test, and its address holds the test's code or the diary's name;
+- a chart's title names the test, and its address holds the test's code, or the name of the measurement or diary;
 - a diary's address names it, `headache` or `bowel`;
 - the address after saving a home reading says which kind it was;
 - the gut microbiome page has the words in its address and its title.
