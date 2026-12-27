@@ -258,10 +258,11 @@
     {% for i in allergy.skin %}
     {% set when = i.day | day_words if i.day else skin_no_date %}
     <li><span><strong>{{ i.name }}</strong> <span class="muted">&middot; skin test positive: {{ when }}</span>
-      {% if i.added %}<br>Your answer: add it to my allergy list. It is on your allergy list.
+      {% if i.added and i.added.skin_test %}<br>Your answer: add it to my allergy list. It is on your allergy list.
+      {% elif i.added %}<br>It is on your allergy list.
       {% elif i.answer and i.answer.answer == "test" %}<br>Your answer: keep it as a test result only.
       {% elif i.answer %}<br>Your answer: not sure yet.{% endif %}</span>
-      {% if i.added or i.answer %}
+      {% if (i.added and i.added.skin_test) or (i.answer and not i.added) %}
       <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
         <input type="hidden" name="action" value="undo_skin_test">
         {% if i.added %}<input type="hidden" name="allergy" value="{{ i.added.id }}">{% else %}<input type="hidden" name="answer" value="{{ i.answer.id }}">{% endif %}

@@ -305,3 +305,14 @@ def test_the_full_brief_with_positive_skin_tests_stays_one_page_with_edge(bfx):
     assert "".join(skin_tests.HEADING.split()) in flat
     for i in range(6):
         assert f"Syntheticallergenextractwithalongprintedname{i}" in flat
+
+
+def test_an_allergy_typed_by_hand_isnt_shown_as_an_answer(page):
+    fx, client = page
+    _paper(fx, DUST)
+    run_rebuild(fx.ctx, fx.cfg)
+    _act(fx, "add", substance="Synthetic dust mite")
+    box = unescape(_box(client))
+    part = box.split('id="skin-tests"')[1]
+    assert "It is on your allergy list." in part and "Your answer" not in part and "undo_skin_test" not in part
+    assert "Synthetic dust mite (1 May 2025)" not in _printed(fx)

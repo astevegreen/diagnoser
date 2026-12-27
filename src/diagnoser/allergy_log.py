@@ -109,7 +109,7 @@ class Standing:
     pending: list[dict] = field(default_factory=list)  # each paper that isn't in the database yet: {"name", "doc_id", "waiting"}
     older: list = field(default_factory=list)  # what an older version imported, compared with its file (`older_imports.Import`)
     # Each positive skin test (`skin_tests.from_cache`) not on a paper's allergy list, with `answer` (or None) and `added`, the
-    # entry of `added` with its name (or None):
+    # entry of `added` with its name (or None). An entry typed under "Add an allergy" has no `skin_test`: no answer to undo here.
     skin: list[dict] = field(default_factory=list)
 
     @property
