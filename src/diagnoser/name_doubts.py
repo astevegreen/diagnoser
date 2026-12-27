@@ -21,7 +21,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from diagnoser import events, rxnorm, safety_drafts
-from diagnoser.medicine_lines import _USUAL_NAMES, _name_words, _plain, _usual
+from diagnoser.medicine_lines import _FORM, _UNITS, _USUAL_NAMES, _name_words, _plain, _usual
 from diagnoser.regimen import fold_name
 
 KEPT = "regimen_name_kept"
@@ -68,6 +68,23 @@ def close_to(word: str) -> str | None:
     return near[0] if len(near) == 1 else None
 
 
+_NOT_NAME = re.compile(rf"(?:{_FORM}|{'|'.join(p for p, _u in _UNITS)}|inhalers?|creams?|ointments?|gels?|solution|syrup|suspension|liquid|oral|orally|by|mouth|once|twice|daily|po)")
+
+
+def _bare(printed: str) -> str | None:
+    """A paper's line as a name to offer: its words up to the strength, form or anything after, as printed. None when the
+    line starts with no name (a strength first), so no dose ever goes into a name by one press."""
+    kept = []
+    for token in printed.split():
+        word = token.strip(".,;:()[]")
+        if not word or word[0].isdigit() or token[0] in "([" or _NOT_NAME.fullmatch(_plain(word)):
+            break
+        kept.append(word if token.endswith((",", ";", ":")) or token.startswith("(") else token.rstrip(".,;:"))
+        if token.endswith((",", ";", ":")):
+            break
+    return " ".join(kept) or None
+
+
 def _swap(name: str, word: str, usual: str) -> str:
     """The name with that word put as the usual name, its first letter's case kept."""
     def put(m: re.Match) -> str:
@@ -103,7 +120,7 @@ def doubts(root: Path, profile: str, items: dict[str, dict], papers: list | None
         for p, line in from_papers.get(item_id, ()):
             if ours and not ours & set(_name_words(line.name)):
                 why.append(f"Its paper{f' of {p.day}' if p.day else ''} says {line.name}.")
-                suggest = suggest or line.name
+                suggest = suggest or _bare(line.name)
                 break
         if item.get("kind") not in _NOT_LOOKED_UP and not any(_known_word(w) for w in words) and rxnorm.cached(root, name) == []:
             why.append("The name lookup found nothing for it.")

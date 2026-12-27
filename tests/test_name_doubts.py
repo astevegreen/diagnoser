@@ -114,7 +114,7 @@ def test_a_name_its_paper_has_in_other_words_is_asked_about(fx):
     line = SimpleNamespace(item_id=item["item_id"], waiting=False, status="answered", name="Quorbafen 20 mg")
     same = SimpleNamespace(item_id=item["item_id"], waiting=False, status="answered", name="Zindlemet tablets")
     got = name_doubts.doubts(fx.data_root, "pa", {item["item_id"]: item}, [SimpleNamespace(day="2026-01-02", lines=[line])])
-    assert got[item["item_id"]]["why"] == ["Its paper of 2026-01-02 says Quorbafen 20 mg."] and got[item["item_id"]]["suggest"] == "Quorbafen 20 mg"
+    assert got[item["item_id"]]["why"] == ["Its paper of 2026-01-02 says Quorbafen 20 mg."] and got[item["item_id"]]["suggest"] == "Quorbafen"
     assert name_doubts.doubts(fx.data_root, "pa", {item["item_id"]: item}, [SimpleNamespace(day=None, lines=[same])]) == {}
 
 
@@ -156,3 +156,25 @@ def test_the_page_asks_about_a_name_its_paper_has_otherwise_and_not_about_lines_
     monkeypatch.setattr(paper_medicines, "papers", lambda *_a, **_k: [paper])
     box = _shown(page)
     assert "Zindlemet : Its paper of 2026-01-02 says Quorbafen 20 mg." in box and "Blorvane" not in box
+
+
+@pytest.mark.parametrize("printed,name", [("Quorbafen 20 mg", "Quorbafen"), ("Quorbafen 20mg tablets once daily", "Quorbafen"), ("Quorbafen tablets 10 mg", "Quorbafen"),
+                                          ("Quorbafen Plus 5/1.25", "Quorbafen Plus"), ("Quorbafen, 1 at night", "Quorbafen"), ("Quorbafen (zindlemet) 40 mg", "Quorbafen"),
+                                          ("Quorbafen XL 50 mg", "Quorbafen XL"), ("Vitamin D3 1000 IU", "Vitamin D3"), ("Quorbafen inhaler 2 puffs", "Quorbafen"),
+                                          ("20 mg Quorbafen", None), (".5 mg Quorbafen", None), ("tablets", None)])
+def test_a_papers_name_is_offered_without_its_strength_or_form(printed, name):
+    assert name_doubts._bare(printed) == name
+
+
+def test_the_page_offers_a_papers_name_with_no_dose_and_no_name_when_none_can_be_told(fx, page, monkeypatch):
+    _add(page, "Zindlemet")
+    item = _id(fx, "Zindlemet")
+    line = SimpleNamespace(item_id=item, waiting=False, status="answered", name="Quorbafen 20 mg")
+    paper = SimpleNamespace(day="2026-01-02", lines=[line], to_answer=[], waiting=[], doc_id="d-1")
+    monkeypatch.setattr(paper_medicines, "papers", lambda *_a, **_k: [paper])
+    box = _shown(page)
+    assert "change the name to Quorbafen" in box and "change the name to Quorbafen 20" not in box and "see what changes with Quorbafen" in box
+    line.name = "20 mg Quorbafen"
+    box = _shown(page)
+    assert "Its paper of 2026-01-02 says 20 mg Quorbafen." in box and "Same medicine" not in box and "wrong medicine" not in box
+    assert "The name is right" in box and "Correct the name on its entry" in box
