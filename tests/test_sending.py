@@ -960,6 +960,23 @@ def test_ticking_keep_here_isnt_refused_for_texts_the_page_asked_about(home):
     assert home.staged()["record"]["notes"] and [r.text for r in home.fake.calls] == [None]
 
 
+def test_unticking_keep_here_on_an_open_page_sends_nothing(home):
+    """The page said the text stays here as a note; the box unticked before pressing the button doesn't send it."""
+    sending.set_authors(home.root, {home.note: "provider", home.key("digital"): "provider"})
+    page = home.client().get("/setup/run/extract?text_as_note=1").text
+    assert "nothing is sent until you have seen what would go" in page
+    f = {n: re.search(rf'name="{n}" value="([^"]*)"', page).group(1)
+         for n in ("shown_pages", "shown_files", "shown_second_model", "shown_note")}
+    shown = setup_page.parse_shown(f["shown_pages"], f["shown_second_model"], f["shown_files"], note=f["shown_note"])
+    with pytest.raises(setup_page.PagesChanged) as refused:
+        _action(home, shown=shown, text_as_note=False)
+    assert "was unticked since" in str(refused.value) and "text_as_note=1" not in refused.value.href
+    assert home.fake.calls == [] and not extract.is_staged(home.root, home.note)
+    _action(home, shown=shown, text_as_note=True)  # as the page said: the text stays here
+    assert home.staged()["record"]["notes"] and None in [r.text for r in home.fake.calls]
+    assert 'name="shown_note"' not in home.client().get("/setup/run/extract?text_as_note=").text
+
+
 # ---- the folder's remembered answer --------------------------------------------------------------------------------
 
 

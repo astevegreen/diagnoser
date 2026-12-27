@@ -26,7 +26,9 @@ Three steps, each its own function so tests can run them apart:
    - allergies, or, with none recorded, the person's own "no known allergies" with its date
      (`allergy_log.nka_words`), "not confirmed" while something may name one, and "not recorded"
      otherwise; and test-confirmed negatives (profile-wide `exclusions` with
-     `basis=test_result`, once that table exists);
+     `basis=test_result`, once that table exists). Apart from them, under their own words, the positive skin
+     tests that aren't on the allergy list (`skin_tests.py`; owner, 26 Dec 2026), whatever the person answered of them,
+     beside "NKA" too;
    - open possibilities: the hypotheses whose status is "considering" (PLAN M4), newest run first, each with its
      label and the refs its evidence cites for and against (`_possibilities`): a cited page or lines as the brief's
      own label (A1, A2, ...), a paper as "PubMed <PMID>", anything else as its evidence kind. No rationale and no
@@ -119,7 +121,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from diagnoser import allergy_log, allergy_words, diaries, history_form, ideas, issues, lab_partners, mark_ways, older_imports, papers_left, regimen
+from diagnoser import allergy_log, allergy_words, diaries, history_form, ideas, issues, lab_partners, mark_ways, older_imports, papers_left, regimen, skin_tests
 from diagnoser.agent_scrub import birth_date
 from diagnoser.checks import outside, range_ends_inside, range_in_another_unit
 from diagnoser.dates import day_words, local_day
@@ -874,14 +876,17 @@ def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
     return [row for _at, row in sorted(sorted(found.values(), key=lambda f: f[1]["name"].casefold()), key=lambda f: f[0], reverse=True)]
 
 
-def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int], said: allergy_log.Standing | None = None) -> dict:
+def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int], said: allergy_log.Standing | None = None,
+               agents: bool = False) -> dict:
     """Every recorded allergy, stated or only suspected (`_recorded`), each as recorded; only what says the same is one row (`_merged`).
     One that an older version imported prints as it stands now against its file (`older_imports.py`); `unchecked` says that such
     a file is gone, so an allergy in it may be missing here.
 
     `said` is what the person says on the page, from the event files, which stands in for the cache's copy of it.
     `none_known` is the day they said there are none, and only while nothing at all is recorded (`Standing.nka`).
-    `instead` is what every version prints after "Allergies: " when no row is listed."""
+    `instead` is what every version prints after "Allergies: " when no row is listed. `skin_tests` is the positive skin tests
+    that aren't on the list, each {"name", "day"}: test results, never allergies, whatever the person answered of them, so the
+    agents' version (`agents`, without a document's withheld rows) holds no answer but the list itself."""
     rows = _recorded(conn, profile, said is None, said.older if said is not None else ())
     if said is not None:
         rows += _listed([{"substance": a["substance"], "reaction": a["reaction"], "basis": "self"} for a in said.added])
@@ -889,6 +894,8 @@ def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: di
     out["none_known"] = said.none["date"] if said is not None and said.nka and not rows else None
     out["instead"] = allergy_log.nka_words(out["none_known"]) if out["none_known"] else MAY_BE_ONE if said is not None and said.maybe else NOT_RECORDED
     out["unchecked"] = said is not None and said.unchecked
+    out["skin_tests"] = [{"name": i["name"], "day": i["day"]} for i in skin_tests.not_listed(
+        skin_tests.from_cache(conn, profile, agents), (r["substance"] for r in out["rows"]))]
     negatives = []
     if _has_table(conn, "exclusions"):
         negatives = _rows(
@@ -1127,7 +1134,7 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
         "issues": _issues(conn, profile, limits),
         "labs": _labs(conn, profile, c("labs"), limits, view, agents),
         "medications": _medications(conn, profile, limits, open_reconciliation, today),
-        "allergies": _allergies(conn, profile, c("allergies"), limits, allergies),
+        "allergies": _allergies(conn, profile, c("allergies"), limits, allergies, agents),
         "possibilities": _possibilities(conn, profile, c("possibilities"), limits),
         "open_loops": _open_loops(conn, profile, today, closed, c("open_loops"), open_loops, limits),
     }
@@ -1169,6 +1176,8 @@ def _emptied(section: dict) -> dict:
         out["extras_more"] = 0
     if "needs_confirmation" in out:
         out["needs_confirmation"] = []
+    if "skin_tests" in out:
+        out["skin_tests"] = []
     if "none_known" in out:  # leaving the allergies out never says there are none
         out["none_known"], out["instead"], out["unchecked"] = None, NOT_RECORDED, False
     if "waiting" in out:
@@ -1204,6 +1213,7 @@ def _env() -> Environment:
     env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=True, trim_blocks=True, lstrip_blocks=True)
     env.filters["local_day"] = local_day  # a ruling's UTC stamp, printed as the day it was here
     env.filters["day_words"] = day_words  # "6 Mar 2027": a date in figures is read as another day where the order differs
+    env.globals["skin_heading"], env.globals["skin_no_date"] = skin_tests.HEADING, skin_tests.NO_DATE
     return env
 
 
@@ -1535,13 +1545,21 @@ def allergies_now(root: Path, cache_db: Path, profile: str) -> tuple[allergy_log
     from diagnoser.trends import open_cache
 
     papers: list[str] = []
+    skin: list[dict] = []
+    listed: list[str] = []
     older = older_imports.load(root, profile)
     if (conn := open_cache(cache_db)) is not None:
         try:
             papers = paper_allergies(conn, profile, older)
+            skin, listed = skin_now(conn, profile, older)
         finally:
             conn.close()
-    return allergy_log.standing(root, profile, bool(papers), older), papers
+    return allergy_log.standing(root, profile, bool(papers), older, skin, listed), papers
+
+
+def skin_now(conn: sqlite3.Connection, profile: str, older: Iterable[older_imports.Import] = ()) -> tuple[list[dict], list[str]]:
+    """(the positive skin tests, the names on the allergy list the documents make), for `allergy_log.standing`."""
+    return skin_tests.from_cache(conn, profile), [r["substance"] for r in _merged(_recorded(conn, profile, older=older))]
 
 
 def current(root: Path, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
@@ -1583,7 +1601,7 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
         open_rec = reconcile.open_count(conn, root, profile)
         if said is None:
             older = older_imports.load(root, profile)
-            said = allergy_log.standing(root, profile, bool(paper_allergies(conn, profile, older)), older)
+            said = allergy_log.standing(root, profile, bool(paper_allergies(conn, profile, older)), older, *skin_now(conn, profile, older))
         listed: list[dict] = []
 
         def loops(*args) -> list[dict]:

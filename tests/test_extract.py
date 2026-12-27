@@ -12,7 +12,7 @@ import httpx
 import pytest
 from conftest import confirm_settings
 
-from diagnoser import cli, extract, inventory
+from diagnoser import cli, extract, inventory, sending
 from diagnoser.checks import Check, check_flags, check_lab_rows
 from diagnoser.fixtures import PHONE, OWNER
 from diagnoser.inventory import sha256_file
@@ -188,6 +188,25 @@ def test_the_full_run_stages_recorded_documents_and_skips_the_rest(efx):
     assert "not a readable document" in rep.skipped
     for line in extract.summary(rep):
         assert ".pdf" not in line
+
+
+def test_a_paper_given_to_another_person_while_it_is_read_is_not_filed_under_the_first(efx):
+    nfd = _doc_id(efx, "nfd")
+
+    class Moving(FakeTranscriber):
+        def transcribe(self, request):
+            reply = super().transcribe(request)
+            path = efx.data_root / "private" / "inventory.json"  # the owner gives it to the other person while Gemini reads it
+            inv = inventory.Inventory.load_or_empty(path)
+            inv.entries[nfd].profile = "pb"
+            path.write_text(inv.to_json(), encoding="utf-8")
+            return reply
+
+    rep = extract.run_extract(efx.cfg, Moving({sha256_file(efx.files["nfd"]): RECORDINGS["nfd"]}), [nfd])
+    assert rep.staged == 0 and rep.skipped == {sending.MOVED_MEANWHILE: 1}
+    assert not extract.is_staged(efx.data_root, nfd)  # only the reply is kept, as a cache: nothing waits on Review
+    rep = extract.run_extract(efx.cfg, _fake(efx), [nfd])  # read again, it is filed under the person it was given to
+    assert rep.staged == 1 and _staged(efx, "nfd", "pb")["profile"] == "pb"
 
 
 def test_a_changed_or_missing_file_is_skipped(efx):
@@ -1016,10 +1035,11 @@ def test_the_page_says_first_what_was_not_read_and_the_one_way_to_go_on(efx):
     assert said.startswith(none + "The AI reader has reached its limit for now. Wait a few minutes, then try again. "
                            "If it says the same, try again tomorrow.") and stop.fix.href == "/setup/run/extract"
     said, stop = stopped(_api_error(503, "UNAVAILABLE"))
-    assert said.startswith(none + "The AI reader is too busy or isn't answering just now")
+    assert said.startswith(none + "The AI reader is too busy or isn't answering just now") and "charged" not in said  # it said no at once
     for answer in (_api_error(504, "DEADLINE_EXCEEDED"), httpx.ReadTimeout("synthetic")):
         said, stop = stopped(answer)
-        assert said.startswith(none + "The AI reader is too busy or isn't answering just now")
+        assert said.startswith(none + "The AI reader is too busy or isn't answering just now. Wait a while, then try again. "
+                               "A paper that was being read may be charged again. ")
     for answer in (httpx.ConnectError("synthetic"), httpx.ReadError("synthetic"), httpx.RemoteProtocolError("synthetic")):
         said, stop = stopped(answer)
         assert said.startswith(none + "This computer couldn't reach the AI reader over the internet, or the connection broke off. Check that the internet works, "

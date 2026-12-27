@@ -55,7 +55,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from diagnoser import diaries, genome_reports, home_readings, ideas, measurements, set_ranges
+from diagnoser import allergy_log, diaries, genome_reports, home_readings, ideas, measurements, set_ranges
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.scrub import MASK, Scrubber
@@ -183,14 +183,15 @@ CLEANED_BY = {("home_readings", "device"): home_readings.agent_device}
 # as NULL it would pass for a range of anyone, so the whole row stays out. The measurements of a pregnancy scan's
 # document would date the pregnancy; `rebuild` numbers them last, so the ids that are left have no gap.
 # A home reading typed on the page is read in `home_readings`; its events would say when it was saved, or that one was
-# removed. A diary isn't for agents at all (owner, 26 Dec 2026). The owner's pages read the cache itself, so the copy, not `rebuild`, closes the gap those events leave (`COPIED_AS`).
+# removed. A diary isn't for agents at all (owner, 26 Dec 2026). Nor is an answer to a positive skin test that adds nothing to the allergy list
+# (`allergy_log.SKIN_KINDS`): its event would say that, and when, one was given. The owner's pages read the cache itself, so the copy, not `rebuild`, closes the gap those events leave (`COPIED_AS`).
 # The text of a document an AI wrote can hold its guesses: all of it when the document was kept as a local note, which
 # "Read results from this" leaves in place beside the rows read. A section's name is the owner's to edit, so the author
 # alone decides.
 ROWS_LEFT_OUT = {
     "notes": f"doc_id IN (SELECT doc_id FROM documents WHERE authored_by = '{ideas.AI}')",
     "set_ranges": "pregnancy IS NOT NULL OR menopause IS NOT NULL", **dict.fromkeys(measurements.WITHHELD_TABLES, "withheld = 1"),
-    "events": f"""COALESCE(kind, '') IN ({", ".join(f"'{k}'" for k in (*home_readings.KINDS, *diaries.KINDS))})""",
+    "events": f"""COALESCE(kind, '') IN ({", ".join(f"'{k}'" for k in (*home_readings.KINDS, *diaries.KINDS, *allergy_log.SKIN_KINDS))})""",
 }
 # The SQL functions a query may call: an allowlist, because the scrubber sees only the final text. A function
 # that splits, joins, encodes or rewrites text (substr, group_concat(x, ''), hex, replace, char, printf, quote,

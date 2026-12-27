@@ -243,6 +243,49 @@
     {% endfor %}
   </ul>
   {% endif %}
+  {% if allergy.skin %}
+  <div id="skin-tests">
+  <h3>{{ skin_heading }}</h3>
+  <p>Your papers mark these skin test results positive. The brief and the large-print card list them under this heading, apart from your allergies, whatever you answer here.</p>
+  <p>For each one, choose:</p>
+  <ul class="dash-list">
+    <li><span><strong>Add it to my allergy list:</strong> it goes on your allergy list, and the brief prints it with your allergies instead.</span></li>
+    <li><span><strong>Keep it as a test result only:</strong> nothing is added, and you aren't asked about it again. The brief still lists it under this heading.</span></li>
+    <li><span><strong>Not sure yet:</strong> nothing is added, and you are asked again.</span></li>
+  </ul>
+  <p class="muted">You can undo each answer. A newer positive test of the same thing is asked about again.</p>
+  <ul class="dash-list">
+    {% for i in allergy.skin %}
+    {% set when = i.day | day_words if i.day else skin_no_date %}
+    <li><span><strong>{{ i.name }}</strong> <span class="muted">&middot; skin test positive: {{ when }}</span>
+      {% if i.added and i.added.skin_test %}<br>Your answer: add it to my allergy list. It is on your allergy list.
+      {% elif i.added %}<br>It is on your allergy list.
+      {% elif i.answer and i.answer.answer == "test" %}<br>Your answer: keep it as a test result only.
+      {% elif i.answer %}<br>Your answer: not sure yet.{% endif %}</span>
+      {% if (i.added and i.added.skin_test) or (i.answer and not i.added) %}
+      <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
+        <input type="hidden" name="action" value="undo_skin_test">
+        {% if i.added %}<input type="hidden" name="allergy" value="{{ i.added.id }}">{% else %}<input type="hidden" name="answer" value="{{ i.answer.id }}">{% endif %}
+        <button type="submit" class="secondary undo" aria-label="Undo your answer: {{ i.name }}">Undo</button>
+      </form>
+      {% endif %}
+      {% if not i.added and not (i.answer and i.answer.answer == "test") %}
+      <div class="setup-btn-row">
+        {% for answer, label in (("add", "Add it to my allergy list"), ("test", "Keep it as a test result only"), ("unsure", "Not sure yet")) if not (i.answer and i.answer.answer == answer) %}
+        <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
+          <input type="hidden" name="action" value="skin_test">
+          <input type="hidden" name="test" value="{{ i.key }}">
+          <input type="hidden" name="answer" value="{{ answer }}">
+          <button type="submit" class="secondary" aria-label="{{ label }}: {{ i.name }}">{{ label }}</button>
+        </form>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  </div>
+  {% endif %}
   <details{% if allergy.asks or allergy_typed %} open{% endif %}>
     <summary>Add an allergy</summary>
     <form method="post" action="/briefs/{{ profile }}/allergies">
