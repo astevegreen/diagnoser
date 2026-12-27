@@ -566,7 +566,8 @@ def stage(
         raise UserError(f"document {doc_id}: an identifier survived scrubbing ({', '.join(left)}); nothing staged")
     if reading is not None:
         reading.check_unchanged()
-    _still_theirs(staging_path.parents[2], doc_id, profile)
+    if staging_path.parent.parent.name == "staging":  # root/staging/<profile>/<doc_id>.json, as every caller builds it
+        _still_theirs(staging_path.parents[2], doc_id, profile)
     staging_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     return blanked

@@ -704,8 +704,14 @@ def recover_back(ctx: Context) -> tuple[str, str] | None:
                           f"finished now. The records you were using are in the folder \"{parked.name}\". Press Update database on Setup.")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, UserError, ConfigError):
         pass
+    try:  # which folder is which, when the plan can be read: the owner may have to put one name right by hand
+        named = (f" The records you were using went to \"{parked.name}\", and those you were going back to are in "
+                 f"\"{aside.name}\". If this message comes back, stop Diagnoser and make sure the folder you want to use is named "
+                 f"\"{root.name}\", and that the other keeps its \"set aside\" name.")
+    except NameError:
+        named = ""
     return "warn", (
         "Going back to records that were set aside was cut short, and Diagnoser couldn't tidy up after it. Nothing has been deleted: "
         "the folders next to the data folder with \"set aside\" in their name hold your records. Close other programs, then stop "
-        "Diagnoser and open it again."
+        "Diagnoser and open it again." + named
     )
