@@ -275,14 +275,6 @@ def may_be_pregnant(periods: Iterable[Mapping[str, Any]], day: str | date | None
         if start_first <= d and (end_last is None or d <= end_last):
             return True
     return False
-    for p in periods:
-        if p["variable"] != "pregnancy" or p["value"] not in PREGNANT:
-            continue
-        start_first, _, _, end_last = (p["start_first"], p["start_last"], p["end_first"], p["end_last"]) \
-            if "start_first" in p else period_bounds(p)
-        if start_first <= d and (end_last is None or d <= end_last):
-            return True
-    return False
 
 
 # ---- the range that applies ----------------------------------------------------------------------------------
