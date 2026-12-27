@@ -13,7 +13,7 @@ from contextlib import closing
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, issues, medications, rebuild, regimen, rxnorm, safety_drafts
+from diagnoser import events, issues, medications, rebuild, redflags, regimen, rxnorm, safety_drafts
 from diagnoser import safety_rules as sf
 from diagnoser.serve.app import ServeState, create_app
 
@@ -227,3 +227,51 @@ def test_the_check_shows_the_marks_beside_lab_charts_that_stop_and_start(fx):
     _fix(c, "Zindlemet")
     then = medications.rename_check(fx.data_root, "pa", MED, "Simvastatin")
     assert then["marks_start"] and then["marks_stop"] == []
+
+
+def _undo(c, fx):
+    fix = medications.last_fix(medications.load(fx.data_root, "pa").items[MED])
+    return _send(c, action="undo_rename", item_id=MED, rename_id=fix["id"])
+
+
+def test_taking_a_fix_back_drops_the_warning_only_the_corrected_name_raised(fx):
+    _rule(fx)
+    _entry(fx, "Zindlemet")
+    c = _client(fx)
+    _fix(c, "Ciprofloxacin")
+    assert _hits(fx) == ["sr-fq-start.start"]
+    assert _undo(c, fx).headers["location"].endswith("msg=med_name_fix_undone")
+    assert _hits(fx) == []
+
+
+@pytest.mark.parametrize("other,stays", [(None, False), (("Levofloxacin", "2026-01-06", None), True), (("Levofloxacin", "2024-01-06", "2024-02-01"), False)])
+def test_taking_a_fix_back_drops_a_check_in_warning_unless_another_medicine_taken_then_trips_it(fx, other, stays):
+    _put(fx, issues.REPORTED, "2025-12-01T12:00:00Z", issue_id=ISSUE, issue="Zindle")
+    _accept(fx, "sr-fq-tendon")
+    if other:
+        _other(fx, "it-00000000000000b2", *other)
+    _entry(fx, "Zindlemet")
+    _put(fx, issues.CHECKIN, "2026-01-08T12:00:00Z", issue_id=ISSUE, local_date="2026-01-08", signs=["tendon_new"])
+    c = _client(fx)
+    assert _hits(fx) == (["sr-fq-tendon.tendon"] if stays else [])
+    _fix(c, "Ciprofloxacin")
+    assert _hits(fx) == ["sr-fq-tendon.tendon"]
+    _undo(c, fx)
+    assert _hits(fx) == (["sr-fq-tendon.tendon"] if stays else [])
+
+
+def test_a_warning_both_names_raise_keeps_its_key_and_acknowledgement_through_fix_and_undo(fx):
+    _rule(fx)
+    _entry(fx, "Ciprofloxacin")
+    c = _client(fx)
+    (hit,) = issues.load(fx.data_root, "pa").open_hits("pa")
+    _put(fx, redflags.ACK, "2026-01-07T12:00:00Z", key=hit["key"])
+    book = issues.load(fx.data_root, "pa")
+    assert book.open_hits("pa") == [] and [h["key"] for h in book.hits] == [hit["key"]]
+    page, _r = _fix(c, "Levofloxacin")
+    assert "These warnings came from the earlier name and stop" not in page
+    book = issues.load(fx.data_root, "pa")
+    assert book.open_hits("pa") == [] and [h["key"] for h in book.hits] == [hit["key"]]
+    _undo(c, fx)
+    book = issues.load(fx.data_root, "pa")
+    assert book.open_hits("pa") == [] and [h["key"] for h in book.hits] == [hit["key"]]

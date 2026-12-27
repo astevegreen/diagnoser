@@ -440,10 +440,10 @@ class Book:
             self._reread_checkins(profile, item)
 
     def _drop_mistaken(self, profile, item: dict, before: dict) -> None:
-        """The entry was the wrong medicine (`regimen_item_renamed` with `wrong_medicine`): what a rule raised only because of
-        the names it had before goes, on its starts and on the check-ins. A rule that the new name, or another medicine on the
+        """The entry was the wrong medicine (`regimen_item_renamed` with `wrong_medicine`), or such a fix was taken back
+        (`undoes`): what a rule raised only because of the names it had before goes, on its starts and on the check-ins. A rule that the new name, or another medicine on the
         list may have been taken near the check-in's day, still trips stays, and so does every other banner. Taking the fix back
-        raises them again, with the same keys, so an acknowledgement still counts."""
+        raises the earlier name's again, with the same keys, so an acknowledgement still counts."""
         was = {**item, **before}
         checkins = {c["event_id"]: c for c in self._all_checkins(profile)}
 

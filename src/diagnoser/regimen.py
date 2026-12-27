@@ -745,6 +745,7 @@ class Log:
             undoes = ev.get("undoes")
             # changed in place: a start already read holds this same item (`issues.Book`)
             if undoes and last and last["id"] == undoes and last.get("wrong") and not last.get("undone") and undoes in self.name_fixes:
+                self.name_fixes[str(ev.get("id"))] = json.loads(json.dumps({k: item[k] for k in ("name_entered", "former_names", "mistaken_names", "rxcui_ingredients")}))
                 item.update(json.loads(json.dumps(self.name_fixes[undoes])))
                 last["undone"] = True
                 item["renames"].append(said | {"to": item["name_entered"], "undo": True})
@@ -771,11 +772,11 @@ class Log:
             raise Skip("not a regimen event")
 
     def wrong_fix(self, ev: dict) -> dict | None:
-        """The item's names just before `ev`, when `ev` was applied as a wrong-medicine fix (`issues.Book` drops the
-        warnings those names raised)."""
+        """The item's names just before `ev`, when `ev` was applied as a wrong-medicine fix or as the undo of one: those
+        names stop counting, so `issues.Book` drops the warnings only they raised."""
         item = self.items.get(str(ev.get("item_id")))
         last = item["renames"][-1] if item and item["renames"] else None
-        return self.name_fixes.get(str(ev.get("id"))) if last and last["id"] == ev.get("id") and last.get("wrong") else None
+        return self.name_fixes.get(str(ev.get("id"))) if last and last["id"] == ev.get("id") and (last.get("wrong") or last.get("undo")) else None
 
     @staticmethod
     def _not_before(current: dict, day: str | None, precision: str) -> None:
