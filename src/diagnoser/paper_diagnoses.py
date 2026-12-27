@@ -20,7 +20,8 @@ A line whose words are an issue's title, now or before, needs no answer (`same`)
 that was added or picked on another paper in the very same words needs none either (`carried`), while that issue is there. "Not now, or
 not mine" stays with its own paper: the next letter may say the same words of the person, not of their mother. A line that Review
 marked always waits. An issue added from words the paper no longer has is named (`gone`) until the person says that a line
-the paper has now is that issue, or closes it.
+the paper has now is that issue, or closes it. They say so on this paper: a line with the same words, answered with that issue on
+another letter, waits here all the same.
 
 Read from the files, so it is right before any Update database."""
 
@@ -48,6 +49,7 @@ ADD = "add"
 CHOICES = (LISTED, LEAVE, OPEN)
 _WORDS = ("label", "status", "onset", "icd10")
 NOT_CHECKED = "nobody has checked how this line was read"
+TO_REVIEW = "Correct it on Review"  # the page's button that opens the paper on Review again
 
 MESSAGES = {
     "dx_verified": ("ok", "Checked and saved. Next, the diagnoses on it."),
@@ -220,6 +222,11 @@ def marked(kept: dict) -> list[dict]:
     return out
 
 
+def here(said: str) -> str:
+    """Review's words about a line, for this page, which has no Drop box: they lead to Review, where the line can be dropped."""
+    return said.replace("tick Drop", f'tick its Drop box on Review ("{TO_REVIEW}", below)')
+
+
 def _add_marks(root: Path, profile: str, paper: Paper) -> None:
     """Put beside each line what Review doubted about those very words."""
     from diagnoser import review
@@ -231,7 +238,7 @@ def _add_marks(root: Path, profile: str, paper: Paper) -> None:
     except OSError:
         return
     for lid, kind in found:
-        said = review.CHECK_LABELS.get(kind, kind.replace("_", " "))
+        said = here(review.CHECK_LABELS.get(kind, kind.replace("_", " ")))
         for x in paper.lines:
             if x.id == lid and said not in x.marks:
                 x.marks.append(said)
@@ -299,7 +306,7 @@ def _load(root: Path, profile: str, book: issues.Book | None = None) -> tuple[li
                 continue  # only the person can say
             elif x.same:
                 x.state, x.issue = "same", x.same
-            elif a is None and x.id in elsewhere:
+            elif a is None and x.id in elsewhere and elsewhere[x.id]["issue_id"] not in lost:  # one added here and lost waits
                 a = elsewhere[x.id]
                 x.state, x.choice, x.issue = "carried", a["choice"], mine[a["issue_id"]]
         stand = {x.issue["issue_id"] for x in paper.lines if x.issue}

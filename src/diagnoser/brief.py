@@ -118,7 +118,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from diagnoser import allergy_log, allergy_words, diaries, history_form, ideas, issues, lab_partners, older_imports, papers_left, regimen
+from diagnoser import allergy_log, allergy_words, diaries, history_form, ideas, issues, lab_partners, mark_ways, older_imports, papers_left, regimen
 from diagnoser.agent_scrub import birth_date
 from diagnoser.checks import outside, range_ends_inside, range_in_another_unit
 from diagnoser.dates import day_words, local_day
@@ -198,7 +198,6 @@ ABNORMAL_FLAGS = frozenset({
 NORMAL_FLAGS = frozenset({"", "n", "neg", "nl", "wnl", "nr", "normal", "negative", "in range", "within range", "in normal range", "within normal range",
                           "within normal limits", "within reference range", "non-reactive", "non reactive", "nonreactive", "not detected"})
 _NO_FLAG = " .,:;()[]"  # a flag of nothing but these says nothing; "*", "!", "+" and "-" may be a lab's own mark
-_WAYS = {**dict.fromkeys(("h", "hh", "hu", "high", "critical high"), "high"), **dict.fromkeys(("l", "ll", "lu", "low", "critical low"), "low")}
 KIND = "brief"
 PDF, HTML, INPUT = "brief.pdf", "brief.html", "brief.json"
 
@@ -362,7 +361,9 @@ def _flag_words(flag: str | None) -> str:
 
 
 def _flagged(flag: str | None) -> bool:
-    return _flag_words(flag) in ABNORMAL_FLAGS
+    """Whether the lab marked the result abnormal: a word of `ABNORMAL_FLAGS`, or any mark that says high or low (`mark_ways`, the
+    list the marks on Home use too: "HHH", "↑", "Elevated")."""
+    return _flag_words(flag) in ABNORMAL_FLAGS or mark_ways.way(flag) is not None
 
 
 def _lab_flag(r: dict, added: bool) -> str:
@@ -411,8 +412,7 @@ def _inside(r: dict) -> bool:
 
 def _way(r: dict) -> str | None:
     """"high" or "low", as the lab's flag says it, else its printed range; None when neither tells ("Abnormal")."""
-    said = _flag_words(r["flag"])
-    return _WAYS.get(said) or {"H": "high", "L": "low"}.get(_outside(r) or "")
+    return mark_ways.way(r["flag"]) or {"H": "high", "L": "low"}.get(_outside(r) or "")
 
 
 def _value(r: dict) -> str:
