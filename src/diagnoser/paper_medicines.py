@@ -15,7 +15,11 @@ The answers:
 - `change`: "My dose changed": the whole new dose of an entry they pick. Its first start stays;
 - `stop`: "I stopped this": the stop of an entry they pick;
 - `listed`: "It's already on my list": nothing changes;
-- `leave`: "Leave my list as it is": nothing changes.
+- `leave`: "Leave my list as it is": nothing changes;
+- `later`: "I haven't started it yet" (owner, 26 Dec 2026): nothing changes, and the line keeps waiting, under a heading of its own
+  (`Line.later`). "Leave my list as it is" for all of a paper's lines, or for all papers, passes over it, so the plan isn't forgotten;
+  only the line's own answers settle it. An older version reads no answer with this `choice`, so the line simply waits there, and
+  nothing is written for the older version's question about it, which stays open.
 
 **Lines** are the rows of `record_med_mentions`, so a clinic paper, a note and a health-record (FHIR) import go the same
 way. Lines of one paper with the same words, dose, directions and place are one line, counted. A line is known by a hash of those
@@ -76,7 +80,8 @@ from diagnoser.rxnorm import fold
 
 KEY = "paper_line"
 # choice -> the reconciliation action an older version reads (reconcile.ACTIONS)
-CHOICES = {"now": "add", "change": "link", "stop": "link", "listed": "link", "leave": "dismiss"}
+CHOICES = {"now": "add", "change": "link", "stop": "link", "listed": "link", "leave": "dismiss", "later": "dismiss"}
+SETTLE_NOTHING = ("listed", "leave", "later")  # the answers that change nothing on the list
 NOT_SURE = "not sure"  # the answer to "How often?" that leaves it out
 _NO_DOSE = medications._dose_text({})
 _REASON = "answered with the paper's medicine lines"
@@ -89,13 +94,14 @@ MESSAGES = {
     "paper_stopped": ("ok", "Saved. It is off your list of what you take now, and kept under Past medications."),
     "paper_listed": ("ok", "Saved. Your list stays as it is."),
     "paper_left": ("ok", "Saved. Your list stays as it is."),
+    "paper_later": ("ok", "Saved. The line waits under Not started yet, and your list stays as it is. Answer it when you start."),
     "papers_left": ("ok", "Saved. Your list stays as it is, and those papers are settled."),
     "papers_some": ("warn", "Saved for some of the lines, and your list stays as it is. The others were settled already, or their paper was changed since or can't be found now."),
     "papers_none": ("warn", "Nothing was saved: those lines were settled already, or their paper was changed since or can't be found now."),
     "papers_cut": ("warn", "Not finished: the computer couldn't save this just now, and this paper's medicines can't be found now. Some of its lines may be saved already."),
     "paper_gone": ("warn", "That press saved nothing, because this paper's medicines can't be found now. Your list below is as it stands."),
 }
-_SAVED = {"now": "paper_added", "change": "paper_changed", "stop": "paper_stopped", "listed": "paper_listed", "leave": "paper_left"}
+_SAVED = {"now": "paper_added", "change": "paper_changed", "stop": "paper_stopped", "listed": "paper_listed", "leave": "paper_left", "later": "paper_later"}
 _SINCE = "your list, the paper or the day has changed since that page was shown; this is what the button would save now, so look at it again before you press it"
 _SINCE_PICK = "your list or the paper has changed since that page was shown; look at it again, then press the button"
 _HALF = "the computer couldn't save this just now, so some of these lines may be saved already; answer the lines that still wait below"
@@ -153,6 +159,7 @@ class Line:
     places: list[tuple[int, int]] = field(default_factory=list)  # a text's (first, last) lines
     marks: list[str] = field(default_factory=list)  # what Review doubted about these words
     did: str = ""  # what was changed on the list from it
+    later: bool = False  # waiting, answered "I haven't started it yet"
 
     @property
     def key(self) -> str:
@@ -165,7 +172,7 @@ class Line:
     @property
     def again(self) -> bool:
         """Whether it can be answered (again): an answer that changed the list is put right on Medications."""
-        return self.status != "answered" or self.choice in ("listed", "leave")
+        return self.status != "answered" or self.choice in SETTLE_NOTHING
 
 
 @dataclass
@@ -192,6 +199,11 @@ class Paper:
         return [x for x in self.lines if x.waiting]
 
     @property
+    def to_answer(self) -> list[Line]:
+        """The waiting lines less those not started yet: what "Leave my list as it is" for them all is about."""
+        return [x for x in self.lines if x.waiting and not x.later]
+
+    @property
     def images(self) -> bool:
         """Whether it has pages to show."""
         return self.kind != "fhir" and self.kind not in LINE_KINDS
@@ -207,6 +219,9 @@ class Paper:
     @property
     def same(self) -> list[Line]:
         return [x for x in self.lines if x.status == "same"]
+
+
+TOOK_BEFORE, NEVER_TAKEN = "Taken before", "Never taken: its start was taken back"  # the groups "I take this now" offers
 
 
 def _squash(text) -> str:
@@ -366,6 +381,8 @@ def _settle(conn: sqlite3.Connection, root: Path, profile: str, mine: _List, lin
             line.seen, line.answered = str(ev.get("id") or ""), ev
             if (ev["key"], ev.get("confirms")) in undone:
                 ev = None  # what it changed was taken back: it waits, and a page from before that is refused by `seen`
+        if ev is not None and ev["choice"] == "later":
+            line.choice, ev = "later", None  # still waits; `later` once nothing else settles it
         if ev is not None:
             line.status, line.choice, line.item_id = "answered", ev["choice"], ev.get("item_id")
         line.did = "; ".join(did for did, _ts in changed.get(line.key, ()))
@@ -380,12 +397,13 @@ def _settle(conn: sqlite3.Connection, root: Path, profile: str, mine: _List, lin
             line.status = "before"
         if line.status in ("same", "carried") and (line.marks or line.cut):
             line.status, line.hint = _WAITING, line.status
+        line.later = line.waiting and line.choice == "later"
 
 
 def _still_holds(ev: dict | None, mine: _List, touched: dict[str, str]) -> bool:
     """Whether an answer to the same words on another paper still says how the list stands: it named an entry, nothing was logged
     on that entry since, and the entry is still taken (or, for a stop, isn't)."""
-    if ev is None or ev["choice"] == "leave" or ev.get("item_id") not in mine.items:
+    if ev is None or ev["choice"] in ("leave", "later") or ev.get("item_id") not in mine.items:
         return False
     if touched.get(ev["item_id"], "") > str(ev.get("ts", "")):
         return False
@@ -648,8 +666,10 @@ class Step:
 
     def pick(self, line: Line, do: str) -> list[tuple[str, list[dict]]]:
         """The entries a form offers, those with the line's name first: [(heading, entries)]."""
-        if do == "now":  # one taken before, under this name
-            groups = [("", [e for e in self.alike(line) if not e["open"] and not (e["waits"] and e["waits"][0] == "stop")])]
+        if do == "now":  # one taken before, under this name; one whose every start was taken back never was, so it has its own heading
+            offered = [e for e in self.alike(line) if not e["open"] and not (e["waits"] and e["waits"][0] == "stop")]
+            groups = [(TOOK_BEFORE, [e for e in offered if e["item_id"] not in self.log.withdrawn]),
+                      (NEVER_TAKEN, [e for e in offered if e["item_id"] in self.log.withdrawn])]
         else:
             first = self.alike(line)
             offered = [e for e in self._sorted(self.entries.values()) if e["open"] or do == "listed"]
@@ -834,6 +854,8 @@ def _seal(step: Step, line: Line, made: Plan) -> Plan:
 def _one_press(step: Step, line: Line, do: str, item_id: str | None) -> Plan:
     if do == "leave":
         return _seal(step, line, Plan("leave", "paper_left", "Leave my list as it is"))
+    if do == "later":
+        return _seal(step, line, Plan("later", "paper_later", "I haven't started it yet"))
     e = _chosen(step, {"item_id": item_id}, do)
     return _seal(step, line, Plan("listed", "paper_listed", f"It is {entry_text(e)}", item_id=e["item_id"]))
 
@@ -851,7 +873,7 @@ def ready(step: Step, line: Line, form: dict) -> None:
 def plan(root: Path, profile: str, step: Step, line: Line, form: dict) -> Plan:
     """Check a form and say what it would save; writes nothing. Raises UserError with a reason the page shows."""
     do = form.get("do")
-    if do in ("leave", "listed"):
+    if do in SETTLE_NOTHING:
         return _one_press(step, line, do, form.get("item_id"))
     if do == "now":
         made = _plan_now(root, profile, step, line, form)
@@ -965,7 +987,7 @@ def save(cache_db: Path | None, root: Path, profile: str, machine: str, doc_id: 
             return _SAVED[line.choice]  # the same page sent twice: it is saved, and the list still holds it
         ready(now, line, form)
         done = [ev for ev in _standing(mine, now.log) if ev.get("reconciles") == line.key and str(ev.get("ts", "")) > str((line.answered or {}).get("ts", ""))]
-        if done and do not in ("listed", "leave"):
+        if done and do not in SETTLE_NOTHING:
             return _finish(cache_db, root, profile, machine, now, line, form, sent, mine, done)
         made = plan(root, profile, now, line, form)
         if made.shown != form.get("shown"):
@@ -979,7 +1001,7 @@ def save(cache_db: Path | None, root: Path, profile: str, machine: str, doc_id: 
 
 def _held(line: Line, mine: list[dict], sent: str) -> bool:
     """Whether nothing was logged since on the entry that an answer changed."""
-    if line.choice in ("listed", "leave"):
+    if line.choice in SETTLE_NOTHING:
         return True
     last = next((ev for ev in reversed(mine) if ev.get("item_id") == line.item_id), None)
     return last is not None and last.get("confirms") == sent
@@ -1029,7 +1051,7 @@ def leave_all(cache_db: Path | None, root: Path, profile: str, machine: str, sho
         if log.files_skipped:
             raise UserError(f"{events.files_said(log.files_skipped)} just now; reload the page in a moment, then try again")
         asked = [p for p in papers(cache_db, root, profile, log) if any(d == p.doc_id for d, _ in shown)]
-        found = [(x, None) for p in asked if not _behind(cache_db, root, profile, p) for x in p.waiting if (x.doc_id, x.id) in shown]
+        found = [(x, None) for p in asked if not _behind(cache_db, root, profile, p) for x in p.to_answer if (x.doc_id, x.id) in shown]
         _answer(cache_db, root, profile, machine, found, "leave")
         return "papers_none" if not found else "papers_left" if len(found) == len(shown) else "papers_some"
 
@@ -1042,7 +1064,7 @@ def _answer(cache_db: Path | None, root: Path, profile: str, machine: str, found
     asked = _open_questions(cache_db, root, profile)
     try:
         for line, item_id in found:
-            for ev in _old_questions(cache_db, root, profile, line, do, asked)(item_id):
+            for ev in _old_questions(cache_db, root, profile, line, do, asked)(item_id) if do != "later" else ():  # its question stays open
                 events.append(root, profile, machine, ev | {"ts": ts})
             events.append(root, profile, machine, events.new(reconcile.ANSWERED, ts, key=line.key, action=CHOICES[do], choice=do, item_id=item_id, confirms=sent))
     except OSError as exc:

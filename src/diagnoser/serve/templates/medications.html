@@ -212,7 +212,7 @@
     <ul class="med-list">
       {% for c in current %}
       <li id="med-{{ c.item.item_id }}">{% if files_skipped %}<strong>{{ c.item.name_entered }}</strong>{% else %}<input type="hidden" name="shown" value="{{ c.shown }}"><label><input type="checkbox" name="items" value="{{ c.item.item_id }}" checked> <strong>{{ c.item.name_entered }}</strong></label>{% endif %}
-        <span class="muted">{{ kinds[c.item.kind] }}{% if c.item.form_route %}, {{ c.item.form_route }}{% endif %}</span>: <span class="tabular">{{ c.dose }}</span>, since {{ c.since | day_words }}{% if c.until %}, until {{ c.until | day_words }}{% endif %}
+        <span class="muted">{{ kinds[c.item.kind] }}{% if c.item.form_route %}, {{ c.item.form_route }}{% endif %}</span>: <span class="tabular">{{ c.dose }}</span>, since {{ c.since | day_words }}{% if c.until %}, until {{ c.until | day_words }}{% endif %}{% if c.taking_since %}; taking it since {{ c.taking_since | day_words }}{% endif %}
         {% if c.waits %}{{ waits_text(c.waits) }}{% endif %}
         {% if c.plan %}<br><span class="muted">Planned dates: {{ plan_text(c.plan) }}</span>{% endif %}</li>
       {% endfor %}
@@ -323,7 +323,7 @@
   <details class="more-fields"><summary>Don’t want to go through them all?</summary>
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="papers_leave">
-      <input type="hidden" name="lines" value="{% for p in papers %}{% for x in p.waiting %}{{ p.doc_id }}:{{ x.id }} {% endfor %}{% endfor %}">
+      <input type="hidden" name="lines" value="{% for p in papers %}{% for x in p.to_answer %}{{ p.doc_id }}:{{ x.id }} {% endfor %}{% endfor %}">
       <p>If your list is right as it is, settle all {{ papers | length }} papers at once. You can still open a paper’s lines from here before you do.</p>
       <button type="submit" class="secondary">Leave my list as it is for all {{ papers | length }} papers</button>
     </form>

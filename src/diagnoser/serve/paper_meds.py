@@ -188,7 +188,7 @@ def router(state, look_up_names) -> APIRouter:
         if cfg is None:
             return step
         do = form.get("do", "")
-        saving = form.get("step") == "save" or do in ("listed", "leave")
+        saving = form.get("step") == "save" or do in paper_medicines.SETTLE_NOTHING
         root = cfg.data_root
         try:
             line = step.line(line_id)
@@ -209,7 +209,7 @@ def router(state, look_up_names) -> APIRouter:
         except paper_medicines.Again as exc:
             return form_page(request, cfg, profile, step, line, do, form, 422, exc=exc, made=exc.made)
         except (UserError, OSError) as exc:
-            if do == "leave":
+            if do in ("leave", "later"):
                 return lines(request, cfg, profile, step, 422, exc=exc)
             return form_page(request, cfg, profile, step, line, do, medications.shown_again(root, form), 422, exc=exc)
         if do in ("now", "change", "stop"):

@@ -630,7 +630,7 @@ def test_one_letter_that_changes_five_medicines(home):
     assert "3 lines to answer" in page and "2 answered and saved." in page and "What you have changed so far" in page
     assert "Aaa: off your list, stopped 28 Feb 2026" in page
     assert "Ccc: 50 mg three times a day from 28 Feb 2026. Before that, 100 mg three times a day" in page
-    assert "Go back and leave this line for later" in c.get(f"{_url(five)}?do=now").text
+    assert "Go back and pick “I haven’t started it yet”" in c.get(f"{_url(five)}?do=now").text
     _answer(c, two, do="stop", item_id=ids[1], day="paper")
     _answer(c, four, do="change", item_id=ids[3], dose_amount="100", dose_unit="mg", frequency="four times a day", day="paper")
     _answer(c, five, do="now", name="Eee", item_kind="rx", frequency="once a day", day="today")
@@ -1615,3 +1615,103 @@ def test_a_paper_taken_out_takes_its_lines_along_and_brings_them_back_as_they_we
     not_mine.put_back(home.data_root, "pa", PAPER, "desktop")
     _build(home)
     assert _step(home).paper == before
+
+
+# ---- small things on Medications (follow-ups, 26 Dec 2026) ----------------------------------------
+
+
+def test_a_failed_leave_for_several_papers_doesnt_say_that_something_typed_is_kept(home, monkeypatch):
+    for doc_id, day in ((PAPER, "2026-02-28"), (OTHER, "2025-02-28")):
+        _write(home, doc_id, {"name_raw": "Metformin", "dose_raw": "850 mg", "context": "med_list"}, day=day)
+    c = _client(_build(home))
+    lines = re.search(r'name="lines" value="([^"]+)"', c.get("/medications").text).group(1)
+    real, calls = events.append, []
+
+    def failing(root, profile, machine, ev):
+        calls.append(ev)
+        if len(calls) == 2:
+            raise OSError("the disk is full")
+        return real(root, profile, machine, ev)
+
+    monkeypatch.setattr(events, "append", failing)
+    r = _post(c, "/medications/pa", action="papers_leave", lines=lines)
+    assert r.status_code == 422 and "some of these lines may be saved already" in _text(r.text)
+    assert "What you typed is still here" not in r.text and "What you typed is still there" not in r.text
+
+
+def test_an_empty_list_names_a_paper_medicine_that_is_stopped_as_such(home):
+    _item(home, MET, "Metformin")
+    _put(home, regimen.STOPPED, "2026-01-02T10:00:00Z", item_id=MET, date="2026-01-20", precision="day")
+    _write(home, PAPER, {"name_raw": "Metformin", "dose_raw": "850 mg", "context": "med_list"}, {"name_raw": "Lisinopril", "context": "med_list"})
+    c = _client(_build(home))
+    said = "your papers name 1 medicine that is not on this list yet, and 1 medicine that is on this list only as planned or stopped"
+    assert medications.page_model(home.data_root, "pa", cache_db=home.ctx.cache_db)["unlisted"] == said
+    assert said in _text(c.get("/medications").text) and said in _text(c.get("/?profile=pa").text)
+    assert medications.unlisted_said(2) == "your papers name 2 medicines that are not on this list yet"
+    assert medications.unlisted_said(1, 1) == "your papers name 1 medicine that is on this list only as planned or stopped"
+
+
+def test_a_medicine_whose_start_was_taken_back_isnt_offered_as_one_taken_before(home):
+    _item(home, MET, "Metformin")
+    c = _client(home)
+    _take_back(c, home, MET)
+    line = _one(home)
+    form = _text(c.get(f"{_url(line)}?do=now").text)
+    assert "Is it one you took before?" not in form and "One you took before" not in form
+    assert "Is it one already on your list?" in form and "Yes: Metformin" in form
+    _item(home, MET2, "Metformin ER", start="2025-01-05")
+    _put(home, regimen.STOPPED, "2026-01-02T10:00:00Z", item_id=MET2, date="2025-06-01", precision="day")
+    form = _text(c.get(f"{_url(line)}?do=now").text)
+    assert "Is it one already on your list?" in form and "Taken before" in form and "Never taken: its start was taken back" in form
+
+
+def _later(c, line, doc_id=PAPER):
+    page = c.get(f"/review/pa/{doc_id}/medicines").text
+    form = next(f for f in re.findall(r"<form.*?</form>", page, re.S) if f'action="{_url(line)}"' in f and 'name="do" value="later"' in f)
+    fields = {k: html.unescape(v) for k, v in re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)">', form)}
+    r = _post(c, _url(line), **fields)
+    assert r.status_code == 303 and r.headers["location"].endswith("msg=paper_later"), r.text
+    return fields
+
+
+def test_a_line_not_started_yet_waits_under_its_own_heading_and_isnt_left_with_the_others(home):
+    for doc_id, day in ((PAPER, "2026-02-28"), (OTHER, "2025-02-28")):
+        _write(home, doc_id, {"name_raw": "Examplecillin", "dose_raw": "5 mg", "context": "med_list"},
+               {"name_raw": "Metformin", "dose_raw": "850 mg", "context": "med_list"}, day=day)
+    c, was = _client(_build(home)), _list(home)
+    later = next(x for x in _step(home).paper.waiting if x.name == "Examplecillin")
+    fields = _later(c, later)
+    assert _post(c, _url(later), **fields).headers["location"].endswith("msg=paper_later")  # the same press twice
+    (ev,) = [ev for ev in _events(home, reconcile.ANSWERED) if ev.get("choice") == "later"]
+    assert ev["action"] in reconcile.ACTIONS and ev["key"] == later.key  # nothing for an older version's question
+    assert [ev for ev in _events(home, reconcile.ANSWERED) if ev.get(paper_medicines.KEY)] == []
+    step = _step(home)
+    assert [(x.name, x.waiting, x.later) for x in step.paper.lines] == [("Examplecillin", True, True), ("Metformin", True, False)]
+    page = _text(c.get(f"/review/pa/{PAPER}/medicines").text)
+    assert "Not started yet" in page and page.count("I haven’t started it yet") == 1  # offered on the other line only
+    assert "Leave my list as it is for these" not in page  # one line is left to answer
+    lines = re.search(r'name="lines" value="([^"]+)"', c.get("/medications").text).group(1).split()
+    assert f"{PAPER}:{later.id}" not in lines and len(lines) == 3
+    r = _post(c, "/medications/pa", action="papers_leave", lines=" ".join([*lines, f"{PAPER}:{later.id}"]))
+    assert r.status_code == 303
+    assert [(x.name, x.status, x.later) for x in _step(home).paper.lines] == [("Examplecillin", "waiting", True), ("Metformin", "answered", False)]
+    assert _list(home) == was
+    _press(c, _step(home).paper.waiting[0], "leave")  # its own answer settles it
+    assert _step(home).paper.waiting == []
+
+
+def test_an_older_version_reads_a_line_not_started_yet_as_waiting(home):
+    _write(home, PAPER, {"name_raw": "Examplecillin", "dose_raw": "5 mg", "context": "med_list"})
+    c = _client(_build(home))
+    (line,) = _step(home).paper.waiting
+    _later(c, line)
+    # an older version knows no `later` choice, so it skips the answer: the line is waiting there, as it is here
+    old = dict(paper_medicines.CHOICES)
+    del old["later"]
+    real = paper_medicines.CHOICES
+    try:
+        paper_medicines.CHOICES = old
+        (x,) = _step(home).paper.lines
+        assert x.waiting and not x.later
+    finally:
+        paper_medicines.CHOICES = real
