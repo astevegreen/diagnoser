@@ -572,7 +572,7 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
     # The set view lists what the printed one does (9b.7), so a result outside the set range alone is only counted. Its verdicts are
     # this call's: the agents' ones (`for_agents`) when `agents`, so no count of theirs follows a pregnancy or menopause period.
     out["outside_set"] = outside_set_line(sum(r["set_status"] in ("above", "below") and not (_flagged(r["flag"]) or _outside(r))
-                                              for r in latest)) if set_view else None
+                                              for r in latest)) if set_view and SET_VIEW_LISTS == "printed" else None
     out["range_sources"] = [{"key": f"S{i}", "body": b, "document": d, "year": y, "changed": c}
                             for i, (b, d, y, c) in enumerate(sources, 1)]
     return out

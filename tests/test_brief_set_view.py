@@ -630,3 +630,8 @@ def test_a_saved_set_view_brief_shows_agents_their_version_only(fx, words, run, 
     brief.render(fx.cfg, fx.ctx.cache_db, "pa", TODAY)  # the last render of the day wins: printed again
     b = _shown(fx, run, TODAY)
     assert b["range_view"] == "printed" and OWNER not in json.dumps(b) and "Guide" not in json.dumps(b)
+
+
+def test_the_two_headings_say_what_their_sections_hold():
+    assert brief.TITLES["allergies"] == "Allergies, and conditions ruled out by a test"
+    assert brief.TITLES["possibilities"] == "Possible causes to discuss"
