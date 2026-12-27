@@ -72,6 +72,7 @@ _WHY = {
     CONFLICT: "but what is known about this document's dates doesn't agree",
     PERSON: "as a person said for this document",
 }
+SAID_HERE = "as you said on this page"  # the order picked on the page, before Verify keeps it
 
 _NUMBERS_RE = re.compile(r"(?<![A-Za-z0-9])([0-9]{1,2})([/.-])([0-9]{1,2})\2((?:19|20)[0-9]{2}|[0-9]{2})(?:(?=T[0-9])|(?![A-Za-z0-9]|\2[0-9]))")
 _YEAR_FIRST_RE = re.compile(r"(?<![0-9A-Za-z])((?:19|20)[0-9]{2})([/-])([0-9]{1,2})\2([0-9]{1,2})(?:(?=T[0-9])|(?![0-9A-Za-z]))")
@@ -482,19 +483,28 @@ def again(root: Path, profile: str, staging: dict, known: list[tuple[str, str, s
     return None if now == was else reread(staging, now["order"]) | {"date_order": now}
 
 
+UNREADABLE, CHANGED = "unreadable", "changed"  # why an order doesn't stand (`standing`)
+
+
 def stands(root: Path, profile: str, staging: dict) -> bool:
     """Whether a document's order would be decided the same way right now, asked before anything of it is read automatically.
 
     Another reason for the same order is no change. No while any file of the person can't be read: it may prove that the lab prints the other order. What a person said of
     this very document always stands."""
+    return not standing(root, profile, staging)
+
+
+def standing(root: Path, profile: str, staging: dict) -> str:
+    """Why a document's order doesn't stand (`stands`): `UNREADABLE` when a file of the person can't be read, `CHANGED`
+    when it would be decided otherwise now; "" when it stands."""
     fact = staging.get("date_order")
     if not isinstance(fact, dict) or fact.get("basis") == PERSON:
-        return True
+        return ""
     try:
         now = again(root, profile, staging, _known(root, profile, all_of_it=True))
     except (OSError, ValueError):
-        return False
-    return now is None or all(now["date_order"][k] == fact.get(k) for k in ("order", "hold"))
+        return UNREADABLE
+    return "" if now is None or all(now["date_order"][k] == fact.get(k) for k in ("order", "hold")) else CHANGED
 
 
 def rework(root: Path, profile: str, lifted: list[str] | None = None) -> int:
@@ -757,7 +767,7 @@ def how(staging: dict, printed: str | None, said: bool = False) -> str:
     if fact is None or got is None or got.first == got.second:
         return ""
     words = f", {_WORDS[fact['order']]}"
-    return f"{words}, {_WHY[PERSON if said else fact['basis']]}" if got.either else words
+    return f"{words}, {SAID_HERE if said else _WHY[fact['basis']]}" if got.either else words
 
 
 def shown(staging: dict, said: bool = False) -> dict | None:
@@ -771,7 +781,7 @@ def shown(staging: dict, said: bool = False) -> dict | None:
     apart = sum((_place(staging["record"], r) or {}).get(r.get("field")) != r.get("iso") for r in either)
     return {
         "apart": apart, "standing": len(either) - apart,
-        "order": order, "words": _WORDS[order], "why": _WHY[PERSON if said else fact["basis"]],
+        "order": order, "words": _WORDS[order], "why": SAID_HERE if said else _WHY[fact["basis"]],
         "other": OTHER[order], "other_words": _WORDS[OTHER[order]], "said": said, "unsure": bool(fact.get("hold")) and not said,
         "examples": [{"printed": r["printed"], "now": r["iso"], "other": read(r["table"], r["printed"], OTHER[order], _on(staging))[0]} for r in either[:1]],
     }

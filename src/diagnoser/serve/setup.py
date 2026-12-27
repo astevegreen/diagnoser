@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import backup, cli, extract, gates, inventory, keystore, long_texts, review, sending, setup_page, transcribe
+from diagnoser import backup, cli, date_settle, extract, gates, inventory, keystore, long_texts, review, sending, setup_page, transcribe
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.records import AUTHORS
@@ -355,6 +355,11 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         cfg.auto_read_digital_labs = enabled
         state.ctx.save(cfg)
         if cfg.data_root is not None:
+            if enabled:  # what waited only because it was off is decided on again, with no model asked
+                try:
+                    date_settle.decide_again(cfg.data_root, cfg)
+                except OSError as exc:
+                    state.log(exc)
             await _refresh_database(cfg, "Setting saved")
         msg_code = "auto_read_off"
         if enabled:

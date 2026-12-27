@@ -1210,6 +1210,9 @@ def run_reading_test_action(state: Any, cfg: MachineConfig, transcriber, *, seco
             said += " So the second model isn't used."
     if not cfg.auto_read_digital_labs:
         return said + (" Auto-read is off; you can turn it on under Auto-read on Setup." if result.passed else " Every result still waits in Review.")
+    if result.passed:  # reports that waited only for a model that passes are decided on again, with no model asked
+        with contextlib.suppress(OSError):
+            date_settle.decide_again(cfg.data_root, cfg)
     try:  # the verdict decides which values already read count
         rebuild.run_rebuild(state.ctx, cfg)
     except (UserError, OSError, sqlite3.DatabaseError) as exc:

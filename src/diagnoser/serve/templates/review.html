@@ -66,8 +66,7 @@
     {% if text_lines is not none and converted %}
     <p class="muted">The text of a {{ converted.what }}, line by line, as it was read. A table row is one line, its cells split by <code>|</code>; <code>^</code> marks a raised number.</p>
     {% if converted.left_out %}<p class="banner warn">Left out: {{ converted.left_out }}. Check the original if something is missing here.</p>{% endif %}
-    <div class="raw-view"><pre class="numbered">{% for line in text_lines %}{{ "%4d" | format(loop.index) }}  {{ line | highlight_redacted }}
-{% endfor %}</pre></div>
+    <div class="raw-view"><pre class="numbered">{% for line in text_lines %}<span class="nl">{{ "%4d" | format(loop.index) }}  {{ line | highlight_redacted }}</span>{% endfor %}</pre></div>
     {% elif text_lines is not none %}
     <div class="doc-pane-tabs">
       <input type="radio" id="tab-formatted" name="doc-view-tab" class="tab-radio visually-hidden" checked>
@@ -75,8 +74,7 @@
       <input type="radio" id="tab-raw" name="doc-view-tab" class="tab-radio visually-hidden">
       <label for="tab-raw" class="tab-label">Raw numbered lines</label>
       <div class="tab-panel md-view">{{ rendered_markdown }}</div>
-      <div class="tab-panel raw-view"><pre class="numbered">{% for line in text_lines %}{{ "%4d" | format(loop.index) }}  {{ line | highlight_redacted }}
-{% endfor %}</pre></div>
+      <div class="tab-panel raw-view"><pre class="numbered">{% for line in text_lines %}<span class="nl">{{ "%4d" | format(loop.index) }}  {{ line | highlight_redacted }}</span>{% endfor %}</pre></div>
     </div>
     {% else %}
     <p class="banner warn">{{ source_issue | linked }}</p>
@@ -491,18 +489,18 @@
     <section class="mask-box" aria-label="Mask this everywhere">
       <h2>Mask this everywhere</h2>
       <p class="muted">See a name, ID, phone number, address or email here that should be hidden? Add it to {{ profile | person(nav) }}'s privacy list. Diagnoser then hides it in every paper it has read, checked or not, and from AI tools that read your records. Your own files stay as they are, and scans, photos and clinic PDFs still go to Google's Gemini reader with it.</p>
-      <form method="post" action="/review/{{ profile }}/{{ doc_id }}/mask" class="mask-form">
-        <input type="hidden" name="drawn_from" value="{{ drawn_from }}">
+      {# Its boxes and button belong to the review form, so what was typed in the rows is posted with them and kept. #}
+      <div class="mask-form">
         <div class="pair">
-          <label>Text to mask <input type="text" name="term" autocomplete="off" spellcheck="false" writingsuggestions="false" required minlength="2"{% if mask_term %} value="{{ mask_term }}"{% endif %}></label>
-          <label>Kind <select name="field">
+          <label>Text to mask <input type="text" name="term" form="review-form" autocomplete="off" spellcheck="false" writingsuggestions="false"{% if mask_term %} value="{{ mask_term }}"{% endif %}></label>
+          <label>Kind <select name="field" form="review-form">
             {% for value, label in (("names", "Name"), ("identifiers", "ID number"), ("phones", "Phone number"), ("addresses", "Address"), ("emails", "Email address")) %}
             <option value="{{ value }}"{% if mask_field | default("") == value %} selected{% endif %}>{{ label }}</option>
             {% endfor %}
           </select></label>
         </div>
-        <button type="submit" class="secondary">Mask this everywhere</button>
-      </form>
+        <button type="submit" name="action" value="mask" form="review-form" formaction="/review/{{ profile }}/{{ doc_id }}/mask" formnovalidate class="secondary">Mask this everywhere</button>
+      </div>
     </section>
     {% endif %}
   </section>
