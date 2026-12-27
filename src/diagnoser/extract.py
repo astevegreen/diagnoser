@@ -1791,7 +1791,7 @@ def run_extract(
     second_transcriber: Transcriber | None = None,
     promised: dict[str, str] | None = None,
     again: bool = False,
-    waiting: bool = True,
+    decide_waiting: bool = True,
 ) -> ExtractReport:
     """Extract the given documents (again, if already staged), or every inventoried one not yet staged or verified.
 
@@ -1801,7 +1801,7 @@ def run_extract(
     `promised` holds the run to the documents a page named, each going as it said (Batch); `again` sends the ones among them
     whose earlier reply couldn't be used.
     `second_transcriber` is the owner's second model; it is used only once it and `transcriber` have passed the reading test.
-    `waiting`: first decide again on the reports that waited for a reason that may have gone (`date_settle.decide_again`),
+    `decide_waiting`: first decide again on the reports that waited for a reason that may have gone (`date_settle.decide_again`),
     with no model asked; they count as read automatically.
     """
     from diagnoser import date_settle
@@ -1809,7 +1809,7 @@ def run_extract(
     root = cfg.data_root
     engine = engine or make_engine()
     rep = ExtractReport()
-    if waiting and (doc_ids is None or promised is not None):  # a run the owner started, not one for named documents
+    if decide_waiting and (doc_ids is None or promised is not None):  # a run the owner started, not one for named documents
         rep.auto_read += len(date_settle.decide_again(root, cfg))
     batch = Batch(cfg, transcriber.model if transcriber is not None else None, doc_ids,
                   text_as_note=text_as_note, file_types=file_types, limit=limit, reading=reading, promised=promised, again=again)
@@ -1968,7 +1968,7 @@ def redo_from_kept(cfg, doc_id: str, model: str) -> bool:
         return False
     if entry is None or entry.source_kind != DIGITAL or any(kind not in (DIGITAL, BLANK) for kind in entry.page_kinds or ()):
         return False
-    rep = run_extract(cfg, KeptReplies(model), [doc_id], engine=_NoOcr(), waiting=False)
+    rep = run_extract(cfg, KeptReplies(model), [doc_id], engine=_NoOcr(), decide_waiting=False)
     return rep.staged == 1 and not rep.skipped and not rep.unanswered
 
 

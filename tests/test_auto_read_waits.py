@@ -85,6 +85,21 @@ def test_settled_before_the_model_passed_is_decided_again_when_it_passes(held):
     assert date_settle.decide_again(held.root, held.fx.cfg) == [held.doc]
 
 
+def test_a_passed_reading_test_decides_again_on_what_waited_for_it(held, monkeypatch):
+    import types
+
+    from diagnoser import reading_testset, setup_page
+
+    _unqualified(held)
+    assert _save(held) == [] and _waits(held) == date_settle.NOT_QUALIFIED
+    verdict = types.SimpleNamespace(model="fake", prompt_version=PROMPT_VERSION, checks_version=trust.CHECKS_VERSION, passed=True,
+                                    silent_errors=[], caught_errors=[], false_alarms=[], second_model="", reason="It passed.")
+    monkeypatch.setattr(reading_testset, "qualify_transcriber", lambda *_a, **_k: types.SimpleNamespace(first_alone=lambda: verdict))
+    monkeypatch.setattr(setup_page.rebuild, "run_rebuild", lambda *_a, **_k: None)
+    setup_page.run_reading_test_action(types.SimpleNamespace(ctx=held.fx.ctx), held.fx.cfg, types.SimpleNamespace(model="fake"))
+    assert held.verified(held.doc)["reading"] and held.staged(held.doc)["status"] == "auto_read"
+
+
 def test_a_reason_goes_when_the_report_is_read_again(held):
     _off(held)
     _save(held)

@@ -230,6 +230,25 @@ def test_a_switch_on_a_report_checked_before_a_name_was_listed_keeps_the_order_t
     assert _day(rec) == MARCH and rec["date_order_basis"] == "person"
 
 
+def test_a_switch_waits_when_the_new_check_asks_whose_paper_it_is(held, monkeypatch):
+    """The person gave the order only: a doubt the new check raises about whose paper it is still waits for a person."""
+    from diagnoser import whose_paper
+
+    _name_listed_since(held)
+    redo = extract.redo_from_kept
+
+    def doubted(cfg, doc_id, model):
+        done = redo(cfg, doc_id, model)
+        staging = held.staged(doc_id)  # the page now prints a birth date that isn't this person's
+        staging[whose_paper.FIELD] = {"why": [whose_paper.BIRTH_DATE], "like": [], "key": "k"}
+        review.staging_path(held.root, "pa", doc_id).write_text(json.dumps(staging), encoding="utf-8")
+        return done
+
+    monkeypatch.setattr(extract, "redo_from_kept", doubted)
+    assert date_settle.switch(held.root, "pa", held.doc, DAY_FIRST, held.fx.cfg) == []
+    assert held.verified(held.doc) is None and held.staged(held.doc)["status"] == "staged"
+
+
 @pytest.mark.parametrize("why", ["changed", "gone", "no reply"])
 def test_a_report_that_cant_be_checked_again_waits_and_says_why(held, why):
     _name_listed_since(held)

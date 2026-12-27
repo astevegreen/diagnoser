@@ -123,7 +123,8 @@ def waits(staging: dict) -> str:
 
 def switch(root: Path, profile: str, doc_id: str, order: str, cfg) -> list[str]:
     """A person said the order of a held document and nothing else about it. Returns the documents read automatically
-    because of it, this one first; none when it still needs a person, and then nothing is written."""
+    because of it, this one first; none when it still needs a person. Then the order isn't written, though a document
+    checked again from its file (`_decide`) keeps its new checks."""
     staging = _waiting(root, profile, doc_id)
     fact = staging.get("date_order") if staging else None
     if not isinstance(fact, dict) or not fact.get("hold") or order not in date_order.ORDERS:
@@ -150,7 +151,7 @@ def decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None = No
     order a person gave; it is written only when the answer is yes. Without it, why the document still waits is kept in
     its file (`note`) when Review would show no reason otherwise."""
     why: list[str] = []
-    done = _decide(root, profile, doc_id, cfg, staging, why)
+    done = _decide(root, profile, doc_id, cfg, staging, why, redone=False)
     if not done and staging is None and cfg is not None and why != [_KEPT]:
         note(root, profile, doc_id, why[-1] if why else None)
     return done
@@ -159,7 +160,7 @@ def decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None = No
 _KEPT = ""  # what `_decide` says when the run that checked the document again kept why it waits
 
 
-def _decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None, why: list[str]) -> bool:
+def _decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None, why: list[str], *, redone: bool) -> bool:
     from diagnoser import extract, review, trust, whose_paper
     from diagnoser.contract import PROMPT_VERSION
     from diagnoser.errors import UserError
@@ -193,6 +194,8 @@ def _decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None, wh
         # A birth date or a name the page was never checked for, or a check its version didn't make: all are made again
         # from the original file and the reply kept for it, and that run decides for itself.
         if staging.get("checked_with") != known_people(root) or not extract.all_checks_ran(staging):
+            if redone:  # checked again from its file a moment ago, and still not with today's names: a person looks
+                return False
             if not extract.redo_from_kept(cfg, doc_id, model):
                 why.append(NOT_RECHECKED)
                 return False
@@ -204,9 +207,9 @@ def _decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None, wh
                 why.append(_KEPT)  # that run decided, and kept why it waits
                 return False
             said = date_order.reread(fresh, staging["date_order"]["order"])  # the order the person gave, onto the new checks
-            staging = now = said | {"date_order": said["date_order"] | {"basis": date_order.PERSON, "hold": False}}
-            if staging.get("checked_with") != known_people(root) or not extract.all_checks_ran(staging) or not _dates_moved_together(staging):
-                return False
+            said |= {"date_order": said["date_order"] | {"basis": date_order.PERSON, "hold": False}}
+            # Every gate again, on the file as it was just checked: whose paper it may be among them.
+            return _decide(root, profile, doc_id, cfg, said, why, redone=True)
         if not trust.is_qualified(trust.load_qualifications(root), reader=READER, model=model, prompt_version=PROMPT_VERSION,
                                   checks_version=trust.CHECKS_VERSION):
             why.append(NOT_QUALIFIED)
