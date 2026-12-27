@@ -164,7 +164,8 @@ class Desk:
         seat = self.seat  # a zoomed page has fewer, larger pixels of its own in a picture of the same size
         self.context = self.browser.new_context(
             viewport={"width": round(seat.width / seat.zoom), "height": round(seat.height / seat.zoom)},
-            device_scale_factor=seat.zoom, accept_downloads=True)
+            device_scale_factor=seat.zoom, accept_downloads=True,
+            storage_state=str(self.world.browser_state) if self.world.browser_state.is_file() else None)
         self.context.add_init_script(_PRINT_JS)
         self.context.route("**/*", self._route)
         self.context.on("page", self._new_page)
@@ -240,8 +241,16 @@ class Desk:
         while self.saving and self.pages and time.monotonic() < end:
             self.pages[0].wait_for_timeout(200)
 
+    def _keep_browser(self) -> None:
+        """The browser's cookies and saved settings stay with the practice machine, so text size, appearance and a hidden
+        tour card are still there at the next visit; the person picked is a session cookie and isn't kept. A cookie with no end date is dropped, as a browser drops it."""
+        if self.context is not None:
+            state = self.context.storage_state()
+            state["cookies"] = [c for c in state["cookies"] if c.get("expires", -1) != -1]  # a real browser drops the rest when it closes
+            self.world.browser_state.write_text(json.dumps(state), encoding="utf-8")
+
     def close(self) -> None:
-        for end in (lambda: self.browser and self.browser.close(), lambda: self.play and self.play.stop()):
+        for end in (self._keep_browser, lambda: self.browser and self.browser.close(), lambda: self.play and self.play.stop()):
             try:
                 end()
             except Exception:

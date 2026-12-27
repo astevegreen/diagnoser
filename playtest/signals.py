@@ -194,6 +194,8 @@ def _slips(paper: Paper, day: date):
     if paper.range_read:
         test, wrong = paper.range_read
         yield "range", test, printed[test][3], wrong
+    if paper.unit_left:
+        yield "unit left blank", paper.unit_left, printed[paper.unit_left][2], ""
     if paper.left_out:
         yield "row", paper.left_out, printed[paper.left_out][1], ""
 
@@ -243,6 +245,10 @@ def _outcome(paper: Paper, what: str, test: str, printed: str, read_as: str, rec
         held = [_bounds(r.get("ref_text")) for _, _, r in mine]
         return ("accepted" if _bounds(read_as) in held else "caught" if _bounds(printed) in held
                 else "changed" if held else "left out")
+    if what == "unit left blank":  # the unit as it stands on the row, or none
+        same = {"uiu/ml": "miu/l", "\u00b5iu/ml": "miu/l", "mu/l": "miu/l"}  # the same unit, spelled another way
+        held = {same.get(u, u) for u in ((r.get("unit_raw") or "").strip().lower().replace(" ", "") for _, _, r in mine)}
+        return "caught" if same.get(printed.lower(), printed.lower()) in held else "accepted" if "" in held else "changed" if held else "left out"
     values = [v for _, v, _ in mine]
     return "accepted" if _number(read_as) in values else "caught" if _number(printed) in values else "left out"
 
@@ -258,7 +264,7 @@ def _marks_seen(out: Path | None, upto: int) -> dict[str, list[dict]]:
 
 def misreads(world: World, upto: int, out: Path | None = None) -> list[dict]:
     """For each planted mistake: `caught` (put right), `accepted` (now in the record as read; for a row the reader left
-    out, confirmed without it), `changed` (a range that is now neither), `left out` (the paper is confirmed with neither
+    out, confirmed without it), `changed` (a range or unit that is now neither), `left out` (the paper is confirmed with neither
     value) or `not confirmed`. `marked` says whether the app pointed at it on the page the tester saw, in the words of `said`;
     it is None when the paper's page was never open, or without the person's folder of the round (`out`)."""
     from diagnoser.inventory import doc_id_for

@@ -6,6 +6,8 @@ sometimes does; whether the person catches it on the review screen is the round'
 - `misread`: a wrong value, which the app's checks mark as a row to check;
 - `left_out`: a row that never comes back, whose printed line Review quotes as not read (`diagnoser.left_out`);
 - `range_read`: a range read wider than printed, which marks its row;
+- `unit_left`: a unit the reader leaves blank, which the app doesn't mark (`KNOWN_GAPS`), so a round shows whether a person
+  notices one alone (a flag left blank is marked when the value is outside its range);
 - `swapped`: two rows with each other's values; `unit_read`: a wrong unit; `year_off`: the year before the printed one;
 - `missed_allergy`: an allergy that is printed and never comes back;
 - `med_slips`: a medicine read wrongly: another `strength`, a dose `time` dropped, a stop read as a `start`, or an
@@ -70,6 +72,7 @@ class Paper:
     swapped: tuple[str, str] | None = None  # two tests that get each other's value
     unit_read: tuple[str, str] | None = None  # (test, the wrong unit)
     year_off: bool = False
+    unit_left: str = ""  # the test whose printed unit the reader leaves blank
     allergies: tuple[tuple[str, str, str], ...] = ()  # (substance, reaction, severity), printed in `text`
     missed_allergy: str = ""  # the substance the reader doesn't return
     med_slips: tuple[tuple[str, str, str], ...] = ()  # (medicine as in `named`, kind, what the reader gives instead)
@@ -86,6 +89,7 @@ EXPECTED = {
     "stranger": "say that the paper prints somebody else's name", "copy": "keep one of the two, or count the results once",
     "strength": "say that this strength isn't printed beside the medicine", "time": "say that a printed dose time wasn't read",
     "start": "say that the paper prints this medicine as stopped", "extra dose": "quote the printed line as not read",
+    "unit left blank": "say nothing yet: no check covers a unit left blank, so only the person can notice it",
 }
 
 
@@ -107,7 +111,7 @@ PAPERS: dict[str, Paper] = {
         ("Hemoglobin", "14.1", "g/dL", "13.5-17.5", ""), ("MCV", "84", "fL", "80-100", ""),
         ("Ferritin", "46", "ng/mL", "30-400", ""))),
     "thyroid_1": Paper("Thyroid.pdf", "Laboratory report", (
-        ("TSH", "5.8", "mIU/L", "0.4-4.0", "H"), ("Free T4", "0.9", "ng/dL", "0.8-1.8", ""))),
+        ("TSH", "5.8", "mIU/L", "0.4-4.0", "H"), ("Free T4", "0.9", "ng/dL", "0.8-1.8", "")), unit_left="TSH"),
     "thyroid_2": Paper("Thyroid follow-up.pdf", "Laboratory report", (
         ("TSH", "0.2", "mIU/L", "0.4-4.0", "L"), ("Free T4", "1.7", "ng/dL", "0.8-1.8", "")), misread=("TSH", "2.0")),
     "a1c_1": Paper("HbA1c and kidney.pdf", "Laboratory report", (
@@ -882,7 +886,7 @@ def reply(paper: Paper, person: Person, day: date) -> dict:
     if paper.rows:
         out["lab_results"] = [
             {"page": page_of(f"{n}   {v}"), "analyte": n, "value": wrong.get(n, v), "collected_at": on}
-            | ({"unit": units.get(n, u)} if u else {})
+            | ({"unit": units.get(n, u)} if u and n != paper.unit_left else {})
             | ({"ref_range": ranges.get(n, r)} if r else {})
             | ({"flag": f} if f else {})
             for n, v, u, r, f in paper.rows if n != paper.left_out
