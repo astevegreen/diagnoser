@@ -106,7 +106,8 @@ def test_one_cancelled_before_its_first_planned_day_was_never_taken(fx, start, v
     _planned(fx, start=start)
     _stop(fx, value)
     assert _is_never_taken(fx)
-    assert _history(fx) == [("5 mg", True, medications._when(value, _of(value)["precision"]), "not needed")]
+    said = medications._when(value, _of(value)["precision"]) if value else "before the first planned day"  # not "date unknown"
+    assert _history(fx) == [("5 mg", True, said, "not needed")]
 
 
 @pytest.mark.parametrize("value", [CANCELLED, *COARSE])

@@ -380,12 +380,14 @@ def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key:
 
     Each event is its own append, so a failure can leave only some of them: the ones already written for this key
     name the item, and the retry adds the rest to it. What the owner has logged on the item since stands: then only
-    the answer is left to write."""
-    from diagnoser import reconcile
+    the answer is left to write. A retry whose fields differ from what the first try wrote is refused, as a paper's
+    medicine line refuses one: the first try's dose and dates would stand while the page said the new ones were saved.
+    An entry taken back on the page since doesn't count as written (`paper_medicines._standing`)."""
+    from diagnoser import paper_medicines, reconcile
     from diagnoser.phone import fold
 
     written = [ev for _, ev in events.read(root, regimen.EVENT_KINDS, profile)]
-    done = [ev for ev in written if ev.get("reconciles") == key]
+    done = paper_medicines._standing([ev for ev in written if ev.get("reconciles") == key], log)
     item_id = (done or evs)[0]["item_id"]
     if done:
         begun = log.items[item_id]["name_entered"] if item_id in log.items else "another medicine"
@@ -394,6 +396,10 @@ def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key:
         if not same:
             raise UserError(f"an earlier try at this question already went to {begun}; send it again for that item, "
                             "or dismiss the question and log the rest with the forms above")
+        first = {ev["kind"]: ev for ev in done}
+        if any(ev["kind"] in first and _said_in(ev) != _said_in(first[ev["kind"]]) for ev in evs):
+            raise UserError(f"an earlier try at this question was cut short after it saved part of it on {begun}, with what that form said then; "
+                            f"look at {begun} on the list, correct it with the forms above if it needs it, then dismiss the question")
         last = [ev for ev in written if ev.get("item_id") == item_id][-1]
         kinds = {regimen.ADDED, *(ev["kind"] for ev in done)}
         evs = [ev | {"item_id": item_id} for ev in evs if ev["kind"] not in kinds] if last in done else []
@@ -402,6 +408,16 @@ def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key:
         if done and done[-1].get("save_id"):
             ev["save_id"] = done[-1]["save_id"]
     _write(root, log, profile, machine, evs, after=(events.new(reconcile.ANSWERED, key=key, action=action, item_id=item_id),))
+
+
+_OWN_FIELDS = ("id", "ts", "save_id", "reconciles", "item_id", "local_date", "name")
+
+
+def _said_in(ev: dict) -> dict:
+    """What a form said in one entry, less what each save makes up for itself; a name as the phone matches it."""
+    from diagnoser.phone import fold
+
+    return {k: v for k, v in ev.items() if k not in _OWN_FIELDS} | ({"name": fold(ev["name"])} if "name" in ev else {})
 
 
 def _open_flags(root: Path, profile: str) -> set[str]:
@@ -512,8 +528,15 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         day, precision = _date(form, "date", "today")
         stop_reason = _text(form, "stop_reason")
         _refuse_identifiers(root, [stop_reason])
+        side_effect = form.get("side_effect") == "yes"
+        if not side_effect and _cancels_plan(log, item_id, day, precision):
+            if (day, precision) != (date.today().isoformat(), "day"):  # a date the person typed would be lost, so it isn't saved
+                raise UserError(f"this medicine's first planned day is {log.open[item_id]['start_date']}, so a stop dated before it "
+                                "can't keep its own date: it is saved without one, as a plan stopped before it began. "
+                                "To stop it that way, leave the date as today's and save again")
+            day, precision = None, "unknown"  # the day it was saved (`local_date`) says that it came before the first planned day
         ev = events.new(regimen.STOPPED, item_id=item_id, date=day, precision=precision,
-                        stop_reason=stop_reason, side_effect=form.get("side_effect") == "yes")
+                        stop_reason=stop_reason, side_effect=side_effect)
         _write(root, log, profile, machine, [ev])
         return "med_stopped"
     if action == "undo_stop":
@@ -534,13 +557,24 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         now = seen["current"]  # a confirmation is saved only about the list the owner saw
         if set(form.get("shown", [])) != {c["shown"] for c in now}:
             raise UserError("the list isn't the one the page you confirmed from showed; check the list, then confirm it again")
-        if not now and (why := _not_empty_yet(seen["from_papers"], seen["unsure"])):
+        if not now and (why := _not_empty_yet(seen["from_papers"], seen["unsure"], seen["unlisted"])):
             raise UserError(why)
         ticked = sorted({c["item"]["item_id"] for c in now} & set(form.get("items", [])))
         ev = events.new(regimen.CONFIRMED, date=today, items=ticked)
         _write(root, log, profile, machine, [ev])
         return "med_confirmed"
     raise UserError("unknown action")
+
+
+def _cancels_plan(log: regimen.Log, item_id: str, day: str | None, precision: str) -> bool:
+    """Whether a stop dated before the item's start cancels a plan that never began: the start is the first planned day, as the add
+    form saves it when no start date is given, and nothing was entered on the course since. The log refuses a stop dated before its
+    start, on every version, so such a stop is saved undated: its saving day (`regimen.no_later`) tells that no planned day was reached.
+    """
+    current, course = log.open.get(item_id), log.course(item_id)
+    plan = log.plans.get(current["course"], ()) if current else ()
+    return bool(plan) and len(course) == 1 and current["start_precision"] == "day" and current["start_date"] == plan[0][0] \
+        and regimen.bounds(day, precision)[1] < current["start_date"]
 
 
 def _rename(root: Path, profile: str, form: dict, machine: str, log: regimen.Log, item: dict) -> str:
@@ -715,22 +749,29 @@ def _shown(item_id: str, dose: str, since: str) -> str:
 
 
 
-def unlisted_said(n: int) -> str:
-    """Why an empty list isn't offered as "nothing is being taken": the person's papers name medicines it lacks."""
-    return f"your papers name {n} medicine{'' if n == 1 else 's'} that {'is' if n == 1 else 'are'} not on this list yet"
+def unlisted_said(n: int, listed: int = 0) -> str:
+    """Why an empty list isn't offered as "nothing is being taken": the person's papers name medicines it lacks, or, `listed` of
+    them, that it has only as planned or stopped."""
+    def many(k: int) -> str:
+        return f"{k} medicine{'' if k == 1 else 's'} that {'is' if k == 1 else 'are'}"
+
+    listed = min(listed, n)
+    said = [f"{many(n - listed)} not on this list yet" if n > listed else "", f"{many(listed)} on this list only as planned or stopped" if listed else ""]
+    return "your papers name " + ", and ".join(x for x in said if x)
 
 
-def _not_empty_yet(from_papers: int, unsure: str) -> str:
-    return (f"{unlisted_said(from_papers)}. Answer each one on Medications, under Medicines your papers name or Differences to sort out, then confirm the list" if from_papers else unsure)
+def _not_empty_yet(from_papers: int, unsure: str, unlisted: str = "") -> str:
+    return (f"{unlisted or unlisted_said(from_papers)}. Answer each one on Medications, under Medicines your papers name or Differences to sort out, "
+            "then confirm the list" if from_papers else unsure)
 
 
 def nothing_taken_refused(root: Path, profile: str, cache_db: Path | None) -> str:
     """Why "nothing is being taken" can't be saved for this person now, in the page's words, or "": for what the phone sent."""
     try:
-        from_papers = page_model(root, profile, cache_db=cache_db)["from_papers"]
+        seen = page_model(root, profile, cache_db=cache_db)
     except sqlite3.DatabaseError:  # damaged, so `papers_unsure` says it
-        from_papers = 0
-    return _not_empty_yet(from_papers, papers_unsure(root, profile, cache_db))
+        seen = {"from_papers": 0, "unlisted": ""}
+    return _not_empty_yet(seen["from_papers"], papers_unsure(root, profile, cache_db), seen["unlisted"])
 
 
 UNSURE = ("the app can't tell yet whether your papers name a medicine that isn't on this list. Press Update database on Setup, "
@@ -774,7 +815,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         course_start = (course[0]["start_date"] or "") if course else ""
         if state == "current":
             since, dose = _when(*regimen.said_start(piece)), _dose_text(piece)
-            current.append({"item": items[item_id], "since": since, "dose": dose, "shown": _shown(item_id, dose, since),
+            current.append({"item": items[item_id], "since": since, "taking_since": _taking_since(log, item_id, piece), "dose": dose, "shown": _shown(item_id, dose, since),
                             "until": regimen.planned_last_day(piece), "plan": plan, "waits": log.waits(item_id, today), "course_start": course_start})
         elif state == "planned":
             planned.append({"item": items[item_id], "next": piece and piece["start_date"], "dose": _dose_text(piece or log.open.get(item_id) or {}),
@@ -784,14 +825,15 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
     history = []
     never = log.never_taken(today)  # shown in the history as never taken; it has no piece among `effective`
     never_courses = {p["course"] for p in never}
-    newest_first = sorted(log.effective(today) + never, key=lambda p: regimen.bounds(p["start_date"], p["start_precision"])[0], reverse=True)
+    newest_first = sorted(_put_right_left_out(log.effective(today)) + never, key=lambda p: regimen.bounds(p["start_date"], p["start_precision"])[0], reverse=True)
     for p in newest_first:
         if p["item_id"] not in items:
             continue
         history.append({
             "name": items[p["item_id"]]["name_entered"], "dose": _dose_text(p),
             "start": _when(*regimen.said_start(p)),
-            "stop": _when(p["stop_date"], p["stop_precision"]) if p["stop_precision"] else None,
+            "stop": ("before the first planned day" if p["course"] in never_courses and p["stop_precision"] == "unknown"
+                     else _when(p["stop_date"], p["stop_precision"]) if p["stop_precision"] else None),
             "stop_reason": p["stop_reason"], "side_effect": bool(p["stopped_for_side_effect"]),
             "planned": regimen.planned_last_day(p) is not None, "never_taken": p["course"] in never_courses,
         })
@@ -812,11 +854,16 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
     age = (date.fromisoformat(today) - date.fromisoformat(confirmed["date"])).days if confirmed else None
     open_rows = reconcile.open_rows(cache_db, root, profile)
     # One answer closes a name's question for good, but each paper's line waits for its own answer, so the lines count too.
-    waiting = len({fold(x.name) for p in named for x in p.waiting})
+    # A line answered "I haven't started it yet" waits under its own heading and isn't one still to answer.
+    waiting = {fold(x.name): x.name for p in named for x in p.to_answer}
     kinds = [r["kind"] for r in open_rows]
-    from_papers = max(waiting, kinds.count("unlogged_mention")) + kinds.count("proposed")
+    from_papers = max(len(waiting), kinds.count("unlogged_mention")) + kinds.count("proposed")
+    # With nothing taken now, a line about a medicine that the list has as planned or stopped isn't one that it lacks.
+    on_log = {k: items[k] for k in items if k in with_periods}
+    known = paper_medicines._known_names(named)
+    listed = 0 if current else sum(1 for n in waiting.values() if paper_medicines._namesakes(n, on_log, known))
     return {
-        "from_papers": from_papers, "unlisted": unlisted_said(from_papers),
+        "from_papers": from_papers, "unlisted": unlisted_said(from_papers, listed),
         "unsure": "" if current else papers_unsure(root, profile, cache_db),
         "current": current, "planned": planned, "ended": ended, "history": history, "not_started": not_started, "stopped": stopped,
         "withdrawn": withdrawn, "take_back": _can_take_back(log, items),
@@ -828,7 +875,8 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         # a question about a paper's medicine line is asked on that paper's page, but for the naming of units that only this page has
         "reconcile": [_row(r, items, log, today) for r in open_rows
                       if r["kind"] not in reconcile.MENTION_KINDS or r.get("units_iu")],
-        "papers": [p for p in named if p.waiting], "papers_settled": [p for p in named if not p.waiting],
+        "papers": [p for p in named if p.to_answer], "papers_settled": [p for p in named if not p.waiting],
+        "papers_not_started": [p for p in named if p.waiting and not p.to_answer],
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),
         "undo_stops": {stop: {"item_id": k, "name": items[k]["name_entered"]} for k, stop in log.stops.items() if k in items},
         "typed": {},  # what a refused add form held
@@ -863,6 +911,25 @@ def _phone_twins(root: Path, profile: str, items: dict, log: regimen.Log) -> lis
                 ev.get("item_id") in ids and ev.get("via") != "phone" and ev.get("kind") in settles and str(ev.get("ts")) > last for ev in evs):
             out.append({"what": what, "how": how, "names": sorted((items[i]["name_entered"] for i in ids), key=str.casefold)})
     return out
+
+
+def _taking_since(log: regimen.Log, item_id: str, piece: dict) -> str | None:
+    """Since when a medicine taken now has been taken without a break, when that is before its present dose began and the day is
+    known, as the brief says it (`brief._since`); a dose put right the same day doesn't count. None otherwise."""
+    from diagnoser import brief
+
+    run = [p for p in log.unbroken(item_id, piece) if not brief._never_taken(p)]
+    first = regimen.said_start(run[0]) if run else (None, "unknown")
+    return first[0] if first[0] and first != regimen.said_start(piece) else None
+
+
+def _put_right_left_out(pieces: list[dict]) -> list[dict]:
+    """The pieces less a dose that was put right the same day (`brief._never_taken`), as the brief leaves it out; a course keeps at
+    least one piece, so that none goes missing from the history."""
+    from diagnoser import brief
+
+    kept = {p["course"] for p in pieces if not brief._never_taken(p)}
+    return [p for p in pieces if not brief._never_taken(p) or p["course"] not in kept]
 
 
 def _plan(log: regimen.Log, item_id: str) -> list[dict]:
