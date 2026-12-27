@@ -1,8 +1,8 @@
 """What agents see of set ranges (PLAN §6.5, M7): `context` gives each lab result the owner's own verdict (the
 owner's choice, 10 Dec 2026), except that a test with a range conditioned on pregnancy or menopause is judged from
 the birth year alone and with no period; `query` reads the accepted ranges but not the verdicts, the periods or the
-kept tests. Synthetic numbers, dates and vocabulary only: no range here is a real
-reference range, and the pregnancy and menopause values are made up."""
+kept tests. Synthetic numbers and dates only: no range here is a real reference range. The pregnancy and menopause
+values are the owner's vocabularies (26 Dec 2026), so these paths run as they do on the page."""
 
 import json
 import sqlite3
@@ -20,7 +20,7 @@ from diagnoser.range_drafts import Draft
 from diagnoser.scrub import Scrubber
 
 ISSUE_B = "is-00bb22cc"
-PREGNANT, MENOPAUSAL = "zz-gravid-1", "zz-climacteric-1"  # synthetic stand-ins for the owner's vocabularies
+PREGNANT, MENOPAUSAL = "pregnant_trimester_2", "postmenopause"  # values from the owner's vocabularies
 OTHER_UNIT = normalize.UNITS[OTHER][0]
 SOURCE = {"kind": "reference", "body": CITE["body"], "source_year": CITE["source_year"], "changed": False}
 
@@ -35,9 +35,9 @@ def ax(fx):
 
 
 @pytest.fixture
-def vocab(monkeypatch):
-    monkeypatch.setattr(sr, "PREGNANCY_VALUES", (PREGNANT,))
-    monkeypatch.setattr(sr, "MENOPAUSE_VALUES", (MENOPAUSAL,))
+def vocab():
+    """The owner's vocabularies are in the code since 26 Dec 2026; this only checks the values used here are theirs."""
+    assert PREGNANT in sr.PREGNANCY_VALUES and MENOPAUSAL in sr.MENOPAUSE_VALUES
 
 
 def context(fx) -> dict:

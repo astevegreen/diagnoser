@@ -6,6 +6,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 - **Put right a medicine entered under the wrong name.** Correcting a name now asks whether it is the same medicine written another way, or the wrong medicine. For the wrong medicine, a page shows the old and new name side by side, and which warnings and lab-chart marks stop or start, before anything is saved. The earlier name then stops counting for warnings, marks, lookups and what AI tools read. The correction can be taken back, and the name history keeps both names.
 - **A mark from Review on a paper's medicines page** says to open the paper on Review and tick its Drop box there, as that page has none.
+- **Set ranges take pregnancy and menopause periods,** in your words: not pregnant, a trimester, recently gave birth, or not sure; before, around or after menopause, or not sure. Each period has its own dates. A day marked "Not sure", or one no period covers, reads "can't judge", never a guess. AI tools still see no period. A blood pressure typed during a pregnancy period brings the sentence about pregnancy too.
 - **"I haven't started it yet" on a paper's medicines page,** for a medicine you will start later, such as when the pharmacy has it. The line keeps waiting under Not started yet, and "Leave my list as it is" for the other lines leaves it waiting.
 - **Medications and Home say since when you have taken a medicine,** beside the day its present dose began, when the two differ.
 - **Small things on Medications.**
