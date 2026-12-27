@@ -266,7 +266,7 @@
       {% if dash.meds_current %}
       <ul class="dash-list">
         {% for m in dash.meds_current %}
-        <li><strong>{{ m.name }}</strong>{% if m.dose %} <span class="muted">{{ m.dose }}</span>{% endif %}{% if m.since %} <span class="muted">since {{ m.since }}</span>{% endif %}</li>
+        <li><strong>{{ m.name }}</strong>{% if m.dose %} <span class="muted">{{ m.dose }}</span>{% endif %}{% if m.since %} <span class="muted">since {{ m.since }}{% if m.taking_since %}; taking it since {{ m.taking_since }}{% endif %}</span>{% endif %}</li>
         {% endfor %}
       </ul>
       {% endif %}
@@ -283,7 +283,7 @@
           {% for m in dash.meds_current %}
           <li>
             <input type="hidden" name="shown" value="{{ m.shown }}">
-            <label><input type="checkbox" name="items" value="{{ m.item_id }}" checked> <strong>{{ m.name }}</strong>{% if m.dose %} <span class="muted">{{ m.dose }}</span>{% endif %}{% if m.since %} <span class="muted">since {{ m.since }}</span>{% endif %}</label>
+            <label><input type="checkbox" name="items" value="{{ m.item_id }}" checked> <strong>{{ m.name }}</strong>{% if m.dose %} <span class="muted">{{ m.dose }}</span>{% endif %}{% if m.since %} <span class="muted">since {{ m.since }}{% if m.taking_since %}; taking it since {{ m.taking_since }}{% endif %}</span>{% endif %}</label>
           </li>
           {% endfor %}
         </ul>

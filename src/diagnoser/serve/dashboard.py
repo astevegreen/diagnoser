@@ -158,12 +158,13 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
                     "name": c["item"]["name_entered"],
                     "dose": c.get("dose") or "",
                     "since": c.get("since") or "",
+                    "taking_since": c.get("taking_since") or "",
                     "shown": c["shown"],
                 }
                 for c in current
             ]
             model["meds_files_said"] = med["files_said"] if med.get("files_skipped") else ""
-            model["meds_unlisted"] = medications.unlisted_said(n) if (n := med.get("from_papers")) and not current else ""
+            model["meds_unlisted"] = med.get("unlisted") or "" if med.get("from_papers") and not current else ""
             model["meds_unsure"] = "" if current else med.get("unsure") or ""
             model["meds_listed"] = bool(med.get("planned") or med.get("not_started"))
             model["meds_stale"] = bool(med.get("stale", True))

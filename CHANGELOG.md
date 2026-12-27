@@ -5,6 +5,15 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 ## [Unreleased]
 
 - **Positive skin tests are listed apart from your allergies.** The doctor brief, the large-print card and the Briefs page show "Positive skin tests, not confirmed allergies", each with its date, when a paper marks the result positive. On Briefs you can add each one to your allergy list, keep it as a test result only, or say you aren't sure yet, and undo each answer. Only the first changes your allergy list; the brief lists the others whatever you answer.
+- **"I haven't started it yet" on a paper's medicines page,** for a medicine you will start later, such as when the pharmacy has it. The line keeps waiting under Not started yet, and "Leave my list as it is" for the other lines leaves it waiting.
+- **Medications and Home say since when you have taken a medicine,** beside the day its present dose began, when the two differ.
+- **Small things on Medications.**
+  - A planned medicine can be cancelled with today's date before its first planned day. Past medications says it was stopped before the first planned day. A stop date typed before that day is refused with a sentence that says why, rather than dropped.
+  - Past medications no longer lists a dose that was put right the same day.
+  - With nothing on the list, a paper's medicine that the list has as planned or stopped is no longer called "not on this list yet".
+  - Confirming an AI tool's suggestion again after a save that was cut short is refused when the details differ from what was saved, and works again after its start was taken back.
+  - A failed "Leave my list as it is" for several papers no longer says that something you typed is kept.
+  - A medicine whose start was taken back is no longer offered as "one you took before", nor on the phone's Form.
 - **Lab marks read the same everywhere.**
   - Home and the doctor brief share one list of the lab's marks. Marks such as HHH, LLL, "Out of range high", "Below reference" and "Elevated" now count as high or low, and the brief lists those results too.
   - Trends lists each test whose results are words ("Negative") in a row of its own, with every date and word, oldest first.
