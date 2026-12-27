@@ -280,7 +280,10 @@ def test_the_preview_prints_the_counts_without_the_notes_and_can_leave_them_out(
     run_rebuild(fx.ctx, fx.cfg)
     assert 'value="diaries"' in c.get("/briefs?profile=pa").text
     page = c.get("/briefs/pa/preview").text
-    assert '<section id="diaries">' in page and "1 bowel movement on 1 of 6 days" in page and "Blood seen (1); Urgent (1)" in page and "zindle soup" not in page
+    # The entry's day is in the pinned zone; the preview counts to the machine's own today, a day later on a UTC machine
+    # between midnight and 05:00.
+    days = (date.today() - date.fromisoformat(_ago(5))).days + 1
+    assert '<section id="diaries">' in page and f"1 bowel movement on 1 of {days} days" in page and "Blood seen (1); Urgent (1)" in page and "zindle soup" not in page
     left_out = c.get("/briefs/pa/preview?picked=1&show=labs").text
     assert '<section id="diaries">' not in left_out and '<input type="hidden" name="hide" value="diaries">' in left_out
 

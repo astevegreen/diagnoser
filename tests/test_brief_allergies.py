@@ -288,6 +288,21 @@ def test_a_line_left_out_of_a_paper_in_review_is_read(afx, line):
     _asks_again(afx, rebuild=False)
 
 
+def test_an_allergy_line_quoted_for_no_match_is_read_and_a_medicine_line_isnt(afx):
+    """Review quotes a printed line it found no match for; under an allergies heading, a bare name is a mention too."""
+    _staged(afx)
+    _act(afx, "none")
+    path = afx.data_root / "staging" / "pa" / f"{DOC}.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    medicine = {"page": 1, "about": "medicine", "line": "Examplecillin 250 mg twice a day", "missing": ""}
+    path.write_text(json.dumps(data | {"unread_medicines": [medicine, {"page": 1, "about": "allergy"}]}), encoding="utf-8")
+    assert allergy_log.standing(afx.data_root, "pa").nka
+    path.write_text(json.dumps(data | {"unread_medicines": [medicine, {"page": 1, "about": "allergy", "line": "Examplecillin", "missing": ""}]}), encoding="utf-8")
+    (m,) = allergy_log.standing(afx.data_root, "pa").mentions
+    assert m["text"] == "Examplecillin"
+    _asks_again(afx, rebuild=False)
+
+
 def test_a_stop_reason_that_tells_an_allergic_reaction_holds_nka(afx):
     _act(afx, "none")
     _item(afx, 1, "Examplecillin", stop="2026-10-05", stop_reason="allergic reaction, throat swelling")

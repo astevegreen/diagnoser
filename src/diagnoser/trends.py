@@ -202,11 +202,13 @@ def tests(conn: sqlite3.Connection, profile: str) -> list[dict]:
 
 # Why a result is on no chart, and what there is to do about it (`not_charted`).
 CONFIRM, NO_CODE, SAVED, NO_TEST_UNIT, NO_CONVERSION, NO_DATE, WORDS = "confirm", "no_code", "saved", "no_test_unit", "no_conversion", "no_date", "words"
+_ONE_RESULT = ("day", "result", "unit", "flag", "mark", "doc_id", "doc_type", "doc_date")  # what `results` keeps of each result in words
 
 
 def not_charted(conn: sqlite3.Connection, profile: str, suggested: list[dict], confirmed: dict[str, str]) -> list[dict]:
     """The lab results that `tests` leaves out, one entry per test name, specimen and reasons, each with its latest result:
-    {"name", "specimen", "count", "day", "result", "unit", "flag", "mark", "why", "suggestion", "doc_id", "doc_type", "doc_date"}.
+    {"name", "specimen", "count", "day", "result", "unit", "flag", "mark", "why", "suggestion", "doc_id", "doc_type", "doc_date", "results"}.
+    A test whose results are words ("Negative") has every one of them in `results`, oldest first, so a change from one to the next shows.
 
     `suggested` is what the LOINC map page offers to save (`mappings.page_model`) and `confirmed` the saved map: a name with a
     likely code waits for the person's yes, which this only reports. A copy of a result counts with the one it repeats."""
@@ -247,11 +249,12 @@ def not_charted(conn: sqlite3.Connection, profile: str, suggested: list[dict], c
     for r in rows:
         reasons, offer = why(r)
         key = (normalize.map_key(r["analyte_raw"], r["specimen"]), *reasons)
-        count = found.pop(key, {"count": 0})["count"] + 1
-        found[key] = {
-            "name": r["analyte_raw"], "specimen": r["specimen"], "count": count, "day": r["day"] or None, "result": _as_printed(r), "unit": r["unit_raw"], "flag": r["flag"],
-            "mark": trust.mark(r["trust"]), "why": reasons, "suggestion": offer, "doc_id": r["doc"], "doc_type": r["doc_type"], "doc_date": r["doc_date"],
+        before = found.pop(key, {"count": 0, "results": []})
+        found[key] = latest = {
+            "name": r["analyte_raw"], "specimen": r["specimen"], "count": before["count"] + 1, "day": r["day"] or None, "result": _as_printed(r), "unit": r["unit_raw"],
+            "flag": r["flag"], "mark": trust.mark(r["trust"]), "why": reasons, "suggestion": offer, "doc_id": r["doc"], "doc_type": r["doc_type"], "doc_date": r["doc_date"],
         }
+        latest["results"] = [*before["results"], {k: latest[k] for k in _ONE_RESULT}] if reasons == [WORDS] else []
     return sorted(found.values(), key=lambda e: ((e["name"] or "").casefold(), e["why"]))
 
 

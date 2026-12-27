@@ -4,6 +4,12 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Lab marks read the same everywhere.**
+  - Home and the doctor brief share one list of the lab's marks. Marks such as HHH, LLL, "Out of range high", "Below reference" and "Elevated" now count as high or low, and the brief lists those results too.
+  - Trends lists each test whose results are words ("Negative") in a row of its own, with every date and word, oldest first.
+  - On a paper's diagnoses, a line marked on Review now says to drop it on Review, as that page has no Drop box. A diagnosis whose words were corrected waits until you answer it on that paper.
+  - An allergy line that Review quoted from a paper still waiting there is now among the texts shown beside "No known allergies".
+- **The doctor brief prints a long possibility in full.** It was cut after 120 characters.
 - **Diaries: keep a bowel diary or a headache diary,** on the new Diaries page.
   - The bowel diary asks for the time, the stool type (1 to 7, with pictures) and what applied: blood, urgency, pain or straining. The headache diary asks for the start and end, how bad it was, where it was, what came with it, what you took and whether it helped.
   - Every question can be left empty. You can correct an entry, remove it and bring it back.

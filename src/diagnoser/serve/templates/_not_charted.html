@@ -1,4 +1,4 @@
-{# The lab results the Tests table leaves out, and why (`trends.not_charted`). `off` has a number, `in_words` doesn't. #}
+{# The lab results the Tests table leaves out, and why (`trends.not_charted`). `off` has a number; `in_words` doesn't, and lists each result by date. #}
 {% from "_doc.html" import doc_ref %}
 {% set reasons = {
   "confirm": "Diagnoser thinks it knows which test this is, and waits for your yes.",
@@ -40,10 +40,20 @@
     </form>
     {% endif %}
     {% if in_words %}
-    <details class="sub">
-      <summary>Results that aren't numbers ({{ in_words | length }})</summary>
-      <p class="muted">A result such as "Negative" has no line to draw. It is stored, and you can <a href="/search">search</a> for it.</p>
-      {{ table(in_words) }}
-    </details>
+    <h4 id="not-charted-words">Results in words</h4>
+    <p class="muted">A result such as "Negative" has no line to draw, so each test's results are listed here by date, oldest first. They are stored, and you can <a href="/search">search</a> for them.</p>
+    <div class="scroll">
+    <table>
+      <tr><th>Test</th><th>Results, oldest first</th></tr>
+      {% for r in in_words %}
+      <tr>
+        <td>{{ r.name }}{% if r.specimen %} <span class="muted">{{ r.specimen }}</span>{% endif %}</td>
+        <td><ul class="word-results">{% for x in r.results %}
+          <li><span class="nowrap">{% if x.day %}{{ x.day }}{% else %}<span class="muted">no date</span>{% endif %}:</span> {{ x.result }}{% if x.unit %} {{ x.unit }}{% endif %}{{ unchecked(x.mark) }}{% if x.flag %} <span class="muted">(lab's flag: {{ x.flag }})</span>{% endif %} {{ doc_ref(x.doc_id, x.doc_type, x.doc_date, "/review/" ~ profile ~ "/" ~ x.doc_id ~ "/rows") }}</li>
+        {% endfor %}</ul></td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
     {% endif %}
   </div>
