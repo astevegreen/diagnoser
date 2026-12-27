@@ -25,8 +25,7 @@
   {% endif %}
 
   {% if out.lines is not none %}
-  <pre class="numbered">{% for line in out.lines %}{{ "%4d" | format(loop.index) }}  {{ line | highlight_redacted }}
-{% endfor %}</pre>
+  <pre class="numbered">{% for line in out.lines %}<span class="nl">{{ "%4d" | format(loop.index) }}  {{ line | highlight_redacted }}</span>{% endfor %}</pre>
   {% endif %}
 
   {% for p in out.pages %}

@@ -61,8 +61,7 @@
   {% if out.as_pictures %}<p class="banner warn"><strong>Nothing can be masked on a picture.</strong> {{ out.as_pictures | length }} page(s) below {{ "were" if kept == "read" else "would be" }} sent as the picture you see, with any name printed on it.</p>{% endif %}
   {% if out.lines is not none or out.masked %}<p>Two things on your list can stay: a single name in small letters, so "will" stays when "Will" is listed, and a number shorter than 6 characters, since it could be a result. Read the text for a name or detail that is still there. If you find one, add it to the <a href="/setup#identities">privacy list</a> and open this page again.</p>{% endif %}
   {% if out.lines is not none %}
-  <pre class="numbered">{% for line in out.lines %}{{ "%4d" | format(loop.index) }}  {{ line | highlight_redacted }}
-{% endfor %}</pre>
+  <pre class="numbered">{% for line in out.lines %}<span class="nl">{{ "%4d" | format(loop.index) }}  {{ line | highlight_redacted }}</span>{% endfor %}</pre>
   {% endif %}
   {% for p in out.pages %}
   <h3>Page {{ p.page }}</h3>

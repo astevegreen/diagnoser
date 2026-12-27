@@ -356,6 +356,10 @@ def test_a_files_parts_are_looked_through_and_allowed_together(home, monkeypatch
     shown = marks(page)
     assert list(shown) == [f"mark-{d}" for d in ids[:3]] and "question 0" in page and "question 34" not in page
     assert "Part 2 of 4" in page and extract.estimate(3) in page
+    # The answers that need no reading are at the top too, for the same form; Allow sending is only after the text.
+    top = page[:page.index('id="sending-heading"')]
+    assert 'form="parts-choice" name="choice" value="note"' in top and 'form="parts-choice" name="choice" value="leave"' in top
+    assert 'value="send"' not in top and 'id="parts-choice"' in page
     r = c.post(url, data=shown | {"choice": "send"}, headers=POST)
     assert r.status_code == 303 and r.headers["location"].startswith(url)
     assert [home.entry(d).approved for d in ids] == [*shown.values(), None]
