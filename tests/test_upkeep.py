@@ -40,6 +40,8 @@ NOT_LISTED = {
     "/setup/restore/review": "a step of Setup",
     "/setup/restore/run": "a step of Setup",
     "/setup/restore/forget": "a step of Setup",
+    "/setup/restore/back": "a step of Setup",
+    "/setup/restore/back/run": "a step of Setup",
     "/card": "Large-print card on Home",
     "/lab-marks": "a link under the results your lab marked, on Home",
     "/search": "the search box on every page",

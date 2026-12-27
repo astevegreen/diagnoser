@@ -52,6 +52,7 @@ NOT_APPROVED = "written by you or with an AI, and not approved; look at what wou
 CHANGED = "what would be sent changed since you approved it; look at it again on the New papers page"
 FILE_CHANGED = "file changed since the inventory; run the inventory again"
 CHANGED_MEANWHILE = "what you said about it, or your privacy list, changed while this run went on; run it again"
+MOVED_MEANWHILE = "it was given to another person while it was being read, so it wasn't filed; read it again to file it under them"
 SENT_BEFORE = "already sent to Gemini, but not sent again: "  # and why: a second reading, or another try, that didn't go
 NOT_AS_SHOWN = "not on the New papers page as it was when you started this, or it changed since; open the page again"
 LEFT_OUT = "left out on the New papers page"

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% set own_back = true %}{# its own back link stands for the sidebar's #}
 {% block title %}What would come in · Diagnoser{% endblock %}
 {% macro row(what, before, after) %}<tr><th scope="row">{{ what }}</th><td>{{ before }}</td><td>{{ after }}</td></tr>{% endmacro %}
 {% block body %}
