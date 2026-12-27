@@ -320,3 +320,23 @@ def test_a_file_left_out_doesnt_ask_whose_it_is(fx, nobodys):
     assert not c.post("/home/scan-papers", headers=PAPERS).headers["location"].startswith("/inventory")
     inv = inventory.Inventory.load(fx.data_root / "private" / "inventory.json")
     assert inventory.needs_profile(inv, inventory.root_owners(fx.data_root)) == []
+
+
+@pytest.mark.parametrize(("edited", "named"), [("[profiles.pb]  # hers", "has the line [profiles.pb]  # hers where it should read exactly [profiles.pb]"),
+                                               ('[profiles."pb"]', "has the line [profiles.&#34;pb&#34;] where it should read exactly [profiles.pb]")])
+def test_a_section_header_edited_by_hand_is_named_when_a_folder_cant_be_saved(fx, edited, named):
+    cfg = _only(fx, Letter="pb1")
+    _nobodys(fx, "pb1")
+    _scan(cfg)
+    _, c = _client(fx)
+    path = fx.data_root / "private" / "profiles.toml"
+    path.write_text(path.read_text(encoding="utf-8").replace("[profiles.pb]", edited), encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+    r = c.post("/inventory/whose-folder", data={"root": "pb1", "person": "pb"}, headers=PAPERS)
+    assert r.headers["location"] == "/inventory?msg=folder_header&who=pb#whose-folder"
+    assert path.read_text(encoding="utf-8") == before
+    page = c.get(r.headers["location"]).text
+    assert named in page.replace("&#39;", "'") and "Nothing was saved" in page
+    path.write_text(before.replace(edited, "[profiles.pb]"), encoding="utf-8")  # corrected: the old message isn't shown
+    assert "should read exactly" not in c.get(r.headers["location"]).text
+    assert c.post("/inventory/whose-folder", data={"root": "pb1", "person": "pb"}, headers=PAPERS).headers["location"].startswith("/inventory?msg=folder_saved")

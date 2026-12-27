@@ -4,6 +4,14 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Backups and restores on the page.**
+  - **Restore a backup** has an **Only check it** button: it checks that your key opens a backup and that every file in it is whole, and changes nothing.
+  - After a restore, the same page offers **Go back to the records set aside**. It swaps the two folders, so neither copy is deleted, and says where anything you entered since the restore ends up. If the computer turns off in the middle, the next start finishes or undoes it.
+  - The finished message no longer counts a starter file that was left alone, and names the papers folder by where it is, not by a short code. The backup pages show one back link.
+- **A paper given to another person while it was being read** is no longer filed under the first one: it waits to be read again.
+- **Unticking "store locally as scrubbed notes" on an open page sends nothing:** the page shows what would go, and its cost, to start from there.
+- **When the AI reader doesn't answer in time,** the page says that a paper that was being read may be charged again, as it does after a broken connection.
+- **When profiles.toml was edited by hand,** the message names the section line that is wrong, instead of suggesting to add the person again.
 - **Diaries: keep a bowel diary or a headache diary,** on the new Diaries page.
   - The bowel diary asks for the time, the stool type (1 to 7, with pictures) and what applied: blood, urgency, pain or straining. The headache diary asks for the start and end, how bad it was, where it was, what came with it, what you took and whether it helped.
   - Every question can be left empty. You can correct an entry, remove it and bring it back.

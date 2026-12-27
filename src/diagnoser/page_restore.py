@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -323,6 +324,10 @@ def _settle(ctx: Context, plan: dict) -> Outcome:
             shutil.rmtree(aside, ignore_errors=True)
         else:
             out.kept = aside.name
+            # What going back to that folder puts back: the papers folders this restore pointed elsewhere (`go_back`).
+            before = plan.get("roots_before", {})
+            _write_last(ctx, aside.name, {t: before[t] for t in plan["raw_roots"] if t in before},
+                        {t: plan["raw_roots"][t] for t in plan["raw_roots"] if t in before})
     made = _paths(plan, "aside", "extra", "raw_to")
     # A papers folder this computer no longer reads stays closed to agents, there or not: its disk may only be unplugged.
     closed = [Path(p) for p in plan["old_roots"]]
@@ -396,6 +401,7 @@ def restore(ctx: Context, archive: Path, identity, counts: dict, *, raw_to: Path
         "root": str(root), "aside": str(aside or ""), "extra": f"{aside} extra" if aside else "", "staging": str(staging),
         "raw_to": str(raw_to or ""), "raw_staging": str(raw_staging or ""),
         "raw_roots": pointed, "old_roots": [str(cfg.raw_roots[t]) for t in pointed if t in cfg.raw_roots],
+        "roots_before": {t: str(cfg.raw_roots[t]) for t in pointed if t in cfg.raw_roots},
         "public": str(identity.to_public()), "papers": counts["raw"] if raw_to is not None else 0,
         "papers_left": [t for t in counts["raw_tokens"] if raw_to is not None and t not in pointed],
         "papers_missing": [] if raw_to is not None else [t for t in counts["raw_tokens"] if t not in cfg.raw_roots],
@@ -485,4 +491,221 @@ def recover(ctx: Context) -> tuple[str, str] | None:
     return "warn", (
         "The last restore was cut short, so nothing was restored and your records are as they were. Start it again when you are ready."
         + _extras(plan) + ("" if cleaned else " Part of the unfinished copy couldn't be deleted yet; Diagnoser tries again when it next starts.")
+    )
+
+
+# ---- going back to records that a restore set aside ----------------------------------
+#
+# Two renames, never a copy or a deletion: the records in use move to a new set-aside folder, then the chosen one takes the
+# data folder's name. BACK_JOURNAL says what was under way, so `recover_back` finishes or undoes it when the server next
+# starts. Going back is itself undone the same way, from the folder it set aside.
+
+BACK_JOURNAL = "go-back.json"  # under the machine-local folder, as JOURNAL
+LAST = "last-restore.json"  # there too: the folder the last restore or going back set aside, and the papers folders it changed
+
+
+def _aside_name(root: Path) -> re.Pattern:
+    return re.compile(re.escape(root.name) + r" \(set aside (\d{4}-\d{2}-\d{2}) (\d{2})\.(\d{2})\.(\d{2})\)")
+
+
+def _real_folder(path: Path) -> bool:
+    try:
+        return path.is_dir() and not path.is_symlink() and not path.is_junction()
+    except OSError:
+        return False
+
+
+def set_aside_folders(root: Path) -> list[Path]:
+    """The folders of records a restore (or going back) set aside next to the data folder, newest first."""
+    pattern = _aside_name(root)
+    try:
+        found = [p for p in root.parent.iterdir() if pattern.fullmatch(p.name) and _real_folder(p)]
+    except OSError:
+        return []
+    return sorted(found, key=lambda p: p.name, reverse=True)  # the date and time in the name sort as text
+
+
+def set_aside_when(folder: Path) -> str:
+    """When a folder was set aside, in words: "2026-12-26 at 10.04"."""
+    m = re.search(r"\(set aside (\d{4}-\d{2}-\d{2}) (\d{2})\.(\d{2})\.\d{2}\)$", folder.name)
+    return f"{m.group(1)} at {m.group(2)}.{m.group(3)}" if m else ""
+
+
+def _write_last(ctx: Context, aside: str, put_back: dict[str, str], now_set: dict[str, str]) -> None:
+    """`put_back`: the papers folders, by token, that going back to `aside` points to again, where they still read `now_set`."""
+    note = {"aside": aside, "at": time.time(), "put_back": put_back, "now_set": now_set}
+    atomic_write_text(ctx.local / LAST, json.dumps(note, indent=2) + "\n")
+
+
+def _last(ctx: Context, aside: Path) -> dict:
+    """The note of the last restore or going back, when it set aside `aside`; else {}."""
+    try:
+        note = json.loads((ctx.local / LAST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(note, dict) or note.get("aside") != aside.name:
+        return {}
+    ok = isinstance(note.get("at"), (int, float)) and all(
+        isinstance(note.get(k), dict) and all(isinstance(v, str) for v in note[k].values()) for k in ("put_back", "now_set"))
+    return note if ok else {}
+
+
+def changed_since(ctx: Context, root: Path, aside: Path) -> int | None:
+    """How many files of records in use changed since `aside` was set aside: what going back leaves only in the folder the
+    records in use move to. None when that isn't known (a restore made by an older version)."""
+    note = _last(ctx, aside)
+    if not note:
+        return None
+    n = 0
+    for rel in records_in(root):
+        if rel == f"private/{backup.SHARED_FILE}":  # the note of a backup, not an entry
+            continue
+        try:
+            n += (root / rel).stat().st_mtime > note["at"] + 2
+        except OSError:
+            n += 1
+    return n
+
+
+def check_go_back(ctx: Context, name: str) -> tuple[Path, Path]:
+    """The data folder and the set-aside folder called `name`, or a UserError that says in plain words what isn't as it
+    should be. Nothing is changed."""
+    cfg = ctx.require()
+    root = cfg.data_root
+    if (ctx.local / JOURNAL).is_file() or (ctx.local / BACK_JOURNAL).is_file():
+        raise UserError("A restore, or an earlier go-back, didn't finish. Press Stop Diagnoser, then open it again: it sorts that out first. Nothing was changed.")
+    if not name or Path(name).name != name or not _aside_name(root).fullmatch(name):
+        raise UserError("Choose one of the folders of records that were set aside. Nothing was changed.")
+    aside = root.with_name(name)
+    if not aside.exists():
+        raise UserError(f"The folder \"{name}\" isn't next to the data folder any more. If you moved or renamed it, put it back first. Nothing was changed.")
+    if not _real_folder(aside):
+        raise UserError(f"\"{name}\" isn't an ordinary folder (it is a file or a link), so Diagnoser won't use it as your records. Nothing was changed.")
+    if root.parent == root or not _real_folder(root):
+        raise UserError("Diagnoser's data folder is missing, a link, or a whole disk, so this page can't swap it. Nothing was changed.")
+    try:
+        holds = bool(records_in(aside)) and (aside / "private").is_dir()
+    except (OSError, UserError):
+        raise UserError(f"The folder \"{name}\" couldn't be read just now. Check that its disk or Google Drive is ready, then try again. Nothing was changed.") from None
+    if not holds:
+        raise UserError(f"The folder \"{name}\" doesn't hold Diagnoser's records, so nothing was changed.")
+    return root, aside
+
+
+def go_back(ctx: Context, name: str, tick=None) -> str:
+    """Use the records set aside in the folder `name` again, setting aside those in use. Returns what to tell the owner."""
+    root, aside = check_go_back(ctx, name)
+    for _ in range(12):  # a name to the second: one set aside a moment ago may hold this second's
+        parked = root.with_name(f"{root.name} (set aside {datetime.now().strftime('%Y-%m-%d %H.%M.%S')})")
+        if not parked.exists():
+            break
+        time.sleep(0.25)
+    else:
+        raise UserError(f"A folder called \"{parked.name}\" is there already. Wait a moment, then try again. Nothing was changed.")
+    note = _last(ctx, aside)
+    since = changed_since(ctx, root, aside)
+    plan = {"root": str(root), "aside": str(aside), "parked": str(parked),
+            "put_back": note.get("put_back", {}), "now_set": note.get("now_set", {})}
+    ctx.local.mkdir(parents=True, exist_ok=True)
+    try:
+        (ctx.local / LOCK).unlink(missing_ok=True)  # refused while a restore holds it open
+        lock = open(ctx.local / LOCK, "w", encoding="utf-8")
+    except OSError:
+        raise UserError("A restore is already running. Wait until it is done. Nothing was changed.") from None
+    with lock:
+        if tick is not None:
+            tick(0.5)  # the last moment to cancel
+        atomic_write_text(ctx.local / BACK_JOURNAL, json.dumps(plan, indent=2) + "\n")
+        try:
+            _deny(ctx, [parked])  # closed to agents before it holds anything
+        except (OSError, ValueError, ConfigError):
+            (ctx.local / BACK_JOURNAL).unlink(missing_ok=True)
+            raise UserError("The list of folders AI tools may not read couldn't be updated, so nothing was changed.") from None
+        try:
+            _move(root, parked)
+        except OSError:
+            _back_clean(ctx, plan)
+            raise UserError(
+                "The records in use couldn't be moved aside: a file in the data folder may be open in another program. "
+                "Close it, or restart the computer, then try again. Nothing was changed."
+            ) from None
+        try:
+            _move(aside, root)
+        except OSError:
+            try:
+                _move(parked, root)
+            except OSError:
+                raise UserError(
+                    "Going back stopped halfway. Your records are safe: those you were using are in the folder "
+                    f"\"{parked.name}\", and the others in \"{aside.name}\". Press Stop Diagnoser, then open it again: it sorts this out."
+                ) from None
+            _back_clean(ctx, plan)
+            raise UserError(
+                f"The folder \"{aside.name}\" couldn't take the data folder's place: a file in it may be open in another program. "
+                "Close it, or restart the computer, then try again. Nothing was changed."
+            ) from None
+        try:
+            _back_settle(ctx, plan)
+        except (OSError, ValueError, UserError, ConfigError) as exc:
+            raise UserError(
+                f"The records are swapped, but this computer's settings couldn't be saved ({type(exc).__name__}). "
+                "Press Stop Diagnoser, then open it again: it finishes the settings."
+            ) from None
+    later = (" Nothing in them was entered or changed after the swap you are undoing." if since == 0 else
+             f" {since} file(s) of records in them changed after the swap you are undoing: what was entered then is only in that folder."
+             if since else " Anything entered since the restore is only in that folder.")
+    return (f"You are using the records set aside on {set_aside_when(aside)} again. The records you were using are kept, unchanged, "
+            f"in the folder \"{parked.name}\" next to the data folder.{later} To use them again, open Restore a backup and go back to that folder.")
+
+
+def _back_clean(ctx: Context, plan: dict) -> None:
+    """Nothing was swapped: forget the journal and the deny rule of a folder that never came to be."""
+    try:
+        _deny(ctx, [], drop=[Path(plan["parked"])])
+    except (OSError, ValueError, ConfigError):
+        pass  # a rule too many keeps agents out of more, never less
+    (ctx.local / BACK_JOURNAL).unlink(missing_ok=True)
+
+
+def _back_settle(ctx: Context, plan: dict) -> None:
+    """After the swap: a papers folder the restore pointed elsewhere points back, where nobody changed it since, and the
+    note says how to go back again. Safe to run again."""
+    cfg = ctx.require()
+    for token, folder in plan["put_back"].items():
+        if str(cfg.raw_roots.get(token, "")) == plan["now_set"].get(token):
+            cfg.raw_roots[token] = Path(folder)
+    ctx.save(cfg)
+    aside, parked = Path(plan["aside"]), Path(plan["parked"])
+    # A papers folder this computer no longer reads stays closed to agents, as after a restore.
+    _deny(ctx, [parked, *(Path(p) for p in plan["now_set"].values())], drop=[aside])
+    _write_last(ctx, parked.name, plan["now_set"], plan["put_back"])
+    (ctx.local / BACK_JOURNAL).unlink(missing_ok=True)
+
+
+def recover_back(ctx: Context) -> tuple[str, str] | None:
+    """When the server starts: finish or undo going back that was cut short. Returns a notice for the owner, or None."""
+    if not (ctx.local / BACK_JOURNAL).is_file():
+        return None
+    try:
+        (ctx.local / LOCK).unlink(missing_ok=True)
+    except OSError:
+        return None  # another server is doing it right now
+    try:
+        plan = json.loads((ctx.local / BACK_JOURNAL).read_text(encoding="utf-8"))
+        root, aside, parked = Path(plan["root"]), Path(plan["aside"]), Path(plan["parked"])
+        if root.exists() and not parked.exists():
+            _back_clean(ctx, plan)
+            return "warn", "Going back to the records set aside was cut short before anything moved, so your records are as they were."
+        if not root.exists() and parked.exists() and aside.exists():
+            _move(aside, root)
+        if root.exists() and parked.exists() and not aside.exists():
+            _back_settle(ctx, plan)
+            return "ok", (f"Going back to the records set aside on {set_aside_when(aside)} was cut short just before its end, and is "
+                          f"finished now. The records you were using are in the folder \"{parked.name}\". Press Update database on Setup.")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, UserError, ConfigError):
+        pass
+    return "warn", (
+        "Going back to records that were set aside was cut short, and Diagnoser couldn't tidy up after it. Nothing has been deleted: "
+        "the folders next to the data folder with \"set aside\" in their name hold your records. Close other programs, then stop "
+        "Diagnoser and open it again."
     )

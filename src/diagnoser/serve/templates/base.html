@@ -97,7 +97,7 @@
   </details>
 </div>
 {% endfor %}
-{% if nav and nav.upkeep_back %}<p class="upkeep-back"><a href="/records">← Records &amp; setup</a></p>{% endif %}
+{% if nav and nav.upkeep_back and not own_back %}<p class="upkeep-back"><a href="/records">← Records &amp; setup</a></p>{% endif %}
 {% block body %}{% endblock %}
 </main>
 {% if tp %}{% include "_tour.html" %}{% endif %}

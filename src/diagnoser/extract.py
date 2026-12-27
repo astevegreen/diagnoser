@@ -566,9 +566,23 @@ def stage(
         raise UserError(f"document {doc_id}: an identifier survived scrubbing ({', '.join(left)}); nothing staged")
     if reading is not None:
         reading.check_unchanged()
+    _still_theirs(staging_path.parents[2], doc_id, profile)
     staging_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     return blanked
+
+
+def _still_theirs(root: Path, doc_id: str, profile: str) -> None:
+    """Refuse when the paper was given to someone else (on Inventory, or with "This paper isn't mine") while it was being
+    read: whose it is was worked out at its turn, and a reading takes a while. A paper the inventory doesn't list, or that
+    is nobody's for certain, keeps the person it was read for."""
+    try:
+        entry = Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id)
+        now = profile_of(entry, root_owners(root)) if entry is not None else None
+    except (UserError, OSError, ValueError):
+        raise UserError(sending.CHANGED_MEANWHILE) from None
+    if now is not None and now != profile:
+        raise UserError(sending.MOVED_MEANWHILE)
 
 
 def _maybe_auto_read(

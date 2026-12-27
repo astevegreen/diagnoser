@@ -1,10 +1,11 @@
 {% extends "base.html" %}
+{% set own_back = true %}{# its own back link stands for the sidebar's #}
 {% block title %}Restore a backup · Diagnoser{% endblock %}
 {% block body %}
 <header class="page-head">
   <p><a href="/setup#backup">&larr; Back to Setup</a></p>
   <h1>Restore a backup</h1>
-  <p class="page-lede">Bring your records back from a backup, on this computer or a new one. Nothing changes until you have seen what is in the backup and said yes.</p>
+  <p class="page-lede">Bring your records back from a backup, on this computer or a new one, or only check that your key still opens a backup. Nothing changes until you have seen what is in the backup and said yes.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
@@ -48,7 +49,27 @@
       <span id="restore-key-hint" class="muted hint">The long line that starts with AGE-SECRET-KEY-, from your password manager or your paper. It is not saved on this computer.</span>
     </div>
     <p>Diagnoser first reads the whole backup and checks every file in it. That can take a few minutes, and changes nothing.</p>
-    <div class="setup-btn-row"><button type="submit">Look inside this backup</button></div>
+    <div class="setup-btn-row">
+      <button type="submit">Look inside this backup</button>
+      <button type="submit" name="only_check" value="1" class="secondary">Only check it</button>
+    </div>
+    <p class="muted hint">Only check it: Diagnoser says whether the key opens the backup and every file in it is whole, then forgets the key. Do it now and then, and after you make a new key.</p>
+  </form>
+</section>
+{% endif %}
+
+{% if set_aside %}
+<section id="go-back" aria-labelledby="go-back-heading">
+  <h2 id="go-back-heading">Go back to the records set aside</h2>
+  <p>A restore keeps the records that were here, unchanged, in a folder next to the data folder. You can use them again instead of the ones in use now, which are then set aside the same way. Nothing is deleted or mixed.</p>
+  <form method="post" action="/setup/restore/back" class="setup-form fields">
+    <fieldset>
+      <legend>Which records? The newest is first.</legend>
+      {% for f in set_aside %}
+      <label class="checkbox-row"><input type="radio" name="folder" value="{{ f.name }}" required{% if loop.first %} checked{% endif %}> Set aside on {{ f.when }} <span class="muted">("{{ f.name }}")</span></label>
+      {% endfor %}
+    </fieldset>
+    <div class="setup-btn-row"><button type="submit" class="secondary">See what would change</button></div>
   </form>
 </section>
 {% endif %}
