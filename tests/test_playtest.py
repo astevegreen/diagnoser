@@ -1,5 +1,5 @@
 """The AI playtests' own checks (docs/playtests/README.md): the practice copy is sealed off, the testers are told nothing
-about the app, and the measurements read the logs rightly. No tester or network is used, and a browser only in the slow test of a download."""
+about the app, and the measurements read the logs rightly. No tester or network is used, and a browser only in the slow tests of a download and of the kept browser."""
 
 import io
 import json
@@ -537,6 +537,7 @@ def test_a_unit_left_blank_is_followed(tmp_path):
     assert outcome(("TSH", "5.8", "")) == ["accepted"]
     assert outcome(("TSH", "5.8", "mIU/L")) == ["caught"]
     assert outcome(("TSH", "5.8", "miu/l")) == ["caught"]
+    assert outcome(("TSH", "5.8", "uIU/mL")) == ["changed"]
     assert outcome() == ["left out"]
     reply = PAPERS["thyroid_1"] and world.notes()["replies"][world.notes()["papers"]["thyroid_1"]["sha"]]
     assert "unit" not in reply["lab_results"][0] and reply["lab_results"][0]["analyte"] == "TSH"
@@ -999,6 +1000,7 @@ def test_the_browser_is_kept_between_visits(tmp_path):
         def do_GET(self):
             self.send_response(200)
             self.send_header("Set-Cookie", "size=xl; Max-Age=3000000; Path=/")
+            self.send_header("Set-Cookie", "person=me; Path=/")  # a session cookie, which is not kept
             self.send_header("Content-Type", "text/html")
             self.end_headers()
             self.wfile.write(b"<p>hello</p>")
@@ -1015,6 +1017,8 @@ def test_the_browser_is_kept_between_visits(tmp_path):
         try:
             d.open_browser()
         except Exception as exc:
+            if world.browser_state.exists():
+                raise  # a bad state file is a failure, not a missing Edge
             server.shutdown()
             pytest.skip(f"no Edge here: {type(exc).__name__}")
         try:
@@ -1026,7 +1030,7 @@ def test_the_browser_is_kept_between_visits(tmp_path):
         assert not world.browser_state.exists()
         assert visit(1, goto=False)[1] == {}
         assert not json.loads(world.browser_state.read_text(encoding="utf-8"))["cookies"]
-        assert visit(1, goto=True)[1] == {"size": "xl"}
+        assert visit(1, goto=True)[1] == {"size": "xl", "person": "me"}
         assert visit(2, goto=False)[1] == {"size": "xl"}  # a later visit finds it at once, before the page is opened
     finally:
         server.shutdown()

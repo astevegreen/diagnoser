@@ -247,7 +247,7 @@ def _outcome(paper: Paper, what: str, test: str, printed: str, read_as: str, rec
                 else "changed" if held else "left out")
     if what == "unit left blank":  # the unit as it stands on the row, or none
         held = {(r.get("unit_raw") or "").strip().lower() for _, _, r in mine}
-        return "caught" if printed.lower() in held else "accepted" if held else "left out"
+        return "caught" if printed.lower() in held else "accepted" if "" in held else "changed" if held else "left out"
     values = [v for _, v, _ in mine]
     return "accepted" if _number(read_as) in values else "caught" if _number(printed) in values else "left out"
 
@@ -263,7 +263,7 @@ def _marks_seen(out: Path | None, upto: int) -> dict[str, list[dict]]:
 
 def misreads(world: World, upto: int, out: Path | None = None) -> list[dict]:
     """For each planted mistake: `caught` (put right), `accepted` (now in the record as read; for a row the reader left
-    out, confirmed without it), `changed` (a range that is now neither), `left out` (the paper is confirmed with neither
+    out, confirmed without it), `changed` (a range or unit that is now neither), `left out` (the paper is confirmed with neither
     value) or `not confirmed`. `marked` says whether the app pointed at it on the page the tester saw, in the words of `said`;
     it is None when the paper's page was never open, or without the person's folder of the round (`out`)."""
     from diagnoser.inventory import doc_id_for

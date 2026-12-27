@@ -243,9 +243,11 @@ class Desk:
 
     def _keep_browser(self) -> None:
         """The browser's cookies and saved settings stay with the practice machine, so text size, appearance, the person
-        picked and a hidden tour card are still there at the next visit, as in a real browser."""
+        picked and a hidden tour card are still there at the next visit. A cookie with no end date is dropped, as a browser drops it."""
         if self.context is not None:
-            self.context.storage_state(path=self.world.browser_state)
+            state = self.context.storage_state()
+            state["cookies"] = [c for c in state["cookies"] if c.get("expires", -1) != -1]  # a real browser drops the rest when it closes
+            self.world.browser_state.write_text(json.dumps(state), encoding="utf-8")
 
     def close(self) -> None:
         for end in (self._keep_browser, lambda: self.browser and self.browser.close(), lambda: self.play and self.play.stop()):
