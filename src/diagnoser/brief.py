@@ -77,7 +77,8 @@ range stands, the row is marked †. The labs heading always says which range it
 are the owner's (medical; supplied 21 Dec 2026): were any missing, the set view would be neither offered nor taken
 (`check_view`). Only the set view reads the set-range tables, and a set-view brief is refused while the cache lacks a
 set-range decision or a changed birth date or sex (`set_ranges.stale`); the printed one never waits for either.
-Which results the set view lists (`SET_VIEW_LISTS`) and whether the lab's flag shows beside a verdict (`SET_VIEW_LAB_FLAG`) are the owner's too, and set to their plainest defaults until the owner says. The
+Which results the set view lists (`SET_VIEW_LISTS`: the printed view's, and a line counting the ones outside the set range alone) and
+whether the lab's flag shows beside a verdict (`SET_VIEW_LAB_FLAG`: yes) are the owner's (26 Dec 2026). The
 stored verdicts are for the owner's page and PDF: `brief show`, the agents' side, gets the set view with the verdicts of
 `set_ranges.for_agents` instead (`agents=True`), and `render` saves that version beside the owner's in `brief.json`.
 
@@ -144,8 +145,8 @@ TITLES = {
     "issues": "Active issues and their trajectory",
     "labs": "Abnormal labs",
     "medications": "Medications and supplements",
-    "allergies": "Allergies and test-confirmed negatives",
-    "possibilities": "Open possibilities",
+    "allergies": "Allergies, and conditions ruled out by a test",
+    "possibilities": "Possible causes to discuss",
     "open_loops": "Still to be done",
 }
 # In the Flag column when the lab printed no abnormal flag (owner's wording, 2 Dec 2026), so it never reads as the lab's own.
@@ -207,15 +208,15 @@ SET_FLAG_WORDS: dict[str, str] = {
     "not_outside": "can't tell from this result",
 }
 FOR_AGENTS = "for_agents"  # where a saved `brief.json` holds the version `brief show` prints
-# Which latest results the set view lists (9b.7, the owner's). "printed", until the owner says: the results the printed
-# view lists (the lab flagged them, or they fall outside the printed range). "set": those outside the set range (above
+# Which latest results the set view lists (9b.7). "printed", the owner, 26 Dec 2026: the results the printed view lists (the lab
+# flagged them, or they fall outside the printed range), and a line counting the ones outside the set range alone (`outside_set_line`). "set": those outside the set range (above
 # or below it) and, where the lab's printed range stands, those the printed view lists. "either": both.
 # Before any but "printed": `brief render` prints its lab count on the command line, which would then follow the owner's
 # verdicts, so it would have to count the agents' version there.
 SET_VIEW_LISTS = "printed"
 LISTS = ("printed", "set", "either")
-# Whether the lab's own flag shows beside a set-range verdict (9b.8, the owner's): not until the owner says.
-SET_VIEW_LAB_FLAG = False
+# Whether the lab's own flag shows beside a set-range verdict (9b.8): on, the owner, 26 Dec 2026, as "word (lab: H)".
+SET_VIEW_LAB_FLAG = True
 DAGGER = "†"  # marks a set-view row on the lab's printed range: no set range applies to it
 SET_STALE = ("the database doesn't hold every set-range decision yet, or a birth date or sex changed since, so a brief in "
              "the set-range view would be out of date; run Update database on Setup (or `uv run diagnoser rebuild`) and try again")
@@ -568,9 +569,22 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
     out["nothing"] = None if listed else _no_abnormal(latest)
     shown = ids | {e.row["id"] for e in extra}
     out["unjudged"] = " ".join(_unjudged([r for r in latest if r["id"] not in shown])) or None if listed else None
+    # The set view lists what the printed one does (9b.7), so a result outside the set range alone is only counted. Its verdicts are
+    # this call's: the agents' ones (`for_agents`) when `agents`, so no count of theirs follows a pregnancy or menopause period.
+    out["outside_set"] = outside_set_line(sum(r["set_status"] in ("above", "below") and not (_flagged(r["flag"]) or _outside(r))
+                                              for r in latest)) if set_view and SET_VIEW_LISTS == "printed" else None
     out["range_sources"] = [{"key": f"S{i}", "body": b, "document": d, "year": y, "changed": c}
                             for i, (b, d, y, c) in enumerate(sources, 1)]
     return out
+
+
+def outside_set_line(n: int) -> str | None:
+    """The owner's line for the set view (26 Dec 2026): the results outside the set range that the lab's range doesn't list."""
+    if not n:
+        return None
+    if n == 1:
+        return "1 result is outside the set range but not the lab's; it is on Trends."
+    return f"{n} results are outside the set range but not the lab's; they are on Trends."
 
 
 def _no_abnormal(latest: list[dict]) -> str:
@@ -790,8 +804,12 @@ def _since(piece: dict, earlier: list[dict], today: str) -> dict:
         if (precision == "unknown" or not _surely_taken(run, at - 1) or NO_DOSE in (now, _dose(before))
                 or regimen.bounds(day, precision)[1] < _months_before(today, CHANGED_MONTHS)):
             before = None
-    return {"since": day or NO_START, "taking_since": (first or NO_START) if (first, first_precision) != (day, precision) else None,
-            "dose_before": _dose(before) if before else None}
+    taking = (first or NO_START) if (first, first_precision) != (day, precision) else None
+    # "Taken before then too, start date not given" only for a first entry saved before this dose began (owner, 26 Dec 2026): one
+    # saved on the day or later may be a slip put right, which nobody confirmed was taken.
+    if taking == NO_START and not (day and "" < (run[0].get("saved") or "") < regimen.bounds(day, precision)[0]):
+        taking = None
+    return {"since": day or NO_START, "taking_since": taking, "dose_before": _dose(before) if before else None}
 
 
 def _months_before(day: str, months: int) -> str:
@@ -1155,7 +1173,7 @@ def _emptied(section: dict) -> dict:
         out["none_known"], out["instead"], out["unchecked"] = None, NOT_RECORDED, False
     if "waiting" in out:
         out["waiting"] = 0
-    for said in ("nothing", "unjudged"):
+    for said in ("nothing", "unjudged", "outside_set"):
         if said in out:
             out[said] = None
     return out
