@@ -72,6 +72,8 @@ Free source code under the [AGPL-3.0 licence](LICENSE). You may use, change and 
 
 ## For developers
 
+- [ARCHITECTURE.md](ARCHITECTURE.md): how it is meant to work, and what must stay true.
+- [Decisions](docs/decisions/README.md): lasting choices, with their reasons.
 - [PLAN.md](PLAN.md): the design, milestones and tests.
 - [AGENTS.md](AGENTS.md): rules for working on the code, privacy rules first.
 - [CHANGELOG.md](CHANGELOG.md): what changed.

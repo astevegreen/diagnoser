@@ -37,6 +37,39 @@ def test_export_ignore_keeps_plans_out_of_git_archive(tmp_path):
     assert not any(n in ("PLAN.md", FOLLOW_UPS) or n.startswith(("docs/plans", "docs/owner")) for n in names)
 
 
+RULE_DOCS = ("ARCHITECTURE.md", "docs/architecture/checklists.md", "docs/decisions/README.md")
+
+
+def test_the_rule_documents_ship_and_name_only_what_exists():
+    """A rule that names a test, a page, a section or a `module.name` that is gone would say it is held when nothing holds it."""
+    def ignored(rel):
+        out = subprocess.run(["git", "-C", str(REPO), "check-attr", "export-ignore", "--", rel], check=True, capture_output=True, text=True)
+        return out.stdout.strip().endswith(": set")
+
+    def anchors(path):
+        heads = re.findall(r"^#+ (.+)$", path.read_text(encoding="utf-8"), re.M)
+        return {re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in heads}
+
+    for rel in RULE_DOCS:
+        path = REPO / rel
+        text = path.read_text(encoding="utf-8")
+        assert not ignored(rel), rel
+        for name in re.findall(r"\btest_\w+\.py\b", text):
+            assert (REPO / "tests" / name).is_file(), f"{rel} names {name}"
+        for module, name in re.findall(r"`([a-z]\w*)\.(\w+)`", text):
+            if module.startswith("test_"):
+                continue
+            source = REPO / "src" / "diagnoser" / f"{module}.py"
+            assert source.is_file(), f"{rel} names {module}.{name}"
+            assert name == "py" or re.search(rf"\b{name}\b", source.read_text(encoding="utf-8")), f"{rel} names {module}.{name}"
+        for target in re.findall(r"\]\(([^)\s]+)\)", text):
+            file, _, anchor = target.partition("#")
+            linked = (path.parent / file).resolve() if file else path
+            assert linked.is_file(), f"{rel} links to {target}"
+            assert not ignored(linked.relative_to(REPO).as_posix()), f"{rel} links to {target}, which isn't shipped"
+            assert not anchor or anchor in anchors(linked), f"{rel} links to {target}"
+
+
 def test_gitignore_covers_machine_files():
     text = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
     for line in (".local/", ".claude/settings.local.json", ".agents/hooks.json", ".handoff/", ".claude/worktrees/"):

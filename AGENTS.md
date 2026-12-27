@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Diagnoser turns a person's medical records, and those of a household member such as a spouse, into a pseudonymized SQLite store with a small local page. Python 3.12 + uv, Windows 11. The plan is `PLAN.md` (milestones §6, tests §7, guards §4.5); open owner decisions and the backlog are in `docs/follow-ups.md`. "The owner" is whoever runs their own copy. These rules bind Claude Code and Antigravity alike.
+Diagnoser turns a person's medical records, and those of a household member such as a spouse, into a pseudonymized SQLite store with a small local page. Python 3.12 + uv, Windows 11. How it is meant to work, and what must stay true, is in `ARCHITECTURE.md`: read it before you change how something works, and `docs/architecture/checklists.md` before you add a record type, an event kind, a page, an outside service or a medical rule. Lasting choices and their reasons are in `docs/decisions/`. The plan is `PLAN.md` (milestones §6, tests §7, guards §4.5); open owner decisions and the backlog are in `docs/follow-ups.md`. "The owner" is whoever runs their own copy. These rules bind Claude Code and Antigravity alike.
 
 ## Commands
 - Run Python only through `uv run` (`uv run pytest`, `uv run diagnoser --help`). The system Python on PATH is a different version.
