@@ -64,7 +64,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
-from diagnoser import body_scans, cultures, docname, events, gates, home_readings, lab_marks, markdown_view, microbiome, paper_diagnoses, paper_medicines, score_charts, skipped, test_numbers, verifylock, vital_signs
+from diagnoser import body_scans, cultures, docname, events, gates, home_readings, lab_marks, markdown_view, microbiome, paper_diagnoses, paper_medicines, score_charts, skin_tests, skipped, test_numbers, verifylock, vital_signs
 from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.dates import day_words, is_iso_day, local_day
 from diagnoser.errors import GateRefused, UserError, log_exception
@@ -131,6 +131,7 @@ _env.globals["unchecked"] = lambda mark: Markup(' <span class="badge info">{}</s
 _env.globals["long_group"] = microbiome.LONG_GROUP  # a longer table on the microbiome page starts closed
 _env.globals["tour"] = _tour.anchor  # a step's marker in a template (serve/tour.py)
 _env.globals["tour_panel"] = _tour.current_panel
+_env.globals["skin_heading"], _env.globals["skin_no_date"] = skin_tests.HEADING, skin_tests.NO_DATE  # the Briefs page and the card
 _env.filters["tour_rich"] = _tour.rich
 
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
@@ -210,6 +211,10 @@ MESSAGES = {
     "allergy_restored": ("ok", "Allergy put back on the list."),
     "allergy_import_settled": ("ok", "Saved. The brief prints what you chose; one you saved before keeps what it printed, so save a new one. To take it back, press Undo under Allergies."),
     "allergy_import_undone": ("ok", "Undone. That allergy waits for you again, under Allergies."),
+    "skin_test_added": ("ok", "Added to your allergy list. The brief prints it with your allergies, not with the skin tests. To take it back, press Undo under Allergies."),
+    "skin_test_kept": ("ok", "Saved: kept as a test result only. Nothing was added to your allergy list, and the brief still lists it with the positive skin tests. To take it back, press Undo under Allergies."),
+    "skin_test_unsure": ("ok", "Saved: not sure yet. Nothing was added to your allergy list. You are asked again under Allergies."),
+    "skin_test_undone": ("ok", "Undone. That skin test waits for your answer again, under Allergies."),
     "brief_draft_set_aside": ("ok", "Those drafted questions won't be printed. Your own are unchanged, and a new draft would show here."),
     "mapped": ("ok", "Saved to the map. Press Update database on Setup to fill the codes into the cache."),
     "mapped_warn": ("warn", "Saved to the map, but some of its rows won't convert under that code: they get no standard value and stay "

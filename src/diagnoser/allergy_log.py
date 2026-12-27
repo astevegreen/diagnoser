@@ -11,7 +11,16 @@ Each answer is an event, written by the page and never by the CLI. The brief and
   (the added one's event id);
 - `allergy_import_settled`: which line is right, for an allergy that an older version read otherwise from an imported
   health-record file (`older_imports.py`);
-- `allergy_text_not_mine` and `allergy_text_not_mine_undone`: no longer written or used.
+- `allergy_text_not_mine` and `allergy_text_not_mine_undone`: no longer written or used;
+- `skin_test_answered`: `test` (a positive skin test's line, `skin_tests.key`), `answer` (`test`: keep it as a test result
+  only; `unsure`: not sure yet), `date`. `skin_test_answer_undone`: `answer` (its event id). "Add it to my allergy list"
+  is an `allergy_added` with `skin_test`, the line's key, and is undone by taking it off the list.
+
+**Positive skin tests** (owner, 26 Dec 2026). Each line of `skin_tests.from_cache` is asked about on Briefs (`Standing.skin`).
+Its rows are among the texts shown beside "No known allergies" like any skin test row that isn't negative, so one with no
+answer, or "not sure yet", keeps asking and keeps "not confirmed" on the brief. "Keep it as a test result only" takes that
+line's rows, in the papers that make it, out of those texts, so the question stops; the brief still prints the line,
+beside "NKA" too, so the doctor always sees it. A later positive test of the same allergen is a new line, asked again.
 
 **"NKA (patient's own answer, 25 Dec 2026)"** (`nka_words`; owner, 25 Dec 2026) is the person's statement, never the app's
 finding, so nothing here proves that no paper mentions an allergy. It prints only while (`Standing.nka`):
@@ -49,9 +58,13 @@ from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, iter_files
 from diagnoser.records import RECORD_COLUMNS
 
-NONE, NONE_UNDONE, ADDED, REMOVED, RESTORED, NOT_MINE, NOT_MINE_UNDONE, IMPORT_SETTLED = KINDS = (
+NONE, NONE_UNDONE, ADDED, REMOVED, RESTORED, NOT_MINE, NOT_MINE_UNDONE, IMPORT_SETTLED, SKIN_ANSWERED, SKIN_UNDONE = KINDS = (
     "allergies_none", "allergies_none_undone", "allergy_added", "allergy_removed", "allergy_restored",
-    "allergy_text_not_mine", "allergy_text_not_mine_undone", "allergy_import_settled")
+    "allergy_text_not_mine", "allergy_text_not_mine_undone", "allergy_import_settled", "skin_test_answered", "skin_test_answer_undone")
+# The answers to a positive skin test (`skin_tests.py`) that change nothing on the list. "Add it to my allergy list" is an
+# `allergy_added` with the line's `skin_test` key.
+SKIN_TEST_ONLY, SKIN_UNSURE = SKIN_ANSWERS = ("test", "unsure")
+SKIN_KINDS = (SKIN_ANSWERED, SKIN_UNDONE)  # never copied for agents (`query.ROWS_LEFT_OUT`): when one was given would tell them of it
 _ROW_DROPPED = "row_dropped"  # `rowdrop.KIND`; that module imports the review screen
 _VERIFIED, _REOPENED, _DISMISSED, _DOC_RESTORED = "document_verified", "document_reopened", "document_dismissed", "document_restored"
 _DOCUMENT = (_VERIFIED, rowkey.REVISED, _REOPENED, _DISMISSED, _DOC_RESTORED, _ROW_DROPPED)
@@ -77,6 +90,7 @@ class Log:
     added: dict[str, dict] = field(default_factory=dict)  # event id -> {"id", "substance", "reaction", "date"}
     removed: dict[str, dict] = field(default_factory=dict)
     none: dict | None = None  # the standing "No known allergies": {"id", "date", "shown"}
+    skin: dict[str, dict] = field(default_factory=dict)  # a skin test line's key -> its answer {"id", "answer", "date"}
 
 
 @dataclass
@@ -94,6 +108,14 @@ class Standing:
     unread: list[dict] = field(default_factory=list)  # what may hold one and couldn't be read: {"text", "links", "name"}; no key: see `held`
     pending: list[dict] = field(default_factory=list)  # each paper that isn't in the database yet: {"name", "doc_id", "waiting"}
     older: list = field(default_factory=list)  # what an older version imported, compared with its file (`older_imports.Import`)
+    # Each positive skin test (`skin_tests.from_cache`) not on a paper's allergy list, with `answer` (or None) and `added`, the
+    # entry of `added` with its name (or None):
+    skin: list[dict] = field(default_factory=list)
+
+    @property
+    def skin_open(self) -> list[dict]:
+        """The positive skin tests still asked about: no answer, or "not sure yet"."""
+        return [i for i in self.skin if not i["added"] and (not i["answer"] or i["answer"]["answer"] == SKIN_UNSURE)]
 
     @property
     def to_settle(self) -> int:
@@ -186,12 +208,17 @@ def replay(evs: Iterable[dict]) -> Log:
         elif kind == ADDED:
             log.none = None
             if isinstance(ident, str) and isinstance(ev.get("substance"), str) and ident not in log.removed:
-                log.added.setdefault(ident, {"id": ident, "substance": ev["substance"], "reaction": ev.get("reaction"), "date": ev.get("date")})
+                log.added.setdefault(ident, {"id": ident, "substance": ev["substance"], "reaction": ev.get("reaction"), "date": ev.get("date"),
+                                             "skin_test": ev.get("skin_test") if isinstance(ev.get("skin_test"), str) else None})
         elif kind in (REMOVED, RESTORED):
             log.none = None
             source, target = (log.added, log.removed) if kind == REMOVED else (log.removed, log.added)
             if (entry := source.pop(str(ev.get("allergy")), None)) is not None:
                 target[entry["id"]] = entry
+        elif kind == SKIN_ANSWERED and isinstance(ident, str) and isinstance(ev.get("test"), str) and ev.get("answer") in SKIN_ANSWERS:
+            log.skin[ev["test"]] = {"id": ident, "answer": ev["answer"], "date": ev.get("date")}
+        elif kind == SKIN_UNDONE:
+            log.skin = {k: v for k, v in log.skin.items() if v["id"] != ev.get("answer")}
         elif kind == IMPORT_SETTLED and ev.get("action") in ("file", "recorded"):  # one stands: ask again
             log.none = None
         elif kind in (_ROW_DROPPED, rowkey.REVISED) and _names_allergy(ev):  # a paper held one after the answer: ask again
@@ -450,21 +477,47 @@ def _asked(root: Path, profile: str) -> Iterator[dict]:
             yield _mention(allergy_words.key(QUESTIONS, q), q, "Your questions for the doctor")
 
 
-def standing(root: Path, profile: str, recorded: bool = False, older: list | None = None) -> Standing:
+def _skin(log: Log, skin: Iterable[dict], listed: Iterable[str]) -> list[dict]:
+    """The positive skin tests to ask about, each with its answer and the added allergy of its name."""
+    from diagnoser import skin_tests
+
+    added = {skin_tests.allergen(a["substance"]): a for a in log.added.values()}
+    return [i | {"answer": log.skin.get(i["key"]), "added": added.get(skin_tests.allergen(i["name"]))} for i in skin_tests.not_listed(list(skin), listed)]
+
+
+def _kept_as_tests(skin: list[dict]) -> set[tuple[str, str]]:
+    """(allergen, doc_id) of each paper's rows of a line the person keeps as a test result only."""
+    from diagnoser import skin_tests
+
+    return {(skin_tests.allergen(i["name"]), d) for i in skin if i["answer"] and i["answer"]["answer"] == SKIN_TEST_ONLY and not i["added"] for d in i["doc_ids"]}
+
+
+def _skin_row(rec: dict, f: allergy_words.Found) -> dict:
+    rows = rec.get("measurements") if f.table == "measurements" else None
+    row = rows[f.row] if isinstance(rows, list) and 0 <= f.row < len(rows) else None
+    return row if isinstance(row, dict) and row.get("kind") == "allergy_skin_test" else {}
+
+
+def standing(root: Path, profile: str, recorded: bool = False, older: list | None = None, skin: Iterable[dict] = (),
+             listed: Iterable[str] = ()) -> Standing:
     """Where the profile's allergies stand. `recorded`: the cache already holds one from a document, so the files
-    aren't searched for another. `older` is `older_imports.load`'s, when the caller has it."""
-    from diagnoser import older_imports
+    aren't searched for another. `older` is `older_imports.load`'s, when the caller has it. `skin` is the positive skin
+    tests (`skin_tests.from_cache`), and `listed` the names on the allergy list the documents make, which aren't asked about."""
+    from diagnoser import older_imports, skin_tests
 
     evs = [ev for _who, ev in events.read(root, None, profile)]
     log = replay(evs)
     older = older_imports.load(root, profile) if older is None else older
     recorded = recorded or any(older_imports.prints(line) for i in older for line in i.lines())
-    out = Standing(list(log.added.values()), list(log.removed.values()), None, recorded, older=older)
+    out = Standing(list(log.added.values()), list(log.removed.values()), None, recorded, older=older, skin=_skin(log, skin, listed))
     if recorded or log.added:
         return out
+    kept = _kept_as_tests(out.skin)
     papers = _Papers(root, profile, evs, older)
     found: dict[str, dict] = {}
     for doc_id, rec, waiting, f in papers.named:
+        if kept and not waiting and (row := _skin_row(rec, f)) and (skin_tests.allergen(row.get("name")), doc_id) in kept:
+            continue  # kept as a test result only: the brief prints it apart, so it asks no more
         label = docname.label(rec.get("doc_type"), rec.get("doc_date"))
         if not f.hard:
             page = f"page {f.at[0]}" if f.at and f.at[0] else ""
@@ -544,8 +597,10 @@ def apply(conn: sqlite3.Connection) -> None:
 # ---- the form ----------------------------------------------------------------------------------------------------
 
 
-def act(root: Path, profile: str, form: dict, machine: str, today: str | None = None) -> str:
-    """Apply one form post; returns the message key. Raises a UserError with a reason the page shows."""
+def act(root: Path, profile: str, form: dict, machine: str, today: str | None = None, skin: Iterable[dict] = (),
+        listed: Iterable[str] = ()) -> str:
+    """Apply one form post; returns the message key. Raises a UserError with a reason the page shows. `skin` and `listed`
+    are `standing`'s, for an answer to a positive skin test."""
     from diagnoser import issues
     from diagnoser.medications import _stamps
 
@@ -554,7 +609,7 @@ def act(root: Path, profile: str, form: dict, machine: str, today: str | None = 
     log = replay(evs)
     action = form.get("action")
     if action == "none":
-        now = standing(root, profile)
+        now = standing(root, profile, skin=skin, listed=listed)  # as the page showed it, less what is kept as a test result only
         if now.held:  # said at once, and nothing is saved: an answer is only taken when the brief can print it
             raise UserError(now.held)
         if now.nka:
@@ -581,6 +636,31 @@ def act(root: Path, profile: str, form: dict, machine: str, today: str | None = 
             raise UserError("that allergy's place on the list changed; reload the page")
         ev = events.new(REMOVED if action == "remove" else RESTORED, allergy=ident)
         done = "allergy_removed" if action == "remove" else "allergy_restored"
+    elif action == "skin_test":
+        line = next((i for i in _skin(log, skin, listed) if i["key"] == form.get("test")), None)
+        if line is None or line["added"]:
+            raise UserError("that skin test changed since the page was loaded; reload the page")
+        answer = form.get("answer")
+        if answer == "add":
+            if allergy_words.says_none(line["name"]):
+                raise UserError("that skin test has no allergen's name; add the allergy in your own words under Add an allergy")
+            ev, done = events.new(ADDED, substance=line["name"], reaction=None, date=today, skin_test=line["key"]), "skin_test_added"
+        elif answer in SKIN_ANSWERS:
+            ev = events.new(SKIN_ANSWERED, test=line["key"], answer=answer, date=today)
+            done = "skin_test_kept" if answer == SKIN_TEST_ONLY else "skin_test_unsure"
+        else:
+            raise UserError("choose one of the three answers")
+    elif action == "undo_skin_test":
+        ident = str(form.get("answer") or form.get("allergy") or "")
+        if form.get("allergy"):
+            if ident not in log.added or not log.added[ident]["skin_test"]:
+                raise UserError("that answer was already changed; reload the page")
+            ev = events.new(REMOVED, allergy=ident)
+        else:
+            if ident not in {v["id"] for v in log.skin.values()}:
+                raise UserError("that answer was already changed; reload the page")
+            ev = events.new(SKIN_UNDONE, answer=ident)
+        done = "skin_test_undone"
     elif action == "settle":
         from diagnoser import older_imports
 

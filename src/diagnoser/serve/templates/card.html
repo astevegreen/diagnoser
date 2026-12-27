@@ -112,6 +112,17 @@
       {% endfor %}
     </ul>
     {% endif %}
+    {# Test results, never allergies (owner, 26 Dec 2026): told apart by their heading and their words, not by a colour. #}
+    {% if sec.skin_tests %}
+    <h3 id="card-skin-tests">{{ skin_heading }}</h3>
+    <ul class="card-list">
+      {% for r in sec.skin_tests %}
+      <li><strong>{{ r.name }}</strong>
+        <div>Skin test positive: {{ r.day | day_words if r.day else skin_no_date }}</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
   </section>
 </div>
 {% endif %}

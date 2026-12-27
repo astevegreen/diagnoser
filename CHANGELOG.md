@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Positive skin tests are listed apart from your allergies.** The doctor brief, the large-print card and the Briefs page show "Positive skin tests, not confirmed allergies", each with its date, when a paper marks the result positive. On Briefs you can add each one to your allergy list, keep it as a test result only, or say you aren't sure yet, and undo each answer. Only the first changes your allergy list; the brief lists the others whatever you answer.
 - **Lab marks read the same everywhere.**
   - Home and the doctor brief share one list of the lab's marks. Marks such as HHH, LLL, "Out of range high", "Below reference" and "Elevated" now count as high or low, and the brief lists those results too.
   - Trends lists each test whose results are words ("Negative") in a row of its own, with every date and word, oldest first.
