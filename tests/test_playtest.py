@@ -232,6 +232,8 @@ def test_every_planted_mistake_differs_from_what_is_printed():
             assert {r[0]: r[3] for r in paper.rows}[paper.range_read[0]] != paper.range_read[1]
         if paper.swapped:
             assert values[paper.swapped[0]] != values[paper.swapped[1]]
+        if paper.unit_left:
+            assert {r[0]: r[2] for r in paper.rows}[paper.unit_left]
         if paper.unit_read:
             assert {r[0]: r[2] for r in paper.rows}[paper.unit_read[0]] != paper.unit_read[1]
         if paper.missed_allergy:
@@ -310,6 +312,9 @@ def test_the_app_marks_planted_mistakes_and_the_report_reads_its_marks(tmp_path,
                 assert what != "allergy" or test not in json.dumps(record["allergies"])
                 assert said and (of_medicines or document.get("unread_medicines")), (key, what, test, marks)
                 continue
+            if what == "unit left blank":  # a gap on purpose: nothing marks a unit left blank, so only the person can notice it
+                assert not said and not mine, (key, what, test, marks, found)
+                continue
             assert said, (key, what, test, marks)
             if what in kinds:
                 assert kinds[what] in mine, (key, what, found)
@@ -322,7 +327,7 @@ def test_the_app_marks_planted_mistakes_and_the_report_reads_its_marks(tmp_path,
         assert not [c for c in others if c not in of_medicines], (key, checks)
     for m in signals.misreads(world, len(PEOPLE[who].visits) - 1, tmp_path):
         assert (m["marked"] is not None) == ((m["paper"], m["what"], m["test"]) in seen) and bool(m["marked"]) == bool(m["said"]), m
-        assert m["marked"] is not False or m["what"] in (*medicines, "allergy"), m
+        assert m["marked"] is not False or m["what"] in (*medicines, "allergy", "unit left blank"), m
 
 
 def test_a_mark_counts_only_for_the_mistake_it_points_at():
@@ -515,6 +520,26 @@ def test_two_swapped_rows_and_a_wrong_unit_are_followed(tmp_path):
     assert outcome("dex_1", ("AST", "34", "U/L"), ("ALT", "58", "U/L")) == ["caught", "caught"]
     assert outcome("dex_2", ("Vitamin D, 25-hydroxy", "172", "ng/mL")) == ["accepted"]
     assert outcome("dex_2", ("Vitamin D, 25-hydroxy", "172", "nmol/L")) == ["caught"]
+
+
+def test_a_unit_left_blank_is_followed(tmp_path):
+    world = build(tmp_path / "pc", "sam", FIRST)
+    arrive(world, 1)
+    folder = world.data_root / "verified" / "pa"
+    folder.mkdir(parents=True)
+
+    def outcome(*rows):
+        rows = [{"analyte_raw": n, "value_raw": v, "unit_raw": u} for n, v, u in rows]
+        (folder / f"{world.notes()['papers']['thyroid_1']['sha'][:16]}.json").write_text(json.dumps({"lab_results": rows}), encoding="utf-8")
+        return [m["result"] for m in signals.misreads(world, 1) if m["paper"] == PAPERS["thyroid_1"].file_name and m["what"] == "unit left blank"]
+
+    assert PAPERS["thyroid_1"].unit_left == "TSH"
+    assert outcome(("TSH", "5.8", "")) == ["accepted"]
+    assert outcome(("TSH", "5.8", "mIU/L")) == ["caught"]
+    assert outcome(("TSH", "5.8", "miu/l")) == ["caught"]
+    assert outcome() == ["left out"]
+    reply = PAPERS["thyroid_1"] and world.notes()["replies"][world.notes()["papers"]["thyroid_1"]["sha"]]
+    assert "unit" not in reply["lab_results"][0] and reply["lab_results"][0]["analyte"] == "TSH"
 
 
 def test_a_medicine_read_wrongly_is_followed(tmp_path):
@@ -961,3 +986,52 @@ def test_the_report_covers_a_crash_and_a_finished_tester():
     assert "disagrees lisinopril 5 (n.pdf): in the record; raised by the app or settled: no, the medication list holds 10" in text
     assert "tired / bored" in text and "uv run (2)" in text and "The harness failed: RuntimeError: x" in text
     assert run.as_json('Sure:\n{"ease": 3}') == {"ease": 3} and run.as_json("no") is None
+
+
+@pytest.mark.slow
+def test_the_browser_is_kept_between_visits(tmp_path):
+    """In headless Edge: a cookie set at one visit is still there at the next, as the text size and the person picked are."""
+    pytest.importorskip("playwright.sync_api")
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Set-Cookie", "size=xl; Max-Age=3000000; Path=/")
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<p>hello</p>")
+
+        def log_message(self, *_a): pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    Thread(target=server.serve_forever, daemon=True).start()
+    world = build(tmp_path / "pc", "sam", FIRST)
+
+    def visit(n, goto):
+        d = desk.Desk(world, n, tmp_path / f"out{n}")
+        d.start_program = lambda: d.context.new_page().goto(f"http://127.0.0.1:{server.server_port}/") if goto else d.context.new_page()
+        try:
+            d.open_browser()
+        except Exception as exc:
+            server.shutdown()
+            pytest.skip(f"no Edge here: {type(exc).__name__}")
+        try:
+            return d, {c["name"]: c["value"] for c in d.context.cookies("http://127.0.0.1/")}
+        finally:
+            d.close()
+
+    try:
+        assert not world.browser_state.exists()
+        assert visit(1, goto=False)[1] == {}
+        assert not json.loads(world.browser_state.read_text(encoding="utf-8"))["cookies"]
+        assert visit(1, goto=True)[1] == {"size": "xl"}
+        assert visit(2, goto=False)[1] == {"size": "xl"}  # a later visit finds it at once, before the page is opened
+    finally:
+        server.shutdown()
+
+
+def test_the_browser_state_is_the_practice_machines_own_file(tmp_path):
+    world = build(tmp_path / "pc", "sam", FIRST)
+    assert world.browser_state.parent == world.base and world.shown("browser-state.json") is None

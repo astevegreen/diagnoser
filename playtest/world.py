@@ -7,6 +7,7 @@
     <base>/home/Downloads            what the browser saves
     <base>/usb                       a folder that plays an external disk
     <base>/app, <base>/appdata       the app's own folders, never shown to the tester
+    <base>/browser-state.json        the browser's cookies and saved settings, kept between visits
     <base>/world.json                the harness's notes: the person, the first day, the stand-in's replies, the keyring
 """
 
@@ -45,6 +46,11 @@ class World:
     @property
     def notes_file(self) -> Path:
         return self.base / "world.json"
+
+    @property
+    def browser_state(self) -> Path:
+        """The tester's browser (cookies, saved settings), kept from one visit to the next; the app never sees this file."""
+        return self.base / "browser-state.json"
 
     def notes(self) -> dict:
         return json.loads(self.notes_file.read_text(encoding="utf-8"))

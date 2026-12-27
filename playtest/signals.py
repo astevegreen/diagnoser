@@ -194,6 +194,8 @@ def _slips(paper: Paper, day: date):
     if paper.range_read:
         test, wrong = paper.range_read
         yield "range", test, printed[test][3], wrong
+    if paper.unit_left:
+        yield "unit left blank", paper.unit_left, printed[paper.unit_left][2], ""
     if paper.left_out:
         yield "row", paper.left_out, printed[paper.left_out][1], ""
 
@@ -243,6 +245,9 @@ def _outcome(paper: Paper, what: str, test: str, printed: str, read_as: str, rec
         held = [_bounds(r.get("ref_text")) for _, _, r in mine]
         return ("accepted" if _bounds(read_as) in held else "caught" if _bounds(printed) in held
                 else "changed" if held else "left out")
+    if what == "unit left blank":  # the unit as it stands on the row, or none
+        held = {(r.get("unit_raw") or "").strip().lower() for _, _, r in mine}
+        return "caught" if printed.lower() in held else "accepted" if held else "left out"
     values = [v for _, v, _ in mine]
     return "accepted" if _number(read_as) in values else "caught" if _number(printed) in values else "left out"
 

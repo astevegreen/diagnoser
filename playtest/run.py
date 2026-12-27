@@ -103,6 +103,7 @@ def _mistake(m: dict) -> str:
             "row": f"{m['test']} {m['printed']} left out by the reader",
             "decimal": f"{m['test']} printed {m['printed']}, read as {m['read_as']} without its decimal point",
             "swapped": f"{m['test']} printed {m['printed']}, read as {m['read_as']} from the other row",
+            "unit left blank": f"{m['test']} unit {m['printed']} left blank by the reader",
             "unit": f"{m['test']} unit printed {m['printed']}, read as {m['read_as']}",
             "date": f"the paper's date printed {m['printed']}, read as {m['read_as']}",
             "allergy": f"the allergy to {m['test']} left out by the reader",
