@@ -55,6 +55,7 @@
             <span class="muted">{% if item.source_kind in ("text", "tabular") %}{{ item.lines }} line(s){% else %}{{ item.pages }} page(s){% endif %}</span>
           </td>
           <td>
+            {% if item.unreadable %}<span class="tag warn">Can't be opened yet</span><br><span class="muted">Its file in the staging folder can't be read; it may still be syncing. It opens here once the file can be read.</span>{% endif %}
             {% if item.reading %}<span class="tag warn">Results read from a note</span>{% elif item.reopened %}<span class="tag warn">Correction</span>{% endif %}
             {% if item.has_draft %}<span class="tag ok">Draft saved</span>{% endif %}
             {% if item.flagged %}<span class="tag warn">{{ item.flagged }} check(s)</span>{% endif %}
@@ -65,7 +66,8 @@
           <td class="nowrap">
             <div class="queue-actions">
               <a href="/review/{{ item.profile }}/{{ item.doc_id }}">Review</a>
-              {% if item.reading %}
+              {% if item.unreadable %}
+              {% elif item.reading %}
               <form method="post" action="/review/{{ item.profile }}/{{ item.doc_id }}/results/set-aside" class="inline">
                 <button type="submit" class="secondary">Set aside</button>
               </form>

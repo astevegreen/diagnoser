@@ -505,8 +505,10 @@ def _waiting_items(root: Path, *, auto_read: bool = False) -> list[tuple[str, st
             continue
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError):  # it may be half synced: left alone, and listed when it was read automatically
             settled.add((profile, doc_id))
+            if (data := _staging_from_verified(root, profile, doc_id)) is not None:
+                found.append((profile, doc_id, data | {"_unreadable": True}))
             continue
         if not isinstance(data, dict) or "record" not in data:
             continue
@@ -605,6 +607,7 @@ def queue_items(root: Path, *, auto_read: bool = False) -> list[dict]:
             "auto_read_held": int(staging.get("_auto_read_held") or 0),
             "auto_read_promoted": int(staging.get("_auto_read_promoted") or 0),
             "date_doubt": staging.get("_date_doubt_said") or "",
+            "unreadable": bool(staging.get("_unreadable")),
             "possible_duplicate": False,
             "new_copy_of": (read_original(root, entry) if entry else None) or "",
         }
@@ -907,11 +910,19 @@ def _staging_from_verified(root: Path, profile: str, doc_id: str) -> dict | None
     }
 
 
+# A document read automatically whose staging file is there and can't be read: it may be half synced, so it is left alone.
+UNREADABLE_STAGING = ("This report was read automatically, and its file in the staging folder can't be opened: it may still be "
+                      "syncing. Wait until Google Drive has finished, then reload. If it stays like this, the file is damaged: "
+                      "move it out of the staging folder, and the report opens here from what was read.")
+
+
 def load(root: Path, profile: str, doc_id: str) -> dict:
     path = staging_path(root, profile, doc_id)
     try:
         staging = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     except (OSError, ValueError):
+        if _staging_from_verified(root, profile, doc_id) is not None:
+            raise UserError(UNREADABLE_STAGING) from None
         raise UserError(f"document {doc_id} isn't staged") from None
     if "record" not in staging:
         staging = _staging_from_verified(root, profile, doc_id)
@@ -1287,6 +1298,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     """What the screen shows: document fields, one row per lab result with its checks, the queue position.
 
     `typed` is a submitted form that couldn't be saved; its values are shown in place of the saved draft's."""
+    from diagnoser import date_settle
+
     staging = load(root, profile, doc_id) if typed is None else _load_for(root, profile, doc_id, typed)
     drawn_from = _drawn_from(staging)
     draft = _draft(staging) if typed is None else _form_values(typed, staging["record"])
@@ -1451,7 +1464,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "unread_medicines": _medicines_left(staging), "unchecked_medicine_pages": staging.get("unchecked_medicine_pages") or [],
         # The count alone, where no line of the page is quoted: on a scan, and for a report read before lines were kept.
         "unread_rows": [u for u in staging.get("unread_rows") or [] if u.get("page") not in {x["page"] for x in unread_lines}],
-        "doc_checks": ([here_waiting["_date_doubt_said"]] if doubt else [])
+        "doc_checks": ([here_waiting["_date_doubt_said"]] if doubt else []) + ([w] if (w := date_settle.waits(staging)) else [])
         + [DOC_CHECK_LABELS[k] for k in DOC_CHECK_LABELS if any(c.get("kind") == k for c in staging.get("checks") or [])
            and not (k == "multiple_candidate_dates" and _each_row_its_own_date(staging["record"], draft))],
         "whose": _whose(root, profile, staging, draft),
@@ -2567,11 +2580,11 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     return event
 
 
-def _dates_again(root: Path, profile: str, cfg) -> None:
+def _dates_again(root: Path, profile: str, cfg, *, dismissed: bool = False) -> None:
     from diagnoser import date_settle
 
     try:
-        date_settle.rework(root, profile, cfg)
+        date_settle.rework(root, profile, cfg, date_settle.DISMISSED if dismissed else None)
     except OSError:
         pass  # they keep the order they were read in, which their pages say
 
@@ -2710,7 +2723,7 @@ def dismiss(root: Path, profile: str, doc_id: str, machine: str, reason: str = "
         append_event(root, profile, machine, event | {"id": f"ev-{secrets.token_hex(8)}", "kind": "document_restored"})
         raise
     if date_order.proves(staging):  # it no longer doubts its lab's order; the others still wait for a person, for this can be undone
-        _dates_again(root, profile, None)
+        _dates_again(root, profile, None, dismissed=True)
     return event
 
 

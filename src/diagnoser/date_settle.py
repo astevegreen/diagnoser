@@ -5,18 +5,47 @@ person presses the switch on Review. The report then goes through the decision `
 with every other gate as it stands now. Nothing is sent to a model: the reading is the one already paid for, so a row
 that needs a second model's word still waits for a person.
 
-A document a person has begun to review is left alone, and with auto-read off this does nothing."""
+A document a person has begun to review is left alone, and with auto-read off this does nothing.
+
+A report checked before the privacy list or a birth date changed, or by a version that didn't check its medicines, has its
+checks made again first, from its original file on this computer and the reply kept for it (`extract.redo_from_kept`).
+
+One that still waits keeps why in its staging file (`waits_for`, a key of `WAITS`) when Review would show no reason
+otherwise; those of `AGAIN` are decided on again when what held them may have gone (`decide_again`)."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import tomllib
+from collections.abc import Container, Iterable
 from pathlib import Path
 
 from diagnoser import date_order
+from diagnoser.paths import atomic_write_text
 
 _DATED = {"lab_results": "collected_at", "measurements": "measured_at"}  # the tables that can be read automatically
+
+# Why a report waits for a person when nothing else on Review says so (`waits_for`), and what Review says of it.
+UNREADABLE, ORDER_CHANGED, DISMISSED, AUTO_READ_OFF, NOT_QUALIFIED, NOT_RECHECKED = (
+    "files_unreadable", "order_changed", "doubt_dismissed", "auto_read_off", "not_qualified", "not_rechecked")
+WAITS = {
+    UNREADABLE: "This report waits for a person because another of this person's files couldn't be opened when it was "
+                "checked; it may have been syncing. The next Extract run decides again, or check it here.",
+    ORDER_CHANGED: "While this report was read, another report from the same lab changed what is known about the order of "
+                   "its dates, so it waits for a person. The next Extract run decides again, or check it here.",
+    DISMISSED: "Another report from this lab, which read its dates the other way round, was dismissed. A dismissal can be "
+               "undone, so this report waits for a person: check its dates.",
+    AUTO_READ_OFF: "The order of this report's dates was settled while auto-read was off, so it waits for a person. "
+                   "Turning auto-read on decides again.",
+    NOT_QUALIFIED: "The order of this report's dates was settled before the model that read it passed the reading test, "
+                   "so it waits for a person. It is decided again when that model passes.",
+    NOT_RECHECKED: "The privacy list or a birth date changed after this report was read, or it was read before medicines "
+                   "were checked against the paper, and its checks couldn't be made again on this computer: its file is "
+                   "gone or changed, or no reply is kept for it. It waits for a person. The next Extract run tries again.",
+}
+AGAIN = frozenset({UNREADABLE, ORDER_CHANGED, AUTO_READ_OFF, NOT_QUALIFIED, NOT_RECHECKED})  # decided on again (`decide_again`)
 
 
 def known_people(root: Path) -> str:
@@ -34,12 +63,62 @@ def known_people(root: Path) -> str:
     return hashlib.sha256(listed + json.dumps(born).encode()).hexdigest()
 
 
-def rework(root: Path, profile: str, cfg=None) -> list[str]:
+def rework(root: Path, profile: str, cfg=None, why: str | None = None) -> list[str]:
     """Work out the waiting documents' dates again (`date_order.rework`), and read automatically those that were held only
-    for their order. Returns these. Without `cfg`, or with auto-read off, only the dates are worked out."""
+    for their order. Returns these, and the person's others that `decide_again` read. Without `cfg`, or with auto-read
+    off, only the dates are worked out; `why` (a key of `WAITS`) is then kept in each that no longer waits for its order."""
     lifted: list[str] = []
     date_order.rework(root, profile, lifted)
-    return [doc_id for doc_id in lifted if decide(root, profile, doc_id, cfg)]
+    read = [doc_id for doc_id in lifted if decide(root, profile, doc_id, cfg)]
+    if cfg is None and why:
+        for doc_id in lifted:
+            note(root, profile, doc_id, why)
+    return read + decide_again(root, cfg, (profile,), but=lifted)
+
+
+def decide_again(root: Path, cfg, profiles: Container[str] | None = None, but: Iterable[str] = ()) -> list[str]:
+    """Decide again on the waiting documents whose reason (`AGAIN`) may have gone: a file opened, auto-read went on, a
+    model passed. Returns those read automatically. Nothing is sent to a model; with auto-read off nothing is done."""
+    from diagnoser.layout import DOC_ID, PROFILE
+
+    if cfg is None or not getattr(cfg, "auto_read_digital_labs", False):
+        return []
+    skip, out = set(but), []
+    for path in sorted((root / "staging").glob("*/*.json")):
+        profile, doc_id = path.parent.name, path.stem
+        if doc_id in skip or (profiles is not None and profile not in profiles) or not (re.fullmatch(PROFILE, profile) and re.fullmatch(DOC_ID, doc_id)):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+            staging = json.loads(text) if '"waits_for"' in text else None
+        except (OSError, ValueError):
+            continue
+        if isinstance(staging, dict) and staging.get("waits_for") in AGAIN and decide(root, profile, doc_id, cfg):
+            out.append(doc_id)
+    return out
+
+
+def note(root: Path, profile: str, doc_id: str, why: str | None) -> None:
+    """Keep why a waiting document waits (a key of `WAITS`) in its staging file, or take it out with None. Only in a file
+    nobody has begun to review; one that can't be written keeps what it said."""
+    staging = _waiting(root, profile, doc_id)
+    if staging is None or staging.get("waits_for") == why:
+        return
+    if why is None:
+        staging.pop("waits_for", None)
+    else:
+        staging["waits_for"] = why
+    try:
+        atomic_write_text(root / "staging" / profile / f"{doc_id}.json", json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    except OSError:
+        pass
+
+
+def waits(staging: dict) -> str:
+    """What Review says of why a waiting document waits, when nothing else says so; "" when nothing is kept."""
+    if (date_order.of(staging) or {}).get("hold"):  # it waits for its order, and the page says so
+        return ""
+    return WAITS.get(str(staging.get("waits_for") or ""), "")
 
 
 def switch(root: Path, profile: str, doc_id: str, order: str, cfg) -> list[str]:
@@ -68,15 +147,30 @@ def _waiting(root: Path, profile: str, doc_id: str) -> dict | None:
 
 def decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None = None) -> bool:
     """Whether a document whose order is settled was read automatically now. `staging` is the file as it would be with the
-    order a person gave; it is written only when the answer is yes."""
+    order a person gave; it is written only when the answer is yes. Without it, why the document still waits is kept in
+    its file (`note`) when Review would show no reason otherwise."""
+    why: list[str] = []
+    done = _decide(root, profile, doc_id, cfg, staging, why)
+    if not done and staging is None and cfg is not None and why != [_KEPT]:
+        note(root, profile, doc_id, why[-1] if why else None)
+    return done
+
+
+_KEPT = ""  # what `_decide` says when the run that checked the document again kept why it waits
+
+
+def _decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None, why: list[str]) -> bool:
     from diagnoser import extract, review, trust, whose_paper
     from diagnoser.contract import PROMPT_VERSION
     from diagnoser.errors import UserError
     from diagnoser.inventory import Inventory, profile_of, root_owners
     from diagnoser.scrub import Scrubber
-    from diagnoser.transcribe import SECOND_READER_SLOT
+    from diagnoser.transcribe import READER, SECOND_READER_SLOT
 
-    if cfg is None or not getattr(cfg, "auto_read_digital_labs", False) or (now := _waiting(root, profile, doc_id)) is None:
+    if cfg is None or (now := _waiting(root, profile, doc_id)) is None:
+        return False
+    if not getattr(cfg, "auto_read_digital_labs", False):
+        why.append(AUTO_READ_OFF)
         return False
     if review.open_reading(now):  # results read from a local note: the owner always checks those (note_reading.py)
         return False
@@ -96,7 +190,26 @@ def decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None = No
     if SECOND_READER_SLOT in (staging.get("transcripts") or {}) or any(isinstance(c, dict) and str(c.get("kind")).startswith("second_model_") for c in staging.get("checks") or []):
         return False
     try:
-        if staging.get("checked_with") != known_people(root):  # a birth date or a name the page was never checked for
+        # A birth date or a name the page was never checked for, or a check its version didn't make: all are made again
+        # from the original file and the reply kept for it, and that run decides for itself.
+        if staging.get("checked_with") != known_people(root) or not extract.all_checks_ran(staging):
+            if not extract.redo_from_kept(cfg, doc_id, model):
+                why.append(NOT_RECHECKED)
+                return False
+            fresh = _waiting(root, profile, doc_id)
+            if fresh is None:  # read automatically, or a person has opened it meanwhile
+                return _read_automatically(root, profile, doc_id)
+            fact = fresh.get("date_order")
+            if staging is now or not isinstance(fact, dict) or fact.get("order") not in date_order.ORDERS:
+                why.append(_KEPT)  # that run decided, and kept why it waits
+                return False
+            said = date_order.reread(fresh, staging["date_order"]["order"])  # the order the person gave, onto the new checks
+            staging = now = said | {"date_order": said["date_order"] | {"basis": date_order.PERSON, "hold": False}}
+            if staging.get("checked_with") != known_people(root) or not extract.all_checks_ran(staging) or not _dates_moved_together(staging):
+                return False
+        if not trust.is_qualified(trust.load_qualifications(root), reader=READER, model=model, prompt_version=PROMPT_VERSION,
+                                  checks_version=trust.CHECKS_VERSION):
+            why.append(NOT_QUALIFIED)
             return False
         entry = Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id)
         if (entry is None or entry.left_out or entry.kept_as_note or entry.sha256 != staging.get("sha256")
@@ -106,9 +219,17 @@ def decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None = No
         return extract._maybe_auto_read(
             root, profile, doc_id, root / "staging" / profile / f"{doc_id}.json", staging=staging, model=model,
             unread=staging.get("unread_rows") or [], candidates=staging.get("candidate_dates") or [],
-            wrong=staging.get("wrong_person") or [], scrub=scrub, machine=str(getattr(cfg, "machine_id", "desktop")))
+            wrong=staging.get("wrong_person") or [], scrub=scrub, machine=str(getattr(cfg, "machine_id", "desktop")), why=why)
     except (UserError, OSError):
         return False  # it waits on Review, as before
+
+
+def _read_automatically(root: Path, profile: str, doc_id: str) -> bool:
+    try:
+        staging = json.loads((root / "staging" / profile / f"{doc_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(staging, dict) and staging.get("status") == "auto_read" and (root / "verified" / profile / f"{doc_id}.json").exists()
 
 
 def _dates_moved_together(staging: dict) -> bool:

@@ -144,6 +144,17 @@ EXTRACTABLE = (DIGITAL, SCAN, SCAN_TEXT, "mixed")
 PAGE_NOTE_VERSION = "page-note-1"  # a PDF or an image kept as local notes, one a page; a text file's is `text-note-…`
 
 
+# The checks a staging file says it had besides those `trust.CHECKS_VERSION` names: a report staged by a version without
+# one of them is never read automatically until it is checked again (`redo_from_kept`).
+STAGED_CHECKS = ("medicines",)  # medicine_lines.py
+
+
+def all_checks_ran(staging: dict) -> bool:
+    """Whether a staging file says every check of `STAGED_CHECKS` was made on its document."""
+    ran = staging.get("checks_run")
+    return isinstance(ran, list) and set(STAGED_CHECKS) <= set(ran)
+
+
 @dataclass
 class ExtractReport:
     staged: int = 0
@@ -330,6 +341,31 @@ def compare_family_passes(first: list[dict], second: list[dict], pages: list[int
 
     again = {read(r) for r in second}
     return [Check("family_history", i, r["page"], "passes_disagree") for i, r in enumerate(first) if r["page"] in pages and read(r) not in again]
+
+
+def _said(text) -> str:
+    """Printed words as two readings are compared: spaces and case don't count."""
+    return "".join(_norm(t) for t in str(text or "").split())
+
+
+def compare_medicine_passes(first: list[dict], second: list[dict], pages: list[int]) -> list[Check]:
+    """`compare_passes` for medicines: both readings must agree on the name, the dose, how it is taken and where it is named."""
+
+    def read(r: dict) -> tuple:
+        return r["page"], *(_said(r.get(k)) for k in ("name_raw", "dose_raw", "sig_raw", "context"))
+
+    again = {read(r) for r in second}
+    return [Check("med_mentions", i, r["page"], "passes_disagree") for i, r in enumerate(first) if r["page"] in pages and read(r) not in again]
+
+
+def compare_allergy_passes(first: list[dict], second: list[dict], pages: list[int]) -> list[Check]:
+    """`compare_passes` for allergies: both readings must agree on what to, the reaction, how bad and how sure."""
+
+    def read(r: dict) -> tuple:
+        return r["page"], *(_said(r.get(k)) for k in ("substance", "reaction", "severity", "certainty"))
+
+    again = {read(r) for r in second}
+    return [Check("allergies", i, r["page"], "passes_disagree") for i, r in enumerate(first) if r["page"] in pages and read(r) not in again]
 
 
 # table -> what two readings of a row must agree on
@@ -537,7 +573,7 @@ def stage(
     checks = [*checks, *blanked]
     # Of the reading before this one, with where it was put then.
     for k in ("date_reads", "date_order", "unread_rows", "unread_lines", "unread_medicines", "allergy_lines", "unchecked_medicine_pages",
-              "wrong_person", whose_paper.FIELD, whose_paper.CHECKED, "not_mine"):
+              "checks_run", "waits_for", "wrong_person", whose_paper.FIELD, whose_paper.CHECKED, "not_mine"):
         staging.pop(k, None)
     if extra.get("date_order") is None:
         extra.pop("date_order", None)
@@ -601,6 +637,7 @@ def _maybe_auto_read(
     read_again: Callable[[], dict | None] | None = None,
     second_model: str = "",
     staging: dict | None = None,
+    why: list[str] | None = None,
 ) -> bool:
     """Write ``verified/<profile>/<doc_id>.json`` (empty ``verified_at`` + ``reading``) when at least one row qualifies.
 
@@ -612,8 +649,14 @@ def _maybe_auto_read(
     kept as checks in the staging file, even when no row qualifies, so Review shows it.
 
     ``staging`` is the staging file as it would be with a date order a person just gave (`date_settle.py`).
+    ``why`` takes the reason it waits for a person when Review would show none otherwise (a key of `date_settle.WAITS`).
     """
-    from diagnoser import records, trust
+    from diagnoser import date_settle, records, trust
+
+    def waits(reason: str) -> bool:
+        if why is not None:
+            why.append(reason)
+        return False
 
     target = root / "verified" / profile / f"{doc_id}.json"
     if target.exists() or any((root / "verified").glob(f"*/{doc_id}.json")):
@@ -627,14 +670,16 @@ def _maybe_auto_read(
     # A result may be missing, or a line on medicines or allergies has no match or couldn't be double-checked: the whole report waits for a person to look (left_out.py, medicine_lines.py)
     if staging.get("unread_lines") or staging.get("unread_medicines") or staging.get("unchecked_medicine_pages"):
         return False
+    if not all_checks_ran(staging):  # staged by a version that didn't make one of them: it is checked again first
+        return False
     checks = list(staging.get("checks") or [])
     if wrong:
         checks.append({"kind": "wrong_person"})
     if len(candidates) >= 2:
         checks.append({"kind": "multiple_candidate_dates"})
     order = staging.get("date_order") or {}
-    if not date_order.stands(root, profile, staging):
-        return False
+    if moved := date_order.standing(root, profile, staging):
+        return waits(date_settle.UNREADABLE if moved == date_order.UNREADABLE else date_settle.ORDER_CHANGED)
     if order.get("hold"):
         checks.append({"kind": date_order.UNSURE})
     reading = {
@@ -660,6 +705,8 @@ def _maybe_auto_read(
 
     tiers_of = partial(_tiers_now, root, profile, doc_id)
     tiers = tiers_of(auto_rec)
+    if tiers is None:
+        return waits(date_settle.UNREADABLE)
     if read_again is not None:
         def with_second(agreed: list) -> dict:
             return auto_rec | {"reading": reading | {"second_reader": READER, "second_model": second_model, "second_reader_agreed": agreed}}
@@ -691,13 +738,16 @@ def _maybe_auto_read(
                     staging["checks"] = [*(staging.get("checks") or []), *differs]
                     atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
             tiers = tiers_of(auto_rec)
-            if not date_order.stands(root, profile, staging):  # that took a while, and another report may have come to Review
-                return False
+            if tiers is None:
+                return waits(date_settle.UNREADABLE)
+            if moved := date_order.standing(root, profile, staging):  # that took a while, and another report may have come to Review
+                return waits(date_settle.UNREADABLE if moved == date_order.UNREADABLE else date_settle.ORDER_CHANGED)
     if not any(tier == trust.AUTO_READ for row_tiers in tiers.values() for tier in row_tiers):
         return False
     target.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(target, json.dumps(auto_rec, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     staging["status"] = "auto_read"
+    staging.pop("waits_for", None)
     try:
         atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     except OSError:  # never one without the other: Review still has it as waiting
@@ -706,11 +756,11 @@ def _maybe_auto_read(
     return True
 
 
-def _tiers_now(root: Path, profile: str, doc_id: str, auto_rec: dict) -> dict[str, list[str]]:
+def _tiers_now(root: Path, profile: str, doc_id: str, auto_rec: dict) -> dict[str, list[str]] | None:
     """The trust tier of each row of a document read automatically, by what is verified, qualified and stopped right now.
 
-    None at all while a verified file or an event file can't be opened: it may be the one that says the lab prints its
-    dates the other way, or that stopped the lab."""
+    None while a verified file or an event file can't be opened: it may be the one that says the lab prints its dates the
+    other way, or that stopped the lab."""
     import re as _re
 
     from diagnoser import records, trust
@@ -728,7 +778,7 @@ def _tiers_now(root: Path, profile: str, doc_id: str, auto_rec: dict) -> dict[st
                 try:
                     data = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
-                    return {}
+                    return None
                 if isinstance(data, dict):
                     existing_records[path.stem] = data
     from diagnoser import events
@@ -743,7 +793,7 @@ def _tiers_now(root: Path, profile: str, doc_id: str, auto_rec: dict) -> dict[st
     for pid, prof in enumerate(sorted(profiles_seen), 1):
         found, skipped = events.read_counted(root, (*trust.EVENT_KINDS, "document_revised"), prof)
         if skipped:
-            return {}
+            return None
         ev_list += [(pid, ev) for _who, ev in found]
     all_records = dict(existing_records)
     all_records[doc_id] = auto_rec
@@ -917,7 +967,7 @@ def extract_document(
         numbers = (n for n in count(secrets.randbelow(900_000) + 100_000) if scrub(str(n)) == str(n) and not scrub.survivors(json.dumps({"id": n})))
         # Quoted on the Review screen only: never in a summary, a log or a verified file.
         extra["unread_lines"] = [found | {"id": next(numbers)} if "line" in found else found for found in lines_left]
-    extra |= _medicines_left(medicines, rep)
+    extra |= _medicines_left(medicines, rep) | {"checks_run": list(STAGED_CHECKS)}
     if order:  # the dates Review offers in either order, for a person who switches it
         turned = {d.iso for ws in read.words.values() for d in page_dates(ws, skip_dates=births, day_first=not day_first)}
         # What these checks went by, should its order be settled later (date_settle.py).
@@ -944,6 +994,8 @@ def extract_document(
         found += compare_family_passes(relatives, [r.model_dump() for r in reread.family_history], poor)
         for t, items in others.items():
             found += compare_other_passes(t, items, [r.model_dump() for r in getattr(reread, t)], poor)
+        found += compare_medicine_passes([m.model_dump() for m in ex.med_mentions], [m.model_dump() for m in reread.med_mentions], poor)
+        found += compare_allergy_passes([a.model_dump() for a in ex.allergies], [a.model_dump() for a in reread.allergies], poor)
 
     def as_record(ex: Extraction, reads: list[dict]) -> dict:
         rec = to_record(ex, scrub, reads, order) | _authored(entry)  # one order for the document, whoever reads it
@@ -982,13 +1034,16 @@ def extract_document(
     )
     if reading is not None:
         reading.log()
+    why: list[str] = []
     if auto_read and reading is None and _maybe_auto_read(
         root, profile, entry.doc_id, staging_path,
         model=transcriber.model, unread=unread, candidates=candidates, wrong=wrong,
-        scrub=scrub, machine=machine,
+        scrub=scrub, machine=machine, why=why,
         **({"read_again": read_again, "second_model": second.transcriber.model} if second is not None else {}),
     ):
         rep.auto_read += 1
+    elif why:
+        date_settle.note(root, profile, entry.doc_id, why[-1])
     rep.staged += 1
     rep.cached += int(cached)
     rep.lab_rows += len(rows)
@@ -1216,7 +1271,7 @@ def extract_text_document(
     found, uncited = textdoc.check_text(rows, masked, day_first=date_order.day_first(order))
     medicines = _compare_medicines(medicine_lines.check_text, ex.model_dump(), masked, rep, entry.doc_id, headings_only=ex.doc_type in trust.LAB_TYPES or cleared is not None, scrub=scrub)
     found += medicines.checks
-    extra = _medicines_left(medicines, rep) | {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited, "speaker_marks": ideas.shows_speakers(masked), "date_order": order}
+    extra = _medicines_left(medicines, rep) | {"checks_run": list(STAGED_CHECKS), "converter": request.converter, "encoding": encoding, "uncited_lines": uncited, "speaker_marks": ideas.shows_speakers(masked), "date_order": order}
     _whose(root, profile, lines, extra, rep)
     reads = []
     rec = to_record(ex, scrub, reads, order) | _authored(entry)
@@ -1736,6 +1791,7 @@ def run_extract(
     second_transcriber: Transcriber | None = None,
     promised: dict[str, str] | None = None,
     again: bool = False,
+    waiting: bool = True,
 ) -> ExtractReport:
     """Extract the given documents (again, if already staged), or every inventoried one not yet staged or verified.
 
@@ -1745,10 +1801,16 @@ def run_extract(
     `promised` holds the run to the documents a page named, each going as it said (Batch); `again` sends the ones among them
     whose earlier reply couldn't be used.
     `second_transcriber` is the owner's second model; it is used only once it and `transcriber` have passed the reading test.
+    `waiting`: first decide again on the reports that waited for a reason that may have gone (`date_settle.decide_again`),
+    with no model asked; they count as read automatically.
     """
+    from diagnoser import date_settle
+
     root = cfg.data_root
     engine = engine or make_engine()
     rep = ExtractReport()
+    if waiting and (doc_ids is None or promised is not None):  # a run the owner started, not one for named documents
+        rep.auto_read += len(date_settle.decide_again(root, cfg))
     batch = Batch(cfg, transcriber.model if transcriber is not None else None, doc_ids,
                   text_as_note=text_as_note, file_types=file_types, limit=limit, reading=reading, promised=promised, again=again)
     inv, wanted, skip_reason = batch.inv, batch.wanted, batch.skip_reason
@@ -1866,6 +1928,48 @@ def run_extract(
         if on_progress is not None:
             on_progress(idx + 1, total)
     return rep
+
+
+NOT_KEPT = "no reply is kept on this computer for it, so nothing was sent"
+
+
+class KeptReplies:
+    """A transcriber that sends nothing: `transcribe_cached` takes the reply this computer kept, and anything else is
+    refused before it goes, so nothing is paid (`redo_from_kept`)."""
+
+    def __init__(self, model: str):
+        self.model = model
+        self.usage: list[dict[str, int]] = []
+
+    def transcribe(self, request: TranscribeRequest) -> dict:
+        raise UserError(NOT_KEPT)
+
+
+class _NoOcr:
+    """The local engine of a run that reads digital pages only: never asked."""
+
+    name = "none"
+
+    def version(self) -> str:
+        return "none"
+
+    def read(self, image: bytes) -> list[Word]:
+        raise UserError("a scanned page isn't checked again here")
+
+
+def redo_from_kept(cfg, doc_id: str, model: str) -> bool:
+    """Make every check of a staged digital document again, from its original file on this computer and the reply `model`
+    gave that is kept for it, and decide on auto-read again (`date_settle.decide`). No model is asked. False when it
+    couldn't be done: the file is gone or changed, it isn't digital, no reply is kept for it, or the owner has said
+    something against reading it since."""
+    try:
+        entry = Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json").entries.get(doc_id)
+    except (UserError, OSError, ValueError):
+        return False
+    if entry is None or entry.source_kind != DIGITAL or any(kind not in (DIGITAL, BLANK) for kind in entry.page_kinds or ()):
+        return False
+    rep = run_extract(cfg, KeptReplies(model), [doc_id], engine=_NoOcr(), waiting=False)
+    return rep.staged == 1 and not rep.skipped and not rep.unanswered
 
 
 def second_summary(rep: ExtractReport) -> str:
