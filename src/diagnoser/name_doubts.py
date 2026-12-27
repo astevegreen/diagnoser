@@ -3,7 +3,7 @@ and guided towards fixing inputs to be correct").
 
 Medications asks "Is this name right?" about an entry when:
 
-- a word of its name is close to a usual medicine's name, and isn't one itself (`medicine_lines`' list, and the medicine
+- a word of its name is one typing slip from a usual medicine's name, and isn't one itself (`medicine_lines`' list, and the medicine
   names of the drafted safety rules);
 - a paper the entry was answered with names it with no word in common;
 - the stored name lookup found nothing for it (a prescription or over-the-counter medicine; a vitamin or supplement often
@@ -17,7 +17,6 @@ again; a new name is. An older version doesn't read the event kind, so to it not
 from __future__ import annotations
 
 import re
-from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 
@@ -26,7 +25,6 @@ from diagnoser.medicine_lines import _USUAL_NAMES, _name_words, _plain, _usual
 from diagnoser.regimen import fold_name
 
 KEPT = "regimen_name_kept"
-CLOSE = 0.8  # difflib's ratio from which a word may be a usual name misspelled: about one letter in five
 _NOT_LOOKED_UP = ("vitamin", "supplement")  # kinds the medicine lookup often has nothing for
 
 
@@ -44,12 +42,26 @@ def _known_word(word: str) -> bool:
     return word in known() or bool(_usual([word]))
 
 
+def _one_slip(a: str, b: str) -> bool:
+    """Whether two different words are one typing slip apart: a letter added, dropped or changed, or two side by side swapped."""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        diff = [i for i in range(len(a)) if a[i] != b[i]]
+        return len(diff) == 1 or (len(diff) == 2 and diff[1] == diff[0] + 1 and a[diff[0]] == b[diff[1]] and a[diff[1]] == b[diff[0]])
+    short, long_ = sorted((a, b), key=len)
+    return any(long_[:i] + long_[i + 1:] == short for i in range(len(long_)))
+
+
+@lru_cache(maxsize=4096)
 def close_to(word: str) -> str | None:
-    """The usual name a word may be a misspelling of, or None when it is one itself or close to none."""
+    """The usual name a word may be a typing slip of, or None when it is one itself or one slip from none. Only one slip
+    counts: two medicines' names can be two letters apart (digoxin and digitoxin), and one that holds another (venlafaxine
+    in desvenlafaxine) is never taken for it."""
     if len(word) < 5 or _known_word(word):
         return None
-    best = max(((SequenceMatcher(None, word, k, autojunk=False).ratio(), k) for k in known() if abs(len(k) - len(word)) <= 3), default=(0.0, ""))
-    return best[1] if best[0] >= CLOSE else None
+    near = sorted(k for k in known() if _one_slip(word, k) and k not in word and word not in k)
+    return near[0] if len(near) == 1 else None
 
 
 def _swap(name: str, word: str, usual: str) -> str:

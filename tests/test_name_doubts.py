@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, medications, name_doubts, regimen, rxnorm
+from diagnoser import events, medications, name_doubts, paper_medicines, regimen, rxnorm
 from diagnoser.serve.app import ServeState, create_app
 
 PORT = 8787
@@ -122,7 +122,8 @@ def test_nothing_is_looked_up_to_ask(fx, page, monkeypatch):
     def no(*_a, **_k):
         raise AssertionError("no lookup is made to ask about a name")
 
-    monkeypatch.setattr(rxnorm.RxNorm, "__init__", no)
+    monkeypatch.setattr(rxnorm, "RxNavClient", no)
+    monkeypatch.setattr("httpx.Client.send", no)
     _add(page, "Ciproflxacin")
     assert "ciproflxacin is close to" in _shown(page)
 
@@ -132,3 +133,26 @@ def test_an_older_version_reads_nothing_new(fx, page):
     _send(page, action="name_right", item_id=_id(fx, "Aspirn"), name="Aspirn")
     assert name_doubts.KEPT not in regimen.EVENT_KINDS  # the medication log's replay never reads it
     assert medications.load(fx.data_root, "pa").skipped == 0
+
+
+@pytest.mark.parametrize("word", ["oxcarbazepine", "digitoxin", "gliclazide", "desvenlafaxine", "desloratadine", "estriol", "dydrogesterone",
+                                  "prednisolon", "levothyroxin", "ciprofloxacin", "metformin", "zindlemet"])
+def test_a_right_name_near_another_medicines_is_not_taken_for_it(word):
+    assert name_doubts.close_to(word) is None
+
+
+@pytest.mark.parametrize("word,usual", [("ciproflxacin", "ciprofloxacin"), ("aspirn", "aspirin"), ("asprin", "aspirin"), ("atorvsatatin", "atorvastatin"),
+                                        ("warfrain", "warfarin"), ("ibuprofeen", "ibuprofen")])
+def test_one_typing_slip_from_a_usual_name_is(word, usual):
+    assert name_doubts.close_to(word) == usual
+
+
+def test_the_page_asks_about_a_name_its_paper_has_otherwise_and_not_about_lines_still_waiting(fx, page, monkeypatch):
+    _add(page, "Zindlemet")
+    item = _id(fx, "Zindlemet")
+    lines = [SimpleNamespace(item_id=item, waiting=False, status="answered", name="Quorbafen 20 mg"),
+             SimpleNamespace(item_id=item, waiting=True, status="waiting", name="Blorvane")]
+    paper = SimpleNamespace(day="2026-01-02", lines=lines, to_answer=[], waiting=[], doc_id="d-1")
+    monkeypatch.setattr(paper_medicines, "papers", lambda *_a, **_k: [paper])
+    box = _shown(page)
+    assert "Zindlemet : Its paper of 2026-01-02 says Quorbafen 20 mg." in box and "Blorvane" not in box

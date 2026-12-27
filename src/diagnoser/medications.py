@@ -481,8 +481,9 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
             if trial.state(evs[0]["item_id"], date.today().isoformat())[0] == "ended":
                 raise UserError("you said you take it now, but its planned dates have ended; change one of the two")
         _write(root, log, profile, machine, evs)
-        added = load(root, profile).items.get(evs[0]["item_id"])
-        return "med_added_name" if added and name_doubts.doubts(root, profile, {added["item_id"]: added}) else "med_added"
+        first = evs[0]
+        added = {"item_id": first["item_id"], "profile": profile, "name_entered": first["name"], "former_names": [], "kind": first["item_kind"]}
+        return "med_added_name" if name_doubts.doubts(root, profile, {first["item_id"]: added}) else "med_added"
     if action == "name_right":
         return _name_right(root, profile, form, machine, log)
     item_id = str(form.get("item_id") or "")
