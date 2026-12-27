@@ -471,10 +471,11 @@ def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", 
         elif isinstance(theirs.get("transcripts"), dict):  # only a reply that was paid for: it stays with the paper
             data["transcripts"] = theirs["transcripts"] | (data.get("transcripts") or {})
         away = {"at": now, "machine": machine} | {k: (before or {})[k] for k in ("at", "machine") if before and not _holds(root, profile, d)}
-        if before and isinstance(before.get(LEFT), dict):
-            away[LEFT] = before[LEFT]
-        elif to and isinstance(theirs.get("transcripts"), dict) and "record" not in theirs:
-            away[LEFT] = {to: theirs}  # written back there if the paper comes back here
+        left = dict(before[LEFT]) if before and isinstance(before.get(LEFT), dict) else {}
+        if to and isinstance(theirs.get("transcripts"), dict) and "record" not in theirs:
+            left[to] = theirs  # written back there if the paper comes back here
+        if left:
+            away[LEFT] = left
         if to or "inventory" in (before or {}):
             away["inventory"] = before["inventory"] if "inventory" in (before or {}) else inv.entries[d].profile if d in inv.entries else None
         found[d] = (data, away | {"profile": profile, "files": files})
