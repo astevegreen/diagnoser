@@ -11,8 +11,10 @@
 - A move is several files, and a crash or two computers can leave it half done. The new copy is written first and the old
   person's files go last, so until then the paper is still theirs and the copy counts for nothing (`unfinished`): nobody can
   check it there, and moving it again, or back, finishes what was begun.
-- What the person put on their lists themselves (a medicine, an issue) stays theirs to take back, and a brief already saved
-  keeps what it printed.
+- A part of the text nobody has read yet has no file to move: its person changes on the Inventory only, and back again.
+- A reply that was paid for and kept under the other person, with no paper there, goes back there when the paper is put back.
+- What the person put on their lists themselves (a medicine, an issue) stays theirs to take back (`entered_from` lists them),
+  and a brief already saved keeps what it printed.
 """
 
 from __future__ import annotations
@@ -34,6 +36,8 @@ from diagnoser.events import append as append_event
 from diagnoser.paths import atomic_write_text
 
 WHY = "not_mine"
+LEFT = "left_with"  # in a block: {person: the file they had of this paper with only a paid reply in it}
+UNREAD = "unread_parts"  # in the block of the paper itself: {doc_id: whose the Inventory said a part nobody had read was}
 AWAY = "not_mine"  # in the staging file of a paper taken out
 CAME = "moved_from"  # in that of a paper filed under somebody else
 BY_HAND = "filed_by_hand"  # and there for good: such a paper is never read automatically
@@ -76,6 +80,16 @@ def _read(path: Path) -> dict | None:
     if not isinstance(data, dict):
         raise UserError("a file of this paper can't be read. Let Google Drive finish, then try again")
     return data
+
+
+def _damaged(root: Path, path: Path) -> UserError:
+    """What a page says of one file of a paper that can't be read: which one, and what to do when waiting doesn't help."""
+    kind, who = path.parent.parent.name, path.parent.name
+    name = household(root).get(who, who)
+    what = "checked copy" if kind == "verified" else "file waiting on Review"
+    return UserError(f"one file of this paper can't be read: the {what} in {name}'s records ({kind}/{who}/{path.name} in the "
+                     "Diagnoser folder). Let Google Drive finish, then try again. If it still can't be read, open that file's "
+                     "version history in Google Drive (Manage versions), keep the latest version that is complete, and try again")
 
 
 def _peek(path: Path) -> dict:
@@ -325,13 +339,71 @@ def about(root: Path, profile: str, doc_id: str) -> dict:
         raise UserError("this paper is already dismissed. Restore it on the Review page first")
     names = household(root)
     rec = verified or staging.get("record") or {}
+    parts = _together(root, doc_id)
     return {
         "profile": profile, "doc_id": doc_id, "me": names.get(profile, profile), "doc_date": rec.get("doc_date"), "doc_type": rec.get("doc_type"),
-        "others": [(t, n) for t, n in names.items() if t != profile], "parts": len(_together(root, doc_id)),
+        "others": [(t, n) for t, n in names.items() if t != profile], "parts": len(parts),
+        "entered": entered_from(root, profile, parts),
         "checked": verified is not None and not trust.is_auto_read_doc(verified), "saved": verified is not None,
         "away": bool(staging.get(AWAY)) and verified is None, "came_from": _came_from(root, profile, doc_id),
         "likely": next((t for t in [*(staging.get("paper_name") or {}).get("like", []), *(staging.get("wrong_person") or [])] if t in names and t != profile), ""),
     }
+
+
+class Entered(NamedTuple):
+    medicines: tuple[str, ...] = ()  # names on the medicine list
+    issues: tuple[str, ...] = ()  # titles on Issues
+
+
+def entered_from(root: Path, profile: str, doc_ids: list[str]) -> Entered:
+    """What this person put on their lists from these papers themselves, and hasn't taken back: it stays theirs when a paper
+    goes, so the page lists it. Read from the document each entry names; nothing is changed."""
+    from diagnoser import events, issues, medications, paper_medicines, regimen
+
+    docs = set(doc_ids)
+    try:
+        log = medications.load(root, profile)
+        evs = [ev for _, ev in events.read(root, regimen.EVENT_KINDS, profile)]
+        meds = {log.items[i]["name_entered"]: None for ev in paper_medicines._standing(evs, log)
+                if (key := paper_medicines._line_key(ev, "reconciles")) and key[0] in docs
+                and (i := ev.get("item_id")) in log.items and i not in log.withdrawn}
+        book = issues.load(root, profile)
+        named = {(who, str(ev.get("issue_id"))) for who, ev in events.read(root, (issues.REPORTED,), profile)
+                 if any(isinstance(ev.get(k), dict) and ev[k].get("doc_id") in docs for k in ("from_condition", "from_symptom"))}
+        titles = {book.issues[k]["title"]: None for k in sorted(named) if k in book.issues}
+    except (OSError, ValueError):  # the page still asks; it only can't list them
+        return Entered()
+    return Entered(tuple(meds), tuple(titles))
+
+
+class Since(NamedTuple):
+    papers: tuple[str, ...] = ()  # the labels a saved brief cites them by, A1, A2
+    medicines: tuple[str, ...] = ()  # names it prints
+
+
+def since_brief(root: Path, profile: str, data: dict, saved_at: str) -> Since:
+    """What a brief saved at `saved_at` (as its `brief.json`, `data`) printed and has been taken back since, for its page: the
+    papers it cites that are out of the person's records now, and the medicines it names an entry of which was taken back with
+    "That was a mistake". The brief itself keeps what it printed. A paper dismissed before the brief was made was never cited."""
+    from diagnoser import events, medications, regimen
+
+    try:
+        last = {ev.get("doc_id"): ev.get("kind") for _, ev in events.read(root, ("document_dismissed", "document_restored"), profile)}
+        cited = [c for c in data.get("cited") or [] if isinstance(c, dict)]
+        papers = tuple(dict.fromkeys(str(c.get("label")) for c in cited if last.get(c.get("doc_id")) == "document_dismissed"))
+        meds = (data.get("sections") or {}).get("medications") or {}
+        log = medications.load(root, profile)
+        printed = {str(r.get("name") or "").casefold() for part in (meds, meds.get("planned") or {}, meds.get("stopped") or {})
+                   if isinstance(part, dict) for r in part.get("rows") or [] if isinstance(r, dict)} - {""}
+        first: dict[str, tuple[str, str]] = {}  # an entry taken back -> (when, its medicine): the undo the log counted
+        for _, ev in events.read(root, (regimen.ENTRY_UNDONE, regimen.STOP_UNDONE), profile):
+            if (target := ev.get("entry_id") or ev.get("stop_id")) in log.undone:
+                first.setdefault(target, (str(ev.get("ts") or ""), str(ev.get("item_id"))))
+        undone = [item for ts, item in first.values() if ts > saved_at]
+        names = tuple(dict.fromkeys(n for i in undone if i in log.items and (n := log.items[i]["name_entered"]).casefold() in printed))
+    except (OSError, ValueError, AttributeError):
+        return Since()
+    return Since(papers, names)
 
 
 def _standing(root: Path, profile: str, doc_id: str) -> tuple[dict, dict | None, dict | None]:
@@ -369,17 +441,23 @@ def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", 
         put_back(root, to, doc_id, machine, now)
         return []
     found: dict[str, tuple[dict, dict]] = {}
+    first: dict = {}  # how the paper itself was when a move of it was begun
+    unread: dict[str, str | None] = {}  # the parts nobody has read yet, and whose the Inventory says they are
     begun: set[str] = set()  # the parts that `to` has already and may have begun to check: only this person's files are left
     inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
     for d in _together(root, doc_id):
         if d != doc_id and not _path(root, profile, d).exists() and not review.verified_path(root, profile, d).exists():
-            continue  # a part that was never read has nothing to take out
+            if d in inv.entries and not _files_of(root, d):
+                unread[d] = inv.entries[d].profile
+            continue  # a part that was never read has nothing to take out, but it is read later for whoever it is filed under
         try:
             files, data, before = _standing(root, profile, d)
         except UserError as exc:
             if d == doc_id:
                 raise
             raise UserError(f"another part of this text can't be moved yet, and they go together: {exc}") from None
+        if d == doc_id:
+            first = before or {}
         if data is None or not _holds(root, profile, d) and not (to and before):
             if d == doc_id:
                 raise UserError("this paper is already out of these records; reload the page")
@@ -393,9 +471,16 @@ def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", 
         elif isinstance(theirs.get("transcripts"), dict):  # only a reply that was paid for: it stays with the paper
             data["transcripts"] = theirs["transcripts"] | (data.get("transcripts") or {})
         away = {"at": now, "machine": machine} | {k: (before or {})[k] for k in ("at", "machine") if before and not _holds(root, profile, d)}
+        left = dict(before[LEFT]) if before and isinstance(before.get(LEFT), dict) else {}
+        if to and isinstance(theirs.get("transcripts"), dict) and "record" not in theirs:
+            left[to] = theirs  # written back there if the paper comes back here
+        if left:
+            away[LEFT] = left
         if to or "inventory" in (before or {}):
             away["inventory"] = before["inventory"] if "inventory" in (before or {}) else inv.entries[d].profile if d in inv.entries else None
         found[d] = (data, away | {"profile": profile, "files": files})
+    if to and (was := first.get(UNREAD) if isinstance(first.get(UNREAD), dict) else unread):
+        found[doc_id][1][UNREAD] = was  # as it was before a move of it was begun, if one was
     steps, out = _Steps(), []
     try:
         if to:
@@ -403,7 +488,7 @@ def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", 
                 if d not in begun:
                     steps.write(_path(root, to, d), _dump(_filed(data, away, to)))
                 _drop_copies(root, steps, profile, d, but=to)
-            steps.file_under(root, dict.fromkeys(found, to))
+            steps.file_under(root, dict.fromkeys(found, to) | dict.fromkeys(unread, to))
         for d, (data, away) in found.items():
             home, checked = _path(root, profile, d), review.verified_path(root, profile, d)
             if not to and not checked.exists():
@@ -451,9 +536,20 @@ def _filed(data: dict, away: dict, to: str) -> dict:
 
 def _drop_copies(root: Path, steps: _Steps, profile: str, doc_id: str, but: str = "") -> None:
     """Take away what other moves of this person's paper left with others."""
-    for path, _, _ in _copies(root, profile, doc_id):
-        if path.parent.name not in (profile, but):
+    for path, data, _ in _copies(root, profile, doc_id):
+        if path.parent.name in (profile, but):
+            continue
+        left: dict[str, dict] = {}
+        for block in _trail(data | {"status": ""}, False):
+            left |= {who: kept for who, kept in (block.get(LEFT) or {}).items() if isinstance(kept, dict)}
+        here = path.parent.name
+        if here in left:  # a paid reply was all they had of it: it stays, so it is never paid for again
+            steps.write(path, _dump(left[here]))
+        else:
             steps.remove(path)
+        for who, kept in left.items():  # one that went on with the paper to a third person
+            if who not in (profile, but, here) and who in household(root) and not _path(root, who, doc_id).exists():
+                steps.write(_path(root, who, doc_id), _dump(kept))
 
 
 def forget_unfinished(root: Path, profile: str, doc_id: str) -> None:
@@ -474,7 +570,10 @@ def put_back(root: Path, profile: str, doc_id: str, machine: str, now: str | Non
     now = now or review._now()
     parts = _together(root, doc_id)
     for path in [p for d in parts for p in _files_of(root, d)]:
-        _read(path)  # one that can't be read may be a part to bring back, so nothing is written yet
+        try:
+            _read(path)  # one that can't be read may be a part to bring back, so nothing is written yet
+        except UserError:
+            raise _damaged(root, path) from None
     found = {d: c[0] for d in parts if (c := _copies(root, profile, d))}
     names = household(root)
     for d in dict.fromkeys([doc_id, *found]):
@@ -509,7 +608,11 @@ def put_back(root: Path, profile: str, doc_id: str, machine: str, now: str | Non
                 steps.remove(home)
             if verified is None:
                 steps.event(root, profile, machine, event)
-        steps.file_under(root, {d: block["inventory"] for d, (_, _, block) in found.items() if "inventory" in block})
+        whose = {d: block["inventory"] for d, (_, _, block) in found.items() if "inventory" in block}
+        for _, _, block in found.values():
+            if isinstance(block.get(UNREAD), dict):  # those still unread go back with it; one read since is somebody's own paper
+                whose |= {d: who for d, who in block[UNREAD].items() if d not in found and not _files_of(root, d)}
+        steps.file_under(root, whose)
         for d in found:
             _drop_copies(root, steps, profile, d)
     except OSError:

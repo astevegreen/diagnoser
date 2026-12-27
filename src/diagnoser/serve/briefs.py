@@ -85,6 +85,20 @@ def _allergies_unchecked(root: Path, profile: str, day: str) -> bool:
         return False
 
 
+def _taken_back(root: Path, profile: str, day: str):
+    """What the saved brief printed that was taken back since it was saved (`not_mine.since_brief`), for its page only."""
+    from datetime import datetime, timezone
+
+    from diagnoser import brief, not_mine
+
+    try:
+        data = brief_agent.saved(root, profile, day)
+        at = (brief.export_dir(root, profile, day) / brief.INPUT).stat().st_mtime
+    except (UserError, OSError):
+        return not_mine.Since()
+    return not_mine.since_brief(root, profile, data, datetime.fromtimestamp(at, timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"))
+
+
 def file_name(profile: str, day: str) -> str:
     """What a downloaded brief is called."""
     return f"{profile}-{day}-brief.pdf"
@@ -389,6 +403,7 @@ def router(state) -> APIRouter:
             file_name=file_name(profile, day),
             saved=saved == "1",
             allergies_unchecked=_allergies_unchecked(base, profile, day),
+            taken_back=_taken_back(base, profile, day),
             nav=build_nav_context(state, request, cfg, profile),
         )
 

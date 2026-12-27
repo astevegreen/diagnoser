@@ -1,5 +1,6 @@
 """ "This paper isn't mine": out of every list with all that was read from it, and back as it was. Synthetic papers only."""
 
+import dataclasses
 import json
 import pathlib
 import sqlite3
@@ -431,3 +432,150 @@ def test_two_presses_at_once_go_one_after_the_other(paper, monkeypatch):
     if not_mine.is_away(root, "pa", doc):
         not_mine.put_back(root, "pa", doc, "desktop")
     assert _bytes(paper) == files
+
+
+def test_a_paid_reply_under_the_other_person_stays_there_when_the_paper_comes_back(paper, monkeypatch):
+    root, doc = paper.data_root, paper.doc
+    theirs, reply = review.staging_path(root, "pb", doc), {"transcripts": {"main": {"reply": {"paid": "once"}}}}
+    _put(theirs, reply)
+    files = _bytes(paper)
+    not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+    real = not_mine._Steps.file_under
+
+    def full(self, *a, **k):  # the disk fills up after the reply was written back
+        raise OSError("disk full")
+
+    with monkeypatch.context() as m:
+        m.setattr(not_mine._Steps, "file_under", full)
+        with pytest.raises(OSError):
+            not_mine.put_back(root, "pa", doc, "desktop")
+    assert not_mine.holder(root, doc) == "pb" and "record" in _json(theirs)  # nothing half done
+    monkeypatch.setattr(not_mine._Steps, "file_under", real)
+    not_mine.put_back(root, "pa", doc, "desktop")
+    assert _bytes(paper) == files and _json(theirs) == reply and not_mine.holder(root, doc) == "pa"
+
+
+def test_a_paid_reply_comes_back_through_a_third_person(paper):
+    root, doc = paper.data_root, paper.doc
+    (root / "private" / "profiles.toml").write_text(
+        (root / "private" / "profiles.toml").read_text(encoding="utf-8") + '\n[profiles.pc]\ndisplay_name = "Third"\n', encoding="utf-8")
+    theirs, reply = review.staging_path(root, "pb", doc), {"transcripts": {"main": {"reply": {"paid": "once"}}}}
+    _put(theirs, reply)
+    files = _bytes(paper)
+    not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+    not_mine.take_out(root, "pb", doc, "desktop", to="pc")
+    assert not theirs.exists() and not_mine.holder(root, doc) == "pc"
+    not_mine.put_back(root, "pa", doc, "desktop")
+    assert _json(theirs) == reply and not review.staging_path(root, "pc", doc).exists()
+    assert _bytes(paper) == files
+
+
+def test_a_damaged_file_is_named_with_what_to_do(paper):
+    root, doc = paper.data_root, paper.doc
+    not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+    path = review.staging_path(root, "pb", doc)
+    good = path.read_bytes()
+    path.write_bytes(good[:40])
+    with pytest.raises(UserError, match=rf"file waiting on Review in .*'s records \(staging/pb/{doc}\.json.*Manage versions"):
+        not_mine.put_back(root, "pa", doc, "desktop")
+    path.write_bytes(good)
+    not_mine.put_back(root, "pa", doc, "desktop")
+
+
+def _whose(root, doc):
+    return inventory.Inventory.load(root / "private" / "inventory.json").entries[doc].profile
+
+
+@pytest.fixture
+def unread_part(two_parts):
+    """The third part of the text, which nobody has read yet, is on the Inventory."""
+    path = two_parts.data_root / "private" / "inventory.json"
+    inv = inventory.Inventory.load(path)
+    inv.entries["00000000000000bb"] = dataclasses.replace(inv.entries[two_parts.doc], doc_id="00000000000000bb", profile=None)
+    path.write_text(inv.to_json(), encoding="utf-8")
+    return two_parts
+
+
+def test_a_part_nobody_has_read_goes_with_the_text_on_the_inventory_and_back(unread_part, monkeypatch):
+    root, unread = unread_part.data_root, "00000000000000bb"
+    with monkeypatch.context() as m:  # a failure after the Inventory was written takes that back too
+        m.setattr(not_mine._Steps, "remove", lambda *a: (_ for _ in ()).throw(OSError("locked")))
+        with pytest.raises(OSError):
+            not_mine.take_out(root, "pa", unread_part.doc, "desktop", to="pb")
+    assert _whose(root, unread) is None and not_mine.holder(root, unread_part.doc) == "pa"
+    not_mine.take_out(root, "pa", unread_part.doc, "desktop", to="pb")
+    assert _whose(root, unread) == "pb"
+    not_mine.put_back(root, "pa", unread_part.doc, "desktop")
+    assert _whose(root, unread) is None
+
+
+def test_a_part_read_while_the_text_was_away_stays_with_whoever_it_was_read_for(unread_part):
+    root, unread = unread_part.data_root, "00000000000000bb"
+    not_mine.take_out(root, "pa", unread_part.doc, "desktop", to="pb")
+    _put(review.staging_path(root, "pb", unread), {"doc_id": unread, "profile": "pb", "status": "staged", "record": {}})
+    not_mine.put_back(root, "pa", unread_part.doc, "desktop")
+    assert _whose(root, unread) == "pb"
+
+
+def test_the_page_lists_what_was_entered_from_the_paper_and_changes_none_of_it(paper):
+    from diagnoser import events, issues, regimen
+
+    root, doc = paper.data_root, paper.doc
+
+    def put(kind, **fields):
+        ev = events.new(kind, **fields)
+        events.append(root, "pa", "desktop", ev)
+        return ev
+
+    key = f"paper_line:{doc}:0123456789abcdef"
+    for item, name in (("it-00000000000000a1", "Glimmerol"), ("it-00000000000000a2", "Takenbackine")):
+        put(regimen.ADDED, item_id=item, name=name, item_kind="rx", ingredients=[name], reconciles=key)
+        started = put(regimen.STARTED, item_id=item, date="2026-01-05", precision="day", reconciles=key)
+    put(regimen.ENTRY_UNDONE, item_id="it-00000000000000a2", entry_id=started["id"])  # "That was a mistake"
+    put(issues.REPORTED, issue_id="is-00000000000000b1", issue="Wobbly knee", from_condition={"doc_id": doc, "line": "x"})
+    put(issues.REPORTED, issue_id="is-00000000000000b2", issue="Typed by hand")
+    assert not_mine.entered_from(root, "pa", [doc]) == not_mine.Entered(("Glimmerol",), ("Wobbly knee",))
+    page = _client(paper).get(f"/review/pa/{doc}/not-mine").text
+    assert "Medicine: Glimmerol" in page and "Issue: Wobbly knee" in page and "Takenbackine" not in page and "Typed by hand" not in page
+    not_mine.take_out(root, "pa", doc, "desktop")
+    assert not_mine.entered_from(root, "pa", [doc]) == not_mine.Entered(("Glimmerol",), ("Wobbly knee",))
+    assert "Medicine: Glimmerol" in _client(paper).get(f"/review/pa/{doc}/not-mine").text
+
+
+def test_a_saved_briefs_page_says_what_was_taken_back_since_and_the_brief_stays_as_it_was(paper):
+    import calendar
+    import os
+
+    from diagnoser import brief_agent, events, regimen
+    from diagnoser.fixtures import write_demo_brief
+
+    root, doc, day = paper.data_root, paper.doc, "2026-11-30"
+    item = "it-00000000000000a1"
+    for kind, fields in ((regimen.ADDED, {"name": "Glimmerol", "item_kind": "rx", "ingredients": ["Glimmerol"]}),
+                         (regimen.STARTED, {"date": "2026-01-05", "precision": "day"})):
+        events.append(root, "pa", "desktop", events.new(kind, "2026-11-01T09:00:00Z", item_id=item, **fields))
+    started = [ev for _, ev in events.read(root, (regimen.STARTED,), "pa")][0]
+    write_demo_brief(paper, "pa", day)
+    saved = brief.export_dir(root, "pa", day) / brief.INPUT
+    _put(saved, {"kind": brief.KIND, "profile": "pa", "generated": day, "cited": [{"label": "A1", "doc_id": doc, "page": 1}],
+                 "sections": {"medications": {"rows": [{"name": "Glimmerol"}], "planned": {"rows": []}, "stopped": {"rows": []}}}})
+
+    def saved_on(*when):
+        at = calendar.timegm((*when, 0, 0, 0))
+        os.utime(saved, (at, at))
+
+    saved_on(2026, 11, 30, 12, 0, 0)
+    page = _client(paper)
+    assert "taken back since" not in page.get(f"/briefs/pa/{day}").text
+    events.append(root, "pa", "desktop", events.new(regimen.ENTRY_UNDONE, "2026-11-30T13:00:00Z", item_id=item, entry_id=started["id"]))
+    saved_on(2026, 11, 30, 14, 0, 0)
+    assert "taken back since" not in page.get(f"/briefs/pa/{day}").text  # taken back before the brief was saved
+    saved_on(2026, 11, 30, 12, 0, 0)
+    kept, agents = saved.read_bytes(), brief_agent.saved(root, "pa", day)
+    not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+    said = page.get(f"/briefs/pa/{day}").text
+    assert "Something in this brief has been taken back since it was saved." in said
+    assert "The paper it cites as A1 is out of these records now." in said and "An entry for Glimmerol was taken back" in said
+    assert saved.read_bytes() == kept and brief_agent.saved(root, "pa", day) == agents  # what agents read is unchanged
+    not_mine.put_back(root, "pa", doc, "desktop")
+    assert "The paper it cites" not in page.get(f"/briefs/pa/{day}").text
