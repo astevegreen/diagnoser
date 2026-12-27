@@ -19,6 +19,10 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
   - On a paper's diagnoses, a line marked on Review now says to drop it on Review, as that page has no Drop box. A diagnosis whose words were corrected waits until you answer it on that paper.
   - An allergy line that Review quoted from a paper still waiting there is now among the texts shown beside "No known allergies".
 - **The doctor brief prints a long possibility in full.** It was cut after 120 characters.
+- **Clearer doctor brief.**
+  - Two headings say what their section holds: "Allergies, and conditions ruled out by a test" and "Possible causes to discuss".
+  - With "my set range", the brief says how many results are outside your set range but not the lab's, and that they are on Trends. Each Flag cell also shows the lab's own mark, as in "above set range (lab: H)".
+  - "Taken before then too, start date not given" is printed only when the medicine's first entry was saved before its dose changed, not after a slip corrected on the same day.
 - **Diaries: keep a bowel diary or a headache diary,** on the new Diaries page.
   - The bowel diary asks for the time, the stool type (1 to 7, with pictures) and what applied: blood, urgency, pain or straining. The headache diary asks for the start and end, how bad it was, where it was, what came with it, what you took and whether it helped.
   - Every question can be left empty. You can correct an entry, remove it and bring it back.
