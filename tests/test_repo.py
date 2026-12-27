@@ -41,7 +41,7 @@ RULE_DOCS = ("ARCHITECTURE.md", "docs/architecture/checklists.md", "docs/decisio
 
 
 def test_the_rule_documents_ship_and_name_only_what_exists():
-    """A rule that names a test, a page or a section that is gone would say it is held when nothing holds it."""
+    """A rule that names a test, a page, a section or a `module.name` that is gone would say it is held when nothing holds it."""
     def ignored(rel):
         out = subprocess.run(["git", "-C", str(REPO), "check-attr", "export-ignore", "--", rel], check=True, capture_output=True, text=True)
         return out.stdout.strip().endswith(": set")
@@ -56,6 +56,12 @@ def test_the_rule_documents_ship_and_name_only_what_exists():
         assert not ignored(rel), rel
         for name in re.findall(r"\btest_\w+\.py\b", text):
             assert (REPO / "tests" / name).is_file(), f"{rel} names {name}"
+        for module, name in re.findall(r"`([a-z]\w*)\.(\w+)`", text):
+            if module.startswith("test_"):
+                continue
+            source = REPO / "src" / "diagnoser" / f"{module}.py"
+            assert source.is_file(), f"{rel} names {module}.{name}"
+            assert name == "py" or re.search(rf"\b{name}\b", source.read_text(encoding="utf-8")), f"{rel} names {module}.{name}"
         for target in re.findall(r"\]\(([^)\s]+)\)", text):
             file, _, anchor = target.partition("#")
             linked = (path.parent / file).resolve() if file else path

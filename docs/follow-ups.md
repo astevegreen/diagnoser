@@ -1020,7 +1020,12 @@ Owner decisions, none urgent:
 
 `ARCHITECTURE.md` marks each place where the code doesn't meet a rule yet with *Today*. The plan was agreed with Antigravity over agent-bridge.
 
-- [ ] **Owner: can a paper be deleted for good?** (deleting data) Today it can be set aside or moved, and put back. Options: 1. (recommended) yes, from the page, after a clear warning that older backups still hold it; 2. no, setting aside is enough; 3. decide after 1.0.
+- [ ] **Delete Diagnoser's copy of a paper for good.** Decided 27 Dec 2026, the owner: hide by default, plus a buried, confirmed "Delete Diagnoser's copy for good" that deletes the paper's files in `staging/` and `verified/`, leaves `events/` as it is, and says plainly what stays outside Diagnoser. To settle when it is built, because the two folders aren't the only places inside Diagnoser that hold the paper:
+  - saved briefs in `exports/` can hold its pages, and a portal file is kept whole in `imports/`: delete these too, or name them on the page;
+  - the database holds its rows until the next update, and the log keeps what was typed about it;
+  - a paper that was moved keeps both people's files inside the other's copy (`not_mine`);
+  - its file is still in the person's folder, so the app must not offer to read it again;
+  - backups, the original file and the synced folder's own bin are outside, and the page says so.
 - [ ] **Owner: fix names and formats before 1.0?** It is the cheapest time, since nobody else has records yet: the `verified/` folder, which also holds accepted papers; finding a row by its position when it has no key (`rowkey.py`); the order of `LATER`. Each needs a check of its own. Options: 1. (recommended) list what each would cost, then choose; 2. leave them.
 - [ ] **Structural tests,** in a pull request of their own:
   - after every test that uses the `fx` data folder, `check_layout` finds nothing unexpected, with a marker for the tests that plant files (28 on 27 Dec 2026);
@@ -1032,6 +1037,6 @@ Owner decisions, none urgent:
 - [ ] **Tidying,** in a pull request of its own: mark `PLAN.md` as history and keep it, move its lasting rules out, archive the finished items of this file, and correct three small faults (the diary line in `docs/setup-windows.md` section 3; "Nothing counts until you have verified it" there, which auto-read makes untrue; the M0 and M1.0 lines in `AGENTS.md` and `CLAUDE.md`).
 - [ ] **Show how an imported value arrived** (ARCHITECTURE 3.1). Pages print it with no mark, like one a person checked.
 - [ ] **Say when the database is behind in `query` and `doc`** (ARCHITECTURE 4.4).
-- [ ] **Chart titles and addresses name the test** (ARCHITECTURE 5.7).
-- [ ] **A person's name typed as a medicine's name** would go to the lookup services (ARCHITECTURE 5.2). Refuse a listed name, as the study search does.
+- [ ] **Titles and addresses that hold a health word** (ARCHITECTURE 5.7): charts, diaries, a saved home reading and the gut microbiome page.
+- [ ] **Check a medicine's name against the privacy list when it is sent** (ARCHITECTURE 5.2). Saving one already refuses a listed name (`medications._refuse_identifiers`), but a name listed later isn't checked again before a lookup.
 - [ ] **A copy of the records that anyone can open,** before 1.0 (ARCHITECTURE 1.6).

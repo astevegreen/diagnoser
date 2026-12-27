@@ -73,9 +73,9 @@ Being a medical device is a non-goal. Whether these limits are enough once the a
 
 **3.3 Who says so is a separate question:** a clinician, a test, the person, an AI, or someone else. So is **whether it is established or only suspected.** A clinician can suspect something, and a person can be sure. *Today* the answers are spread over several fields: who wrote the paper, the basis and certainty of an allergy, and who raised an idea.
 
-**3.4 Code reads a row's `trust`,** and never works it out from a date or a folder. An imported paper has no checking date either.
+**3.4 Code reads a row's `trust`,** and never works it out from a date or a folder. A portal file has no checking date, and a mapped spreadsheet has one although only a sample of its rows may have been checked.
 
-**3.5 The papers in the person's own folders are never changed or deleted.** *Today* a paper can be set aside or moved to another person, and put back, but not deleted for good from within the app. Whether it should be possible is still open.
+**3.5 The papers in the person's own folders are never changed or deleted.** Taking a paper out of the records hides it, and it can be put back. Deleting Diagnoser's copy for good is a separate, confirmed step that also says what it leaves behind ([decision 17](docs/decisions/README.md)). *Today* only hiding is built.
 
 ## 4. Where the truth lives
 
@@ -95,9 +95,9 @@ Being a medical device is a non-goal. Whether these limits are enough once the a
 
 ## 5. Who sees what
 
-**5.1 Nothing leaves the computer unless the person was told.** The full list is in the [setup guide, section 3](docs/setup-windows.md#3-before-your-own-records). *Today* the copy in the README differs on one line.
+**5.1 Nothing leaves the computer unless the person was told.** The full list is in the [setup guide, section 3](docs/setup-windows.md#3-before-your-own-records). *Today* that list leaves out diary entries, which pass through Google Forms with the other phone answers. The README's copy has them.
 
-**5.2 Gemini only transcribes, and is the only service that receives pages.** A person's own notes are masked, shown first and sent only once approved. A picture can't be masked, and the page says so. Lookups send the name of a medicine or the terms of a search, and no person's name or date. *Today* a medicine's name goes as it was typed, so a person's name typed there would go too.
+**5.2 Gemini only transcribes, and is the only service that receives pages.** A person's own notes are masked, shown first and sent only once approved. A picture can't be masked, and the page says so. Lookups send the name of a medicine or the terms of a search, and no person's name or date. Saving a medicine refuses anything on the privacy list. *Today* nothing checks again when the name is sent, so a name added to that list later could still go.
 
 **5.3 AI agents read a cleaned copy, never the records themselves.** They get the tables and columns in `query.READABLE`, with names masked. The commands they may run on real records are in [AGENTS.md](AGENTS.md).
 
@@ -108,9 +108,13 @@ Being a medical device is a non-goal. Whether these limits are enough once the a
 **5.6 The page is for this computer only.**
 - It checks the address it was called by, and where each change came from.
 - The link that opens it works once, within a minute, and is never printed or saved.
-- Pages run no scripts unless listed.
+- A page runs no scripts unless it is on a short list. Charts have a policy of their own, for the chart library only.
 
-**5.7 No health words in an address, a title or a log.** Browsers and Windows keep those. *Today* a chart's title names the test, and its address holds the test's code.
+**5.7 No health words in an address, a title or a log.** Browsers and Windows keep those. *Today* some do:
+- a chart's title names the test, and its address holds the test's code or the diary's name;
+- a diary's address names it, `headache` or `bowel`;
+- the address after saving a home reading says which kind it was;
+- the gut microbiome page has the words in its address and its title.
 
 **5.8 Real records need an encrypted disk,** because the files themselves are plain. A laptop refuses without one, and a desktop warns.
 
@@ -139,7 +143,7 @@ All in `src/diagnoser/`. Each layer may use the ones above it in this table.
 | What comes out | The brief, charts, evidence for an AI, agents' queries | `brief`, `trends`, `evidence`, `query`, `differential_record` |
 | The page and commands | What people and agents use | `serve/`, `setup_page`, `cli`, `doctor`, `backup` |
 
-**7.1 New code points one way.** A layer doesn't import one below it in the table, not even inside a function. *Today* older code does: three groups of modules import each other in a circle (74, 32 and 3 modules), held apart by imports inside functions. `inventory` and `backup` also take a class from `serve/`. Don't add to these.
+**7.1 New code points one way.** A layer doesn't import one below it in the table, not even inside a function. *Today* older code does: three groups of modules import each other in a circle (74, 32 and 3 modules), held apart by imports inside functions. `inventory` also takes a class from `serve/`. Don't add to these.
 
 **7.2 `diagnoser/__init__.py` stays light.** The guard loads it each time an agent uses a tool.
 

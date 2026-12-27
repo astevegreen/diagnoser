@@ -75,9 +75,11 @@ Each lab result or measurement carries how it was checked (`trust.py`). A result
 
 - the person turned Auto-read on;
 - it is a number, from a clinic's own digital lab PDF;
-- no check on the reading raised a doubt about it, and its date is settled;
+- no check on the reading raised a doubt about it, and its date is settled. Being outside the printed range is not a doubt;
+- where the paper prints no range for it, a second model that passed the test read it alike. If a second model read the paper for any reason, it must agree on the row;
+- nothing holds the whole paper: it may be another person's, it prints several possible dates, a line of it was left out, or its medicines or allergies couldn't be checked;
 - a person has fully reviewed an earlier report from that lab;
-- that model, with that prompt and those checks, passed the test set without one silent mistake.
+- that model, with that prompt and those checks, read every report in the test set complete and as printed. A mistake that a check caught fails it too.
 
 One wrong value stops automatic reading for that lab and model until the owner allows it again. Scans are left out until digital PDFs have proved themselves.
 
@@ -109,4 +111,12 @@ After a paper is checked, the app asks about each medicine on it and works out n
 - **Medical rules:** each person opts in. No review by a clinician is needed before 1.0.
 - **Older data:** the promise to keep reading it starts at 1.0, since nobody else uses the app yet.
 - **If the project stops,** the records stay readable without the app.
-- **Still open:** whether a paper can be deleted for good.
+
+## 17. Hide a paper by default, and delete it only on purpose (27 Dec 2026)
+
+Taking a paper out hides it, and it can be put back. A second step, harder to find and confirmed, is "Delete Diagnoser's copy for good".
+
+- It deletes what was read from the paper, in `staging/` and `verified/`. The log stays as it is, since it is only added to.
+- It says plainly what stays outside Diagnoser.
+- **Why:** hiding by mistake can be undone, and a person can still have a paper gone.
+- **Not built yet.**

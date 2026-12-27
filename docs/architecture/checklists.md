@@ -49,7 +49,7 @@ The look is in [design-system.md](../design-system.md), section 7.
 2. **The guided tour:** a step, or a reason to skip it ([tour.md](../tour.md)). `tests/test_tour.py`
 3. **Switching person:** `PROFILE_SCOPED_PATHS`, or the switch leaves the page. Addresses that only take a form also need `_POST_ONLY_PREFIXES`. `tests/test_nav_and_profile_switcher.py`
 4. **No health words in an address, a title or a log.** Send them in the form's body. A new page: no general test.
-5. **No scripts,** unless the page is listed in `_SCRIPT_PAGE_PATH`. Add the page to the list in `tests/test_nav_and_profile_switcher.py` by hand.
+5. **No scripts,** unless the page is listed in `_SCRIPT_PAGE_PATH`. Charts under `/trends/` have their own policy (`trends.chart_csp`). Add the page to the list in `tests/test_nav_and_profile_switcher.py` by hand.
 6. **Saving** is a POST with the session cookie and the origin check. `tests/test_serve.py`
 7. **Demo mode.** Decide what the page refuses there, and say so on it.
 8. **Data that is behind, unread or from another version:** show a banner. Say "nothing" only when everything was read.
