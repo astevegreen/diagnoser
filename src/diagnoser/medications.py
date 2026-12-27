@@ -86,7 +86,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from diagnoser import events, regimen
+from diagnoser import events, name_doubts, regimen
 from diagnoser.dates import day_words, local_day, normalize_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 
@@ -432,7 +432,7 @@ def _open_flags(root: Path, profile: str) -> set[str]:
 
 
 # The saves that can raise a red flag: a start, or a change of the days an item was taken. `<key>_flag` is the message then.
-FLAGGED = ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
+FLAGGED = ("med_added", "med_added_name", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
            "med_renamed", "med_name_fixed", "med_name_fix_undone", "med_stop_undone", "med_entry_undone", "rec_confirmed", "paper_added",
            "phone_mapped", "phone_mapped_once", "phone_added")
 _MAY_FLAG = ("add", "start", "fix_start", "plan", "rename", "undo_rename", "undo_stop", "take_back", "reconcile_confirm")
@@ -481,7 +481,10 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
             if trial.state(evs[0]["item_id"], date.today().isoformat())[0] == "ended":
                 raise UserError("you said you take it now, but its planned dates have ended; change one of the two")
         _write(root, log, profile, machine, evs)
-        return "med_added"
+        added = load(root, profile).items.get(evs[0]["item_id"])
+        return "med_added_name" if added and name_doubts.doubts(root, profile, {added["item_id"]: added}) else "med_added"
+    if action == "name_right":
+        return _name_right(root, profile, form, machine, log)
     item_id = str(form.get("item_id") or "")
     if action in ("start", "change", "stop", "undo_stop", "take_back", "plan", "fix_start", "rename", "undo_rename") and item_id not in log.items:
         raise UserError("that item isn't on this profile's log")
@@ -628,6 +631,17 @@ def _rename(root: Path, profile: str, form: dict, machine: str, log: regimen.Log
     own = [phone.fold(i["name"]) for i in item["rxcui_ingredients"]] in ([], [phone.fold(item["name_entered"])])
     _write(root, log, profile, machine, [events.new(regimen.RENAMED, item_id=item["item_id"], name=name, **({"ingredients": [name]} if own else {}))])
     return "med_renamed"
+
+
+def _name_right(root: Path, profile: str, form: dict, machine: str, log: regimen.Log) -> str:
+    """"The name is right": that name isn't asked about again on this profile (`name_doubts`)."""
+    item = log.items.get(str(form.get("item_id") or ""))
+    if item is None or item["profile"] != profile:
+        raise UserError("that item isn't on this profile's log")
+    if str(form.get("name") or "") != item["name_entered"]:
+        raise UserError("its name was changed since the page was shown; reload the page to see the question as it is now")
+    events.append(root, profile, machine, events.new(name_doubts.KEPT, item_id=item["item_id"], name=item["name_entered"]))
+    return "med_name_kept"
 
 
 def last_fix(item: dict) -> dict | None:
@@ -978,6 +992,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         "typed": {},  # what a refused add form held
         "startable": not_started + stopped + withdrawn, "plan_blank_rows": PLAN_BLANK_ROWS,
         "last_fix": last_fix, "which": WHICH,
+        "name_doubts": list(name_doubts.doubts(root, profile, items, named).values()),
     }
 
 

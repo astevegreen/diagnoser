@@ -209,6 +209,32 @@
   <p class="banner warn" role="alert">The medication list couldn't be read just now, so it isn't shown and can't be changed or confirmed. Nothing was changed. Reload this page to try again.</p>
 </section>
 {% else %}
+{% if name_doubts %}
+<section id="name-check">
+  <h2>Is this name right?</h2>
+  <p class="muted">These names may have been entered wrongly. Nothing changes unless you choose it here.</p>
+  {% for d in name_doubts %}{% set it = d.item %}
+  <div class="name-doubt" id="name-check-{{ it.item_id }}">
+    <p><strong>{{ it.name_entered }}</strong>: {{ d.why | join(" ") }}</p>
+    {% if d.suggest %}
+    <form method="post" action="/medications/{{ profile }}">
+      <input type="hidden" name="action" value="rename"><input type="hidden" name="item_id" value="{{ it.item_id }}"><input type="hidden" name="name" value="{{ d.suggest }}"><input type="hidden" name="which" value="same">
+      <button type="submit" class="secondary">Same medicine: change the name to {{ d.suggest }}</button>
+    </form>
+    <form method="post" action="/medications/{{ profile }}">
+      <input type="hidden" name="action" value="rename"><input type="hidden" name="item_id" value="{{ it.item_id }}"><input type="hidden" name="name" value="{{ d.suggest }}"><input type="hidden" name="which" value="wrong">
+      <button type="submit" class="secondary">The wrong medicine was entered: see what changes with {{ d.suggest }}</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/medications/{{ profile }}">
+      <input type="hidden" name="action" value="name_right"><input type="hidden" name="item_id" value="{{ it.item_id }}"><input type="hidden" name="name" value="{{ it.name_entered }}">
+      <button type="submit" class="secondary">The name is right</button>
+    </form>
+    <p class="muted">To give it another name, use Correct the name on its entry.</p>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
 <section id="current" {{ tour("med-current") }}>
   <h2>Currently taking</h2>
   {% if files_skipped %}<p class="banner warn" id="files-skipped">{{ files_said }} just now, so a medicine, a dose change or a stop may be missing here. The list can't be confirmed until everything opens. Reload this page in a moment. If this stays, check that Google Drive has finished syncing.</p>{% endif %}
