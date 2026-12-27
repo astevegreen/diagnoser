@@ -215,7 +215,7 @@ def test_a_mark_written_for_review_leads_there_from_this_page_which_has_no_drop(
     _doubt(letter, PAPER, DIAB)
     page = _text(_page(_client(letter)))
     assert "tick Drop" not in page
-    assert 'if it isn\'t the person\'s own illness, tick its Drop box on Review ("Correct it on Review", below) and add it to the family history' in page
+    assert 'if it isn\'t the person\'s own illness, open the paper on Review and tick its Drop box there and add it to the family history' in page
     assert "Correct it on Review" in page
 
 

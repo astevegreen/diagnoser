@@ -170,9 +170,6 @@ FITS: tuple[tuple[float, dict[str, int]], ...] = (
     (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST | {"stopped": 2}), (6.5, _FEWEST), (6.5, _FEWEST | {"history": 4}),
     (8, {}),
 )
-# The longest possibility label the brief prints: a model-written label has no length limit (`differential_record`),
-# and the cell wraps, so a longer one is cut, ending in "…", to keep the page to one sheet.
-LABEL_MAX = 120
 # What follows "Allergies:" on a brief that lists none and has no answer of the person's to print. The second is for when a paper, or a sentence
 # of the person's, may name an allergy that isn't confirmed (`Standing.maybe`): the owner's words (25 Dec 2026).
 NOT_RECORDED, MAY_BE_ONE = "not recorded", "not confirmed. Please ask the patient."
@@ -1007,8 +1004,6 @@ def _possibilities(conn: sqlite3.Connection, profile: str, cites: _Cites, limits
     out = _section(rows, limits["possibilities"])
     cap = limits["possibility_refs"]
     for row in out["rows"]:
-        if len(row["label"]) > LABEL_MAX:
-            row["label"] = row["label"][:LABEL_MAX - 1].rstrip() + "…"
         found = _rows(
             conn,
             """SELECT e.direction, e.kind, e.doc_id, e.page, e.line, e.line_end, e.pmid, d.authored_by

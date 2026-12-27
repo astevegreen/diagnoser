@@ -224,7 +224,7 @@ def marked(kept: dict) -> list[dict]:
 
 def here(said: str) -> str:
     """Review's words about a line, for this page, which has no Drop box: they lead to Review, where the line can be dropped."""
-    return said.replace("tick Drop", f'tick its Drop box on Review ("{TO_REVIEW}", below)')
+    return said.replace("tick Drop", "open the paper on Review and tick its Drop box there")
 
 
 def _add_marks(root: Path, profile: str, paper: Paper) -> None:
