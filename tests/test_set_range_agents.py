@@ -223,6 +223,30 @@ def test_no_verdict_in_brief_show_dates_a_period(ax, run, vocab, monkeypatch, li
         assert PREGNANT not in text and MENOPAUSAL not in text and "2023-07" not in text and "2024-03" not in text
 
 
+def test_the_line_counting_results_outside_the_set_range_alone_never_dates_a_period(ax, run, vocab, monkeypatch):
+    """Inside the lab's range, above a pregnancy range: the owner's brief counts it once the period is set; what agents get,
+    live or saved, takes its count from `for_agents` and is the same with the period as without."""
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    add_doc(ax, DOC_A, [("2023-10-01", 25.0, {"ref_low": 5.0, "ref_high": 30.0, "ref_text": "5-30"})])
+    accept(ax, rng("rg-0000000a", 10.0, 20.0, conditions={"pregnancy": PREGNANT}), minute=0)
+
+    def outputs() -> tuple[list[str], str | None]:
+        rebuild.run_rebuild(ax.ctx, ax.cfg)
+        brief.render(ax.cfg, ax.ctx.cache_db, "pb", TODAY, view="set")
+        texts = []
+        for argv in (["--view", "set"], [TODAY]):
+            code, out, err = run(ax.ctx, "brief", "show", "pb", *argv)
+            assert code == 0, err
+            texts.append(out)
+        return texts, brief.current(ax.data_root, ax.ctx.cache_db, "pb", TODAY, view="set")["sections"]["labs"]["outside_set"]
+
+    before, owners_before = outputs()
+    sr.set_condition(ax.data_root, "pb", "desktop", "pregnancy", PREGNANT, "2023-07", "month", "2024-03", "month", ts=at(3))
+    after, owners_after = outputs()
+    assert owners_before is None and owners_after == "1 result is outside the set range but not the lab's; it is on Trends."
+    assert after == before and all(json.loads(t)["sections"]["labs"]["outside_set"] is None for t in after)
+
+
 def test_brief_show_hides_the_bounds_of_a_band_it_judges_again(ax, run, vocab):
     add_doc(ax, DOC_A, [("2015-09-10", 25.0, {"flag": "H", "unit_raw": UNIT})])
     accept(ax, rng("rg-0000000a", 10.0, 20.0, conditions={"age_max": 60}), minute=0)
@@ -231,7 +255,7 @@ def test_brief_show_hides_the_bounds_of_a_band_it_judges_again(ax, run, vocab):
     code, out, err = run(ax.ctx, "brief", "show", "pb", "--view", "set")
     assert code == 0, err
     (row,) = json.loads(out)["sections"]["labs"]["rows"]
-    assert (row["range"], row["flag"], row["verdict"]) == ("S1", "above set range", "above")
+    assert (row["range"], row["flag"], row["verdict"]) == ("S1", "above set range (lab: H)", "above")
 
 
 # ---- no pregnancy or menopause -------------------------------------------------------------------------------

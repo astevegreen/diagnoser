@@ -191,6 +191,7 @@ def test_the_printed_page_is_what_it_was_but_for_the_ranges_line(case, ready, mo
     assert html.count(line) == 1 and f"<h2>{brief.TITLES['labs']}{line}</h2>" in html
     was = html.replace(line, "", 1).replace("<h2>Abnormal labs</h2>", "<h2>Abnormal or drifting labs</h2>", 1)
     was = was.replace("<h2>Still to be done</h2>", "<h2>Open loops</h2>", 1)
+    was = was.replace("<h2>Allergies, and conditions ruled out by a test</h2>", "<h2>Allergies and test-confirmed negatives</h2>", 1)  # 26 Dec 2026
     now, then = ("".join(f'<col style="width: {w}%">' for w in widths) for widths in ((20, 10, 8, 8, 9, 15, 20, 10), (21, 10, 8, 8, 9, 16, 18, 10)))
     assert was.count(now) == 1
     was = was.replace(now, then, 1)
@@ -245,8 +246,8 @@ def test_the_set_view_shows_each_rows_set_range_and_its_source(sfx, words):
     labs = _labs(b)
     # 9b.7's default: the rows the printed view lists, so AST (above its set range, inside the printed one) isn't here.
     assert list(labs) == list(_labs(_assemble(sfx)))
-    assert _cells(labs["ALT (synthetic)"]) == ("7-55 S1", "w-in", "reference", "within", [], "S1")
-    assert _cells(labs["LDL cholesterol"]) == ("<100 S2", "w-above", "risk_target", "above", [], "S2")
+    assert _cells(labs["ALT (synthetic)"]) == ("7-55 S1", "w-in (lab: H)", "reference", "within", [], "S1")
+    assert _cells(labs["LDL cholesterol"]) == ("<100 S2", "w-above (lab: H)", "risk_target", "above", [], "S2")
     assert _cells(labs["CRP (synthetic)"]) == ("<5 †", brief.COMPUTED_FLAG, "printed", "printed", [], None)
     assert _cells(labs["Glucose (synthetic)"]) == ("", "can't judge (missing: birth month)", None, "cant_judge",
                                                    ["birth month"], None)
@@ -263,7 +264,7 @@ def test_the_set_page_says_which_range_and_marks_the_printed_ones(sfx, words):
     assert f"<small>{SET_LINE.replace(chr(39), '&#39;')}</small></h2>" in html
     assert PRINTED_LINE not in html
     assert '<td>&lt;5 †</td>' in html and '<td>7-55 S1</td>' in html
-    assert '<td>w-above</td>' in html and "can&#39;t judge (missing: birth month)" in html
+    assert '<td>w-above (lab: H)</td>' in html and "can&#39;t judge (missing: birth month)" in html
 
 
 def test_bounds_read_as_the_range_holds_them(monkeypatch):
@@ -324,14 +325,27 @@ def test_which_rows_the_set_view_lists_is_one_setting(sfx, words, monkeypatch, l
         assert _cells(labs["AST (synthetic)"])[:2] == ("<25 S1", "w-above")
 
 
-def test_the_labs_own_flag_beside_the_verdict_is_one_setting(sfx, words, monkeypatch):
-    """9b.8 is the owner's: `SET_VIEW_LAB_FLAG` is off until the owner says otherwise."""
-    assert brief.SET_VIEW_LAB_FLAG is False
-    monkeypatch.setattr(brief, "SET_VIEW_LAB_FLAG", True)
+def test_the_labs_own_flag_stands_beside_the_verdict(sfx, words, monkeypatch):
+    """9b.8, the owner (26 Dec 2026): on, so the cell reads like "word (lab: H)"."""
+    assert brief.SET_VIEW_LAB_FLAG is True
     labs = _labs(_assemble(sfx, "set"))
     assert labs["ALT (synthetic)"]["flag"] == "w-in (lab: H)" and labs["LDL cholesterol"]["flag"] == "w-above (lab: H)"
     assert labs["CRP (synthetic)"]["flag"] == brief.COMPUTED_FLAG  # on the printed range: the printed view's flag
     assert labs["Glucose (synthetic)"]["flag"] == "can't judge (missing: birth month)"
+    monkeypatch.setattr(brief, "SET_VIEW_LAB_FLAG", False)
+    assert _labs(_assemble(sfx, "set"))["ALT (synthetic)"]["flag"] == "w-in"
+
+
+def test_a_result_outside_the_set_range_alone_is_counted_in_one_line(sfx, words):
+    """9b.7, the owner (26 Dec 2026): the printed view's rows, and a line for AST, inside the lab's range and above the set one."""
+    line = "1 result is outside the set range but not the lab's; it is on Trends."
+    b = _assemble(sfx, "set")
+    assert "AST (synthetic)" not in _labs(b) and b["sections"]["labs"]["outside_set"] == line
+    assert line.replace("'", "&#39;") in brief.render_html(b)
+    printed = _assemble(sfx)
+    assert printed["sections"]["labs"]["outside_set"] is None and "outside the set range" not in brief.render_html(printed)
+    assert brief.outside_set_line(3) == "3 results are outside the set range but not the lab's; they are on Trends."
+    assert brief.outside_set_line(0) is None
 
 
 def test_a_cache_from_before_the_set_ranges_asks_for_a_rebuild(sfx, words):
@@ -556,7 +570,7 @@ def test_the_owners_words_are_in_so_the_set_view_is_offered(sfx):
     for path in ("/briefs?profile=pa", "/briefs/pa/preview"):
         assert '<input type="radio" name="view" value="set">' in client.get(path).text
     html = client.get("/briefs/pa/preview", params={"view": "set"}).text
-    assert '<td>within set range</td>' in html and '<td>above set range</td>' in html
+    assert '<td>within set range (lab: H)</td>' in html and '<td>above set range (lab: H)</td>' in html
 
 
 # ---- agents ---------------------------------------------------------------------------------------------------------
