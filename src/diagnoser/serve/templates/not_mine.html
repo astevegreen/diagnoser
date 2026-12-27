@@ -25,6 +25,14 @@
   </ul>
   {% if saved %}<p class="muted">What you added to a list yourself, such as a medicine or an issue, stays there. For a medicine, use "That was a mistake" on the <a href="/medications?profile={{ profile }}">Medications page</a>. A brief you already saved or handed over still shows what it showed.</p>{% endif %}
   {% endif %}
+  {% if entered.medicines or entered.issues %}
+  <h2>What you entered from it</h2>
+  <p>These stay on {{ me }}'s lists{% if away %} although the paper is out{% else %} when the paper goes{% endif %}. Nothing here changes them.</p>
+  <ul>
+    {% for name in entered.medicines %}<li>Medicine: {{ name }}. To take it back, use "That was a mistake" on the <a href="/medications?profile={{ profile }}">Medications page</a>.</li>{% endfor %}
+    {% for title in entered.issues %}<li>Issue: {{ title }}. To change or close it, open the <a href="/issues?profile={{ profile }}">Issues page</a>.</li>{% endfor %}
+  </ul>
+  {% endif %}
   <form method="post" action="/review/{{ profile }}/{{ doc_id }}/not-mine">
     {% if others %}
     <fieldset>

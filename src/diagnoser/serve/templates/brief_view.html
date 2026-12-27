@@ -10,6 +10,7 @@
   {% endif %}
   {% if saved %}<p class="banner ok" role="status">Your brief is saved as a PDF. Diagnoser keeps it in the list of saved briefs on the Briefs page.</p>{% endif %}
   {% if allergies_unchecked %}<p class="banner warn" role="status">This brief was saved before Diagnoser checked its allergies against an imported health-record file. One may be missing or have the wrong severity. Look under Allergies on <a href="/briefs?profile={{ profile }}#allergies">Briefs</a>, then save a new brief.</p>{% endif %}
+  {% if taken_back and (taken_back.papers or taken_back.medicines) %}<p class="banner warn" role="status">Something in this brief has been taken back since it was saved.{% if taken_back.papers %} {{ "The paper it cites as" if taken_back.papers | length == 1 else "The papers it cites as" }} {{ taken_back.papers | join(", ") }} {{ "is" if taken_back.papers | length == 1 else "are" }} out of these records now.{% endif %}{% if taken_back.medicines %} An entry for {{ taken_back.medicines | join(", ") }} was taken back with "That was a mistake".{% endif %} The brief still shows what it showed then. To leave this out, save a new brief on <a href="/briefs?profile={{ profile }}">Briefs</a>.</p>{% endif %}
   <p class="muted">{{ profile | person(nav) }}{% if holds %} · {{ holds }}{% endif %}</p>
   <p class="setup-btn-row">
     <a class="btn-link" href="/briefs/{{ profile }}/{{ day }}/brief.pdf?download=1" download>Download</a>
