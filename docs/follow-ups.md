@@ -1015,3 +1015,23 @@ Owner decisions, none urgent:
 
 - [x] **Should a diary say anything after an answer such as "Blood seen"?** (medical). Today the page shows the emergency words above the form for everyone and says nothing about the answer. Options: 1. leave it so (recommended until a doctor has seen the page); 2. a sentence in your words after such an entry. Decided 26 Dec 2026, the owner (option 1): leave it so until a doctor has seen the page.
 - [x] **Should AI helpers see a diary?** Options: 1. no, as now (recommended); 2. the counts only; 3. every entry, scrubbed like a home reading. Decided 26 Dec 2026, the owner (option 1): no, as now.
+
+## From the architecture document (`docs/architecture`, 27 Dec 2026)
+
+`ARCHITECTURE.md` marks each place where the code doesn't meet a rule yet with *Today*. The plan was agreed with Antigravity over agent-bridge.
+
+- [ ] **Owner: can a paper be deleted for good?** (deleting data) Today it can be set aside or moved, and put back. Options: 1. (recommended) yes, from the page, after a clear warning that older backups still hold it; 2. no, setting aside is enough; 3. decide after 1.0.
+- [ ] **Owner: fix names and formats before 1.0?** It is the cheapest time, since nobody else has records yet: the `verified/` folder, which also holds accepted papers; finding a row by its position when it has no key (`rowkey.py`); the order of `LATER`. Each needs a check of its own. Options: 1. (recommended) list what each would cost, then choose; 2. leave them.
+- [ ] **Structural tests,** in a pull request of their own:
+  - after every test that uses the `fx` data folder, `check_layout` finds nothing unexpected, with a marker for the tests that plant files (28 on 27 Dec 2026);
+  - every module that reads results is listed as showing trust, and tried with a row of each state, or as not needing to, with the reason;
+  - every table in `records.RECORD_COLUMNS` is classified for agents, row identity, search and withholding;
+  - no new import cycle and no new import of `serve/` from below it, imports inside functions included, and `diagnoser/__init__.py` stays light;
+  - the README and the setup guide list the same things leaving the computer, and no shipped page links to one that isn't shipped (`README.md` links to `PLAN.md`);
+  - every event kind is in one list: whether it holds typed text, what agents may see, and who reads it. With it, an unknown kind could be reported (ARCHITECTURE 6.3).
+- [ ] **Tidying,** in a pull request of its own: mark `PLAN.md` as history and keep it, move its lasting rules out, archive the finished items of this file, and correct three small faults (the diary line in `docs/setup-windows.md` section 3; "Nothing counts until you have verified it" there, which auto-read makes untrue; the M0 and M1.0 lines in `AGENTS.md` and `CLAUDE.md`).
+- [ ] **Show how an imported value arrived** (ARCHITECTURE 3.1). Pages print it with no mark, like one a person checked.
+- [ ] **Say when the database is behind in `query` and `doc`** (ARCHITECTURE 4.4).
+- [ ] **Chart titles and addresses name the test** (ARCHITECTURE 5.7).
+- [ ] **A person's name typed as a medicine's name** would go to the lookup services (ARCHITECTURE 5.2). Refuse a listed name, as the study search does.
+- [ ] **A copy of the records that anyone can open,** before 1.0 (ARCHITECTURE 1.6).
