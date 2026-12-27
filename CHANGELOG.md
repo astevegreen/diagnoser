@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Set ranges take pregnancy and menopause periods,** in your words: not pregnant, a trimester, recently gave birth, or not sure; before, around or after menopause, or not sure. Each period has its own dates. A day marked "Not sure", or one no period covers, reads "can't judge", never a guess. AI tools still see no period. A blood pressure typed during a pregnancy period brings the sentence about pregnancy too.
 - **"I haven't started it yet" on a paper's medicines page,** for a medicine you will start later, such as when the pharmacy has it. The line keeps waiting under Not started yet, and "Leave my list as it is" for the other lines leaves it waiting.
 - **Medications and Home say since when you have taken a medicine,** beside the day its present dose began, when the two differ.
 - **Small things on Medications.**

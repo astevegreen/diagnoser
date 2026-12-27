@@ -37,8 +37,8 @@ reading never changes verdict because the person is older now; replacing a range
 gives `cant_judge` with `missing` naming what would settle it.
 
 **Nothing here is medical.** The ranges, their numbers and conditions, the pregnancy and menopause vocabularies
-and the words a verdict is shown with are the owner's: the vocabularies are empty until the owner supplies them,
-and a drafted range (`range_drafts.DRAFTS`) counts only once the owner accepts it.
+and the words a verdict is shown with are the owner's: the vocabularies are the owner's of 26 Dec 2026
+(`PERIOD_LABELS`), and a drafted range (`range_drafts.DRAFTS`) counts only once the owner accepts it.
 
 Inputs are row-shaped mappings (a dict, or a `sqlite3.Row`), keyed as the cache tables are: a lab row has
 `loinc`, `value_num`, `value_std`, `unit_std` and `comparator`; an accepted range has `range_id`, `loinc`,
@@ -72,8 +72,30 @@ KINDS = ("reference", "decision_limit", "risk_target", "method_dependent", "lab_
 NUMBERLESS_KINDS = ("method_dependent", "lab_established")
 
 SEXES = ("female", "male")  # the managed values of profiles.toml `sex`; anything else is not known
-PREGNANCY_VALUES: tuple[str, ...] = ()  # the owner's vocabulary (medical); empty until the owner supplies it
-MENOPAUSE_VALUES: tuple[str, ...] = ()  # the owner's vocabulary (medical); empty until the owner supplies it
+# The owner's vocabularies (medical), approved on 26 Dec 2026: the labels are the owner's words, the values are
+# the code's. Each is a period with its own dates: none has a built-in length, "Recently gave birth" included, and
+# menopause caused by surgery or treatment has no value of its own. "Not sure" is entered like any period but never
+# settles a day: it reads "can't judge (missing: ...)", and is never "not pregnant" (`UNSURE`).
+PERIOD_LABELS: dict[str, dict[str, str]] = {
+    "pregnancy": {
+        "not_pregnant": "Not pregnant",
+        "pregnant_trimester_1": "Pregnant, first trimester",
+        "pregnant_trimester_2": "Pregnant, second trimester",
+        "pregnant_trimester_3": "Pregnant, third trimester",
+        "postpartum": "Recently gave birth (postpartum)",
+        "pregnancy_unsure": "Not sure",
+    },
+    "menopause": {
+        "premenopause": "Before menopause (pre-menopause)",
+        "perimenopause": "Around menopause (perimenopause)",
+        "postmenopause": "After menopause (post-menopause)",
+        "menopause_unsure": "Not sure",
+    },
+}
+PREGNANCY_VALUES: tuple[str, ...] = tuple(PERIOD_LABELS["pregnancy"])
+MENOPAUSE_VALUES: tuple[str, ...] = tuple(PERIOD_LABELS["menopause"])
+UNSURE = frozenset({"pregnancy_unsure", "menopause_unsure"})  # a period that settles no day, and no range's condition
+PREGNANT = ("pregnant_trimester_1", "pregnant_trimester_2", "pregnant_trimester_3")  # the states that are a pregnancy
 CONDITION_VARIABLES = ("pregnancy", "menopause")  # the variables kept as dated periods
 FEMALE_ONLY = ("pregnancy", "menopause")  # never asked of a male profile: a range conditioned on one is ruled out
 
@@ -223,7 +245,36 @@ def _covering(periods: list[Mapping[str, Any]], variable: str, day: str | None) 
             sure.add(p["value"])
         if (start_first is None or start_first <= day) and (end_last is None or day <= end_last):
             possible.add(p["value"])
-    return next(iter(sure)) if len(sure) == 1 and possible == sure else None
+    value = next(iter(sure)) if len(sure) == 1 and possible == sure else None
+    return None if value in UNSURE else value  # "Not sure" settles nothing: the day is not known
+
+
+def period_label(variable: str, value: str) -> str:
+    """The owner's words for a period's value; the value itself if it isn't in the vocabulary (an old event)."""
+    return PERIOD_LABELS.get(variable, {}).get(value, value)
+
+
+def may_be_pregnant(periods: Iterable[Mapping[str, Any]], day: str | date | None) -> bool:
+    """Whether a pregnancy period of one of the `PREGNANT` states may cover `day`, from the periods as the owner
+    entered them (`Decisions.periods`). For words that judge nothing, such as the sentence after a blood pressure, so a
+    start given to the month or year counts from its first day. A period that ended on a date not known covers no day
+    after its start's last one, since nobody knows it still ran. A verdict reads `_covering` instead, which needs a
+    period that surely covers the day."""
+    d = _day(day)
+    if d is None:
+        return False
+    for p in periods:
+        if p.get("variable") != "pregnancy" or p.get("value") not in PREGNANT:
+            continue
+        try:
+            start_first, start_last, _, end_last = period_bounds(p)
+        except (KeyError, TypeError, ValueError):  # a malformed period settles nothing
+            continue
+        if p.get("end_precision") == "unknown":
+            end_last = start_last
+        if start_first <= d and (end_last is None or d <= end_last):
+            return True
+    return False
 
 
 # ---- the range that applies ----------------------------------------------------------------------------------
@@ -477,6 +528,8 @@ def _conditions(c: Any, write: bool) -> dict:
         value = out[name]
         if value is not None and (not _value(value) or (write and value not in vocabulary)):
             raise UserError(f"a range's {name} value must come from the owner's vocabulary")
+        if value in UNSURE:
+            raise UserError(f"a range can't be conditioned on not being sure of {name}")
     if out["sex"] == "male" and any(out[name] is not None for name in FEMALE_ONLY):
         raise UserError(f"a male range can't be conditioned on {' or '.join(FEMALE_ONLY)}")
     if out["fasting"] is not None and not isinstance(out["fasting"], bool):

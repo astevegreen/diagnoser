@@ -1,8 +1,8 @@
 """My set range, the owner's page (PLAN §6.5, M3): `/ranges` and its POST routes, and Setup's `sex`.
 
 Synthetic drafts, numbers and documents only: no range here is a real reference range, the sources are made up,
-and the pregnancy and menopause values are stand-ins ("p-1", "m-1") for the owner's vocabularies, which the code
-holds empty."""
+and the pregnancy and menopause values are stand-ins ("p-1", "m-1") for the owner's vocabularies where a test needs
+values of its own; `tests/test_range_condition_states.py` covers the owner's."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def drafts(monkeypatch):
 
 @pytest.fixture
 def owner_words(monkeypatch):
-    """Synthetic stand-ins for the owner's vocabularies, which the code holds empty."""
+    """Synthetic stand-ins for the owner's vocabularies."""
     monkeypatch.setattr(sr, "PREGNANCY_VALUES", ("p-1",))
     monkeypatch.setattr(sr, "MENOPAUSE_VALUES", ("m-1",))
 
@@ -110,9 +110,8 @@ def test_empty_states_say_what_would_fill_them(fx, drafts):
     assert re.search(r'class="nav-active" aria-current="true">Records &amp; setup\b', r.text)  # the page that lists it
     text = unescape(r.text)
     assert "No drafted ranges yet" in text and "every result is compared with the lab's printed range" in text
-    assert "No pregnancy values yet, so there is nothing to enter" in text
-    assert "No menopause values yet, so there is nothing to enter" in text
-    assert 'action="/ranges/condition"' not in r.text and 'name="value"' not in r.text  # no form, no free text
+    assert "No periods recorded." in text and "values yet" not in text
+    assert r.text.count('action="/ranges/condition"') == 2  # pb's two period forms; pa's sex is male on Setup
     assert "No draw needs a fasting mark" in text
     assert "A birth date or sex changed on" in text and "counts from the next Update database" in text
 
@@ -427,7 +426,7 @@ def test_a_period_that_doesnt_fit_is_refused(fx, owner_words, rebuilds, change, 
     assert written(fx, "pa") == [] and written(fx, "pb") == []
 
 
-def test_an_empty_vocabulary_takes_no_period(fx, rebuilds):
+def test_a_value_outside_the_vocabulary_takes_no_period(fx, rebuilds):
     add = {"profile": "pb", "action": "add", "variable": "pregnancy", "value": "p-1", "start_partial": "2024-03"}
     refused(client(fx).post("/ranges/condition", data=add, headers=POST), "must come from the owner's vocabulary")
 
