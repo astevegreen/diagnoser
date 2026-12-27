@@ -3,7 +3,7 @@ person, to print and carry.
 
 It takes its content from the brief (`brief.current`), so the two can't disagree: the same medicines and doses
 (`regimen.standings`), issues and allergies, and the brief's own sentences where something is unconfirmed, waiting
-or not on file. Unlike the brief it lists every open issue.
+or not on file, and its positive skin tests apart from the allergies (`skin_tests.py`). Unlike the brief it lists every open issue.
 
 Of those three sections it leaves out what the brief prints: the stopped medicines, the test-confirmed negatives,
 each medicine's kind, and each issue's history and severities (and the cited page of an allergy, as the card has no

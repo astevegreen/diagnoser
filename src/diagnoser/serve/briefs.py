@@ -12,7 +12,8 @@ drawn as images from its `brief.pdf`, so the page shows exactly what was
 printed and the strict policy stays as it is (`brief.html` has inline styles,
 which that policy refuses). Allergies are added and taken off here (`allergy_log`);
 "Any allergies?" is asked here too, below everything that may name one, and never
-on the preview. Of the questions saved on an earlier
+on the preview. Each positive skin test (`skin_tests.py`) is asked about here too: add it to the
+allergy list, keep it as a test result only, or not sure yet, each with its Undo. Of the questions saved on an earlier
 day this page and the preview ask "Still want to ask these?"
 (`brief_agent.answer_earlier`), and Save as PDF waits for the answers. The PDF itself opens from a link. The name and
 date of birth are on it, as on every page of the owner's own here.
@@ -216,6 +217,18 @@ def router(state) -> APIRouter:
         now, papers = brief.allergies_now(base, state.ctx.cache_db, profile)
         return {"allergy": now, "paper_allergies": papers, "instead": brief.MAY_BE_ONE if now.maybe else f"{brief.NOT_RECORDED}."}
 
+    def _skin(base: Path, profile: str) -> tuple[list[dict], list[str]]:
+        """The positive skin tests and the names on the documents' allergy list, as the cache has them now."""
+        from diagnoser.trends import open_cache
+
+        conn = open_cache(state.ctx.cache_db)
+        if conn is None:
+            return [], []
+        try:
+            return brief.skin_now(conn, profile, older_imports.load(base, profile))
+        finally:
+            conn.close()
+
     def _page(request: Request, cfg, profile: str, status: int = 200, message=None, error: str | None = None, **typed):
         base = cfg.data_root if cfg is not None and cfg.data_root else None
         now = _allergies(base, profile)
@@ -263,7 +276,8 @@ def router(state) -> APIRouter:
         form = await request.form()
         typed = {k: v for k, v in form.items() if isinstance(v, str)}
         try:
-            msg = allergy_log.act(cfg.data_root, profile, typed, cfg.machine_id)
+            skin, listed = await run_in_threadpool(_skin, cfg.data_root, profile) if typed.get("action") in ("skin_test", "none") else ([], [])
+            msg = allergy_log.act(cfg.data_root, profile, typed, cfg.machine_id, skin=skin, listed=listed)
         except (UserError, OSError) as exc:
             why = f"{exc}." if isinstance(exc, UserError) else "the event file couldn't be written. Try again."
             return await run_in_threadpool(_page, request, cfg, profile, 422, error=f"Allergies couldn't be saved: {why}",

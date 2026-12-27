@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Positive skin tests are listed apart from your allergies.** The doctor brief, the large-print card and the Briefs page show "Positive skin tests, not confirmed allergies", each with its date, when a paper marks the result positive. On Briefs you can add each one to your allergy list, keep it as a test result only, or say you aren't sure yet, and undo each answer. Only the first changes your allergy list; the brief lists the others whatever you answer.
 - **Backups and restores on the page.**
   - **Restore a backup** has an **Only check it** button: it checks that your key opens a backup and that every file in it is whole, and changes nothing.
   - After a restore, the same page offers **Go back to the records set aside**. It swaps the two folders, so neither copy is deleted, and says where anything you entered since the restore ends up. If the computer turns off in the middle, the next start finishes or undoes it.
