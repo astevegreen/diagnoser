@@ -666,13 +666,13 @@ def run_import(root: Path, machine: str, cache_db: Path | None = None) -> PhoneR
 
 def current_items(root: Path) -> dict[str, list[dict]]:
     """Each profile's items on the log that aren't stopped: [{"id", "name"}], by name. An item whose planned dates
-    have ended counts as stopped; one planned for later doesn't."""
+    have ended counts as stopped; one planned for later doesn't; one whose every start was taken back does (`Log.withdrawn`)."""
     log = regimen.replay(events.read(root, regimen.EVENT_KINDS))
     started = {p["item_id"] for p in log.periods}
     today = date.today().isoformat()
     out: dict[str, list[dict]] = {}
     for item_id, it in log.items.items():
-        if log.state(item_id, today)[0] in ("current", "planned") or item_id not in started:
+        if log.state(item_id, today)[0] in ("current", "planned") or (item_id not in started and item_id not in log.withdrawn):
             out.setdefault(it["profile"], []).append({"id": item_id, "name": it["name_entered"]})
     return {p: sorted(v, key=lambda i: (i["name"].casefold(), i["id"])) for p, v in sorted(out.items())}
 

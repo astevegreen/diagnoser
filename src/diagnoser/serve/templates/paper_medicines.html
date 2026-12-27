@@ -4,7 +4,7 @@
 {% block main_attrs %} class="wide"{% endblock %}
 {# After Verify: every medicine line of a paper beside the person's list (paper_medicines.py). The person says what each one is. #}
 {% block body %}
-{% set waiting = paper.waiting %}
+{% set waiting = paper.to_answer %}
 {% set later = waiting or step.behind %}
 {% set to_look_at = paper.gone | selectattr("stands") | list %}
 {% macro onward() -%}
@@ -38,13 +38,8 @@
 {% endif %}
 {%- endmacro %}
 {% if not waiting or to_look_at %}{{ what_changed() }}{% endif %}
-<div class="review beside-list">
-<section id="paper-lines">
-  <h2>{% if waiting %}{{ waiting | length }} line{{ "" if waiting | length == 1 else "s" }} to answer{% else %}All its lines{% endif %}</h2>
-  {% if not paper.lines %}<p class="muted">This paper has no medicine line now.</p>{% endif %}
-  {% if waiting and paper.settled %}<p class="muted">{{ paper.settled | length }} answered and saved.</p>{% endif %}
-  {% for x in waiting %}
-  <details class="issue" id="line-{{ x.id }}"{% if loop.first %} open{% endif %}>
+{% macro line_block(x, first) -%}
+  <details class="issue" id="line-{{ x.id }}"{% if first %} open{% endif %}>
     <summary>{{ words(x) }}{% if x.marks %} <span class="tag">Marked on Review</span>{% endif %} <span class="muted">As read from the paper</span></summary>
     <p>{{ place(x, where) }}{% if x.day and x.day != paper.day %} <span class="muted">Dated {{ day(x.day) }}.</span>{% endif %}</p>
     {{ compare(x, beside[x.id], paper.kind, profile) }}
@@ -64,13 +59,29 @@
     {{ answers(x, step, home) }}
     {% endif %}
   </details>
+{%- endmacro %}
+<div class="review beside-list">
+<section id="paper-lines">
+  <h2>{% if waiting %}{{ waiting | length }} line{{ "" if waiting | length == 1 else "s" }} to answer{% else %}All its lines{% endif %}</h2>
+  {% if not paper.lines %}<p class="muted">This paper has no medicine line now.</p>{% endif %}
+  {% if waiting and paper.settled %}<p class="muted">{{ paper.settled | length }} answered and saved.</p>{% endif %}
+  {% for x in paper.to_answer %}
+  {{ line_block(x, loop.first) }}
   {% endfor %}
+  {% if paper.waiting | selectattr("later") | list %}
+  {% set not_yet = paper.waiting | selectattr("later") | list %}
+  <h3 id="not-started">Not started yet</h3>
+  <p class="muted">You said that you haven’t started {{ "this one" if not_yet | length == 1 else "these" }}. {{ "It waits" if not_yet | length == 1 else "They wait" }} here until you answer, also when you leave your list as it is for the other lines. When you start, pick “I take this now”.</p>
+  {% for x in not_yet %}
+  {{ line_block(x, false) }}
+  {% endfor %}
+  {% endif %}
   <div class="form-actions">
     {{ onward() }}
-    {% if waiting | length > 1 and not step.locked %}
+    {% if paper.to_answer | length > 1 and not step.locked %}
     <form method="post" action="{{ home }}">
-      <input type="hidden" name="lines" value="{{ waiting | map(attribute='id') | join(' ') }}">
-      <button type="submit" class="secondary big">Leave my list as it is for these {{ waiting | length }} lines</button>
+      <input type="hidden" name="lines" value="{{ paper.to_answer | map(attribute='id') | join(' ') }}">
+      <button type="submit" class="secondary big">Leave my list as it is for these {{ paper.to_answer | length }} lines</button>
     </form>
     {% endif %}
     {% if others and not waiting %}<a class="btn-link secondary big" href="{{ others_href }}">Medicines on another paper ({{ others | length }} to do)</a>{% endif %}
