@@ -228,8 +228,8 @@ def _records(folder: Path) -> tuple[dict[str, dict], int]:
 
 def _as_reviewed(staging: dict, record_too: bool = True) -> Iterator[dict]:
     """What a document that waits in Review may say: its record, the rows a second model read otherwise, the lines no
-    row was read from, and the draft the person saved on the screen, as records."""
-    from diagnoser import review
+    row was read from, the allergy lines quoted for no match, and the draft the person saved on the screen, as records."""
+    from diagnoser import medicine_lines, review
 
     record = staging["record"]
     if not isinstance(record, dict):
@@ -240,6 +240,12 @@ def _as_reviewed(staging: dict, record_too: bool = True) -> Iterator[dict]:
     lines = [{"page": line.get("page"), "analyte_raw": line["line"]} for line in staging.get("unread_lines") or [] if isinstance(line, dict) and isinstance(line.get("line"), str)]
     if lines:
         yield {"lab_results": lines}
+    # A printed line quoted because no allergy that was read matches it (`medicine_lines`), as a note under an allergies heading, so a
+    # bare name counts too. The medicine lines quoted beside it aren't mentions of an allergy.
+    quoted = [{"page": u.get("page"), "line": u.get("at_line"), "section": "Allergies", "text": u["line"]} for u in staging.get("unread_medicines") or []
+              if isinstance(u, dict) and u.get("about") == medicine_lines.ALLERGY and isinstance(u.get("line"), str) and u["line"].strip()]
+    if quoted:
+        yield {"notes": quoted}
 
     def row(table: str, n) -> dict:
         rows = record.get(table)

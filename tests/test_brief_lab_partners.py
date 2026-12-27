@@ -9,7 +9,7 @@ import pytest
 from test_brief import _fake_pdf, _verified
 from test_brief_allergies import DAY, afx, page  # noqa: F401
 
-from diagnoser import brief, brief_agent, lab_partners, set_ranges
+from diagnoser import brief, brief_agent, lab_marks, lab_partners, set_ranges
 from diagnoser.rebuild import run_rebuild
 
 # One code for each test, on an invented value and range that is normal, low or high at will.
@@ -78,6 +78,13 @@ def test_a_normal_result_brings_none_and_a_flag_without_a_side_no_one_sided_part
     no_side = {k: v for k, v in _r("potassium", 50, "Abnormal").items() if k not in ("ref_low", "ref_high")}
     assert _shown(afx, no_side, _r("magnesium")) == {"potassium": None}
     assert _shown(afx, _r("potassium", 10, "Abnormal"), _r("magnesium")) == {"potassium": None, "magnesium": "shown with potassium"}
+
+
+@pytest.mark.parametrize("flag", ["LLL", "\u2193", "Out of range low", "Below reference", "\uff2c", "Critical low"])
+def test_the_brief_reads_a_marks_direction_from_the_same_list_as_home(afx, flag):  # noqa: F811
+    low = {k: v for k, v in _r("potassium", 50, flag).items() if k not in ("ref_low", "ref_high")}
+    assert lab_marks.way(flag) == "low"
+    assert _shown(afx, low, _r("magnesium")) == {"potassium": None, "magnesium": "shown with potassium"}
 
 
 @pytest.mark.parametrize(("test", "partner", "alike"), [

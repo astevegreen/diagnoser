@@ -59,6 +59,14 @@ def _rows(fx, profile="pb"):
     return {r["name"]: r for r in rows if r["doc_id"] == DOC}
 
 
+def _rows_all(fx, profile="pb"):
+    conn = trends.open_cache(fx.ctx.cache_db)
+    try:
+        return trends.not_charted(conn, profile, mappings.page_model(fx.data_root, conn)["suggested"], normalize.load_map(fx.data_root))
+    finally:
+        conn.close()
+
+
 def test_every_result_without_a_chart_is_listed_with_its_reason(nfx):
     rows = _rows(nfx)
     assert {n: r["why"] for n, r in rows.items()} == {
@@ -67,6 +75,21 @@ def test_every_result_without_a_chart_is_listed_with_its_reason(nfx):
     hb = rows["Hemoglobin"]
     assert (hb["count"], hb["day"], hb["result"], hb["unit"], hb["flag"]) == (2, "2025-08-01", "12.9", "g/dL", "L")
     _rows(nfx, "pa")
+
+
+def test_a_result_in_words_is_listed_with_every_date_and_word_oldest_first(nfx):
+    later = "c" * 16
+    rows = [_lab("Zindle antibody", "Positive", None, day="2026-03-02", flag="A"), _lab("Zindle antibody", "Weakly positive", None, day="2025-11-20")]
+    doc = {"doc_id": later, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2026-03-02", "pages": 1, "lab_results": rows}
+    (nfx.data_root / "verified" / "pb" / f"{later}.json").write_text(json.dumps(doc), encoding="utf-8")
+    run_rebuild(nfx.ctx, nfx.cfg)
+    (words,) = [r for r in _rows_all(nfx) if r["why"] == ["words"]]
+    assert [(x["day"], x["result"], x["flag"], x["doc_id"]) for x in words["results"]] == [
+        ("2025-08-01", "Negative", None, DOC), ("2025-11-20", "Weakly positive", None, later), ("2026-03-02", "Positive", "A", later)]
+    assert words["count"] == 3 and all(r["results"] == [] for r in _rows_all(nfx) if r["why"] != ["words"])
+    page = " ".join(unescape(re.sub(r"<[^>]+>", " ", _client(nfx).get("/trends?profile=pb").text)).split())
+    assert "Results in words" in page and "aren't numbers" not in page
+    assert re.search(r"2025-08-01: Negative .*2025-11-20: Weakly positive .*2026-03-02: Positive \(lab's flag: A\)", page)
 
 
 def test_the_page_names_them_and_one_press_puts_the_suggested_ones_on_charts(nfx):
@@ -78,7 +101,7 @@ def test_the_page_names_them_and_one_press_puts_the_suggested_ones_on_charts(nfx
     assert "LOINC" not in listed and "Update database" not in listed
     assert "Hemoglobin, Nodate sodium, Quorble count, Zindle factor" in banner and "Zindle antibody" not in banner
     box = html[html.index('id="not-charted"'):].split("</section>")[0]
-    assert "12.9 g/dL" in box and "<td>L</td>" in box and "waits for your yes" in box and "Results that aren't numbers (1)" in box
+    assert "12.9 g/dL" in box and "<td>L</td>" in box and "waits for your yes" in box and "Results in words" in box
     [pick] = re.findall(r'name="pick" value="([^"]+)" checked', box)
     assert pick.startswith("718-7 hemoglobin")
     note = next(s["note"] for s in mappings.page_model(nfx.data_root, trends.open_cache(nfx.ctx.cache_db))["suggested"] if s["loinc"] == "718-7")
