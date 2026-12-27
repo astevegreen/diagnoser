@@ -136,7 +136,7 @@ def test_an_older_version_reads_nothing_new(fx, page):
 
 
 @pytest.mark.parametrize("word", ["oxcarbazepine", "digitoxin", "gliclazide", "desvenlafaxine", "desloratadine", "estriol", "dydrogesterone",
-                                  "prednisolon", "levothyroxin", "ciprofloxacin", "metformin", "zindlemet"])
+                                  "prednisolon", "levothyroxin", "ciprofloxacin", "metformin", "zindlemet", "inulin", "mesalazine"])
 def test_a_right_name_near_another_medicines_is_not_taken_for_it(word):
     assert name_doubts.close_to(word) is None
 

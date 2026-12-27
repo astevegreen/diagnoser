@@ -38,8 +38,12 @@ def known() -> frozenset[str]:
     return frozenset(w for w in words if len(w) > 3)
 
 
+# Right names one slip from a usual one that means something else, or the same medicine's other spelling: never asked about.
+_RIGHT = frozenset("inulin mesalazine".split())
+
+
 def _known_word(word: str) -> bool:
-    return word in known() or bool(_usual([word]))
+    return word in known() or word in _RIGHT or bool(_usual([word]))
 
 
 def _one_slip(a: str, b: str) -> bool:
