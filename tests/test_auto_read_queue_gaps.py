@@ -87,12 +87,14 @@ def test_only_a_document_with_held_rows_is_added_to_the_queue(gone):
         review.load(root, "pa", "0000111122223333")
 
 
-def test_a_staging_file_that_cannot_be_read_is_left_alone(gone):
+def test_a_staging_file_that_cannot_be_read_is_listed_and_left_alone(gone):
     root, path = gone.data_root, review.staging_path(gone.data_root, "pa", DOC)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("{cut", encoding="utf-8")
-    assert review.queue(root, auto_read=True) == []
-    with pytest.raises(UserError, match="isn't staged"):
+    assert review.queue(root, auto_read=True) == [("pa", DOC)]
+    [item] = review.queue_items(root, auto_read=True)
+    assert item["unreadable"]
+    with pytest.raises(UserError, match="can't be opened"):
         review.load(root, "pa", DOC)
     assert path.read_text(encoding="utf-8") == "{cut"
 

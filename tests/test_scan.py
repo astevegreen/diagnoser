@@ -164,6 +164,18 @@ def test_the_engines_disagreeing_is_marked_and_the_page_read_twice(efx):
     assert not any(c["kind"] == "passes_disagree" for c in s["checks"])  # both passes read 5.4
 
 
+def test_a_medicine_or_allergy_the_two_passes_read_differently_is_marked(efx):
+    sha = sha256_file(efx.files["scan_text_layer"])
+    med = {"page": 1, "name_raw": "Metformin 500 mg", "sig_raw": "twice daily", "context": "med_list"}
+    allergy = {"page": 1, "substance": "Penicillin", "reaction": "rash"}
+    same = {"page": 1, "name_raw": "metformin  500 MG", "sig_raw": "Twice daily", "context": "med_list"}  # spaces and case don't count
+    first = _reply(LABS, med_mentions=[med, med | {"name_raw": "Ramipril 5 mg"}], allergies=[allergy, allergy | {"substance": "Latex"}])
+    second = _reply(LABS, med_mentions=[same, med | {"name_raw": "Ramipril 5 mg", "sig_raw": "once daily"}], allergies=[allergy | {"reaction": "hives"}])
+    extract.run_extract(efx.cfg, TwoReadings({sha: first}, second), [_doc_id(efx, "scan_text_layer")], engine=FakeEngine(ocr_words(conf=0.5)))
+    marked = {(c["table"], c["index"]) for c in _staged(efx, "scan_text_layer")["checks"] if c["kind"] == "passes_disagree"}
+    assert {("med_mentions", 1), ("allergies", 0), ("allergies", 1)} <= marked and ("med_mentions", 0) not in marked
+
+
 def test_a_row_the_two_passes_read_differently_is_marked(efx):
     sha = sha256_file(efx.files["scan_text_layer"])
     second = _reply([LABS[0] | {"value": "5.9"}, LABS[1]])  # A1c read differently, TSH left out
