@@ -442,10 +442,10 @@ class Book:
     def _drop_mistaken(self, profile, item: dict, before: dict) -> None:
         """The entry was the wrong medicine (`regimen_item_renamed` with `wrong_medicine`): what a rule raised only because of
         the names it had before goes, on its starts and on the check-ins. A rule that the new name, or another medicine on the
-        list, still trips stays, and so does every other banner. Taking the fix back raises them again, with the same keys,
-        so an acknowledgement still counts."""
+        list may have been taken near the check-in's day, still trips stays, and so does every other banner. Taking the fix back
+        raises them again, with the same keys, so an acknowledgement still counts."""
         was = {**item, **before}
-        mine = [i for i in self.regimen.items.values() if i["profile"] == profile]
+        checkins = {c["event_id"]: c for c in self._all_checkins(profile)}
 
         def gone(h: dict) -> bool:
             drugs = (h.get("clause") or {}).get("drugs")
@@ -453,7 +453,8 @@ class Book:
                 return False
             if "start" in h:
                 return h["start"]["item"] is item and not safety_rules.item_matches(item, drugs)
-            return h["trigger"] == "checkin" and not any(safety_rules.item_matches(i, drugs) for i in mine)
+            c = checkins.get(h["event_id"]) if h["trigger"] == "checkin" else None
+            return c is not None and not safety_rules.taken_near(self.regimen, profile, drugs, safety_rules.checkin_day(c), h["clause"].get("window"))
 
         self._hits = [h for h in self._hits if not gone(h)]
 

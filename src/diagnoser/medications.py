@@ -648,6 +648,9 @@ def _undo_rename(root: Path, profile: str, form: dict, machine: str, log: regime
     if any(phone.fold(o["name_entered"]) == phone.fold(before["name_entered"]) for o in log.items.values()
            if o["profile"] == profile and o is not item):
         raise UserError("another item on the list has the earlier name now, so the correction can't be taken back")
+    alias = phone._Items(root).alias(profile, before["name_entered"])
+    if alias and alias != item["item_id"]:
+        raise UserError("the phone uses the earlier name for another medicine now; change or remove it on the Phone queue page first")
     ingredients = [i["name"] for i in before["rxcui_ingredients"]] or None
     _write(root, log, profile, machine, [events.new(regimen.RENAMED, item_id=item["item_id"], name=before["name_entered"],
                                                     ingredients=ingredients, undoes=fix["id"])])

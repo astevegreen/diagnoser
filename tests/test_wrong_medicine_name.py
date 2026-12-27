@@ -10,6 +10,7 @@ import re
 import sqlite3
 from contextlib import closing
 
+import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import events, issues, medications, rebuild, regimen, rxnorm, safety_drafts
@@ -183,3 +184,46 @@ def test_the_same_medicine_keeps_counting_its_earlier_name(fx):
     r = _send(_client(fx), action="rename", item_id=MED, name="Zindlefloxin", which="same")
     assert r.headers["location"].endswith("msg=med_renamed")
     assert _hits(fx) == ["sr-fq-start.start"] and medications.last_fix(medications.load(fx.data_root, "pa").items[MED]) is None
+
+
+def _accept(fx, rule_id):
+    d = next(d for d in safety_drafts.DRAFTS if d.draft_id == rule_id)
+    _put(fx, sf.ACCEPTED, "2026-01-01T12:00:00Z", **safety_drafts.resolve(d, {c.choice_id: c.options[0].option_id for c in d.choices}, {}, False))
+
+
+def _other(fx, item_id, name, start, stop=None):
+    _put(fx, regimen.ADDED, "2026-01-02T09:00:00Z", item_id=item_id, name=name, item_kind="rx", ingredients=[name])
+    _put(fx, regimen.STARTED, "2026-01-02T09:00:01Z", item_id=item_id, date=start, precision="day")
+    if stop:
+        _put(fx, regimen.STOPPED, "2026-01-02T09:00:02Z", item_id=item_id, date=stop, precision="day")
+
+
+@pytest.mark.parametrize("other,stays", [(None, False), (("Levofloxacin", "2026-01-06", None), True), (("Levofloxacin", "2024-01-06", "2024-02-01"), False)])
+def test_a_check_in_warning_goes_with_the_earlier_name_unless_another_medicine_taken_then_trips_it(fx, other, stays):
+    _put(fx, issues.REPORTED, "2025-12-01T12:00:00Z", issue_id=ISSUE, issue="Zindle")
+    _accept(fx, "sr-fq-tendon")
+    if other:
+        _other(fx, "it-00000000000000b2", *other)
+    _entry(fx, "Ciprofloxacin")
+    _put(fx, issues.CHECKIN, "2026-01-08T12:00:00Z", issue_id=ISSUE, local_date="2026-01-08", signs=["tendon_new"])
+    assert _hits(fx) == ["sr-fq-tendon.tendon"]
+    page, r = _fix(_client(fx), "Zindlemet")
+    assert ("These warnings came from the earlier name and stop" in page) is not stays
+    assert r.status_code == 303
+    assert _hits(fx) == (["sr-fq-tendon.tendon"] if stays else [])
+
+
+def test_the_check_shows_the_marks_beside_lab_charts_that_stop_and_start(fx):
+    _accept(fx, "sr-signal-statin-muscle")
+    effect = next(d for d in safety_drafts.DRAFTS if d.draft_id == "sr-signal-statin-muscle")
+    _entry(fx, "Atorvastatin")
+    c = _client(fx)
+    page, _fields = _check(c, "Zindlemet")
+    assert "These marks came from the earlier name and stop" in page and "These marks come with the new name" not in page
+    shown = medications.rename_check(fx.data_root, "pa", MED, "Zindlemet")
+    assert len(shown["marks_stop"]) == 1 and shown["marks_start"] == [] and shown["marks_stop"][0] in page, effect.draft_id
+    back = medications.rename_check(fx.data_root, "pa", MED, "Pravastatin")
+    assert back["marks_stop"] == [] and back["marks_start"] == []  # the same signal both ways: nothing changes
+    _fix(c, "Zindlemet")
+    then = medications.rename_check(fx.data_root, "pa", MED, "Simvastatin")
+    assert then["marks_start"] and then["marks_stop"] == []
