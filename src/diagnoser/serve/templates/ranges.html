@@ -149,7 +149,7 @@
 
 <section id="periods">
   <h2>Pregnancy and menopause periods</h2>
-  <p class="muted">A range with a pregnancy or menopause condition applies on the days a period here covers. Profiles whose sex is male on Setup aren't asked.</p>
+  <p class="muted">A range with a pregnancy or menopause condition applies on the days a period here covers. Each period has its own dates, so enter "Not pregnant" or "Before menopause" as a period too: a day no period surely covers, or one marked "Not sure", reads "can't judge". Profiles whose sex is male on Setup aren't asked.</p>
   {% for p in people if p.sex != "male" %}
   <h3 id="periods-{{ p.token }}">{{ p.name }} <span class="muted"><code>{{ p.token }}</code></span></h3>
   {% if p.periods %}
@@ -158,7 +158,7 @@
     <tr><th>Period</th><th>From</th><th>To</th><th><span class="visually-hidden">Action</span></th></tr>
     {% for x in p.periods %}
     <tr>
-      <td>{{ x.variable }}: {{ x.value }}</td>
+      <td>{{ x.variable | capitalize }}: {{ x.label }}</td>
       <td>{{ x.start }}</td>
       <td>{% if x.end_precision is none %}no end yet{% elif x.end_precision == "unknown" %}ended, date not known{% else %}{{ x.end }}{% endif %}</td>
       <td><form method="post" action="/ranges/condition" class="inline"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="target" value="{{ x.event_id }}"><button type="submit" class="ghost" aria-label="Remove the {{ x.variable }} period from {{ x.start }} for {{ p.name }}">Remove</button></form></td>
@@ -170,9 +170,6 @@
   <p class="muted">No periods recorded.</p>
   {% endif %}
   {% for variable, values in vocabularies.items() %}
-  {% if not values %}
-  <p class="muted">No {{ variable }} values yet, so there is nothing to enter: the list of values comes in a later step.</p>
-  {% else %}
   <details class="sub">
     <summary>Add a {{ variable }} period</summary>
     <form method="post" action="/ranges/condition">
@@ -181,7 +178,7 @@
         <div class="form-group">
           <label for="per-{{ p.token }}-{{ variable }}-value">Value</label>
           <select id="per-{{ p.token }}-{{ variable }}-value" name="value" required>
-            {% for v in values %}<option value="{{ v }}">{{ v }}</option>{% endfor %}
+            {% for v, label in values %}<option value="{{ v }}">{{ label }}</option>{% endfor %}
           </select>
         </div>
         <div class="form-group">
@@ -198,7 +195,6 @@
       </fieldset>
     </form>
   </details>
-  {% endif %}
   {% endfor %}
   {% endfor %}
 </section>

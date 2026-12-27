@@ -51,7 +51,7 @@
     {% if names | length > 1 %}<td>{{ names.get(f.profile) or f.profile }}<br><a href="/inventory?move={{ f.doc_id }}#picked">Not theirs?<span class="visually-hidden"> Say whose {{ f.name }} is</span></a></td>{% endif %}
     <td>{% if f.checked and not (f.kind == "text" and chosen_note) %}Sent to Gemini: {{ sheets(f) }}, as you checked it
       {%- elif f.kind == "pdf" %}Sent to Gemini: {{ sheets(f) }}, as {{ "it is" if f.pages == 1 else "they are" }}
-      {%- elif f.kind == "text" %}{% if chosen_note %}Kept on this computer as a note, unless you untick the box below{% else %}Sent to Gemini with listed names masked, unless you tick the box below{% endif %}
+      {%- elif f.kind == "text" %}{% if chosen_note %}Kept on this computer as a note. If you untick the box below, nothing is sent until you have seen what would go{% else %}Sent to Gemini with listed names masked, unless you tick the box below{% endif %}
       {%- elif f.kind == "csv" %}Read on this computer, not sent
       {%- else %}Kept on this computer as a note, not sent{% endif %}</td>
   </tr>
@@ -365,6 +365,7 @@
     <input type="hidden" name="shown_second_model" value="{% if held.second_pages %}{{ held.second_model }}{% endif %}">
     <input type="hidden" name="shown_doubts" value="{{ doubts | join(' ') }}">
     {% if one_batch %}<input type="hidden" name="shown_batch" value="{{ chosen_type }}:{{ chosen_limit or '' }}">{% endif %}
+    {% if chosen_note and preview.ready_text %}<input type="hidden" name="shown_note" value="1">{% endif %}
     <details class="more-fields"{% if chosen_limit or chosen_type != "all" %} open{% endif %}>
     <summary>Read only some of them</summary>
     <div class="form-group">
@@ -410,7 +411,7 @@
         <input type="checkbox" id="extract-text-as-note" name="text_as_note" value="1"{% if chosen_note %} checked{% endif %}>
         <label for="extract-text-as-note">Store text, Word and web-page files locally as scrubbed notes (not sent to Gemini; results in them aren't picked out)</label>
       </div>
-      <span id="extract-text-as-note-hint" class="muted hint">Checked: scrubs your privacy list and saves each note locally without calling Gemini. Unchecked: sends masked numbered lines to Gemini to extract structured lab rows, conditions, and medications for Review.{% if chosen_note and not chosen_limit and chosen_type == "all" %} Then {{ preview.pages }} page(s) go to Gemini in all, {{ preview.estimate }}.{% endif %}</span>
+      <span id="extract-text-as-note-hint" class="muted hint">Checked: scrubs your privacy list and saves each note locally without calling Gemini. Unchecked: sends masked numbered lines to Gemini to extract structured lab rows, conditions, and medications for Review.{% if chosen_note %} Untick it here and the button sends nothing yet: it shows what would go, and its cost, to start from there.{% endif %}{% if chosen_note and not chosen_limit and chosen_type == "all" %} Then {{ preview.pages }} page(s) go to Gemini in all, {{ preview.estimate }}.{% endif %}</span>
     </div>
     {% endif %}
     <div class="setup-btn-row">

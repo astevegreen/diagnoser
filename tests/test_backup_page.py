@@ -727,3 +727,237 @@ def test_a_papers_folder_on_a_disconnected_disk_stays_closed_to_agents(made):
     cfg = m.ctx.load()
     assert m.mine not in cfg.raw_roots.values() and m.mine in cfg.extra_denied and denied() == before
     away.rename(m.mine)
+
+
+# ---- checking a backup without restoring it ------------------------------------------
+
+
+def test_a_backup_is_checked_without_keeping_the_key_or_changing_anything(made):
+    m = made
+    before, beside = m.used(), m.beside()
+    page = _text(m.client.post("/setup/restore", data={"where": str(m.archive)}, headers=POST))
+    assert 'name="only_check" value="1"' in page
+    r = m.client.post("/setup/restore/look", headers=POST, data={
+        "folder": str(m.archive.parent), "archive": m.archive.name, "secret_key": m.secret, "only_check": "1"})
+    task = _wait(m.state, r)
+    assert task.status == "completed", task.error
+    counts = backup._read_archive(m.archive, backup.identity_from(m.secret))
+    assert f"all {counts['files']} files in it are whole" in task.summary and "the key you pasted is forgotten" in task.summary
+    assert m.client.get("/setup/restore/review").status_code == 303  # nothing is held open
+    assert _tree(m.root) == before and m.beside() == beside
+    wrong = m.client.post("/setup/restore/look", headers=POST, data={
+        "folder": str(m.archive.parent), "archive": m.archive.name, "secret_key": backup.make_key()[0], "only_check": "1"})
+    assert _wait(m.state, wrong).status == "failed"
+    _nowhere(m.secret, m.base)
+
+
+# ---- the finished message and the back links -----------------------------------------
+
+
+def test_the_finished_message_counts_as_the_comparison_and_names_no_short_codes(made):
+    m = made
+    (m.mine / "scan.pdf").write_bytes(b"mine")  # this computer's papers folder stays in use
+    page = m.review()
+    task = _wait(m.state, m.run(page, papers="bring", papers_folder=str(m.home / "Back")))
+    assert task.status == "completed", task.error
+    counts = backup._read_archive(m.archive, backup.identity_from(m.secret))
+    shown = page_restore.in_backup(counts).files
+    assert re.search(rf"Files of records in all</th><td>\d+</td><td>{shown}</td>", page)
+    assert counts["data"] != shown  # the backup holds a starter file nobody changed
+    assert f": {shown} file(s) of records." in task.summary
+    assert 'copy it there from the folder you chose, "Back".' in task.summary
+    assert "pa1" not in task.summary
+
+
+@pytest.mark.parametrize("path", ["/setup/restore", "/setup/backup/key"])
+def test_the_backup_pages_have_one_back_link(made, path):
+    page = made.client.get(path).text
+    assert page.count("&larr;") + page.count("←") == 1 and "upkeep-back" not in page
+
+
+def test_the_review_page_has_one_back_link(made):
+    made.review()
+    page = made.client.get("/setup/restore/review").text
+    assert page.count("&larr;") + page.count("←") == 1 and "upkeep-back" not in page
+    assert "upkeep-back" in made.client.get("/setup").text  # the other upkeep pages keep the sidebar's
+
+
+# ---- going back to the records set aside ---------------------------------------------
+
+
+def _restored(m, **data) -> tuple[dict[str, bytes], Path]:
+    """Restore over records of this computer's own; returns those records and the folder they were set aside in."""
+    before = m.used()
+    task = _wait(m.state, m.run(m.review(), existing="aside", **({"papers": "leave"} | data)))
+    assert task.status == "completed", task.error
+    (kept,) = page_restore.set_aside_folders(m.root)
+    return before, kept
+
+
+def _back(m, folder: str, **data):
+    return m.client.post("/setup/restore/back/run", headers=POST, data={"folder": folder, "understood": "1", **data})
+
+
+def test_going_back_swaps_the_folders_and_keeps_both(made):
+    m = made
+    before, kept = _restored(m)
+    restored = _tree(m.root)
+    page = _text(m.client.get("/setup/restore"))
+    assert "Go back to the records set aside" in page and f'value="{kept.name}"' in page
+    page = _text(m.client.post("/setup/restore/back", headers=POST, data={"folder": kept.name}))
+    assert "Files of records in all" in page and "Nothing has changed yet" in page and "changed after" not in page
+    assert page.count("←") == 1
+    refused = m.client.post("/setup/restore/back/run", headers=POST, data={"folder": kept.name})
+    assert refused.status_code == 422 and "Tick the box" in _text(refused) and _tree(m.root) == restored
+
+    task = _wait(m.state, _back(m, kept.name))
+    assert task.status == "completed", task.error
+    assert _tree(m.root) == before and not kept.exists()
+    (parked,) = page_restore.set_aside_folders(m.root)
+    assert _tree(parked) == restored and parked.name in task.summary
+    assert parked in m.ctx.load().extra_denied and kept not in m.ctx.load().extra_denied
+    assert not (m.ctx.local / page_restore.BACK_JOURNAL).exists()
+
+    task = _wait(m.state, _back(m, parked.name))  # and back again, the same way
+    assert task.status == "completed", task.error
+    assert _tree(m.root) == restored and len(page_restore.set_aside_folders(m.root)) == 1
+
+
+def test_entries_made_since_the_restore_are_named_and_kept(made):
+    m = made
+    before, kept = _restored(m)
+    late = m.root / "events" / "pa" / "2026-12" / "desktop-2026-12-26.jsonl"
+    late.parent.mkdir(parents=True, exist_ok=True)
+    late.write_text("{}\n", encoding="utf-8")
+    os.utime(late, (time.time() + 60, time.time() + 60))
+    page = _text(m.client.post("/setup/restore/back", headers=POST, data={"folder": kept.name}))
+    assert "1 file of records in use changed after the records were set aside." in page
+    task = _wait(m.state, _back(m, kept.name))
+    assert task.status == "completed", task.error
+    (parked,) = page_restore.set_aside_folders(m.root)
+    assert "1 file(s) of records in them changed" in task.summary and parked.name in task.summary
+    assert (parked / late.relative_to(m.root)).read_text(encoding="utf-8") == "{}\n" and _tree(m.root) == before
+
+
+def test_a_restore_by_an_older_version_still_says_where_new_entries_go(made):
+    m = made
+    _before, kept = _restored(m)
+    (m.ctx.local / page_restore.LAST).unlink()
+    page = _text(m.client.post("/setup/restore/back", headers=POST, data={"folder": kept.name}))
+    assert "Anything you entered since the restore stays only in the folder" in page
+
+
+def test_going_back_points_the_papers_folder_back(made):
+    m = made
+    papers = m.home / "Back"
+    _before, kept = _restored(m, papers="bring", papers_folder=str(papers))
+    assert m.ctx.load().raw_roots["pa1"] == papers / "pa1"
+    assert _wait(m.state, _back(m, kept.name)).status == "completed"
+    assert m.ctx.load().raw_roots["pa1"] == m.mine
+    assert papers / "pa1" in m.ctx.load().extra_denied  # agents still can't read the folder it no longer uses
+    (parked,) = page_restore.set_aside_folders(m.root)
+    assert _wait(m.state, _back(m, parked.name)).status == "completed"
+    assert m.ctx.load().raw_roots["pa1"] == papers / "pa1"
+
+
+@pytest.mark.parametrize("how, says", [
+    ("unknown", "Choose one of the folders"),
+    ("path", "Choose one of the folders"),
+    ("gone", "isn't next to the data folder any more"),
+    ("file", "isn't an ordinary folder"),
+    ("empty", "doesn't hold Diagnoser's records"),
+    ("journal", "didn't finish"),
+])
+def test_going_back_refuses_a_folder_that_is_not_as_expected(made, how, says):
+    m = made
+    _before, kept = _restored(m)
+    name = kept.name
+    other = name[:-9] + "00.00.01)"
+    if how == "unknown":
+        name = "Somewhere else"
+    elif how == "path":
+        name = str(kept)
+    elif how == "gone":
+        kept.rename(m.base / "moved")
+    elif how == "file":
+        name = other
+        (m.home / name).write_text("x", encoding="utf-8")
+    elif how == "empty":
+        name = other
+        (m.home / name).mkdir()
+    else:
+        (m.ctx.local / page_restore.BACK_JOURNAL).write_text("{}", encoding="utf-8")
+    restored, beside = _tree(m.root), m.beside()
+    for r in (m.client.post("/setup/restore/back", headers=POST, data={"folder": name}), _back(m, name)):
+        assert r.status_code == 422 and says in _text(r), _text(r)[:3000]
+    assert _tree(m.root) == restored and m.beside() == beside
+
+
+@pytest.mark.parametrize("fails_at", [1, 2])
+def test_going_back_that_fails_at_a_rename_changes_nothing(made, monkeypatch, fails_at):
+    m = made
+    _before, kept = _restored(m)
+    restored, beside, cfg = _tree(m.root), m.beside(), m.ctx.load()
+    real, calls = os.rename, []
+
+    def rename(src, dest):
+        calls.append(src)
+        if fails_at <= len(calls) <= fails_at + 1:  # both tries of one move
+            raise PermissionError(13, "in use")
+        return real(src, dest)
+
+    monkeypatch.setattr(page_restore.os, "rename", rename)
+    task = _wait(m.state, _back(m, kept.name))
+    assert task.status == "failed" and "Nothing was changed" in task.error and "open in another program" in task.error
+    assert _tree(m.root) == restored and m.beside() == beside and m.ctx.load() == cfg
+    assert not (m.ctx.local / page_restore.BACK_JOURNAL).exists()
+
+
+@pytest.mark.parametrize("dies_at", ["journal", "deny", 1, 2, "settings", "putting back"])
+def test_going_back_cut_short_at_any_step_is_undone_or_finished_at_the_next_start(made, monkeypatch, dies_at):
+    m = made
+    papers = m.home / "Back"
+    before, kept = _restored(m, papers="bring", papers_folder=str(papers))
+    restored = _tree(m.root)
+    real_rename, real_write, calls = os.rename, page_restore.atomic_write_text, []
+
+    def rename(src, dest):
+        calls.append(src)
+        if dies_at == "putting back":
+            if len(calls) in (2, 3):  # the second move fails, both tries
+                raise PermissionError(13, "in use")
+            if len(calls) == 4:  # and the computer goes off while the first is put back
+                raise Died
+        elif dies_at == len(calls):
+            raise Died
+        return real_rename(src, dest)
+
+    def write(path, text):
+        real_write(path, text)
+        if dies_at == "journal" and path.name == page_restore.BACK_JOURNAL:
+            raise Died
+
+    with monkeypatch.context() as mp:
+        mp.setattr(page_restore.os, "rename", rename)
+        mp.setattr(page_restore, "atomic_write_text", write)
+        if dies_at == "deny":
+            mp.setattr(page_restore, "_deny", _die)
+        if dies_at == "settings":
+            mp.setattr(page_restore, "_back_settle", _die)
+        with pytest.raises((Died, UserError)):
+            page_restore.go_back(m.ctx, kept.name)
+    assert (m.ctx.local / page_restore.BACK_JOURNAL).is_file()
+
+    _state, client = _client(m.ctx)
+    home = _text(client.get("/"))
+    assert not (m.ctx.local / page_restore.BACK_JOURNAL).exists()
+    folders = page_restore.set_aside_folders(m.root)
+    if dies_at in ("journal", "deny", 1):
+        assert "your records are as they were" in home and folders == [kept]
+        assert _tree(m.root) == restored and _tree(kept) == before
+        assert m.ctx.load().raw_roots["pa1"] == papers / "pa1"
+    else:  # the records in use had moved aside: it is finished, whichever folder the data folder's name went to
+        assert "is finished now" in home, home[:3000]
+        (parked,) = folders
+        assert _tree(m.root) == before and _tree(parked) == restored and parked.name in home
+        assert m.ctx.load().raw_roots["pa1"] == m.mine

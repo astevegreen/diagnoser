@@ -1317,8 +1317,14 @@ def create_app(state: ServeState) -> FastAPI:
         return None
 
     @app.get("/inventory")
-    def inventory_page(request: Request, msg: str = "", move: str = ""):
+    def inventory_page(request: Request, msg: str = "", move: str = "", who: str = ""):
         cfg = _load(state)
+        message = MESSAGES.get(msg)
+        if msg == "folder_header" and cfg is not None and cfg.data_root and re.fullmatch(r"[a-z0-9]{1,16}", who):
+            from diagnoser import setup_page
+
+            said = setup_page.header_problem(cfg.data_root, who)  # read again: it may be corrected already
+            message = ("fail", f"Whose papers are in that folder wasn't saved. {said}") if said else MESSAGES["folder_failed"]
         model = {"mode": state.mode, "cfg": cfg, "inv": None, "picked": move}
         if cfg is not None and cfg.data_root:
             from diagnoser import whose_peek
@@ -1326,7 +1332,7 @@ def create_app(state: ServeState) -> FastAPI:
             inv = model["inv"] = inventory_model(cfg)
             if not inv.get("error"):
                 model["printed"] = whose_peek.look(cfg, [r["e"] for r in inv["mixed"] if r["profile"] is None])
-        return _render("inventory.html", message=MESSAGES.get(msg), next_step=next_for_papers(cfg) if msg in ("assigned", "papers_moved", "papers_back", "papers_mixed", "papers_partly", "pictures_saved", "folder_saved") else None, nav=build_nav_context(state, request, cfg), **model)
+        return _render("inventory.html", message=message, next_step=next_for_papers(cfg) if msg in ("assigned", "papers_moved", "papers_back", "papers_mixed", "papers_partly", "pictures_saved", "folder_saved") else None, nav=build_nav_context(state, request, cfg), **model)
 
     def give_papers(cfg, choices: dict[str, str], picked: bool = False) -> str:
         """Whose papers are, as the person said it on Inventory. Returns the message to show."""
@@ -1371,6 +1377,8 @@ def create_app(state: ServeState) -> FastAPI:
             return RedirectResponse("/inventory?msg=noconfig", status_code=303)
         try:
             setup_page.one_persons_folder(cfg.data_root, str(form.get("root") or ""))
+        except setup_page.HeaderNotFound as exc:
+            return RedirectResponse(f"/inventory?msg=folder_header&who={exc.token}", status_code=303)
         except (UserError, OSError) as exc:
             state.log(exc)
             return RedirectResponse("/inventory?msg=folder_failed", status_code=303)
@@ -1414,6 +1422,8 @@ def create_app(state: ServeState) -> FastAPI:
             return RedirectResponse("/inventory?msg=folder_unpicked#whose-folder", status_code=303)
         try:
             setup_page.give_folder(cfg.data_root, cfg, str(form.get("root") or ""), people)
+        except setup_page.HeaderNotFound as exc:
+            return RedirectResponse(f"/inventory?msg=folder_header&who={exc.token}#whose-folder", status_code=303)
         except (UserError, OSError) as exc:
             state.log(exc)
             return RedirectResponse("/inventory?msg=folder_failed#whose-folder", status_code=303)

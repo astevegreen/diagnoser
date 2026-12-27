@@ -278,13 +278,15 @@ The folder must exist, on an external disk. On the page, **Check and save this f
 
 ### Check a backup
 
-Now and then, and after making a new key, check that your secret key opens a backup:
+Now and then, and after making a new key, check that your secret key opens a backup. On Setup, under **Encrypted backup**, press **Restore a backup**, paste the backup's path and your key, and press **Only check it**. Diagnoser decrypts the archive and checks every file against the list of sizes and fingerprints stored in it. It changes nothing, and the key is forgotten at once.
+
+From a terminal it is:
 
 ```powershell
 uv run diagnoser backup --check "E:\Diagnoser backups\diagnoser-backup-2026-01-02-desktop.tar.age"
 ```
 
-Paste the secret key at the hidden prompt. Diagnoser decrypts the archive, checks every file against the list of sizes and fingerprints stored in it, and prints the counts and the key's fingerprint. It writes nothing. If it says the archive couldn't be decrypted, try your other backup keys. If none opens it, the file may be damaged: copy it again, or make a new backup.
+Paste the secret key at the hidden prompt; it prints the counts and the key's fingerprint, and writes nothing. If either says the archive couldn't be decrypted, try your other backup keys. If none opens it, the file may be damaged: copy it again, or make a new backup.
 
 ### Restore on the page
 
@@ -293,7 +295,7 @@ This works on a new computer once the setup file has run, and on one that alread
 1. On Setup, under **Encrypted backup**, press **Restore a backup**. Plug in the backup disk, find the backup in File Explorer, right-click it, choose **Copy as path** and paste that.
 2. Choose the backup, paste your backup key and press **Look inside this backup**. Diagnoser checks every file in it. Nothing changes yet, and the key isn't saved: it is forgotten after the restore, or after half an hour.
 3. Compare what is on this computer with what is in the backup (counts and dates only).
-4. If there are records here already, tick the box to set them aside. Diagnoser never deletes them or mixes them with the backup: it renames their folder to `Diagnoser data (set aside <date> <time>)`, next to the data folder, and stops using it. To get them back, press **Stop Diagnoser** and swap the two folders' names in File Explorer, then open Diagnoser and press **Update database**.
+4. If there are records here already, tick the box to set them aside. Diagnoser never deletes them or mixes them with the backup: it renames their folder to `Diagnoser data (set aside <date> <time>)`, next to the data folder, and stops using it. To get them back, open **Restore a backup** again: under **Go back to the records set aside**, choose the folder, press **See what would change**, then tick the box and press **Go back to these records**. Diagnoser swaps the two folders: the records in use become a set-aside folder of their own, so nothing is deleted, and you can go back again the same way. Anything you entered since the restore stays only in that folder; the page says how many files changed. Then press **Update database**.
 5. Say whether to bring your papers back too, into a new folder, and press **Restore this backup**.
 
 If it fails or you cancel, your records are as they were. If the computer turns off in the middle, open Diagnoser again: it undoes the restore, or finishes it if only the last step was left, and Home says which.

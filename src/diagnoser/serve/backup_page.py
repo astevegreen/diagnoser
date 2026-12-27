@@ -53,6 +53,9 @@ def backup_router(state, render, load) -> APIRouter:
         cut_short = page_restore.recover(state.ctx)  # before anything reads the records
         if cut_short is not None:
             state.set_home_notice(*cut_short)
+        cut_short = page_restore.recover_back(state.ctx)
+        if cut_short is not None:
+            state.set_home_notice(*cut_short)
 
     router = APIRouter()
     held: dict[str, _Held] = {}  # "key": a new key waiting to be pasted back; "backup": an opened backup
@@ -149,7 +152,9 @@ def backup_router(state, render, load) -> APIRouter:
             archives, where = page_restore.find_archives(saved), where or str(saved)
         found = [a.name for a in archives or []]
         folder = str(archives[0].parent) if archives else ""
-        return _page(request, "restore.html", status, cfg=cfg, where=where, folder=folder, archives=found, **model)
+        aside = [] if state.mode == "fixtures" else [
+            {"name": p.name, "when": page_restore.set_aside_when(p)} for p in page_restore.set_aside_folders(cfg.data_root)]
+        return _page(request, "restore.html", status, cfg=cfg, where=where, folder=folder, archives=found, set_aside=aside, **model)
 
     @router.get("/setup/restore")
     def restore_page(request: Request):
@@ -235,6 +240,15 @@ def backup_router(state, render, load) -> APIRouter:
         except GateRefused as exc:
             return again(403, _said(cfg, exc))
         held.pop("backup", None)
+
+        if form.get("only_check") == "1":  # `backup --check`: the same look, and the key is forgotten at once
+            def check(tick) -> str:
+                counts = page_restore.look(archive, identity, tick)
+                made = f", made on {counts['created']}," if counts["created"] else ""
+                return (f"The key opens this backup{made} and all {counts['files']} files in it are whole. "
+                        "Nothing was changed, and the key you pasted is forgotten.")
+
+            return _start(request, cfg, "Checking the backup", ("/setup/restore", "Check or restore another backup"), check, again)
 
         def work(tick) -> str:
             counts = page_restore.look(archive, identity, tick)
@@ -331,6 +345,50 @@ def backup_router(state, render, load) -> APIRouter:
         state.set_setup_notice("ok", "Nothing was restored, and your records are as they were. The backup key you pasted is forgotten.")
         return RedirectResponse("/setup", status_code=303)
 
+    # ---- going back to records a restore set aside ----------------------------------------
+
+    def _back_page(request: Request, cfg, name: str, status: int = 200, **model):
+        try:
+            root, aside = page_restore.check_go_back(state.ctx, name)
+            facts = {"now": page_restore.here(root), "then": page_restore.here(aside),
+                     "since": page_restore.changed_since(state.ctx, root, aside)}
+        except (UserError, OSError) as exc:
+            return _restore_page(request, cfg, 422, error=_said(cfg, exc) if isinstance(exc, UserError) else UNREADABLE)
+        return _page(request, "restore_back.html", status, cfg=cfg, folder=name, when=page_restore.set_aside_when(aside),
+                     in_drive=drive_mode(root) != "local", **facts, **model)
+
+    @router.post("/setup/restore/back")
+    async def back_look(request: Request):
+        cfg = _config()
+        if cfg is None:
+            return no_config()
+        if state.mode == "fixtures":
+            return _restore_page(request, cfg, 422, error=DEMO)
+        return _back_page(request, cfg, (await _form(request)).get("folder", ""))
+
+    @router.post("/setup/restore/back/run")
+    async def back_run(request: Request):
+        cfg = _config()
+        if cfg is None:
+            return no_config()
+        if state.mode == "fixtures":
+            return _restore_page(request, cfg, 422, error=DEMO)
+        form = await _form(request)
+        name = form.get("folder", "")
+        if form.get("understood") != "1":
+            return _back_page(request, cfg, name, 422, error="Nothing was changed. Tick the box to say which records to use.")
+        try:
+            page_restore.check_go_back(state.ctx, name)
+            _gate(cfg, "Going back to records set aside")
+        except (UserError, GateRefused) as exc:
+            return _restore_page(request, cfg, 422, error=_said(cfg, exc))
+
+        def work(tick) -> str:
+            return f"{page_restore.go_back(state.ctx, name, tick)} {_refresh()}"
+
+        return _start(request, cfg, "Going back to the records set aside", ("/", "Open Home"), work,
+                      lambda status, error: _restore_page(request, cfg, status, error=error))
+
     @router.get("/setup/backup/key/save")
     def key_reload():
         """A reload or profile switch after a form lands on its first page."""
@@ -339,6 +397,8 @@ def backup_router(state, render, load) -> APIRouter:
     @router.get("/setup/restore/look")
     @router.get("/setup/restore/run")
     @router.get("/setup/restore/forget")
+    @router.get("/setup/restore/back")
+    @router.get("/setup/restore/back/run")
     def restore_reload():
         return RedirectResponse("/setup/restore/review", status_code=303)
 
@@ -370,17 +430,16 @@ def _inside(counts: dict, tokens: list[str]) -> str:
 def _told(ctx: Context, done: page_restore.Outcome, counts: dict, raw_to: Path | None) -> str:
     folders = ctx.require().raw_roots
     made = f" made on {counts['created']}" if counts["created"] else ""
-    parts = [f"Restored the backup{made}: {counts['data']} file(s) of records."]
+    parts = [f"Restored the backup{made}: {page_restore.in_backup(counts).files} file(s) of records."]  # counted as the comparison counts
     if done.kept:
         parts.append(f"The records that were here are kept, unchanged, in the folder \"{done.kept}\" next to the data folder.")
     if done.papers:
         parts.append(f"{done.papers} paper(s) are back, in the folder you chose.")
         if done.papers_left:
             still = _named(ctx, [folders[t] for t in done.papers_left if t in folders])
-            back = _named(ctx, [raw_to / t for t in done.papers_left])
             parts.append(
                 f"Diagnoser still reads your papers from the folder it already used here, because that one holds papers: {still}. "
-                f"If a paper can't be opened, copy it there from {back}."
+                f"If a paper can't be opened, copy it there from the folder you chose, {_named(ctx, [raw_to])}."
             )
         else:
             parts.append("Diagnoser reads your papers from there now, so put new papers in that folder too.")

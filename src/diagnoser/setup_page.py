@@ -1395,7 +1395,7 @@ def save_profile(root: Path, profile: str, form: dict[str, str], cfg: MachineCon
     header = f"[profiles.{profile}]"
     start = next((i for i, ln in enumerate(lines) if ln.strip() == header), None)
     if start is None:
-        raise UserError(f"Section {header} isn't in your profile settings file.")
+        raise HeaderNotFound(lines, profile)
     end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
 
     eol = "\r\n" if lines[start].endswith("\r\n") else "\n"
@@ -1463,12 +1463,42 @@ def next_profile_token(existing: set[str]) -> str:
     return f"p{n}"
 
 
+class HeaderNotFound(UserError):
+    """A person's section in profiles.toml doesn't start with a line that reads exactly `[profiles.<token>]`: the file was
+    edited by hand, and Diagnoser writes into a section only by that line. The message names the line to correct."""
+
+    def __init__(self, lines: list[str], token: str) -> None:
+        header = f"[profiles.{token}]"
+        loose = re.compile(rf"^\s*\[\s*[\"']?profiles[\"']?\s*\.\s*[\"']?{re.escape(token)}[\"']?\s*\]")
+        found = next((ln.strip() for ln in lines if loose.match(ln)), None)
+        where = "Your profile settings file (private\\profiles.toml in the data folder)"
+        if found:
+            said = (f"{where} has the line {found} where it should read exactly {header}, with nothing else on the line. "
+                    "Correct that line there, then try again. Nothing was saved.")
+        else:
+            said = (f"{where} has no line that reads exactly {header}, so Diagnoser can't tell where this person's settings start. "
+                    f"If the line is spelled otherwise there, correct it to {header}, then try again. Nothing was saved.")
+        super().__init__(said)
+        self.token = token
+
+
+def header_problem(root: Path, token: str) -> str | None:
+    """What `HeaderNotFound` says of this person's section in profiles.toml now, or None when its line is as it should be."""
+    try:
+        lines = (root / "private" / "profiles.toml").read_bytes().decode("utf-8").splitlines(keepends=True)
+    except (OSError, UnicodeDecodeError):
+        return None
+    if any(ln.strip() == f"[profiles.{token}]" for ln in lines):
+        return None
+    return str(HeaderNotFound(lines, token))
+
+
 def _set_list(lines: list[str], owner: str, key: str, values: list[str], eol: str) -> None:
     """Write `key = [...]` into one person's section of profiles.toml, over the line or lines that hold it now."""
     header = f"[profiles.{owner}]"
     start = next((i for i, ln in enumerate(lines) if ln.strip() == header), None)
     if start is None:
-        raise UserError(f"Section {header} isn't in your profile settings file.")
+        raise HeaderNotFound(lines, owner)
     is_key = re.compile(rf"^\s*{re.escape(key)}\s*=")
     at = next((i for i in range(start + 1, len(lines)) if is_key.match(lines[i]) or lines[i].lstrip().startswith("[")), None)
     new_line = f"{key} = {json.dumps(values)}{eol}"
@@ -2485,15 +2515,16 @@ class ShownPages:
     doubts: frozenset[str] = frozenset()  # the papers it said may be somebody else's
     batch: bool = False  # it named one batch ("This batch: ..."), so any other file is outside it, one that stays here too
     mark: str = ""  # the `again_mark` of a form that sends papers again
+    note: bool = False  # its "store locally as notes" box was ticked when it opened, so it said text files stay here
 
 
 def parse_shown(pages: str | None, second_model: str | None, files: str | None = None, batch: str | None = None,
-                mark: str | None = None, doubts: str | None = None) -> ShownPages:
+                mark: str | None = None, doubts: str | None = None, note: str | None = None) -> ShownPages:
     """The page's own counts from its hidden fields. A missing or garbled count is none shown, and without its files the
     batch is refused (`check_extract_pages`)."""
     named = None if files is None else {doc_id: how for doc_id, _, how in (f.partition(":") for f in files.split())}
     return ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""), named if pages is not None else None,
-                      frozenset((doubts or "").split()), bool(batch), str(mark or ""))
+                      frozenset((doubts or "").split()), bool(batch), str(mark or ""), note == "1")
 
 
 def model_of(transcriber) -> str:
@@ -2618,14 +2649,16 @@ _GEMINI_TROUBLE = {
     "network": ("This computer couldn't reach the AI reader over the internet, or the connection broke off. Check that the internet works, then try again. "
                 "A paper that was being read may be charged again.", _AGAIN),
     transcribe.UNAVAILABLE: _NO_ANSWER,
-    "timeout": _NO_ANSWER,
+    # A reply that didn't come in time may still have been charged (owner, 26 Dec 2026); a reader that is too busy says no at once.
+    "timeout": (_NO_ANSWER[0] + " A paper that was being read may be charged again.", _AGAIN),
     "request": ("The AI reader refused what was sent. Try again. If it says the same, ask the person who set this up.", _AGAIN),
 }
 
 
 def gemini_trouble(rep: extract.ExtractReport) -> list[tuple[str, FixAction]]:
     """Why Gemini left papers unread, for the page, each reason once with the one thing that helps; none when it answered for each."""
-    return list(dict.fromkeys(said for kind, said in _GEMINI_TROUBLE.items() if kind in rep.unanswered))
+    kinds = set(rep.unanswered) - ({transcribe.UNAVAILABLE} if "timeout" in rep.unanswered else set())  # the longer one says both
+    return list(dict.fromkeys(said for kind, said in _GEMINI_TROUBLE.items() if kind in kinds))
 
 
 def again_mark(state: Any, cfg: MachineConfig, doc_ids: list[str]) -> str:
@@ -2745,6 +2778,11 @@ def run_extract_action(
         cfg, file_type=file_type, batch_limit=batch_limit, text_as_note=text_as_note, model=model
     )
     needs_gemini = preview.ready_pdf > 0 or (preview.ready_text > 0 and not text_as_note)
+    if shown is not None and shown.note and not text_as_note and not again and preview.ready_text:
+        raise PagesChanged(
+            "Nothing was sent: the page said text, Word and web-page files stay on this computer as notes, and the box that "
+            "keeps them here was unticked since. To send them to Gemini, look at what would go first, with the box unticked, "
+            "then start it there.", extract_batch_href(file_type, batch_limit, False))
     if transcriber is None:
         if getattr(state, "mode", "real") == "fixtures" and (
             needs_gemini or not is_fixtures_extract_allowed(file_type, preview, text_as_note=text_as_note)

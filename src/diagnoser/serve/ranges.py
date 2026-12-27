@@ -89,7 +89,7 @@ def conditions_text(c: dict) -> str:
         out.append(str(c["sex"]))
     for variable in sr.CONDITION_VARIABLES:
         if c.get(variable) is not None:
-            out.append(f"{variable}: {c[variable]}")
+            out.append(f"{variable}: {sr.period_label(variable, c[variable])}")
     if c.get("fasting") is not None:
         out.append("fasting" if c["fasting"] else "not fasting")
     return ", ".join(out) or "no conditions"
@@ -224,7 +224,8 @@ def page_model(state, cfg) -> dict:
         per_person.append(p | {
             "accepted": [_accepted_view(rid, r, names, drafts) for rid, r in sorted(d.ranges.items())],
             "printed": [{"loinc": loinc, "unit": unit, "name": names.get(loinc, "")} for loinc, unit in sorted(d.printed)],
-            "periods": sorted(({"event_id": eid, **period} for eid, period in d.periods.items()),
+            "periods": sorted(({"event_id": eid, "label": sr.period_label(period["variable"], period["value"]), **period}
+                               for eid, period in d.periods.items()),
                               key=lambda x: (x["start"], x["event_id"])),
             "draws": draws[p["token"]],
         })
@@ -232,7 +233,8 @@ def page_model(state, cfg) -> dict:
     return {
         "people": per_person,
         "groups": sorted(groups.values(), key=lambda g: (g["name"].casefold() or "~", g["loinc"])),
-        "vocabularies": {"pregnancy": sr.PREGNANCY_VALUES, "menopause": sr.MENOPAUSE_VALUES},
+        "vocabularies": {variable: [(v, sr.period_label(variable, v)) for v in values]
+                         for variable, values in (("pregnancy", sr.PREGNANCY_VALUES), ("menopause", sr.MENOPAUSE_VALUES))},
         "cache": cache,
         "unreadable": unreadable,
         "any_fasting_condition": any(r["conditions"]["fasting"] is not None

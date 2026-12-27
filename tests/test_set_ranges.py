@@ -45,8 +45,16 @@ def printed(reason, range_id=None):
 # ---- the constants -------------------------------------------------------------------------------------------
 
 
-def test_the_owners_words_stay_empty_and_the_kinds_are_the_plans():
-    assert sr.PREGNANCY_VALUES == () and sr.MENOPAUSE_VALUES == ()
+def test_the_owners_vocabularies_and_the_kinds_are_the_plans():
+    """The labels the owner approved on 26 Dec 2026, word for word, in the order shown."""
+    assert [sr.period_label("pregnancy", v) for v in sr.PREGNANCY_VALUES] == [
+        "Not pregnant", "Pregnant, first trimester", "Pregnant, second trimester", "Pregnant, third trimester",
+        "Recently gave birth (postpartum)", "Not sure"]
+    assert [sr.period_label("menopause", v) for v in sr.MENOPAUSE_VALUES] == [
+        "Before menopause (pre-menopause)", "Around menopause (perimenopause)", "After menopause (post-menopause)", "Not sure"]
+    assert len(set(sr.PREGNANCY_VALUES) | set(sr.MENOPAUSE_VALUES)) == 10  # no value means two things
+    assert sr.UNSURE <= set(sr.PREGNANCY_VALUES) | set(sr.MENOPAUSE_VALUES) and len(sr.UNSURE) == 2
+    assert set(sr.PREGNANT) <= set(sr.PREGNANCY_VALUES) and len(sr.PREGNANT) == 3
     assert sr.KINDS == ("reference", "decision_limit", "risk_target", "method_dependent", "lab_established")
     assert set(sr.NUMBERLESS_KINDS) <= set(sr.KINDS)
     assert set(sr.PRINTED_REASONS) == {"no_loinc", "no_std_unit", "not_numeric", "no_set_range", "kept_printed",

@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% set own_back = true %}{# its own back link stands for the sidebar's #}
+{% block title %}Go back to the records set aside · Diagnoser{% endblock %}
+{% macro row(what, before, after) %}<tr><th scope="row">{{ what }}</th><td>{{ before }}</td><td>{{ after }}</td></tr>{% endmacro %}
+{% block body %}
+<header class="page-head">
+  <p><a href="/setup/restore">&larr; Restore a backup</a></p>
+  <h1>Go back to the records set aside</h1>
+  <p class="page-lede">Use the records set aside on {{ when }} again. Nothing has changed yet.</p>
+</header>
+{% if error %}<p class="banner fail" role="alert">{{ error | linked }}</p>{% endif %}
+
+<section aria-labelledby="compare-heading">
+  <h2 id="compare-heading">The records in use and those set aside</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><td></td><th scope="col">In use now</th><th scope="col">Set aside on {{ when }}</th></tr></thead>
+    <tbody>
+    {{ row("Last changed", now.last_change or "none", then.last_change or "none") }}
+    {{ row("People with records", now.people, then.people) }}
+    {{ row("Reviewed documents", now.documents, then.documents) }}
+    {{ row("Days with typed entries", now.entry_days, then.entry_days) }}
+    {{ row("Newest typed entry", now.last_entry or "none", then.last_entry or "none") }}
+    {{ row("Files of records in all", now.files, then.files) }}
+    </tbody>
+  </table>
+  </div>
+  <p>Diagnoser only swaps the two folders. The records in use now are not deleted and not mixed with the others: their folder is renamed, adding "set aside" and today's date and time, and stays next to the data folder. You can go back to them the same way.</p>
+  {% if since %}<p class="banner warn"><strong>{{ since }} file{{ "" if since == 1 else "s" }} of records in use changed after the records were set aside.</strong> What you entered since then stays only in the folder the records in use move to; it is not brought over.</p>
+  {% elif since is none %}<p class="banner warn"><strong>Anything you entered since the restore stays only in the folder the records in use move to.</strong> It is not brought over.</p>{% endif %}
+  {% if in_drive %}<p class="banner warn">Your data folder is in Google Drive, so every computer that shares it gets these records too. Stop Diagnoser on the others first.</p>{% endif %}
+</section>
+
+<form method="post" action="/setup/restore/back/run" class="setup-form fields">
+  <input type="hidden" name="folder" value="{{ folder }}">
+  <label class="checkbox-row"><input type="checkbox" name="understood" value="1" required> Set aside the {{ now.files }} file(s) of records in use, and use those set aside on {{ when }} instead</label>
+  <p>If anything goes wrong on the way, your records stay as they are now. Don't use Diagnoser in another window until it is done.</p>
+  <div class="setup-btn-row"><button type="submit">Go back to these records</button></div>
+</form>
+<p><a href="/setup">Leave everything as it is</a></p>
+{% endblock %}
