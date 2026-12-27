@@ -132,17 +132,14 @@ def _one(fx, label):
     conn.close()
 
 
-def test_a_long_label_is_cut_to_fit_its_cell(bfx):
-    _one(bfx, "Synthetic " + "x" * 300)
-    (row,) = _assemble(bfx)["sections"]["possibilities"]["rows"]
-    assert len(row["label"]) == brief.LABEL_MAX and row["label"].endswith("…") and row["label"].startswith("Synthetic x")
-    assert row["label"] in brief.render_html(_assemble(bfx))
-
-
-def test_a_label_that_fits_is_printed_whole(bfx):
-    label = "Synthetic " + "y" * (brief.LABEL_MAX - len("Synthetic "))
+def test_a_long_label_is_printed_whole(bfx):
+    """The owner, 26 Dec 2026: no label is cut. Its cell wraps, and the page fitting makes room as for any long text."""
+    label = "Synthetic " + "x " * 300
     _one(bfx, label)
-    assert _assemble(bfx)["sections"]["possibilities"]["rows"][0]["label"] == label
+    (row,) = _assemble(bfx)["sections"]["possibilities"]["rows"]
+    assert row["label"] == label
+    html = brief.render_html(_assemble(bfx))
+    assert label.strip() in html and "…" not in html.split('id="possibilities"', 1)[1].split("</section>", 1)[0]
 
 
 def test_a_hostile_label_is_escaped(bfx):
