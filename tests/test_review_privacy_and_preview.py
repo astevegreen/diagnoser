@@ -160,6 +160,7 @@ def test_review_screen_highlights_redacted_pills_and_preserves_raw_padding(fx):
     assert f"<p>Patient {pill} doing well.</p>" in r.text
     assert f"   1  # Visit Summary" in r.text
     assert f"   3  Patient {pill} doing well." in r.text
+    assert f'<span class="nl">   3  Patient {pill} doing well.</span>' in r.text  # a wrapped line goes on beside its number
     assert f"   5  Hemoglobin A1c 5.4 %" in r.text
     assert "personal detail(s) masked" in r.text
     # Mask box sits after the main form but posts with it (so typing in the rows is kept), and has autocomplete="off"
@@ -530,6 +531,27 @@ def test_post_mask_keeps_what_was_typed_in_the_rows_masked_by_the_same_rules(fx)
     assert draft["lab-1-analyte_raw"] == "[redacted] TSH" and not any(term in v for v in draft.values() if isinstance(v, str))
     page = c.get(r.headers["location"])
     assert term not in page.text and 'value="5.4"' in page.text
+
+
+def test_post_mask_from_an_outdated_page_masks_nothing_and_shows_the_typing(fx, monkeypatch):
+    doc = "d000000000000005"
+    _stage_custom(fx, "pa", doc, {"source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-04-01", "pages": 1,
+                                  "lab_results": [{"page": 1, "analyte_raw": "Glucose", "value_raw": "5.0", "value_num": 5.0}]})
+    ids = (fx.data_root / "private" / "identities.json").read_text(encoding="utf-8")
+    _, c = _client(fx, mode="fixtures")
+    typed = {"lab-0-analyte_raw": "Glucose", "lab-0-value_raw": "5.7", "action": "mask", "term": "Quillbrand", "field": "names"}
+    r = c.post(f"/review/pa/{doc}/mask", data=typed | {"drawn_from": "0" * 64}, headers=POST)
+    assert r.status_code == 409 and "Nothing was masked either" in r.text and 'value="5.7"' in r.text
+    assert (fx.data_root / "private" / "identities.json").read_text(encoding="utf-8") == ids
+    assert "review" not in review.load(fx.data_root, "pa", doc)
+
+    # A draft that can't be written: nothing is masked, and the typing is shown again.
+    def fail(*a, **k):
+        raise OSError("disk")
+    monkeypatch.setattr(review, "save_draft", fail)
+    r = c.post(f"/review/pa/{doc}/mask", data=typed | drawn(fx.data_root, doc), headers=POST)
+    assert r.status_code == 422 and "a file couldn't be written" in unescape(r.text) and 'value="5.7"' in r.text
+    assert (fx.data_root / "private" / "identities.json").read_text(encoding="utf-8") == ids
 
 
 # ---- 3. "See what AI sees" scrubbed preview ----------------------------------------------------

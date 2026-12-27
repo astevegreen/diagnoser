@@ -1766,7 +1766,15 @@ def create_app(state: ServeState) -> FastAPI:
         verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
             if rows_sent:  # kept as a draft first, so the masking below reaches what was typed by the same rules as the rest
-                review.save_draft(cfg.data_root, profile, doc_id, form)
+                try:
+                    review.save_draft(cfg.data_root, profile, doc_id, form)
+                except OSError as exc:  # nothing is masked yet, so what was typed can be shown again as it was
+                    state.log(exc)
+                    return _render(
+                        "review.html", 422, mode=state.mode, message=None, lock=None, error_prefix="Not masked: ",
+                        error="a file couldn't be written; what you typed is only in the fields below, so keep this page open and try again",
+                        nav=build_nav_context(state, request, cfg, profile), **review.screen(cfg.data_root, profile, doc_id, typed=form, cfg=cfg),
+                    )
             res = review.mask_and_rescrub(cfg.data_root, profile, term, field, cfg.machine_id)
         except (UserError, OSError) as exc:
             if isinstance(exc, OSError):
