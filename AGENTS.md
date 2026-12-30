@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Diagnoser turns a person's medical records, and those of a household member such as a spouse, into a pseudonymized SQLite store with a small local page. Python 3.12 + uv, Windows 11. How it is meant to work, and what must stay true, is in `ARCHITECTURE.md`: read it before you change how something works, and `docs/architecture/checklists.md` before you add a record type, an event kind, a page, an outside service or a medical rule. Lasting choices and their reasons are in `docs/decisions/`. The plan is `PLAN.md` (milestones §6, tests §7, guards §4.5); open owner decisions and the backlog are in `docs/follow-ups.md`. "The owner" is whoever runs their own copy. These rules bind Claude Code and Antigravity alike.
+Diagnoser turns a person's medical records, and those of a household member such as a spouse, into a pseudonymized SQLite store with a small local page. Python 3.12 + uv, Windows 11. How it is meant to work, and what must stay true, is in `ARCHITECTURE.md`: read it before you change how something works, and `docs/architecture/checklists.md` before you add a record type, an event kind, a page, an outside service or a medical rule. The rules for one part of the app are in `docs/architecture/areas.md`, and lasting choices with their reasons in `docs/decisions/`. Open owner decisions and the backlog are in `docs/follow-ups.md`. `PLAN.md` is history: the code cites its sections, and nothing new goes there. "The owner" is whoever runs their own copy. These rules bind Claude Code and Antigravity alike.
 
 ## Commands
 - Run Python only through `uv run` (`uv run pytest`, `uv run diagnoser --help`). The system Python on PATH is a different version.
@@ -45,11 +45,11 @@ End every task with:
 - **Unsure about:** what you tried to settle and could not, or "nothing".
 
 ## What waits on the owner
-- A PR labelled `held`, and the merge of M0 and M1.0 (`m0-skeleton`, `m1-inventory`) into `main`. Other PRs merge by the flow in CLAUDE.md.
+- A PR labelled `held`. Other PRs merge by the flow in CLAUDE.md.
 - Running any write/ingest command on real data (`extract`, `import`, `rebuild`, `backup`, `record-differential`); only `doctor`, `inventory`, and the scrubbed read/proposal commands listed under Privacy are cleared.
 - Anything medical or interpretive: what a result, diagnosis or brief means and how it is worded.
 - System and security settings (BitLocker, the global Antigravity config, the App's deny rules): say how, and let the owner do it.
-- Scope beyond `PLAN.md`, money, identity and accounts, and deleting data or history.
+- Scope beyond `ARCHITECTURE.md` section 1 and what the owner has already decided in `docs/follow-ups.md`, money, identity and accounts, and deleting data or history.
 
 Ask with numbered options, recommendation first; the owner is often on the phone. Decide technical questions yourself and give the reason in the PR.
 

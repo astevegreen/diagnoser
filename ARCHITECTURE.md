@@ -10,6 +10,7 @@ What Diagnoser is, how it is meant to work, and what should stay true as it grow
 | Before you… | Also read |
 |---|---|
 | add a record type, an event kind, a page, an outside service or a medical rule | [the checklists](docs/architecture/checklists.md) |
+| work on one part of the app, such as the brief, the phone form or the guard | its part of [the rules by area](docs/architecture/areas.md) |
 | change something that looks odd, or bring back an old idea | [the decisions](docs/decisions/README.md) |
 | touch real records, git or an agent's settings | [AGENTS.md](AGENTS.md) |
 | change how a page looks | [the design system](docs/design-system.md) |
@@ -96,7 +97,7 @@ Being a medical device is a non-goal. Whether these limits are enough once the a
 
 ## 5. Who sees what
 
-**5.1 Nothing leaves the computer unless the person was told.** The full list is in the [setup guide, section 3](docs/setup-windows.md#3-before-your-own-records). *Today* that list leaves out diary entries, which pass through Google Forms with the other phone answers. The README's copy has them.
+**5.1 Nothing leaves the computer unless the person was told.** The full list is in the [setup guide, section 3](docs/setup-windows.md#3-before-your-own-records). The README has the same list.
 
 **5.2 Gemini only transcribes, and is the only service that receives pages.** A person's own notes are masked, shown first and sent only once approved. A picture can't be masked, and the page says so. Lookups send the name of a medicine or the terms of a search, and no person's name or date. Saving a medicine refuses anything on the privacy list. *Today* nothing checks again when the name is sent, so a name added to that list later could still go.
 

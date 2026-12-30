@@ -74,7 +74,7 @@ Free source code under the [AGPL-3.0 licence](LICENSE). You may use, change and 
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): how it is meant to work, and what must stay true.
 - [Decisions](docs/decisions/README.md): lasting choices, with their reasons.
-- [PLAN.md](PLAN.md): the design, milestones and tests.
+- [Rules by area](docs/architecture/areas.md), and [what to check when you add something](docs/architecture/checklists.md).
 - [AGENTS.md](AGENTS.md): rules for working on the code, privacy rules first.
 - [CHANGELOG.md](CHANGELOG.md): what changed.
 - Tests: `uv run pytest -n auto` and `node --test tools/`. They use synthetic data only.

@@ -6,7 +6,7 @@ disable-model-invocation: true
 ---
 # Differential
 
-Prompt version `differential-9`. PLAN.md §5.3 says what a run holds; `src/diagnoser/differential_record.py`
+Prompt version `differential-9`. `docs/architecture/areas.md` (Possible causes) has its rules; `src/diagnoser/differential_record.py`
 enforces the lines marked (checked) and refuses the whole output when one fails.
 
 The bundle is pseudonymized health data. It stays in this conversation and in the one output file: none of it goes
