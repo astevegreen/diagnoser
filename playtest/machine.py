@@ -58,8 +58,11 @@ def new_machine(folder: Path, person: str, first_day: date) -> World:
 def next_visit(folder: Path, visit: int) -> World:
     world = World(folder)
     try:
-        person, ready = world.person, world.notes()["visit"]
+        notes = world.notes()
+        person, ready = world.person, notes["visit"]
         world.start(ready)
+        if not (world.medical.is_dir() and all(isinstance(notes[k], dict) for k in ("replies", "papers", "keyring"))):
+            raise ValueError
     except (OSError, ValueError, LookupError, TypeError):
         raise UserError(f"{folder} is not a practice machine") from None
     if not 0 <= visit < len(person.visits):

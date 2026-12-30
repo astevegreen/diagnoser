@@ -86,7 +86,9 @@ def test_an_unknown_person_or_day_makes_nothing(tmp_path, capsys):
     assert not (tmp_path / "pc").exists()
 
 
-@pytest.mark.parametrize("notes", [None, "not json", "[]", "{}", '{"person": "nobody", "visit": 0}', '{"person": "linda", "visit": 0}'])
+@pytest.mark.parametrize("notes", [None, "not json", "[]", "{}", '{"person": "nobody", "visit": 0}', '{"person": "linda", "visit": 0}',
+                                   '{"person": "linda", "visit": 0, "first_day": "2027-01-04"}',
+                                   '{"person": "linda", "visit": 0, "first_day": "2027-01-04", "replies": {}, "papers": {}, "keyring": {}}'])
 def test_only_a_practice_machine_gets_papers(tmp_path, capsys, notes):
     if notes is not None:
         (tmp_path / "world.json").write_text(notes, encoding="utf-8")
