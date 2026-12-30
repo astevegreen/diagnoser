@@ -268,6 +268,30 @@ def test_a_new_copy_found_while_its_paper_is_being_kept_is_kept(home, monkeypatc
     assert new.kept_as_note
 
 
+def test_a_third_file_in_a_place_is_kept_as_the_second_was(home, monkeypatch):
+    first = home.key("digital")
+    _resave(home.fx, "digital")
+    while home.key("digital") < first:  # the third is called a copy of the lowest id, so not of the one that is kept
+        _resave(home.fx, "digital")
+    second = home.key("digital")
+    rescan(home)
+    _resave(home.fx, "digital")
+    kept_while_it_scans(home, monkeypatch, second)
+    third = home.entry(home.key("digital"))
+    assert third.new_copy_of == first and third.kept_as_note
+
+
+def test_a_long_text_cut_short_while_it_is_being_kept_is_kept(long, monkeypatch):
+    save(long, chat(35))
+    ids = [e.doc_id for e in parts(long)]
+    sending.set_authors(long.root, dict.fromkeys(ids, "provider"))
+    save(long, chat(4, start=90), scan=False)
+    kept_while_it_scans(long, monkeypatch, *ids)
+    now = inventory.Inventory.load(long.root / "private" / "inventory.json").entries.values()
+    (short,) = [e for e in now if e.path.endswith("chat.md") and not e.missing]
+    assert short.part is None and short.kept_as_note
+
+
 @pytest.mark.parametrize("was", [35, 5])  # in parts already, or one document until now
 def test_the_parts_a_text_gets_while_it_is_being_kept_are_kept(long, monkeypatch, was):
     save(long, chat(was))

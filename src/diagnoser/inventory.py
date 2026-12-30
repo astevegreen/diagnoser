@@ -786,9 +786,13 @@ def write(cfg: MachineConfig, inv: Inventory) -> None:
                 setattr(inv.entries[doc_id], name, getattr(e, name))
         if doc_id in inv.entries and (e.kept_apart or inv.entries[doc_id].kept_apart):  # only the page changes this on a known file
             inv.entries[doc_id].new_copy_of, inv.entries[doc_id].kept_apart = e.new_copy_of, e.kept_apart
+    # Where a paper that is kept here stood, if this scan found it gone from there: another file has its place now.
+    left = {_stem_key(*loc) for d, k in current.entries.items() if k.kept_as_note and (d not in inv.entries or inv.entries[d].missing) for loc in k.locations}
     for doc_id, e in inv.entries.items():
         if doc_id not in current.entries:
             _apply_folder_author(e, current.folder_authors)
+            if e.part is None and left & {_stem_key(*loc) for loc in e.locations}:
+                e.sending = KEEP_NOTE
             if (before := current.entries.get(e.new_copy_of or e.kept_apart or "")) is not None and before.kept_as_note:  # kept here while the scan ran
                 e.sending = KEEP_NOTE
     for text in inv.long_texts.values():  # and the parts that a text kept here meanwhile got in this scan, as `long_texts._take_in` does
