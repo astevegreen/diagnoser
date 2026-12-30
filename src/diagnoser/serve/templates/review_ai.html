@@ -4,7 +4,7 @@
 <header>
   <p><a href="/trends?profile={{ profile }}#timeline">← Trends</a> · <a href="/review/{{ profile }}/{{ doc_id }}/rows">Rows</a>{% if reopened %} · <a href="/review/{{ profile }}/{{ doc_id }}">Back to review</a>{% endif %}</p>
   <h1>What AI sees for <code>{{ doc_id }}</code></h1>
-  <p class="muted">Profile <code>{{ profile }}</code>{% if doc_date %} · {{ doc_date | day_words }}{% endif %}{% if doc_type %} · {{ doc_type | replace("_", " ") }}{% endif %} · verified, revision {{ revision }}</p>
+  <p class="muted">Profile <code>{{ profile }}</code>{% if doc_date %} · {{ doc_date | day_words }}{% endif %}{% if doc_type %} · {{ doc_type | replace("_", " ") }}{% endif %} · {{ checked }}</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}

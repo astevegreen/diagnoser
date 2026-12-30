@@ -218,7 +218,7 @@ def test_the_rows_page_says_how_each_row_arrived(shelf):
         assert review.row_marks(shelf.data_root, "pa", DOC, rec, auto_read=False).get("lab_results") == said
 
 
-def test_the_rows_page_never_calls_an_imported_paper_verified(shelf):
+def test_a_papers_pages_never_call_an_imported_one_verified(shelf):
     app = TestClient(create_app(ServeState(ctx=shelf.ctx, port=8377, mode="fixtures")), base_url="http://127.0.0.1:8377", follow_redirects=False)
     path = shelf.data_root / "verified" / "pa" / f"{DOC}.json"
     paper = {"doc_id": DOC, "source_kind": "digital", "doc_type": "lab_report", "doc_date": DAY, "pages": 1,
@@ -226,8 +226,9 @@ def test_the_rows_page_never_calls_an_imported_paper_verified(shelf):
     checked = {"verified_at": "2026-03-15T10:00:00Z"}
     for rec, verified in ((paper, False), (paper | checked | {"source_kind": "tabular"}, False), (paper | checked, True)):
         path.write_text(json.dumps(rec), encoding="utf-8")
-        page = app.get(f"/review/pa/{DOC}/rows").text
-        assert ("verified, revision" in page) == verified and ("imported from a file, not checked line by line" in page) != verified
+        for view in ("rows", "ai-view"):
+            page = app.get(f"/review/pa/{DOC}/{view}").text
+            assert ("verified, revision" in page) == verified and ("imported from a file, not checked line by line" in page) != verified, view
 
 
 def test_the_states_are_the_ones_the_document_names():

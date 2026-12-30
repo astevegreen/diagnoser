@@ -466,6 +466,17 @@ def _auto_read_tier_counts(
     return held, promoted, tiers
 
 
+def paper_checked(rec: dict) -> str:
+    """What the top of a paper's page says of how it was checked, by the same split as `trust.derive_document_tiers`."""
+    from diagnoser import trust
+
+    if trust.is_auto_read_doc(rec):
+        return "read automatically, not verified by a person"
+    if rec.get("source_kind") == "tabular" or not rec.get("verified_at"):
+        return "imported from a file, not checked line by line"
+    return f"verified, revision {rec.get('revision', 1)}"
+
+
 def row_marks(root: Path, profile: str, doc_id: str, rec: dict, *, auto_read: bool) -> dict[str, list[str]]:
     """table -> what the Rows page says beside each row nobody checked, "" beside the others. Empty when a person checked every row."""
     from diagnoser import trust
@@ -3750,7 +3761,7 @@ def ai_preview(data_root: Path, cache_db: Path, profile: str, doc_id: str) -> di
         "doc_id": doc_id,
         "doc": doc,
         "json_text": json_text,
-        "revision": rec.get("revision", 1),
+        "checked": paper_checked(rec),
         "doc_date": rec.get("doc_date"),
         "doc_type": rec.get("doc_type"),
         "from_cache": from_cache,
