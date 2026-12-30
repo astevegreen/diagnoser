@@ -285,7 +285,7 @@ def chart_html(conn: sqlite3.Connection, profile: str, theme: str = "", text: st
         legend={"orientation": "h", "y": 1 + 30 / total, "yanchor": "bottom", "yref": "paper", "x": 0, "xanchor": "left"},
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
-    return trends.page_html(fig, "Garmin by week", theme=theme, text=text, panels=len(panels))
+    return trends.page_html(fig, theme=theme, text=text, panels=len(panels))
 
 
 def measured_chart_html(conn: sqlite3.Connection, profile: str, theme: str = "", text: str = "") -> str | None:
@@ -325,4 +325,4 @@ def measured_chart_html(conn: sqlite3.Connection, profile: str, theme: str = "",
         height=total + 150, template="plotly_white", hovermode="closest", margin={"l": 60, "r": 20, "t": 110, "b": 50},
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
-    return trends.page_html(fig, "Other daily measurements", theme=theme, text=text, panels=len(series))
+    return trends.page_html(fig, theme=theme, text=text, panels=len(series))

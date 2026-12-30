@@ -115,7 +115,7 @@
     <summary><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
       <span class="muted">since {{ i.onset | day_words or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.last %}, last {{ a.last_day | day_words }}{% if a.last.severity_0_10 is not none %} (severity {{ a.last.severity_0_10 }}){% endif %}{% endif %}{% for k in a.asks if k.open %}{% if loop.first %}; <strong>questions waiting</strong>{% endif %}{% endfor %}</span>{% if a.flare and a.flare.met %} <span class="badge warn">flare check met</span>{% endif %}</summary>
     <p class="issue-chart" id="issue-{{ i.issue_id }}"><a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener"{% if loop.first %} {{ tour("issue-chart") }}{% endif %}>Timeline chart</a> <span class="muted">severity, training load, medications, and markers for labs, imaging and the labs you chose</span></p>
-    {% for d in diaries_of(i.issue_id) %}<p>Diary kept with this issue: <a href="/diaries?profile={{ profile }}&amp;diary={{ d.key }}">{{ d.label }}</a></p>{% endfor %}
+    {% for d in diaries_of(i.issue_id) %}<p>Diary kept with this issue: <a href="/diaries?profile={{ profile }}&amp;diary={{ address_code("diary", d.key) }}">{{ d.label }}</a></p>{% endfor %}
     {{ told_symptoms(a.symptoms, profile) }}
     {{ from_letters(a.letters, profile) }}
     {% if a.crisis %}<p class="banner warn">{{ a.crisis }}</p>{% endif %}

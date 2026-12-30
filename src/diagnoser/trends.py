@@ -46,10 +46,9 @@ from functools import lru_cache
 from html import escape
 from pathlib import Path
 
-from diagnoser import signals, trust
+from diagnoser import address, signals, trust
 from diagnoser.dates import local_day
 
-LOINC_PATTERN = r"\d{1,7}-\d"
 
 # The signals come from signals.TABLE (empty) and from the ones the owner accepted for the person (safety_rules.py).
 _BAR, _BAR_SIGNAL = "#7d8fa8", "#d9822b"
@@ -401,9 +400,7 @@ def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = (), th
     """A standalone HTML page with one Plotly chart (`figure`): the values, the range of the `view`, and the
     medication strip under it when `periods` has any. `theme` is the Appearance pick (`chart_css`); `header_html`
     goes above the chart (`view_header`). The printed view with no header is the page as it was before the set view."""
-    name = _name(rows)
-    title = name + SET_SUFFIX if check_view(view) == "set" else name
-    return page_html(figure(loinc, rows, periods, view), title, theme=theme, text=text, header_html=header_html)
+    return page_html(figure(loinc, rows, periods, view), theme=theme, text=text, header_html=header_html)
 
 
 def figure(loinc: str, rows: list, periods: list[dict] = (), view: str = "printed"):
@@ -551,10 +548,15 @@ def _missing(text) -> list[str]:
     return [str(n) for n in names] if isinstance(names, list) else []
 
 
+def by_address(conn: sqlite3.Connection, code: str) -> str | None:
+    """The LOINC code that a chart's address stands for (`address.py`)."""
+    return address.find("lab", code, [r[0] for r in conn.execute("SELECT DISTINCT loinc FROM lab_results WHERE loinc IS NOT NULL")], key=str)
+
+
 def view_header(profile: str, loinc: str, view: str, *, stale: bool = False) -> str:
     """The set view's head: a two-way switch of plain links (the page runs no script of its own) and, while the cache
     lacks a set-range decision (`set_ranges.stale`), a banner saying the chart may be out of date."""
-    href, current = escape(f"/trends/{profile}/{loinc}.html"), check_view(view)
+    href, current = escape(f"/trends/{profile}/{address.code('lab', loinc)}.html"), check_view(view)
     marked = ' aria-current="page"'
     links = "".join(f'<a href="{href}?view={v}"{marked if v == current else ""}>{label}</a>'
                     for v, label in (("printed", "Lab&#x27;s printed range"), ("set", "My set range")))
@@ -601,7 +603,10 @@ def header_css(theme: str = "") -> str:
     )
 
 
-def page_html(fig, title: str, *, theme: str = "", text: str = "", panels: int = 2, header_html: str = "",
+CHART_TITLE = "Chart · Diagnoser"  # every chart's: a browser keeps titles, so none says what is on it (ARCHITECTURE 5.7); the drawing does
+
+
+def page_html(fig, *, theme: str = "", text: str = "", panels: int = 2, header_html: str = "",
               narrow_script: str = "") -> str:
     """The figure as a standalone page: the library from this page's own route, and the page's colours for the
     Appearance pick by CSS alone (`chart_css`). `header_html`, markup with no script (`view_header`, `notes_header`), goes above the
@@ -617,7 +622,7 @@ def page_html(fig, title: str, *, theme: str = "", text: str = "", panels: int =
     css = chart_css(theme, panels) + (header_css(theme) if header_html else "")
     if scale and header_html:
         css += f".view-head {{ zoom: {scale}; }} "
-    head = (f'<head><title>{escape(title)} · Diagnoser</title><meta name="color-scheme" content="{theme or "light dark"}">'
+    head = (f'<head><title>{CHART_TITLE}</title><meta name="color-scheme" content="{theme or "light dark"}">'
             f'<style>{css}</style><script src="{src}" integrity="{sri}"></script>')
     if narrow_script:  # without it a phone draws the page 980 px wide and shrinks it
         head += '<meta name="viewport" content="width=device-width, initial-scale=1">'

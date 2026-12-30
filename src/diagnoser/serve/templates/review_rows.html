@@ -29,7 +29,7 @@
     <tr><th>Row</th>{% for l in t.labels %}<th>{{ l }}</th>{% endfor %}<th></th></tr>
     {% for r in t.rows %}
     <tr id="{{ t.table }}-{{ r.key.split(".", 1)[1] }}"{% if r.dropped %} class="muted"{% endif %}>
-      <td>{{ r.i + 1 }}{% if r.place %}, {{ r.place }}{% endif %}{% if r.dropped %} · dropped{% endif %}{{ unchecked(r.mark) }}</td>
+      <td>{{ r.i + 1 }}{% if r.place %}, {{ r.place }}{% endif %}{% if r.dropped %} · dropped{% endif %}{{ how_checked(r.mark) }}</td>
       {% for c in r.cells %}<td>{% if r.dropped %}<s>{{ c }}</s>{% else %}{{ c }}{% endif %}</td>{% endfor %}
       <td>{% if r.rule_out %}<details>
         <summary>Add to Ruled out</summary>

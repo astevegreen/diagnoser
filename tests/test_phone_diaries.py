@@ -6,6 +6,7 @@ from html import unescape
 from pathlib import Path
 
 import pytest
+from addresses import at
 from fastapi.testclient import TestClient
 
 from diagnoser import dates, diaries, diary_form, events, phone, query
@@ -122,7 +123,7 @@ def test_an_answer_that_is_not_a_choice_is_kept_in_its_own_words_and_never_guess
     assert rep.unread_diary == 1 and "isn't one of the choices" in phone.summary(rep)
     assert e.value("where") == ["left"] and set(e.answers) == {"where"}
     assert len(e.unread) == 4 and "Headache: Did it help?: Option 1" in e.unread and OWNER not in str(e.unread)
-    page = unescape(_client(fx).get("/diaries?profile=pa&diary=headache").text)
+    page = unescape(_client(fx).get(at("/diaries?profile=pa&diary=headache")).text)
     assert "not one of the choices" in page and "Headache: Where was it?: Ear" in page
 
 
@@ -161,7 +162,7 @@ def test_an_entry_that_cannot_be_saved_waits_with_the_reason(fx, answers, why):
     rep = _send(fx, "r-1", "Bowel diary", answers)
     [h] = _book(fx).held.values()
     assert why in h.reason and rep.diaries_held == 1 and not _book(fx).entries and "wait on the Diaries page" in phone.summary(rep)
-    page = unescape(_client(fx).get("/diaries?profile=pa&diary=bowel").text)
+    page = unescape(_client(fx).get(at("/diaries?profile=pa&diary=bowel")).text)
     assert "From the phone: 1 waiting" in page and h.reason in page
 
 
@@ -171,16 +172,16 @@ def test_a_clash_waits_and_is_settled_on_the_page(fx):
     [none] = _book(fx).of(BOWEL)
     assert "Remove that entry first" in _book(fx).held["r-2"].reason
     c = _client(fx)
-    page = unescape(c.get("/diaries?profile=pa&diary=bowel&held=r-2").text)
+    page = unescape(c.get(at("/diaries?profile=pa&diary=bowel&held=r-2")).text)
     assert "Check an entry from the phone" in page and 'name="held" value="r-2"' in page and 'value="4" checked' in page
     form = {"action": "save", "held": "r-2", "at_date": "2026-11-20", "at_time": "09:30", "f:type": "4"}
-    again = c.post("/diaries/pa/bowel", data=form, headers={"Origin": ORIGIN})
+    again = c.post(at("/diaries/pa/bowel"), data=form, headers={"Origin": ORIGIN})
     assert again.status_code == 422 and 'name="held" value="r-2"' in again.text and "r-2" in _book(fx).held  # still waiting, still being settled
     diaries.act(fx.data_root, "pa", BOWEL, {"action": ["remove"], "entry_id": [none.id]}, "desktop")
-    assert c.post("/diaries/pa/bowel", data=form, headers={"Origin": ORIGIN}).status_code == 303
+    assert c.post(at("/diaries/pa/bowel"), data=form, headers={"Origin": ORIGIN}).status_code == 303
     book = _book(fx)
     assert not book.held and [e.value("type") for e in book.of(BOWEL)] == ["4"]
-    assert c.post("/diaries/pa/bowel", data=form, headers={"Origin": ORIGIN}).status_code == 422  # a second press saves nothing
+    assert c.post(at("/diaries/pa/bowel"), data=form, headers={"Origin": ORIGIN}).status_code == 422  # a second press saves nothing
     assert len(_book(fx).entries) == 1
 
 
@@ -189,10 +190,10 @@ def test_a_waiting_day_with_none_can_be_saved_or_dismissed(fx):
     _send(fx, "r-2", "Bowel diary", {"Bowel: None that day?": ["No bowel movement that day"]})
     _send(fx, "r-3", "Bowel diary", {"Bowel: None that day?": ["No bowel movement that day"], "Bowel: Date": "2026-11-20"})
     c = _client(fx)
-    assert "Save a day with none" in c.get("/diaries?profile=pa&diary=bowel").text
-    assert c.post("/diaries/pa/bowel", data={"action": "dismiss", "held": "r-2"}, headers={"Origin": ORIGIN}).status_code == 303
-    assert c.post("/diaries/pa/headache", data={"action": "dismiss", "held": "r-3"}, headers={"Origin": ORIGIN}).status_code == 422  # another diary's
-    c.post("/diaries/pa/bowel", data={"action": "save", "held": "r-3", "none": "1", "at_date": "2026-11-19"}, headers={"Origin": ORIGIN})
+    assert "Save a day with none" in c.get(at("/diaries?profile=pa&diary=bowel")).text
+    assert c.post(at("/diaries/pa/bowel"), data={"action": "dismiss", "held": "r-2"}, headers={"Origin": ORIGIN}).status_code == 303
+    assert c.post(at("/diaries/pa/headache"), data={"action": "dismiss", "held": "r-3"}, headers={"Origin": ORIGIN}).status_code == 422  # another diary's
+    c.post(at("/diaries/pa/bowel"), data={"action": "save", "held": "r-3", "none": "1", "at_date": "2026-11-19"}, headers={"Origin": ORIGIN})
     book = _book(fx)
     assert not book.held and [e.none for e in book.of(BOWEL)] == [False, True]
 
@@ -241,7 +242,7 @@ def test_the_phone_queue_and_the_upkeep_page_point_to_what_waits(fx):
     c = _client(fx)
     found = c.post("/search", data={"q": "zindle soup", "profile": "pa"}, headers={"Origin": ORIGIN}).text
     assert "1 phone entry waits for you" in found and "from the phone" in found
-    assert "/diaries?profile=pa&amp;diary=headache#diary-held" in c.get("/phone?profile=pa").text
+    assert at("/diaries?profile=pa&amp;diary=headache#diary-held") in c.get("/phone?profile=pa").text
     state = ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")
     assert upkeep.read(state, fx.ctx.load())["/phone"].level == upkeep.WAITING
 

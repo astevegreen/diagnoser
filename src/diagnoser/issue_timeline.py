@@ -62,7 +62,7 @@ VACCINE_ROW, PROCEDURE_ROW = "vaccinations", "procedures"
 
 
 _LABS = """
-SELECT substr(r.collected_at, 1, 10) AS day, r.doc_id, COUNT(*) AS n, SUM(r.trust = 'auto_read') AS auto_read, SUM(r.trust = 'not_checked') AS not_checked
+SELECT substr(r.collected_at, 1, 10) AS day, r.doc_id, COUNT(*) AS n, SUM(r.trust = 'auto_read') AS auto_read, SUM(r.trust = 'not_checked') AS not_checked, SUM(r.trust = 'imported') AS imported
 FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
 WHERE p.token = ? AND r.duplicate_of IS NULL AND substr(r.collected_at, 1, 10) BETWEEN ? AND ?
 GROUP BY day, r.doc_id ORDER BY day, r.doc_id
@@ -77,7 +77,7 @@ ORDER BY day, i.id
 # visit, so it has no day ({at_home} is false in a cache from before the column).
 _MEASURED = """
 SELECT substr(COALESCE(NULLIF(m.measured_at, ''), CASE WHEN {at_home} THEN NULL ELSE d.doc_date END), 1, 10) AS day, m.doc_id, m.kind, COUNT(*) AS n,
-       SUM(m.trust = 'auto_read') AS auto_read, SUM(m.trust = 'not_checked') AS not_checked
+       SUM(m.trust = 'auto_read') AS auto_read, SUM(m.trust = 'not_checked') AS not_checked, SUM(m.trust = 'imported') AS imported
 FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
 WHERE p.token = ? AND m.kind != 'imaging'
 GROUP BY day, m.doc_id, m.kind ORDER BY day, m.doc_id, m.kind
@@ -241,9 +241,9 @@ def _by_day(points: list[tuple[str, str]]) -> list[tuple[str, str]]:
     return [(day, "<br><br>".join(days[day])) for day in sorted(days)]
 
 
-def _unchecked(r: dict) -> str:
-    """How many of a marker's values nobody checked: ", 2 Auto-read"."""
-    return "".join(f", {r[tier]} {trust.mark(tier)}" for tier in trust.UNCHECKED if r[tier])
+def _how_checked(r: dict) -> str:
+    """How many of a marker's values no person checked, and how they arrived: ", 2 Auto-read"."""
+    return "".join(f", {r[tier]} {trust.mark(tier)}" for tier in trust.MARKS if r[tier])
 
 
 def chart_html(m: dict, theme: str = "", text: str = "") -> str:
@@ -256,9 +256,9 @@ def chart_html(m: dict, theme: str = "", text: str = "") -> str:
     rated = [c for c in m["checkins"] if c["severity_0_10"] is not None]
     unrated = [c for c in m["checkins"] if c["severity_0_10"] is None]
     records = [
-        (LAB_ROW, "circle", [(r["day"], f"{r['n']} result{'' if r['n'] == 1 else 's'}{_unchecked(r)} · {r['doc_id']}") for r in m["labs"]]),
+        (LAB_ROW, "circle", [(r["day"], f"{r['n']} result{'' if r['n'] == 1 else 's'}{_how_checked(r)} · {r['doc_id']}") for r in m["labs"]]),
         (IMAGING_ROW, "square", [(r["day"], trends.plain(" ".join(x for x in (r["modality"], r["region"]) if x)) + f" · {r['doc_id']}") for r in m["imaging"]]),
-        (MEASURED_ROW, "triangle-up", [(r["day"], f"{measurements.KIND_LABELS[r['kind']]}: {r['n']} value(s){_unchecked(r)} · {r['doc_id']}") for r in m["measured"]]),
+        (MEASURED_ROW, "triangle-up", [(r["day"], f"{measurements.KIND_LABELS[r['kind']]}: {r['n']} value(s){_how_checked(r)} · {r['doc_id']}") for r in m["measured"]]),
         (TYPED_ROW, "triangle-up-open", _by_day([(r["day"], f"{r['sign']}: {r['n']} reading{'' if r['n'] == 1 else 's'} you typed") for r in m["typed"]])),
         *((label, symbol, _by_day([(r["day"], trends.plain(r["name"]) + f" · {r['doc_id']}") for r in m[table]]))
           for label, symbol, table in ((VACCINE_ROW, "cross", "immunizations"), (PROCEDURE_ROW, "star", "procedures"))),
@@ -330,5 +330,5 @@ def chart_html(m: dict, theme: str = "", text: str = "") -> str:
         title={"text": f"{trends.plain(title)}<br><sup>{' · '.join(notes)}</sup>"}, height=total + 150, template="plotly_white", hovermode="closest",
         margin={"l": 60, "r": 20, "t": 100, "b": 50}, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
-    return trends.page_html(fig, title, theme=theme, text=text, panels=len(panels),
+    return trends.page_html(fig, theme=theme, text=text, panels=len(panels),
                             narrow_script=issue_timeline_phone.script(fig, panels, trends.plain(title), notes))

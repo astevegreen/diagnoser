@@ -25,7 +25,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request
 
-from diagnoser import diaries, docname, events, home_readings, ideas, inventory, issues, measurements, medications, pages, phone_queue, questionnaires, rebuild, review, rowkey, safety_rules, trends, trust, versioning
+from diagnoser import address, diaries, docname, events, home_readings, ideas, inventory, issues, measurements, medications, pages, phone_queue, questionnaires, rebuild, review, rowkey, safety_rules, trends, trust, versioning
 from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
 from diagnoser.place import place
@@ -311,7 +311,7 @@ def _typed_readings(log: home_readings.Log, profile: str, find: _Finder) -> None
 def _diaries(book: diaries.Book, profile: str, find: _Finder) -> None:
     for e in book.entries.values():
         said = [("Answer", e.said)] if e.none else [(a.question, a.words) for a in e.answers.values()]
-        find.add("diaries", f"{e.diary.label} diary", said, detail=e.when, date=e.day, source="from the phone" if e.phone else "typed on Diaries", href=f"/diaries?profile={profile}&diary={e.diary.key}#{e.id}")
+        find.add("diaries", f"{e.diary.label} diary", said, detail=e.when, date=e.day, source="from the phone" if e.phone else "typed on Diaries", href=f"/diaries?profile={profile}&diary={address.code('diary', e.diary.key)}#{e.id}")
 
 
 def _event(r: dict, table: str, profile: str) -> tuple[str, dict]:

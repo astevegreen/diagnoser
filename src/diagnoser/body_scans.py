@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 from diagnoser.checks import _MINUS
 from diagnoser.measured_chart import Line, Point, draw
-from diagnoser.trust import mark
+from diagnoser.trust import mark, surer
 
 _LB = 0.45359237
 _MASS_KG = {"kg": 1.0, "g": 0.001, "lb": _LB}
@@ -260,7 +260,7 @@ def body_scans(conn: sqlite3.Connection, profile: str) -> dict:
                 point.printed += f", {printed}"
             if r["doc_id"] != point.doc_id and r["doc_id"] not in point.also_in:
                 point.also_in.append(r["doc_id"])
-            point.mark = point.mark and mark(r["trust"])
+            point.mark = surer(point.mark, mark(r["trust"]))
             continue
         same[r["day"], r["comparator"], round(value, 6)] = Point(
             r["day"], value, r["comparator"], printed, r["name"], r["method"],
@@ -279,7 +279,6 @@ def body_scans(conn: sqlite3.Connection, profile: str) -> dict:
     return {"charts": charts, "left_out": left_out}
 
 
-CHART_PATTERN = r"[a-z][a-z-]{0,30}-[0-9a-f]{8}"
 NO_METHOD = "method not printed"
 
 

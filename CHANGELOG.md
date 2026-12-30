@@ -4,6 +4,9 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **An imported value says so.** A value that came in a portal's file or a spreadsheet has "Imported" beside it on the page, its chart and the doctor brief, as nobody has checked it line by line. It counts as before.
+- **The Duplicates page shows how each copy was checked,** so you can keep the one a person checked.
+- **Health words stay out of your browser's history.** A chart's tab says only "Chart", and the addresses of charts, diaries and the gut microbiome page no longer name what is on them. A bookmark to a chart or a diary has to be made again.
 - **A medicine's name is checked when it is sent.** A name that holds something on your privacy list isn't looked up, even when you listed it after you saved the medicine, or when it came from a genome report. Setup says how many were kept back.
 - **An AI helper is told when the database is behind your files,** instead of getting an old answer with nothing said.
 - **Dates on every page have the month as a word,** such as "6 Mar 2027". A date you type, a file's name and a paper's own words stay as they are.

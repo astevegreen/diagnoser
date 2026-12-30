@@ -24,7 +24,7 @@ import sqlite3
 import unicodedata
 
 from diagnoser import allergy_words, measurements
-from diagnoser.trust import mark
+from diagnoser.trust import UNCHECKED
 
 HEADING = "Positive skin tests, not confirmed allergies"
 NO_DATE = "date not given"
@@ -67,7 +67,7 @@ def from_cache(conn: sqlite3.Connection, profile: str, agents: bool = False) -> 
     found: dict[str, dict] = {}
     for kind, name, section, value_text, flag, trust, withheld, doc_id, day in rows:
         row = {"kind": kind, "name": name, "section": section, "value_text": value_text, "flag": flag}
-        if mark(trust) or (agents and withheld) or not is_positive(row) or not allergen(name):
+        if trust in UNCHECKED or (agents and withheld) or not is_positive(row) or not allergen(name):
             continue
         item = found.setdefault(allergen(name), {"name": name, "day": "", "doc_ids": []})
         if (day or "") >= item["day"]:  # the latest row names it

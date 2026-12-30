@@ -25,7 +25,7 @@ class Point:
     typed: bool = False  # typed on the page: no document, and `printed` is as typed
     note: str = ""  # what else the hover text says
     figures: str = ""  # the number as printed or typed, when it is in the chart's unit already; "" when converted
-    mark: str = ""  # `trust.mark`: nobody has checked this value; "" once any report of it was checked
+    mark: str = ""  # `trust.mark`: how the value arrived when nobody checked it; "" once any report of it was checked
     reading: object = None  # the same for the two numbers of one blood pressure; None when nothing ties this one to another
 
 

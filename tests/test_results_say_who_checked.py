@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from diagnoser import (body_scans, brief, evidence, followups, home_readings, issue_timeline, issues, microbiome, query, scrub, skin_tests, test_numbers,
+from diagnoser import (body_scans, brief, dedup, evidence, followups, home_readings, issue_timeline, issues, microbiome, query, scrub, skin_tests, test_numbers,
                        trends, trust, vital_signs)
 from diagnoser.fixtures_tracking import ISSUE, write_demo_tracking
 from diagnoser.rebuild import run_rebuild
@@ -37,8 +37,6 @@ NO_NEED = {
     "serve.upkeep": "asks which tests a person has, for the drafted ranges",
     "set_ranges": "judges each result; the verdict is shown only beside the result, by `trends`, `brief` and `evidence`",
 }
-# These print results without the mark today (Dec 2026). The list may only get shorter: never add to it.
-NO_MARK_YET = {"dedup"}  # the Duplicates page
 
 
 def _reads_results(source: str) -> bool:
@@ -54,7 +52,7 @@ def _reads_results(source: str) -> bool:
 
 def test_every_module_that_reads_results_is_listed():
     found = {".".join(p.relative_to(SRC).with_suffix("").parts) for p in SRC.rglob("*.py") if _reads_results(p.read_text(encoding="utf-8"))}
-    listed = [*SHOWS, *LEAVES_OUT, *NO_NEED, *NO_MARK_YET]
+    listed = [*SHOWS, *LEAVES_OUT, *NO_NEED]
     assert len(listed) == len(set(listed))
     assert found == set(listed), "give a new reader of results a trial in SHOWS or LEAVES_OUT, or a reason in NO_NEED (ARCHITECTURE 3.1)"
 
@@ -124,6 +122,7 @@ def _evidence(fx, conn):
 SHOWS = {
     "body_scans": (lambda fx, conn: body_scans.body_scans(conn, "pa"), 1),
     "brief": (_brief, 1),
+    "dedup": (lambda fx, conn: dedup._rows(conn, "pa"), 1),  # the rows that the Duplicates page compares
     "evidence": (_evidence, 1 + len(MEASURED)),
     "issue_timeline": (_timeline, 16),  # a day of labs and one for each kind measured, in the drawing and its list
     "microbiome": (lambda fx, conn: microbiome.microbiome(conn, "pa"), 2),
@@ -171,4 +170,4 @@ def test_a_value_nobody_checked_is_not_used(shelf, module):
 def test_the_states_are_the_ones_the_document_names():
     """A new state needs a word for people in ARCHITECTURE 3.1, and a mark or a reason to have none."""
     assert set(trust.TIERS) == {"confirmed", "imported", "auto_read", "not_checked", "needs_review"}
-    assert set(trust.MARKS) == {"auto_read", "not_checked"}
+    assert set(trust.MARKS) == {"imported", "auto_read", "not_checked"} and set(trust.UNCHECKED) == {"auto_read", "not_checked"}

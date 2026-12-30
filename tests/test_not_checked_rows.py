@@ -283,7 +283,7 @@ def test_every_view_marks_a_row_nobody_checked(skipped):
         report = next(r for r in microbiome.microbiome(conn, "pa")["reports"] if r.doc_id == DOC)
         assert report.groups[0].rows[0].value == "3.1 · Not checked"
         [day] = [r for r in issue_timeline._rows(conn, issue_timeline._LABS, "pa", "2026-03-14", "2026-03-14") if r["doc_id"] == DOC]
-        assert (day["n"], issue_timeline._unchecked(day)) == (2, ", 1 Not checked")
+        assert (day["n"], issue_timeline._how_checked(day)) == (2, ", 1 Not checked")
         labs, _studies, _procs, _other = followups._profile_records(conn, "pa")
         assert [name for doc, _loinc, name, _spec in labs if doc == DOC] == ["Ferritin"]  # it can't close a follow-up
     finally:
