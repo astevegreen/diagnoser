@@ -269,15 +269,15 @@ def test_a_new_copy_found_while_its_paper_is_being_kept_is_kept(home, monkeypatc
 
 
 def test_a_third_file_in_a_place_is_kept_as_the_second_was(home, monkeypatch):
-    first = home.key("digital")
-    _resave(home.fx, "digital")
-    while home.key("digital") < first:  # the third is called a copy of the lowest id, so not of the one that is kept
-        _resave(home.fx, "digital")
-    second = home.key("digital")
+    first = home.key("letterhead")
+    _resave(home.fx, "letterhead")
+    while home.key("letterhead") < first:  # the third is called a copy of the lowest id, so not of the one that is kept
+        _resave(home.fx, "letterhead")
+    second = home.key("letterhead")
     rescan(home)
-    _resave(home.fx, "digital")
+    _resave(home.fx, "letterhead")
     kept_while_it_scans(home, monkeypatch, second)
-    third = home.entry(home.key("digital"))
+    third = home.entry(home.key("letterhead"))
     assert third.new_copy_of == first and third.kept_as_note
 
 
