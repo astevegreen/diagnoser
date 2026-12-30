@@ -140,7 +140,7 @@ class ReadyFile:
     doc_id: str
     name: str  # a long text's parts share their file's
     profile: str
-    kind: str  # "pdf", "text", "csv", or "note" for one of the owner's own that stays here
+    kind: str  # "pdf", "text", "csv", or "note" for one the owner keeps here
     pages: int  # the pages Gemini would get
     file_sha256: str
     way: str = ""  # how it goes (sending.way), which the run is held to
@@ -158,7 +158,7 @@ class ExtractPreview:
     unmapped_csv: int = 0
     already_done: int = 0
     web_assets: int = 0
-    kept_notes: int = 0  # the owner's own documents they chose to keep as local notes; none is sent
+    kept_notes: int = 0  # the documents the owner chose to keep on this computer as notes; none is sent
     skipped: dict[str, int] = field(default_factory=dict)
     files: list[ReadyFile] = field(default_factory=list)  # every document counted as ready, one by one
     ways: dict[str, str] = field(default_factory=dict)  # doc_id -> how it goes, for `files` and the tables without a mapping
@@ -2219,9 +2219,10 @@ def waiting_for_owner(root: Path, inv: inventory.Inventory) -> int:
 
 def authors_model(cfg: MachineConfig) -> dict[str, Any]:
     """Who wrote each unread document, for the New papers page: the undecided by folder, the decided, and the personal ones
-    with what the owner has said about sending them. `staged` are those read already, which wait in Review."""
+    with what the owner has said about sending them. `kept` are those that stay on this computer, whoever wrote them; one with no
+    author waits for nothing. `staged` are those read already, which wait in Review."""
     root = cfg.data_root
-    out: dict[str, Any] = {"folders": [], "decided": [], "personal": [], "staged": [], "folder_defaults": [], "undecided": 0, "to_check": 0, "labels": AUTHOR_LABELS}
+    out: dict[str, Any] = {"folders": [], "decided": [], "personal": [], "staged": [], "kept": [], "folder_defaults": [], "undecided": 0, "to_check": 0, "labels": AUTHOR_LABELS}
     if root is None:
         return out
     inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
@@ -2241,6 +2242,10 @@ def authors_model(cfg: MachineConfig) -> dict[str, Any]:
     for e in waiting:
         row = _row(e)
         folder = row["folder"]
+        if e.kept_as_note:
+            out["kept"].append(row)
+        if e.author is None and e.kept_as_note:
+            continue
         if e.author is None:
             group = folders.setdefault((e.root, folder), {"key": f"f{len(folders)}", "root": e.root, "folder": folder, "files": []})
             group["files"].append(row)

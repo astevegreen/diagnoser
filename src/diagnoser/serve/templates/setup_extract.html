@@ -39,6 +39,7 @@
 {% macro check_href(r) %}/setup/run/extract/check/{{ r.doc_id }}{% if r.parts %}/all{% endif %}{% endmacro %}
 
 {% macro sheets(f) %}{{ f.pages }} page{{ '' if f.pages == 1 else 's' }}{% endmacro %}
+{% macro keep_button(f) %}<form method="post" action="/setup/run/extract/keep" class="inline"><input type="hidden" name="doc_id" value="{{ f.doc_id }}"><button type="submit" name="choice" value="keep" class="secondary">Keep on this computer<span class="visually-hidden">: {{ f.name }}</span></button></form>{% endmacro %}
 {% macro file_table(files) %}
 <div class="scroll">
 <table class="ready-files">
@@ -53,13 +54,15 @@
       {%- elif f.kind == "pdf" %}Sent to Gemini: {{ sheets(f) }}, as {{ "it is" if f.pages == 1 else "they are" }}
       {%- elif f.kind == "text" %}{% if chosen_note %}Kept on this computer as a note. If you untick the box below, nothing is sent until you have seen what would go{% else %}Sent to Gemini with listed names masked, unless you tick the box below{% endif %}
       {%- elif f.kind == "csv" %}Read on this computer, not sent
-      {%- else %}Kept on this computer as a note, not sent{% endif %}</td>
+      {%- else %}Kept on this computer as a note, not sent{% endif %}
+      {%- if f.kind in ("pdf", "text") %}<br>{{ keep_button(f) }}{% endif %}</td>
   </tr>
   {% endfor %}
 </table>
 </div>
 {% endmacro %}
 
+{% set what_is_lost = "Its text is kept here as a note that you can search, but its results aren't read out into your lists and charts." %}
 {% set authors_first = authors and (authors.undecided or authors.to_check) %}
 {% set authors_section %}
 {% if authors and (authors.folders or authors.decided or authors.staged or authors.folder_defaults) %}
@@ -79,15 +82,17 @@
         <summary>Different people wrote them? Answer for each file</summary>
         <div class="scroll">
         <table>
-          <tr><th>File</th><th>Written by</th></tr>
+          <tr><th>File</th><th>Written by</th><th>Or don't send it</th></tr>
           {% for r in g.files %}
           <tr>
             <td>{{ file_name(r) }}</td>
             <td><select name="author-{{ r.doc_id }}" aria-label="Who wrote {{ r.name }}">{{ author_options("", "Same as the answer above") }}</select></td>
+            <td><label class="checkbox-row"><input type="checkbox" name="keep-{{ r.doc_id }}" value="1"> Keep on this computer<span class="visually-hidden">: {{ r.name }}</span></label></td>
           </tr>
           {% endfor %}
         </table>
         </div>
+        <p class="muted">A paper that you keep on this computer is never sent, whoever wrote it. {{ what_is_lost }}</p>
       </details>
       <button type="submit">Save my answer</button>
     </form>
@@ -197,7 +202,7 @@
       <td><span class="path">{{ f.name }}</span>{% if f.parts > 1 %} <span class="muted">a long text, {{ f.parts }} parts</span>{% endif %}
         {%- if f.doc_id in again_doubts %}<br><span class="whose-doubt"><strong>Look first:</strong> {{ again_doubts[f.doc_id] | join(" ") }}</span>{% endif %}</td>
       {% if names | length > 1 %}<td>{{ names.get(f.profile) or f.profile }}<br><a href="/inventory?move={{ f.doc_id }}#picked">Not theirs?<span class="visually-hidden"> Say whose {{ f.name }} is</span></a></td>{% endif %}
-      <td>{{ sheets(f) }}, {% if f.checked %}as you checked it{% elif f.kind == "text" %}with listed names masked{% else %}as {{ "it is" if f.pages == 1 else "they are" }}{% endif %}</td>
+      <td>{{ sheets(f) }}, {% if f.checked %}as you checked it{% elif f.kind == "text" %}with listed names masked{% else %}as {{ "it is" if f.pages == 1 else "they are" }}{% endif %}<br>{{ keep_button(f) }}</td>
     </tr>
     {% endfor %}
   </table>
@@ -250,6 +255,7 @@
   <h2 id="extract-preview-heading">{% if listed %}{{ listed | length }} file{{ '' if listed | length == 1 else 's' }} {{ 'found' if need_key else 'ready to read' }}{% elif authors_first or waits %}Nothing is ready to read yet{% elif send_again %}Nothing else to read{% else %}Nothing new to read{% endif %}</h2>
   {% if listed %}
   {{ file_table(listed[:12]) }}
+  {% if preview.uses_gemini_count %}<p class="muted">Is there one you don't want to send? Press "Keep on this computer" beside it. {{ what_is_lost }}</p>{% endif %}
   {% if listed | length > 12 %}
   <details><summary>And {{ listed | length - 12 }} more file(s)</summary>{{ file_table(listed[12:]) }}</details>
   {% endif %}
@@ -432,6 +438,24 @@
   {% endif %}
 </section>
 {% endif %}
+{% if authors and authors.kept %}
+<section id="kept-here" aria-labelledby="kept-here-heading">
+  <h2 id="kept-here-heading">Kept on this computer</h2>
+  <p>You chose not to send {{ "this paper" if authors.kept | length == 1 else "these papers" }}. {{ "Its text is" if authors.kept | length == 1 else "Their text is" }} kept here as a note the next time you read papers, but {{ "its" if authors.kept | length == 1 else "their" }} results aren't read out into your lists and charts.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>File</th><th>Change your mind?</th></tr>
+    {% for r in authors.kept %}
+    <tr>
+      <td>{{ file_name(r) }}</td>
+      <td><form method="post" action="/setup/run/extract/keep" class="inline"><input type="hidden" name="doc_id" value="{{ r.doc_id }}"><button type="submit" name="choice" value="back" class="secondary undo">Let it be sent<span class="visually-hidden">: {{ r.name }}</span></button></form></td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+</section>
+{% endif %}
 {% if not again_first %}{{ again_section }}{% endif %}
 {% if not authors_first %}{{ authors_section }}{% endif %}
+<p><a href="/sent">See what was sent to the AI reader before</a></p>
 {% endblock %}

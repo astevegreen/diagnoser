@@ -29,6 +29,11 @@ counts, may take the mark of a text from `_marks` instead of masking it again.
 Nothing that sends or approves does: `require`, `recheck` and `outgoing` always
 mask what the file holds then.
 
+**Kept here** (`Entry.kept_as_note`, `keep_here`) stands above all of it: a document
+of any author, or of none yet, is read into a note on this computer and never sent.
+A new author, or a folder's, doesn't lift it. Only the owner does: by taking it back
+on the New papers page, or with the button of "Read results from this".
+
 Only the page records any of this; no CLI command does.
 """
 
@@ -37,12 +42,13 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 from diagnoser import pictures, textdoc
 from diagnoser.errors import UserError
-from diagnoser.inventory import KEEP_NOTE, LEAVE_OUT, PERSONAL, SEND, Entry, Inventory, folder_of, profile_of, root_owners, sha256_file
+from diagnoser.inventory import KEEP_NOTE, LEAVE_OUT, PERSONAL, SEND, Entry, Inventory, folder_of, is_read, profile_of, root_owners, sha256_file
 from diagnoser.pages import BLANK, DIGITAL, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text, rel_key
 from diagnoser.records import AUTHORS
@@ -56,6 +62,7 @@ MOVED_MEANWHILE = "it was given to another person while it was being read, so it
 SENT_BEFORE = "already sent to Gemini, but not sent again: "  # and why: a second reading, or another try, that didn't go
 NOT_AS_SHOWN = "not on the New papers page as it was when you started this, or it changed since; open the page again"
 LEFT_OUT = "left out on the New papers page"
+KEPT_HERE = "kept on this computer, so it isn't sent; take that back on the New papers page first"
 UNREADABLE = "what would be sent couldn't be read; open the file to check it, or leave it out on the New papers page"
 WAITING = (NO_AUTHOR, NOT_APPROVED, CHANGED)  # the ones that wait for the owner
 
@@ -168,6 +175,8 @@ def needs_author(entry: Entry) -> bool:
 def undecided(entry: Entry) -> str | None:
     """Why the owner's word, as the inventory holds it, doesn't let this document be sent, or None. An approval still
     has to fit what would be sent now: `blocked` and `require` check that against the file."""
+    if entry.kept_as_note:
+        return KEPT_HERE
     if entry.author not in AUTHORS:
         return NO_AUTHOR
     if entry.author not in PERSONAL:
@@ -221,8 +230,10 @@ def recheck(root: Path, entry: Entry, path: Path, held: str, sent: bool = False)
         now = Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(entry.doc_id)
         if now is None:
             raise UserError(CHANGED_MEANWHILE)
+        if now.kept_as_note:
+            raise UserError(KEPT_HERE)
         if (now.author, now.sending, now.approved) != (entry.author, entry.sending, entry.approved):
-            raise UserError(CHANGED_MEANWHILE if now.kept_as_note else undecided(now) or CHANGED_MEANWHILE)
+            raise UserError(undecided(now) or CHANGED_MEANWHILE)
         personal = now.author in PERSONAL
         masker = textdoc.Masker.from_identities(root / "private" / "identities.json", personal=personal)
         if not same_way(held, way(now, profile_of(now, root_owners(root)), masker.version)):
@@ -275,7 +286,9 @@ def _set_author(entry: Entry, author: str | None) -> bool:
         said, entry.author_assumed = entry.author_assumed, False  # the folder's answer, now given for the file itself
         return said
     entry.author, entry.author_assumed = author, False
-    entry.sending = entry.approved = None  # what was approved was another author's masking
+    entry.approved = None  # what was approved was another author's masking
+    if not entry.kept_as_note:  # that one stays here, whoever wrote it
+        entry.sending = None
     return True
 
 
@@ -350,8 +363,8 @@ def keep_author(root: Path, doc_id: str, author: str | None) -> None:
 
 
 def decide(root: Path, doc_id: str, choice: str | None, mark: str | None = None, author: str | None = None) -> bool:
-    """Keep the owner's word on one personal document: SEND with the mark of what they were shown, KEEP_NOTE, LEAVE_OUT,
-    or None for undecided. `author` is set with it when given. Returns whether anything changed."""
+    """Keep the owner's word on one document: SEND with the mark of what they were shown or LEAVE_OUT, for a personal one;
+    KEEP_NOTE, or None for undecided, for any. `author` is set with it when given. Returns whether anything changed."""
     return bool(decide_each(root, {doc_id: mark}, choice, author))
 
 
@@ -371,9 +384,27 @@ def decide_each(root: Path, marks: dict[str, str | None], choice: str | None, au
             before = (e.author, e.sending, e.approved)
             if author in AUTHORS and _set_author(e, author):
                 review.take_author(root, doc_id, author)
-            if e.author in PERSONAL:
+            if e.author in PERSONAL or choice in (None, KEEP_NOTE):
                 e.sending, e.approved = choice, mark
             changed += (e.author, e.sending, e.approved) != before
+        return changed
+
+    return _change(root, change)
+
+
+def keep_here(root: Path, doc_ids: Iterable[str], keep: bool) -> int:
+    """Keep documents that aren't read yet on this computer, whoever wrote them, or take that back: then each waits or goes as
+    its author says, and a personal one is looked at again. An answer for a part of a long text goes for all of the text.
+    Returns how many changed."""
+    def change(inv: Inventory) -> int:
+        wanted = dict.fromkeys(p for d in doc_ids for p in (d, *(x.doc_id for x in inv.parts_of(d))))
+        changed = 0
+        for doc_id in wanted:
+            e = inv.entries.get(doc_id)
+            if e is None or not needs_author(e) or e.kept_as_note == keep or e.left_out or is_read(root, doc_id):
+                continue
+            e.sending, e.approved = (KEEP_NOTE if keep else None), None
+            changed += 1
         return changed
 
     return _change(root, change)

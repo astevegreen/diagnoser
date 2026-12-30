@@ -768,7 +768,7 @@ def read_it(home, client, url, monkeypatch, **form):
     """The confirm screen's button with what the screen holds, and the finished task's state (None when it was refused)."""
     monkeypatch.setattr(cli, "make_transcriber", lambda: home.fake)
     monkeypatch.setattr(extract, "make_engine", Words)
-    shown = dict(re.findall(r'type="hidden" name="(confirm_pages|author|mark)" value="(\w+)"', client.get(url).text))
+    shown = dict(re.findall(r'type="hidden" name="(confirm_pages|author|mark|kept_here)" value="(\w+)"', client.get(url).text))
     r = client.post(url, data=shown | form, headers=POST)
     if r.status_code != 303:
         return r, None
