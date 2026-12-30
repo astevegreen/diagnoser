@@ -24,7 +24,7 @@ def _late_paper(fx):
 
 
 def _paper_taken_away(fx):
-    others = [p for p in (fx.data_root / "verified" / "pa").glob("*.json") if p.stem != DOC]
+    others = [p for p in (fx.data_root / "verified" / "pa").glob("*.json") if p.stem != DOC and not p.name.startswith(".")]
     others[0].unlink()
 
 
