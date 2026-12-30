@@ -172,7 +172,7 @@ def test_a_closed_issue_and_an_old_check_in_link_to_the_issue(full):
     assert f'id="issue-{ISSUE}"' in _client(full).get("/issues?profile=pa").text
     _log(full, issues.REOPENED, "2026-10-03T10:00:00Z", issue_id=ISSUE)
     _log(full, issues.CLOSED, "2026-10-04T10:00:00Z", issue_id=ISSUE, ended="2026-10")
-    assert "closed, ended 2026-10" in _group(_post(full, "zindle pain"), "issues")
+    assert "closed, ended Oct 2026" in _group(_post(full, "zindle pain"), "issues")
 
 
 @pytest.mark.parametrize("typed, found", [

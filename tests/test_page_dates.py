@@ -110,6 +110,7 @@ def test_the_demo_shows_no_date_in_figures(tmp_path):
 
 def test_a_time_printed_beside_a_day_follows_it():
     assert dates.day_words("2025-03-14T08:15") == "14 Mar 2025 08:15"
+    assert dates.day_words("2025-03-14T08:15:30") == "14 Mar 2025 08:15:30"
     assert dates.day_words("2025-03-14: normal") == "14 Mar 2025: normal"
     for left in ("2025-03-14T08:15:00Z", "2025-03-14T08:15+01:00", "scan-2025-03-14-a", "2025"):  # a stamp, a name, a bare year
         assert dates.day_words(left) == left

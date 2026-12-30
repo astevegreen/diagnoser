@@ -1000,7 +1000,7 @@ def refused_screen(root: Path, profile: str, doc_id: str, form: dict[str, str]) 
         model["labs"] = [lab for lab in model["labs"] if lab["i"] not in ticked]
         model["total_rows"] -= len(ticked)
     if form.get("action") == "apply_date" and form.get("picked_doc_date"):
-        notes.append(f"You had picked {form['picked_doc_date']} as the date for all rows.")
+        notes.append(f"You had picked {day_words(form['picked_doc_date'])} as the date for all rows.")
     return model | {"stale": True, "typed_notes": notes}
 
 
@@ -1030,7 +1030,7 @@ def _second_words(staging: dict) -> tuple[dict[tuple, str], list[str]]:
         name = "analyte_raw" if table == "lab_results" else "name"
         lead = " ".join(str(row[f]) for f in (name, "value_raw", "unit_raw") if row.get(f)) or "a row with a name or ID in it, not shown"
         more = ("ref_text", "flag", "specimen", "section", "site", "method", "kind", "setting", "position", _DATED[table])
-        return ", ".join([lead, *(f"{FIELD_LABELS[f].lower()} {row[f]}" for f in more if row.get(f))])
+        return ", ".join([lead, *(f"{FIELD_LABELS[f].lower()} {day_words(row[f]) if f == _DATED[table] else row[f]}" for f in more if row.get(f))])
 
     on_rows: dict[tuple, str] = {}
     notes: list[str] = []
@@ -1045,7 +1045,7 @@ def _second_words(staging: dict) -> tuple[dict[tuple, str], list[str]]:
             if "facility" in second:
                 notes.append(f"the laboratory as {second['facility']}" if second["facility"] else "no laboratory")
             if "doc_date" in second:
-                notes.append(f"the document's date as {second['doc_date']}")
+                notes.append(f"the document's date as {day_words(second['doc_date'])}")
             if "doc_type" in second:
                 notes.append(f"the kind of document as {dict(DOC_TYPES).get(second['doc_type'], second['doc_type'] or 'unknown')}")
             if not second:

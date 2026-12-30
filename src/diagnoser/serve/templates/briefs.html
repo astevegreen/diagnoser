@@ -82,7 +82,7 @@
 {% endif %}
 
 {% macro pieces(parts) %}{% for piece, hit in parts %}{% if hit %}<mark class="hit">{{ piece }}</mark>{% else %}{{ piece }}{% endif %}{% endfor %}{% endmacro %}
-{% macro mention(m) %}{{ pieces(m.shown) }}{% if m.detail %} <span class="muted">&middot; {{ m.detail }}</span>{% endif %}
+{% macro mention(m) %}{{ pieces(m.shown) }}{% if m.detail %} <span class="muted">&middot; {{ m.detail | day_words }}</span>{% endif %}
 {% if m.whole %}<details class="sub"><summary>Show the whole text</summary><p>{{ pieces(m.whole) }}</p></details>{% endif %}{% endmacro %}
 {% macro new_mark(m) %}{% if m.new %} <span class="badge warn">New</span>{% endif %}{% endmacro %}
 {% macro reminder(a) %}
@@ -147,7 +147,7 @@
 <p class="banner warn">An older version of Diagnoser imported a health-record file and may have read its allergies wrongly or left some out. Choose what is right for each one below. Until you do, the brief marks it "(not confirmed)".</p>
 <p class="muted">A brief that you saved before keeps what it printed then. When you are done here, save a new one.</p>
 {% for doc in waiting %}
-<h4>{{ doc.label | capitalize }}</h4>
+<h4>{{ doc.label | capitalize | day_words }}</h4>
 <ul class="dash-list">
   {% for i in doc.waiting %}
   <li><div>
@@ -164,7 +164,7 @@
 {% endfor %}
 {% endif %}
 {% for doc in gone if not (allergy.asks or allergy.nka) %}
-<h3>Couldn't be checked: {{ doc.label }}</h3>
+<h3>Couldn't be checked: {{ doc.label | day_words }}</h3>
 <p class="banner warn">The allergies from this health-record file couldn't be checked. An older version of Diagnoser imported it, and may have read them wrongly or left some out. The original file isn't here any more, or can't be read.</p>
 {% if doc.unsure_rows %}
 <p>What was recorded from it. The brief marks each one "(not confirmed)" and leaves out its severity, unless you corrected that line:</p>
@@ -173,7 +173,7 @@
 <p>No {{ "other " if doc.waiting }}allergy that needs checking was recorded from it, but the file may hold one.</p>
 {% endif %}
 <p>If you have the file, put it in the inbox and press <a href="/setup#step-import_rebuild">Import inbox &amp; Garmin</a>: what differs then shows here. If you don't, compare with the list your clinic or its portal shows. <a href="/review/{{ profile }}/{{ doc.doc_id }}/rows">Drop a line that is wrong</a>, and add below what is missing. Then press the button.</p>
-<div class="setup-btn-row">{{ settle(doc.doc_id, doc.key, "recorded", "I checked these allergies", doc.label) }}</div>
+<div class="setup-btn-row">{{ settle(doc.doc_id, doc.key, "recorded", "I checked these allergies", doc.label | day_words) }}</div>
 {% endfor %}
 {% if settled or checked %}
 <details>
@@ -183,7 +183,7 @@
     <li><span>{% if i.choice == "file" %}{{ said(i.picked) }} <span class="muted">&middot; what the file says</span>{% elif i.choice == "recorded" %}{{ said(i.recorded) }} <span class="muted">&middot; kept as recorded</span>{% else %}{{ said(i.file) }} <span class="muted">&middot; left out{% if i.by_none %} by your "No known allergies"{% endif %}</span>{% endif %}</span>
       {% if not i.by_none %}{{ settle(doc.doc_id, i.key, "undo", "Undo", (i.picked or i.recorded or i.file).substance) }}{% endif %}</li>
     {% endfor %}{% endfor %}
-    {% for doc in checked %}<li><span>{{ doc.label | capitalize }} <span class="muted">&middot; you checked its allergies without the file</span></span>{{ settle(doc.doc_id, doc.key, "undo", "Undo", doc.label) }}</li>{% endfor %}
+    {% for doc in checked %}<li><span>{{ doc.label | capitalize | day_words }} <span class="muted">&middot; you checked its allergies without the file</span></span>{{ settle(doc.doc_id, doc.key, "undo", "Undo", doc.label | day_words) }}</li>{% endfor %}
   </ul>
 </details>
 {% endif %}

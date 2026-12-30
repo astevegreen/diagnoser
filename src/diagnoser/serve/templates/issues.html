@@ -29,12 +29,12 @@
 {% macro flare_checks(f, issue_id) -%}
 <section class="flare-check" id="flare-{{ issue_id }}">
   <h3>Flare check</h3>
-  <p>{% if f.tested %}<strong>{{ f.tested }}.</strong> {% endif %}Two separate checks of this issue's severity scores, under the rule you accepted on {{ f.accepted }}. They speak about scores, not about the cause, and neither one is an all-clear.</p>
-  {% for n in f.notes %}<p class="hint">{{ n }}</p>{% endfor %}
+  <p>{% if f.tested %}<strong>{{ f.tested | day_words }}.</strong> {% endif %}Two separate checks of this issue's severity scores, under the rule you accepted on {{ f.accepted }}. They speak about scores, not about the cause, and neither one is an all-clear.</p>
+  {% for n in f.notes %}<p class="hint">{{ n | day_words }}</p>{% endfor %}
   {% for c in f.checks %}
   <div class="med-card">
     <p><strong>{{ c.title }}</strong> <span class="badge {{ c.level }}">{{ c.outcome }}</span></p>
-    <p>{{ c.numbers | join(" ") }}{% if c.course %} {{ c.course }}{% endif %}</p>
+    <p>{{ c.numbers | join(" ") | day_words }}{% if c.course %} {{ c.course | day_words }}{% endif %}</p>
     <details class="sub"><summary>What it rests on</summary>
       <p>{{ c.basis.text }} You picked: {{ c.basis.picked | join("; ") }}.</p>
       {% if c.basis.ours %}<p class="hint"><span class="badge warn">Technical choice, not a published figure</span> {{ c.basis.ours }}</p>{% endif %}

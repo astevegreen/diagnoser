@@ -215,7 +215,7 @@
   <p class="muted">These names may have been entered wrongly. Nothing changes unless you choose it here.</p>
   {% for d in name_doubts %}{% set it = d.item %}
   <div class="name-doubt" id="name-check-{{ it.item_id }}">
-    <p><strong>{{ it.name_entered }}</strong>: {{ d.why | join(" ") }}</p>
+    <p><strong>{{ it.name_entered }}</strong>: {{ d.why | join(" ") | day_words }}</p>
     {% if d.suggest %}
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="rename"><input type="hidden" name="item_id" value="{{ it.item_id }}"><input type="hidden" name="name" value="{{ d.suggest }}"><input type="hidden" name="which" value="same">

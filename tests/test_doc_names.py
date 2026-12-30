@@ -111,4 +111,4 @@ def test_duplicates_show_the_document_date_not_the_result_day(hfx):
     run_rebuild(hfx.ctx, hfx.cfg)
     page = _client(hfx).get("/duplicates?profile=pa").text
     assert f'visit note, 2 Apr 2025 <span class="muted doc-id"><code>{"c" * 16}</code>' in page
-    assert f'visit note, 2025-03-14 <span class="muted doc-id"><code>{"c" * 16}</code>' not in page
+    assert f'visit note, 14 Mar 2025 <span class="muted doc-id"><code>{"c" * 16}</code>' not in page

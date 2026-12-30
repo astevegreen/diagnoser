@@ -1070,7 +1070,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
         ),
         "backup": (
             _badge("warn", "Confirm a key") if backup_unconfirmed
-            else _badge("ok", f"Last backed up {backup_status['last_backup_date']}") if backup_status
+            else _badge("ok", f"Last backed up {day_words(backup_status['last_backup_date'])}") if backup_status
             else _badge("calm", "Ready (optional)") if backup.effective_recipients(cfg)
             else _badge("calm", "Optional — key not set yet")
         ),

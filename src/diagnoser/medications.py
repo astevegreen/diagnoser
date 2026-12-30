@@ -542,7 +542,7 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         side_effect = form.get("side_effect") == "yes"
         if not side_effect and _cancels_plan(log, item_id, day, precision):
             if (day, precision) != (date.today().isoformat(), "day"):  # a date the person typed would be lost, so it isn't saved
-                raise UserError(f"this medicine's first planned day is {log.open[item_id]['start_date']}, so a stop dated before it "
+                raise UserError(f"this medicine's first planned day is {day_words(log.open[item_id]['start_date'])}, so a stop dated before it "
                                 "can't keep its own date: it is saved without one, as a plan stopped before it began. "
                                 "To stop it that way, leave the date as today's and save again")
             day, precision = None, "unknown"  # the day it was saved (`local_date`) says that it came before the first planned day

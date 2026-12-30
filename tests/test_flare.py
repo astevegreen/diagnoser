@@ -277,10 +277,10 @@ def test_both_checks_show_on_their_own_with_numbers_and_basis(fx):
     scores(fx, 2, 3, 2, 3, 2, 7)
     accept(fx)
     text, block = shown(fx)
-    assert "Score 7 on 2026-01-06." in block and "flare check met" in text
+    assert "Score 7 on 6 Jan 2026." in block and "flare check met" in text
     assert "Is it unusual for this person? Above the usual range of the earlier scores" in block
     assert "Is it an important change? The rise reaches the figure you picked" in block
-    assert "Baseline: 5 earlier days with a score, 2026-01-01 to 2026-01-05, from 2 to 3." in block
+    assert "Baseline: 5 earlier days with a score, 1 Jan 2026 to 5 Jan 2026, from 2 to 3." in block
     assert "Their average is 2.4 and the limit is 5.06" in block and "The usual score is 2, the middle one; from 4 up the rise counts." in block
     for s in ("Gossec et al.", "NIST", "Childs et al.", "Technical choice, not a published figure", "neither one is an all-clear"):
         assert s in block
@@ -339,7 +339,7 @@ def test_the_newest_check_in_without_a_score_is_said(fx):
     add_issue(fx)
     scores(fx, 2, 2, 2, 2, 2, 2, None)
     accept(fx)
-    assert "The newest check-in, 2026-01-07, has no score, so this is about 2026-01-06." in shown(fx)[1]
+    assert "The newest check-in, 7 Jan 2026, has no score, so this is about 6 Jan 2026." in shown(fx)[1]
 
 
 def test_several_scores_on_the_tested_day_are_said(fx):
@@ -347,17 +347,17 @@ def test_several_scores_on_the_tested_day_are_said(fx):
     scores(fx, 2, 2, 2, 2, 2, 7)
     put(fx, issues.CHECKIN, "2026-01-06T20:00:00Z", issue_id=ISSUE, local_date="2026-01-06", severity=3)
     accept(fx)
-    assert "Score 7 on 2026-01-06, the highest of 2 that day." in shown(fx)[1]
+    assert "Score 7 on 6 Jan 2026, the highest of 2 that day." in shown(fx)[1]
 
 
 def test_after_a_rise_the_page_says_when_it_was_last_met_and_not_that_it_is_over(fx):
     add_issue(fx)
     scores(fx, 2, 3, 2, 3, 2, 8, 9)
     accept(fx)
-    assert "Every day with a score since 2026-01-06 says the same." in shown(fx)[1]
+    assert "Every day with a score since 6 Jan 2026 says the same." in shown(fx)[1]
     scores(fx, 3, first=8)
     _text, block = shown(fx)
-    assert "This check was last met on 2026-01-07, with a score of 9. That doesn't mean a flare is over" in block
+    assert "This check was last met on 7 Jan 2026, with a score of 9. That doesn't mean a flare is over" in block
     assert "2 earlier days are left out of the baseline" in block
 
 

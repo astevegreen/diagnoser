@@ -26,7 +26,7 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 
 from diagnoser import diaries, docname, events, home_readings, ideas, inventory, issues, measurements, medications, pages, phone_queue, questionnaires, rebuild, review, rowkey, safety_rules, trends, trust, versioning
-from diagnoser.dates import local_day
+from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
 from diagnoser.place import place
 from diagnoser.records import HAPPENED, TABLE_NAMES
@@ -250,7 +250,7 @@ def _mentions(conn, profile: str, find: _Finder) -> None:
 def _conditions(conn, profile: str, find: _Finder) -> None:
     for r in _rows(conn, "conditions", profile):
         find.add("conditions", r["label"], [("ICD-10", r["icd10"]), ("Status", r["status"]), ("Onset", r["onset"])],
-                 detail=", ".join(x for x in (r["status"], f"onset {r['onset']}" if r["onset"] else "") if x), **_at(profile, "conditions", r))
+                 detail=", ".join(x for x in (r["status"], f"onset {day_words(r['onset'])}" if r["onset"] else "") if x), **_at(profile, "conditions", r))
 
 
 def _allergies(conn, profile: str, find: _Finder) -> None:
@@ -269,7 +269,7 @@ def _symptoms(conn, profile: str, find: _Finder) -> None:
         find.add("symptoms", r["title"],
                  [("Where", r["body_site"]), ("Now", status), ("Began", r["onset"]), ("Ended", r["ended"]), ("How it has gone", r["course"]),
                   ("What brings it on", r["triggers"]), ("What eases it", r["relief"]), ("What was tried", r["treatment_tried"]), ("Detail", r["detail"])],
-                 detail=", ".join(x for x in (r["body_site"], f"began {r['onset']}" if r["onset"] else "", f"ended {r['ended']}" if r["ended"] else "") if x),
+                 detail=", ".join(x for x in (r["body_site"], f"began {day_words(r['onset'])}" if r["onset"] else "", f"ended {day_words(r['ended'])}" if r["ended"] else "") if x),
                  **_at(profile, "symptoms", r))
 
 
@@ -391,7 +391,7 @@ def _follow_ups(conn, root: Path, profile: str, find: _Finder) -> None:
         if status == "open":
             at["href"] = f"/trends?profile={profile}#fu-{r['doc_id']}-{row}"
         find.add("follow_ups", r["text"], [("Due by", r["due_by"]), ("Reason", r["reason"])],
-                 detail=", ".join(x for x in (status, f"due {r['due_by']}" if r["due_by"] else "") if x), **at)
+                 detail=", ".join(x for x in (status, f"due {day_words(r['due_by'])}" if r["due_by"] else "") if x), **at)
 
 
 def _med_log(log, profile: str, find: _Finder, today: str) -> None:
@@ -432,7 +432,7 @@ def _issues(book, profile: str, find: _Finder) -> None:
         listed = {r["event_id"] for r in issues._timeline(book, issue_id) if r["kind"] == "checkin"} if i["status"] == "active" else set()
         history = [("History", f"{a['question']} {_join(a['answer'], a['detail'])}") for a in book.answers.get((profile, issue_id), {}).values()]
         changes = [("Reason", h["reason"]) for h in book.history if h["issue_id"] == issue_id and h["reason"]]
-        state = f"{i['status']}, ended {i['ended']}" if i["ended"] else i["status"]
+        state = f"{i['status']}, ended {day_words(i['ended'])}" if i["ended"] else i["status"]
         find.add("issues", i["title"], [("Where", i["body_site"]), ("Background", i["notes"]), *changes, *history],
                  date=i["onset"] or "", detail=state, source="issue, date it started" if i["onset"] else "issue",
                  href=f"{page}#issue-{issue_id}")

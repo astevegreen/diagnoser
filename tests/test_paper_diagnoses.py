@@ -85,6 +85,7 @@ def test_each_diagnosis_is_offered_in_the_letters_words_beside_its_printed_line(
         assert page.index(crop) < page.index(f'{_url(row)}?do=add')  # the printed line comes before the button
         figure = next(f for f in re.findall(r"<figure.*?</figure>", page, re.S) if crop in f)
         assert f'<a href="/review/pa/{PAPER}/page/1.png">See the whole page</a>' in figure
+        assert f'<a href="{crop}">open this picture larger</a>' in figure  # a plain link: the page allows no script
     assert "“no”, “family history of”, “rule out”, “suspected” or “resolved”" in text
     assert "checked>" not in page and _titles(letter) == {}
 
