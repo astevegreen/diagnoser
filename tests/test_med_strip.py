@@ -3,6 +3,7 @@
 import sqlite3
 
 import pytest
+from addresses import at
 from fastapi.testclient import TestClient
 
 from diagnoser import events, regimen, trends
@@ -117,6 +118,6 @@ def test_a_cache_from_before_the_medication_log_draws_no_strip(sfx):
 
 def test_the_chart_route_draws_the_strip_under_its_own_policy(sfx):
     c = TestClient(create_app(ServeState(ctx=sfx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
-    r = c.get(f"/trends/pa/{A1C}.html")
+    r = c.get(at(f"/trends/pa/{A1C}.html"))
     assert r.status_code == 200 and "Atorvastatin 20 mg" in r.text
     assert r.headers["content-security-policy"] == trends.chart_csp(r.text)

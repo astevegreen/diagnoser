@@ -12,9 +12,9 @@
     <tr><th>Sign</th><th>Taken</th><th>Arm or site, position, meal or bedtime, device</th><th>Readings</th><th>From</th><th>To</th><th>Latest</th></tr>
     {% for c in vitals.charts %}{% for s in c.series %}
     <tr>
-      <td><a href="/trends/{{ profile }}/vital/{{ c.key }}.html" target="_blank" rel="noopener">{{ c.sign.label }}</a></td>
+      <td><a href="/trends/{{ profile }}/vital/{{ address_code("vital", c.key) }}.html" target="_blank" rel="noopener">{{ c.sign.label }}</a></td>
       <td>{{ vitals.words[c.setting] }}</td><td>{{ s.details or "not stated" }}</td><td>{{ c.readings(s) }}</td>
-      <td class="nowrap">{{ c.first(s) | day_words }}</td><td class="nowrap">{{ c.last(s) | day_words }}</td><td class="nowrap">{{ c.latest(s) }}{{ unchecked(c.mark(s)) }}</td>
+      <td class="nowrap">{{ c.first(s) | day_words }}</td><td class="nowrap">{{ c.last(s) | day_words }}</td><td class="nowrap">{{ c.latest(s) }}{{ how_checked(c.mark(s)) }}</td>
     </tr>
     {% endfor %}{% endfor %}
   </table>
@@ -44,7 +44,7 @@
   {% set sign, form = vitals.sign, vitals.form %}
   <h3 id="add-reading">Add a home reading</h3>
   <nav class="segmented" aria-label="What you measured">
-    {% for s in vitals.signs %}<a href="/trends?profile={{ profile }}{% if view == "set" %}&amp;view=set{% endif %}&amp;reading={{ s.key }}#add-reading"{% if s.key == sign.key %} aria-current="page"{% endif %}>{{ s.label }}</a>
+    {% for s in vitals.signs %}<a href="/trends?profile={{ profile }}{% if view == "set" %}&amp;view=set{% endif %}&amp;reading={{ address_code("sign", s.key) }}#add-reading"{% if s.key == sign.key %} aria-current="page"{% endif %}>{{ s.label }}</a>
     {% endfor %}
   </nav>
   <form method="post" action="{{ post_to }}" class="fuclose" id="reading-form" autocomplete="off">

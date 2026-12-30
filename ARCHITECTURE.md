@@ -67,8 +67,6 @@ Being a medical device is a non-goal. Whether these limits are enough once the a
 
 *Today:*
 - only lab results and measurements carry a state;
-- an imported value prints with no mark, just like a verified one;
-- the Duplicates page shows no mark on any value;
 - the `verified/` folder and the status `verified` also hold accepted values.
 
 **3.2 Verified means that it matches the paper.** It doesn't mean that the paper is right, or that a clinician agrees.
@@ -112,11 +110,7 @@ Being a medical device is a non-goal. Whether these limits are enough once the a
 - The link that opens it works once, within a minute, and is never printed or saved.
 - A page runs no scripts unless it is on a short list. Charts have a policy of their own, for the chart library only.
 
-**5.7 No health words in an address, a title or a log.** Browsers and Windows keep those. *Today* some do:
-- a chart's title names the test, and its address holds the test's code, or the name of the measurement or diary;
-- a diary's address names it, `headache` or `bowel`;
-- the address after saving a home reading says which kind it was;
-- the gut microbiome page has the words in its address and its title.
+**5.7 No health words in an address, a title or a log.** Browsers and Windows keep those. Every chart has one title, and an address holds a short code where the word would be (`address.py`).
 
 **5.8 Real records need an encrypted disk,** because the files themselves are plain. A laptop refuses without one, and a desktop warns.
 
@@ -176,7 +170,7 @@ Tests are in `tests/`. "Part" means that a test covers some of the rule, and rev
 | 5.4 No trace | `test_diaries.py`, `test_measurements.py`, `test_set_range_agents.py`, `test_event_kinds.py` |
 | 5.5 No owner-only command | `test_cli.py` |
 | 5.6 The local page | `test_serve.py` |
-| 5.7 No health words | Part: `test_search.py`, for searches only |
+| 5.7 No health words | Part: `test_no_health_words.py`, `test_search.py`, for addresses and titles; review for logs |
 | 5.8 Encrypted disk | `test_gates.py` |
 | 6.1 Own log files | Review only |
 | 6.2 Cut-short writes | `test_event_partial_line.py`, `test_backup.py` |

@@ -31,7 +31,7 @@ import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from diagnoser import rowkey
+from diagnoser import rowkey, trust
 from diagnoser.errors import UserError
 from diagnoser.normalize import _overrides
 from diagnoser.review import append_event
@@ -40,7 +40,7 @@ DECISIONS = ("separate", "same")
 
 _ROWS = """
 SELECT r.id, r.doc_id, r.row, r.loinc, r.analyte_raw, r.value_raw, r.unit_raw, r.value_std, r.unit_std, r.comparator,
-       substr(r.collected_at, 1, 10) AS day, r.collected_at, r.duplicate_of, d.source_kind, d.doc_type, d.doc_date
+       substr(r.collected_at, 1, 10) AS day, r.collected_at, r.duplicate_of, r.trust, d.source_kind, d.doc_type, d.doc_date
 FROM (SELECT r.*, ROW_NUMBER() OVER (PARTITION BY r.doc_id ORDER BY r.id) - 1 AS row FROM lab_results r) r
 JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
 WHERE p.token = ?
@@ -55,7 +55,7 @@ def _rows(conn: sqlite3.Connection, profile: str) -> list[dict]:
     before = conn.row_factory
     conn.row_factory = sqlite3.Row
     try:
-        rows = [dict(r) | {"row_key": keys.get((r["doc_id"], r["row"]))} for r in conn.execute(_ROWS, (profile,))]
+        rows = [dict(r) | {"row_key": keys.get((r["doc_id"], r["row"])), "mark": trust.mark(r["trust"])} for r in conn.execute(_ROWS, (profile,))]
         return [r | {"ref": f"{r['doc_id']}:{r['row']}:{r['row_key'] or ''}"} for r in rows]
     finally:
         conn.row_factory = before

@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from html import unescape
 
 import pytest
+from addresses import at
 from fastapi.testclient import TestClient
 
 from diagnoser import brief, brief_agent, dates, diaries, diary_chart, events, evidence, issue_timeline, issues, query
@@ -60,12 +61,12 @@ def test_one_set_of_code_keeps_a_diary_nobody_has_written_yet(fx, monkeypatch):
                           (diaries.Field("hours", "Hours slept", diaries.NUMBER, unit="h", high=24), diaries.Field("notes", "Notes", diaries.TEXT)), chart="hours")
     monkeypatch.setattr(diaries, "DIARIES", (*diaries.DIARIES, sleep))
     c = _client(fx)
-    r = c.post("/diaries/pa/sleep", data={"action": "save", "at_date": _ago(1), "f:hours": "6.5"}, headers=POST)
+    r = c.post(at("/diaries/pa/sleep"), data={"action": "save", "at_date": _ago(1), "f:hours": "6.5"}, headers=POST)
     assert r.status_code == 303 and "msg=diary_saved" in r.headers["location"]
-    page = c.get("/diaries?profile=pa&diary=sleep").text
+    page = c.get(at("/diaries?profile=pa&diary=sleep")).text
     assert "Hours slept: 6.5 h" in page and "1 night on 1 of 2 days" in page and "Hours slept (1 answered): 6.5 h." in page
-    assert c.get("/trends/pa/diary/sleep.html").status_code == 200
-    again = c.post("/diaries/pa/sleep", data={"action": "save", "at_date": _ago(1), "f:hours": "7"}, headers=POST)
+    assert c.get(at("/trends/pa/diary/sleep.html")).status_code == 200
+    again = c.post(at("/diaries/pa/sleep"), data={"action": "save", "at_date": _ago(1), "f:hours": "7"}, headers=POST)
     assert again.status_code == 422 and "already an entry for" in again.text
 
 
@@ -192,33 +193,33 @@ def test_the_page_saves_undoes_corrects_and_keeps_what_was_typed(fx):
     c = _client(fx)
     empty = c.get("/diaries?profile=pa").text
     assert "Nothing in this diary yet" in empty and empty.count('class="diary-picture"') == 7 and "new and sudden" in empty
-    r = c.post("/diaries/pa/bowel", data={"action": "save", "at_date": _ago(2), "at_time": "07:30", "f:type": "4", "f:signs": ["blood", "pain"]}, headers=POST)
+    r = c.post(at("/diaries/pa/bowel"), data={"action": "save", "at_date": _ago(2), "at_time": "07:30", "f:type": "4", "f:signs": ["blood", "pain"]}, headers=POST)
     assert r.status_code == 303
     page = c.get(r.headers["location"]).text
     assert "Entry saved" in page and "Undo this entry" in page and "What applied: Blood seen, Pain" in page
     entry = re.search(r"undo=([\w-]+)", r.headers["location"])[1]
-    correct = c.get(f"/diaries?profile=pa&diary=bowel&correct={entry}").text
+    correct = c.get(at(f"/diaries?profile=pa&diary=bowel&correct={entry}")).text
     assert re.search(r'value="4" checked', correct) and re.search(r'value="blood" checked', correct) and 'value="07:30"' in correct
-    bad = c.post("/diaries/pa/bowel", data={"action": "correct", "entry_id": entry, "at_date": _ago(2), "at_time": "x", "f:type": "6"}, headers=POST)
+    bad = c.post(at("/diaries/pa/bowel"), data={"action": "correct", "entry_id": entry, "at_date": _ago(2), "at_time": "x", "f:type": "6"}, headers=POST)
     assert bad.status_code == 422 and "a real time" in bad.text and re.search(r'value="6" checked', bad.text) and "Correct an entry" in bad.text
-    twice = c.post("/diaries/pa/bowel", data={"action": "save", "at_date": _ago(2), "at_time": "07:30", "f:type": "4", "f:signs": ["blood", "pain"]}, headers=POST)
+    twice = c.post(at("/diaries/pa/bowel"), data={"action": "save", "at_date": _ago(2), "at_time": "07:30", "f:type": "4", "f:signs": ["blood", "pain"]}, headers=POST)
     assert twice.status_code == 422 and 'name="again" value="1"' in twice.text
-    r = c.post("/diaries/pa/bowel", data={"action": "remove", "entry_id": entry}, headers=POST)
+    r = c.post(at("/diaries/pa/bowel"), data={"action": "remove", "entry_id": entry}, headers=POST)
     assert "Bring it back" in c.get(r.headers["location"]).text
 
 
 def test_an_identifier_is_refused_and_never_shown_again(fx):
     c = _client(fx)
-    r = c.post("/diaries/pa/bowel", data={"action": "save", "at_date": _ago(1), "f:notes": f"with {OWNER}", "f:type": "3"}, headers=POST)
+    r = c.post(at("/diaries/pa/bowel"), data={"action": "save", "at_date": _ago(1), "f:notes": f"with {OWNER}", "f:type": "3"}, headers=POST)
     assert r.status_code == 422 and f"with {OWNER}" not in r.text and "identifier is in the notes" in r.text and not diaries.load(fx.data_root, "pa").entries
 
 
 def test_no_address_reaches_another_person_or_a_diary_that_is_not_there(fx):
     c = _client(fx)
-    assert c.post("/diaries/zz/bowel", data={"action": "save"}, headers=POST).headers["location"] == "/diaries"
+    assert c.post(at("/diaries/zz/bowel"), data={"action": "save"}, headers=POST).headers["location"] == "/diaries"
     assert c.post("/diaries/pa/nope", data={"action": "save"}, headers=POST).headers["location"] == "/diaries"
     assert c.get("/diaries?profile=pa&diary=nope&days=x&correct=../x&undo=<b>&msg=diary_saved").status_code == 200
-    assert c.get("/trends/pa/diary/nope.html").status_code == 404 and c.get("/trends/pa/diary/bowel.html").status_code == 404
+    assert c.get("/trends/pa/diary/nope.html").status_code == 404 and c.get(at("/trends/pa/diary/bowel.html")).status_code == 404
     entry = _save(fx, BOWEL, STOOL)
     assert entry not in c.get("/diaries?profile=pb").text
 
@@ -240,7 +241,7 @@ def test_the_chart_draws_what_was_recorded_and_says_what_was_not(fx):
 
 def test_the_chart_page_shows_typed_markup_as_text(fx):
     _save(fx, HEADACHE, ACHE | {"at_date": [_ago(3)], "until_date": [_ago(2)], "f:notes": ["</script><script>zindle()</script>"]})
-    r = _client(fx).get("/trends/pa/diary/headache.html")
+    r = _client(fx).get(at("/trends/pa/diary/headache.html"))
     assert r.status_code == 200 and "script-src 'sha256-" in r.headers["content-security-policy"] and "<script>zindle" not in r.text
 
 
@@ -252,19 +253,19 @@ def test_a_diary_kept_with_an_issue_has_a_row_on_its_timeline(fx):
     _save(fx, HEADACHE, ACHE | {"at_date": [_ago(3)], "until_date": [_ago(2)]})
     timeline = lambda: issue_timeline.model(issues.load(fx.data_root, "pa"), None, "pa", issue_id, today, None, diaries.load(fx.data_root, "pa"))["diaries"]  # noqa: E731
     assert timeline() == []
-    r = c.post("/diaries/pa/headache", data={"action": "link", "issue_id": issue_id}, headers=POST)
+    r = c.post(at("/diaries/pa/headache"), data={"action": "link", "issue_id": issue_id}, headers=POST)
     assert "msg=diary_linked" in r.headers["location"]
     assert timeline() == [("headache diary", [(_ago(3), "1 headache you noted"), (_ago(2), "1 headache you noted")])]
     assert "Diary kept with this issue" in c.get("/issues?profile=pa").text and "headache diary" in c.get(f"/trends/pa/issue/{issue_id}.html").text
-    assert c.post("/diaries/pa/headache", data={"action": "link", "issue_id": "is-00000000000000ff"}, headers=POST).status_code == 422
-    c.post("/diaries/pa/headache", data={"action": "link", "issue_id": ""}, headers=POST)
+    assert c.post(at("/diaries/pa/headache"), data={"action": "link", "issue_id": "is-00000000000000ff"}, headers=POST).status_code == 422
+    c.post(at("/diaries/pa/headache"), data={"action": "link", "issue_id": ""}, headers=POST)
     assert timeline() == [] and "Diary kept with this issue" not in c.get("/issues?profile=pa").text
 
 
 def test_the_search_finds_an_entry_and_not_a_removed_one(fx):
     entry = _save(fx, BOWEL, STOOL)
     c = _client(fx)
-    assert f"/diaries?profile=pa&amp;diary=bowel#{entry}" in c.post("/search", data={"q": "zindle soup", "profile": "pa"}, headers=POST).text
+    assert at(f"/diaries?profile=pa&amp;diary=bowel#{entry}") in c.post("/search", data={"q": "zindle soup", "profile": "pa"}, headers=POST).text
     diaries.act(fx.data_root, "pa", BOWEL, {"action": ["remove"], "entry_id": [entry]}, "desktop")
     assert entry not in c.post("/search", data={"q": "zindle soup", "profile": "pa"}, headers=POST).text
 

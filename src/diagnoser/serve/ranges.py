@@ -19,7 +19,7 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from diagnoser import range_drafts, trends
+from diagnoser import address, range_drafts, trends
 from diagnoser import set_ranges as sr
 from diagnoser.dates import day_words, local_day, normalize_compact_date, resolve_date_form
 from diagnoser.errors import UserError
@@ -366,7 +366,7 @@ def router(state) -> APIRouter:
         for t in picked:  # every profile is checked before any is written, so a refusal writes nothing
             sr.check_accept(cfg.data_root, t, rng)
         write_each(picked, lambda t: sr.accept(cfg.data_root, t, cfg.machine_id, rng))
-        return ("range_changed" if rng["changed"] else "range_accepted"), f"draft-{draft.draft_id}"
+        return ("range_changed" if rng["changed"] else "range_accepted"), f"draft-{address.code('range', draft.draft_id)}"
 
     def withdraw(cfg, form, tokens):
         t, rid = _profile(form, tokens), _text(form, "range_id")
@@ -399,7 +399,7 @@ def router(state) -> APIRouter:
         changes = [t for t in tokens if (t in picked) != (t in shown)
                    and (t in picked) != ((loinc, unit) in sr.decisions_now(cfg.data_root, t).printed)]
         write_each(changes, lambda t: sr.keep_printed(cfg.data_root, t, cfg.machine_id, loinc, unit, t in picked))
-        return "printed_saved", f"test-{loinc}"
+        return "printed_saved", f"test-{address.code('lab', loinc)}"
 
     def condition(cfg, form, tokens):
         t, how = _profile(form, tokens), _text(form, "action")

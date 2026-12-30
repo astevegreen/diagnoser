@@ -62,13 +62,14 @@
   {% else %}
   <p class="muted">Each chart opens on its own page: the values in the standard unit, and the range printed with each result as dashed lines. A copy of one result in several documents is one point.</p>
   {% endif %}
+  {% if tests | selectattr("latest_mark", "equalto", "Imported") | list %}<p class="muted">"Imported" means that the value came in a portal's file or a spreadsheet, and nobody has checked it line by line.</p>{% endif %}
   <div class="scroll">
   <table>
     <tr><th>Test</th><th>Unit</th><th>Results</th><th>From</th><th>To</th><th>Latest</th></tr>
     {% for t in tests %}
     <tr>
-      <td><a href="/trends/{{ profile }}/{{ t.loinc }}.html?view={{ view }}" target="_blank" rel="noopener">{{ t.name }}</a> <span class="muted">{{ t.loinc }}</span></td>
-      <td>{{ t.unit }}</td><td>{{ t.points }}</td><td>{{ t.first | day_words }}</td><td>{{ t.last | day_words }}</td><td>{{ t.latest }}{{ unchecked(t.latest_mark) }}</td>
+      <td><a href="/trends/{{ profile }}/{{ address_code("lab", t.loinc) }}.html?view={{ view }}" target="_blank" rel="noopener">{{ t.name }}</a> <span class="muted">{{ t.loinc }}</span></td>
+      <td>{{ t.unit }}</td><td>{{ t.points }}</td><td>{{ t.first | day_words }}</td><td>{{ t.last | day_words }}</td><td>{{ t.latest }}{{ how_checked(t.latest_mark) }}</td>
     </tr>
     {% endfor %}
   </table>
@@ -91,9 +92,9 @@
     <tr><th>Measure</th><th>Site</th><th>Method</th><th>Readings</th><th>From</th><th>To</th><th>Latest</th></tr>
     {% for c in scans.charts %}{% for method, points in c.series %}
     <tr>
-      <td><a href="/trends/{{ profile }}/scan/{{ c.key }}.html" target="_blank" rel="noopener">{{ c.metric.label }}</a></td>
+      <td><a href="/trends/{{ profile }}/scan/{{ address_code("scan", c.key) }}.html" target="_blank" rel="noopener">{{ c.metric.label }}</a></td>
       <td>{{ c.site or "not printed" }}</td><td>{{ method or "not printed" }}</td><td>{{ points | length }}</td>
-      <td class="nowrap">{{ points[0].day | day_words }}</td><td class="nowrap">{{ points[-1].day | day_words }}</td><td class="nowrap">{{ scan_value(points[-1], c.metric) }}{{ unchecked(points[-1].mark) }}</td>
+      <td class="nowrap">{{ points[0].day | day_words }}</td><td class="nowrap">{{ points[-1].day | day_words }}</td><td class="nowrap">{{ scan_value(points[-1], c.metric) }}{{ how_checked(points[-1].mark) }}</td>
     </tr>
     {% endfor %}{% endfor %}
   </table>
@@ -108,7 +109,7 @@
       <tr><th>Printed name</th><th>Site</th><th>Value</th><th>Document</th><th>Why</th></tr>
       {% for r in scans.left_out %}
       <tr>
-        <td>{{ r.name }}</td><td>{{ r.site or "" }}</td><td>{{ r.value_raw or "" }} {{ r.unit_raw or "" }}{{ unchecked(r.mark) }}</td>
+        <td>{{ r.name }}</td><td>{{ r.site or "" }}</td><td>{{ r.value_raw or "" }} {{ r.unit_raw or "" }}{{ how_checked(r.mark) }}</td>
         <td>{{ doc_ref(r.doc_id, r.doc_type, r.doc_date, "/review/" ~ profile ~ "/" ~ r.doc_id ~ "/rows") }}</td><td>{{ r.why }}</td>
       </tr>
       {% endfor %}
@@ -133,7 +134,7 @@
       <tr>
         <td><a href="/trends/{{ profile }}/test/{{ c.key }}.html" target="_blank" rel="noopener">{{ c.name }}</a></td>
         <td>{{ c.site or "" }}</td><td>{{ c.section or "" }}</td><td>{{ method or "not printed" }}</td><td>{{ points | length }}</td>
-        <td class="nowrap">{{ points[0].day | day_words }}</td><td class="nowrap">{{ points[-1].day | day_words }}</td><td class="nowrap">{{ points[-1].printed }}{{ unchecked(points[-1].mark) }}</td>
+        <td class="nowrap">{{ points[0].day | day_words }}</td><td class="nowrap">{{ points[-1].day | day_words }}</td><td class="nowrap">{{ points[-1].printed }}{{ how_checked(points[-1].mark) }}</td>
       </tr>
       {% endfor %}{% endfor %}
     </table>
@@ -149,7 +150,7 @@
       <tr><th>Printed name</th><th>Site</th><th>Measured under</th><th>Value</th><th>Document</th><th>Why</th></tr>
       {% for r in numbers.left_out %}
       <tr>
-        <td>{{ r.name }}</td><td>{{ r.site or "" }}</td><td>{{ r.section or "" }}</td><td>{{ r.printed }}{{ unchecked(r.mark) }}</td>
+        <td>{{ r.name }}</td><td>{{ r.site or "" }}</td><td>{{ r.section or "" }}</td><td>{{ r.printed }}{{ how_checked(r.mark) }}</td>
         <td>{{ doc_ref(r.doc_id, r.doc_type, r.doc_date, "/review/" ~ profile ~ "/" ~ r.doc_id ~ "/rows") }}</td><td>{{ r.why }}</td>
       </tr>
       {% endfor %}
@@ -227,13 +228,13 @@
 {% if microbiome and microbiome.reports %}
 <section id="microbiome">
   <h2>Gut microbiome</h2>
-  <p class="muted">A report can hold hundreds of values, so they have <a href="/trends/microbiome?profile={{ profile }}">a page of their own</a>, with a chart for each value that one lab has measured more than once.</p>
+  <p class="muted">A report can hold hundreds of values, so they have <a href="/trends/reports?profile={{ profile }}">a page of their own</a>, with a chart for each value that one lab has measured more than once.</p>
   <div class="scroll">
   <table>
     <tr><th>Report</th><th>Lab</th><th>Method</th><th>Values</th></tr>
     {% for r in microbiome.reports %}
     <tr>
-      <td>{{ doc_ref(r.doc_id, r.doc_type, r.doc_date, "/trends/microbiome?profile=" ~ profile ~ "#report-" ~ r.doc_id) }}</td>
+      <td>{{ doc_ref(r.doc_id, r.doc_type, r.doc_date, "/trends/reports?profile=" ~ profile ~ "#report-" ~ r.doc_id) }}</td>
       <td>{{ r.lab or "not printed" }}</td><td>{{ r.methods | join(", ") or "not printed" }}</td><td>{{ r.total }}</td>
     </tr>
     {% endfor %}

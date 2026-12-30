@@ -45,7 +45,7 @@ NOT_LISTED = {
     "/card": "Large-print card on Home",
     "/lab-marks": "a link under the results your lab marked, on Home",
     "/search": "the search box on every page",
-    "/trends/microbiome": "a link on Trends",
+    "/trends/reports": "a link on Trends",
     "/tour": "Take the tour on Home",
     "/tour/continue": "the tour's panel",
     "/tour/now": "the tour's panel",

@@ -26,7 +26,7 @@ from diagnoser.body_scans import _unit
 from diagnoser.checks import _MINUS
 from diagnoser.measured_chart import Line, Point, draw
 from diagnoser.scrub import MASK
-from diagnoser.trust import mark
+from diagnoser.trust import mark, surer
 
 # Phylum names replaced by validly published ones (2021 on), and the interim names SILVA and GTDB used: old -> new.
 # Only pairs that name the same phylum are here. A split one (Desulfobacterota, out of Proteobacteria) is not a synonym.
@@ -294,7 +294,7 @@ def _trend(at: tuple, rows: list, marks: dict[str, set[str]]) -> Trend | None:
             points[r["day"], r["comparator"], value] = Point(r["day"], value, r["comparator"], printed, r["name"], None,
                                                              r["ref_low"], r["ref_high"], r["doc_id"], r["source_kind"], mark=mark(r["trust"]))
             continue
-        held.mark = held.mark and mark(r["trust"])
+        held.mark = surer(held.mark, mark(r["trust"]))
         if r["doc_id"] != held.doc_id and r["doc_id"] not in held.also_in:
             held.also_in.append(r["doc_id"])
     drawn, days = list(points.values()), [p.day for p in points.values()] + [day for day, _ in words]

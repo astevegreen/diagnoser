@@ -79,4 +79,4 @@ def figure(s: Summary):
 
 def chart_html(s: Summary, theme: str = "", text: str = "") -> str:
     fig, panels = figure(s)
-    return trends.page_html(fig, f"{s.diary.label} diary", theme=theme, text=text, panels=panels)
+    return trends.page_html(fig, theme=theme, text=text, panels=panels)

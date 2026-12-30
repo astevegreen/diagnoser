@@ -132,7 +132,7 @@ from diagnoser.paths import atomic_write_bytes, atomic_write_text, tmp_name
 from diagnoser.place import place
 from diagnoser.trends import SET_COLUMNS
 from diagnoser.trends import _missing as _verdict_missing
-from diagnoser.trust import mark
+from diagnoser.trust import UNCHECKED, mark
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"
 # In the order they print: what the person wants to ask, then their issues (owner, 26 Dec 2026).
@@ -454,6 +454,12 @@ _SET_LABS = _LABS_SQL.format(
 )
 
 
+def _when_how(r: dict) -> str:
+    """After an earlier result: its day, and how it arrived when nobody checked it: "(2026-03-14, Imported)"."""
+    said = ", ".join(x for x in (r["day"], mark(r.get("trust"))) if x)
+    return f"({said})" if said else ""
+
+
 def _agents_columns(v: dict) -> dict:
     """A verdict of `set_ranges.for_agents` as the set view's columns (`trends.SET_COLUMNS`). What it leaves out (the
     document, the day a range was accepted, an age band's bounds) stays empty."""
@@ -513,21 +519,21 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
             "range": _range(r), "flag": _lab_flag(r, bool(shown)) or (COMPUTED_FLAG if _outside(r) or not shown else ""),
             "prior": prior, "doc_id": r["doc_id"], "page": r["page"], "line": r["line"], "line_end": r["line_end"],
             "authored_by": r["authored_by"], "range_kind": "printed", "verdict": None, "missing": [], "range_source": None,
-            "shown": shown,
+            "shown": shown, "mark": mark(r.get("trust")),
         }
         return (row | _set_cells(r, row)) if set_view else row
 
     listed = []  # (the result, its row, whether the printed view lists it)
     needs_confirmation = []
     for rs in series.values():
-        trusted_rs = [r for r in rs if not mark(r.get("trust"))]
+        trusted_rs = [r for r in rs if r.get("trust") not in UNCHECKED]
         if trusted_rs:
             last = trusted_rs[-1]
             printed = _flagged(last["flag"]) or bool(_outside(last))
             if _set_listed(printed, last["set_status"]) if set_view else printed:
-                prior = [" ".join(x for x in (_value(p), p["unit_raw"], f"({p['day']})" if p["day"] else "") if x) for p in trusted_rs[-1 - PRIOR_SHOWN:-1]]
+                prior = [" ".join(x for x in (_value(p), p["unit_raw"], _when_how(p)) if x) for p in trusted_rs[-1 - PRIOR_SHOWN:-1]]
                 listed.append((last, made(last, prior), printed))
-        if mark(rs[-1].get("trust")):
+        if rs[-1].get("trust") in UNCHECKED:
             last_auto = rs[-1]
             a_flagged = _flagged(last_auto["flag"])
             a_printed = a_flagged or bool(_outside(last_auto))
@@ -549,7 +555,7 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
     needs_confirmation.sort(key=lambda x: (x["name"] or "").casefold())
     out = _section(listed, limits["labs"])
     # Beside a result that prints: the partners of one the list left out are only counted. Never by a verdict of the set view.
-    trusted, ids = [r for r in rows if not mark(r.get("trust"))], {r["id"] for r, _row, _printed in listed}
+    trusted, ids = [r for r in rows if r.get("trust") not in UNCHECKED], {r["id"] for r, _row, _printed in listed}
     every, extra = (lab_partners.extras(trusted, [(r, _way(r)) for r, _row, printed in some if printed], ids) for some in (listed, out["rows"]))
     extra, together = extra[:limits["lab_extras"]], []
     for r, row, _printed in out["rows"]:
@@ -567,7 +573,7 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
             row["range"] = " ".join(x for x in (row["range"], row["range_source"]) if x)
     out["baseline_band"] = BASELINE_BAND
     out["needs_confirmation"] = needs_confirmation
-    latest = [mine[-1] for rs in series.values() if (mine := [r for r in rs if not mark(r.get("trust"))])]
+    latest = [mine[-1] for rs in series.values() if (mine := [r for r in rs if r.get("trust") not in UNCHECKED])]
     out["nothing"] = None if listed else _no_abnormal(latest)
     shown = ids | {e.row["id"] for e in extra}
     out["unjudged"] = " ".join(_unjudged([r for r in latest if r["id"] not in shown])) or None if listed else None

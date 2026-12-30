@@ -466,11 +466,22 @@ def _auto_read_tier_counts(
     return held, promoted, tiers
 
 
-def row_marks(root: Path, profile: str, doc_id: str, rec: dict, *, auto_read: bool) -> dict[str, list[str]]:
-    """table -> what the Rows page says beside each row nobody checked, "" beside the others. Empty when every row was."""
+def paper_checked(rec: dict) -> str:
+    """What the top of a paper's page says of how it was checked, by the same split as `trust.derive_document_tiers`."""
     from diagnoser import trust
 
-    if not trust.is_auto_read_doc(rec) and not rec.get(trust.NOT_CHECKED):
+    if trust.is_auto_read_doc(rec):
+        return "read automatically, not verified by a person"
+    if rec.get("source_kind") == "tabular" or not rec.get("verified_at"):
+        return "imported from a file, not checked line by line"
+    return f"verified, revision {rec.get('revision', 1)}"
+
+
+def row_marks(root: Path, profile: str, doc_id: str, rec: dict, *, auto_read: bool) -> dict[str, list[str]]:
+    """table -> what the Rows page says beside each row nobody checked, "" beside the others. Empty when a person checked every row."""
+    from diagnoser import trust
+
+    if rec.get("verified_at") and rec.get("source_kind") != "tabular" and not trust.is_auto_read_doc(rec) and not rec.get(trust.NOT_CHECKED):
         return {}
     _held, _promoted, tiers = _auto_read_tier_counts(profile, doc_id, rec, auto_read=auto_read, trust_ctx=_load_trust_context(root))
     return {t: ["Waiting in Review" if tier == trust.NEEDS_REVIEW else trust.mark(tier) for tier in row_tiers] for t, row_tiers in tiers.items()}
@@ -3750,7 +3761,7 @@ def ai_preview(data_root: Path, cache_db: Path, profile: str, doc_id: str) -> di
         "doc_id": doc_id,
         "doc": doc,
         "json_text": json_text,
-        "revision": rec.get("revision", 1),
+        "checked": paper_checked(rec),
         "doc_date": rec.get("doc_date"),
         "doc_type": rec.get("doc_type"),
         "from_cache": from_cache,

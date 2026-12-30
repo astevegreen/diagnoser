@@ -55,7 +55,7 @@
         <strong>{{ item.name }}</strong>: <span class="tabular">{{ item.value }} {{ item.unit }}</span>
         {% if item.range %}<span class="muted">({{ item.range }})</span>{% endif %}
         {% if item.flag %}<span class="badge warn">{{ item.flag }}</span>{% endif %}
-        {% if item.day %}<span class="muted">&middot; {{ item.day | day_words }}</span>{% endif %}{{ unchecked(item.mark) }}
+        {% if item.day %}<span class="muted">&middot; {{ item.day | day_words }}</span>{% endif %}{{ how_checked(item.mark) }}
         {{ row_picture(item.crop_url, item.name, profile, item.doc_id, item.page) }}
       </div>
       <div class="setup-btn-row">

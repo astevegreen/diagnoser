@@ -77,7 +77,7 @@
   <h2>{{ heading }}</h2>
   <p class="muted">{% if anchor == "flags" %}A red flag shows its message on the Issues page and holds that issue's differential until you acknowledge it.{% elif anchor == "flare" %}Once you accept it, two checks stand above each issue's list of check-ins on the Issues page, each with its own answer and numbers. They raise no banner and hold nothing. No agent sees them. The figures come from a source check on 21 December 2026; most papers were read as abstracts only. A figure marked as recommended is our suggestion, not a source's, and nothing is picked for you.{% else %}A signal goes with the person's differential as a known link, with its source, and colors the medicine's bar on the charts of the tests it names.{% endif %} Where the sources leave a choice, the answers stand side by side, each with what is behind it.{% if anchor != "flare" %} None is marked as the usual one: the choice is yours. A message with [square brackets] shows wording that another question decides.{% endif %}</p>
   {% for d in drafts %}
-  <details class="med-card" id="draft-{{ d.id }}">
+  <details class="med-card" id="draft-{{ address_code("rule", d.id) }}">
     <summary><strong>{{ d.title }}</strong>
       {% for p in d.people %}<span class="badge {{ p.status[0] }}">{{ p.name }}: {{ p.status[1] }}</span> {% endfor %}</summary>
     <p><strong>What sets it off:</strong> {{ d.condition }}</p>

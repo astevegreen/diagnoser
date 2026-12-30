@@ -7,6 +7,7 @@ import sqlite3
 from html import unescape
 
 import pytest
+from addresses import at
 from conftest import confirm_settings
 from dx_scenario import ISSUE, TODAY, rebuild, scenario
 from fastapi.testclient import TestClient
@@ -348,7 +349,7 @@ def old_cache(fx):
 def test_the_pages_open_on_a_cache_from_before_the_table(old_cache):
     r = _client(old_cache).get("/trends?profile=pa")
     assert r.status_code == 200 and 'id="body-scans"' not in r.text
-    assert _client(old_cache).get("/trends/pa/scan/body-fat-pct-00000000.html").status_code == 404
+    assert _client(old_cache).get(at("/trends/pa/scan/body-fat-pct-00000000.html")).status_code == 404
     assert "measurements" not in query.document(old_cache.ctx.cache_db, "d000000000000005", Scrubber([]))
 
 

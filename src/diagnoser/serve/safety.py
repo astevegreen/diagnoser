@@ -15,7 +15,7 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from diagnoser import flare, medications, safety_drafts
+from diagnoser import address, flare, medications, safety_drafts
 from diagnoser import safety_rules as sf
 from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
@@ -184,7 +184,7 @@ def router(state) -> APIRouter:
         draft = _draft(form)
         picked, rule = _ticked(form, tokens), _resolved(form, draft)
         write_each(picked, lambda t: sf.accept(cfg.data_root, t, cfg.machine_id, rule))
-        return "rule_accepted", f"draft-{draft.draft_id}"
+        return "rule_accepted", f"draft-{address.code('rule', draft.draft_id)}"
 
     def decline(cfg, form, tokens):
         draft, picked = _draft(form), _ticked(form, tokens)
@@ -192,7 +192,7 @@ def router(state) -> APIRouter:
             if draft.draft_id in sf.decisions_now(cfg.data_root, t).rules:
                 raise UserError(f"that rule is in force for {t}; withdraw it first")
         write_each(picked, lambda t: sf.decline(cfg.data_root, t, cfg.machine_id, draft.draft_id, safety_drafts.draft_hash(draft)))
-        return "rule_declined", f"draft-{draft.draft_id}"
+        return "rule_declined", f"draft-{address.code('rule', draft.draft_id)}"
 
     def withdraw(cfg, form, tokens):
         t = _profile(form, tokens)

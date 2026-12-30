@@ -5,6 +5,7 @@ import hashlib
 import re
 
 import pytest
+from addresses import at
 from fastapi.testclient import TestClient
 
 from diagnoser import trends
@@ -99,7 +100,7 @@ def test_the_chart_loads_only_the_bundled_library_from_this_page(conn):
     _, path, sri = trends.plotly_js()
     assert re.findall(r'<script[^>]*\bsrc="([^"]*)"', html) == [path]
     assert f'integrity="{sri}"' in html and "cdn." not in html and len(html) < 100_000  # the library isn't inlined
-    assert "<title>Hemoglobin A1c · Diagnoser</title>" in html and "printed range, high" in html
+    assert "<title>Chart · Diagnoser</title>" in html and "printed range, high" in html
 
 
 def test_the_chart_turns_dark_with_the_system_by_css_alone(conn):
@@ -139,7 +140,7 @@ def test_the_chart_route_reads_the_appearance_cookie(tfx, pick, scheme):
     c = _client(tfx)
     if pick:
         c.cookies.set(THEME_COOKIE, pick)
-    r = c.get(f"/trends/pa/{A1C}.html")
+    r = c.get(at(f"/trends/pa/{A1C}.html"))
     assert r.status_code == 200 and f'<meta name="color-scheme" content="{scheme}">' in r.text
     assert r.headers["content-security-policy"] == trends.chart_csp(r.text)
 
@@ -233,7 +234,7 @@ def test_a_script_beyond_plotlys_own_is_refused(conn, extra):
 def test_the_trends_page_lists_tests_timeline_and_follow_ups(tfx):
     r = _client(tfx).get("/trends")
     assert r.status_code == 200 and r.headers["content-security-policy"] == CSP
-    assert f'href="/trends/pa/{A1C}.html?view=printed"' in r.text  # the printed view, the default (test_trends_set_view.py)
+    assert at(f'href="/trends/pa/{A1C}.html?view=printed"') in r.text  # the printed view, the default (test_trends_set_view.py)
     assert "Repeat the lipid panel in six months." in r.text and "d000000000000002" in r.text
     assert "<script" not in r.text
 
@@ -245,11 +246,11 @@ def test_the_page_switches_profile(tfx):
 
 def test_an_unknown_profile_falls_back_to_the_first(tfx):
     r = _client(tfx).get("/trends?profile=zz")
-    assert r.status_code == 200 and f"/trends/pa/{A1C}.html" in r.text and "zz" not in r.text
+    assert r.status_code == 200 and at(f"/trends/pa/{A1C}.html") in r.text and "zz" not in r.text
 
 
 def test_the_chart_route_sends_its_own_policy(tfx):
-    r = _client(tfx).get(f"/trends/pa/{A1C}.html")
+    r = _client(tfx).get(at(f"/trends/pa/{A1C}.html"))
     assert r.status_code == 200 and r.headers["content-security-policy"] != CSP
     assert r.headers["content-security-policy"] == trends.chart_csp(r.text)
 
@@ -257,12 +258,12 @@ def test_the_chart_route_sends_its_own_policy(tfx):
 def test_a_chart_that_fails_its_script_check_is_refused_not_a_500(tfx, monkeypatch):
     real = trends.chart_html
     monkeypatch.setattr(trends, "chart_html", lambda *a, **kw: real(*a, **kw).replace("</body>", "<script>alert(1)</script></body>", 1))
-    r = _client(tfx).get(f"/trends/pa/{A1C}.html")
+    r = _client(tfx).get(at(f"/trends/pa/{A1C}.html"))
     assert r.status_code == 422 and "script check" in r.text and "alert(1)" not in r.text
     assert r.headers["content-security-policy"] == CSP
 
 
-@pytest.mark.parametrize("path", ["/trends/pa/4548.html", "/trends/PA/4548-4.html", "/trends/pa/0000-0.html", "/trends/pb/4548-4.html",
+@pytest.mark.parametrize("path", ["/trends/pa/4548.html", at("/trends/PA/4548-4.html"), at("/trends/pa/0000-0.html"), at("/trends/pb/4548-4.html"),
                                   "/trends/pa/..%2F4548-4.html"])
 def test_a_chart_that_isnt_there_is_404(tfx, path):
     r = _client(tfx).get(path)
@@ -285,7 +286,7 @@ def test_a_route_outside_trends_cannot_send_its_own_policy(tfx):
 def test_without_a_cache_the_page_says_to_rebuild(fx):
     r = _client(fx).get("/trends")
     assert r.status_code == 200 and "Update database on Setup" in r.text
-    assert _client(fx).get(f"/trends/pa/{A1C}.html").status_code == 404
+    assert _client(fx).get(at(f"/trends/pa/{A1C}.html")).status_code == 404
 
 
 def test_the_home_page_links_the_trends(tfx):

@@ -32,7 +32,7 @@ from datetime import datetime
 from diagnoser import dates
 from diagnoser.measured_chart import Line, Point, draw
 from diagnoser.measurements import HALVES, SETTINGS, VITAL
-from diagnoser.trust import mark
+from diagnoser.trust import mark, surer
 
 _PER_MINUTE = {"/min": (1.0, 0.0), "": (1.0, 0.0)}
 
@@ -353,7 +353,7 @@ def vital_signs(conn: sqlite3.Connection | None, profile: str, typed: Iterable[d
             if doc != r["doc_id"]:
                 if r["doc_id"] not in first.also_in:
                     first.also_in.append(r["doc_id"])
-                first.mark = first.mark and point.mark
+                first.mark = surer(first.mark, point.mark)
                 continue
         for k, key in zip(APART, of):
             if key:
@@ -372,7 +372,6 @@ def vital_signs(conn: sqlite3.Connection | None, profile: str, typed: Iterable[d
     return {"charts": charts, "left_out": left_out}
 
 
-CHART_PATTERN = r"[a-z]{3,14}(?:-[a-z]{3,14}){1,2}"
 
 
 def _number(p: Point) -> str:

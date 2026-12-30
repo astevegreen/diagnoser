@@ -64,7 +64,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
-from diagnoser import body_scans, cultures, docname, events, gates, home_readings, lab_marks, markdown_view, microbiome, paper_diagnoses, paper_medicines, score_charts, skin_tests, skipped, test_numbers, verifylock, vital_signs
+from diagnoser import address, body_scans, cultures, docname, events, gates, home_readings, lab_marks, markdown_view, microbiome, paper_diagnoses, paper_medicines, score_charts, skin_tests, skipped, test_numbers, trust, verifylock, vital_signs
 from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.dates import day_words, is_iso_day, local_day
 from diagnoser.errors import GateRefused, UserError, log_exception
@@ -89,7 +89,7 @@ PROFILE_SCOPED_PATHS = frozenset({
     "/issues",
     "/medications",
     "/trends",
-    "/trends/microbiome",
+    "/trends/reports",
     "/diaries",
     "/duplicates",
     "/possibilities",
@@ -127,7 +127,9 @@ _env.filters["linked"] = banner_links.linked  # a banner's text, with the pages 
 _env.filters["person"] = lambda token, nav: next((p["display_name"] for p in (nav or {}).get("profiles_meta", ()) if p["token"] == token), token)
 _env.globals["backup_due"] = backup_due
 _env.globals["scan_value"] = body_scans.shown
-_env.globals["unchecked"] = lambda mark: Markup(' <span class="badge info">{}</span>').format(mark) if mark else ""  # beside a value nobody checked (`trust.mark`)
+_env.globals["how_checked"] = lambda mark: "" if not mark else Markup(  # beside a value no person checked (`trust.mark`)
+    ' <span class="muted">{}</span>' if mark == trust.MARKS[trust.IMPORTED] else ' <span class="badge info">{}</span>').format(mark)
+_env.globals["address_code"] = address.code  # in a link, where a health word would stand
 _env.globals["long_group"] = microbiome.LONG_GROUP  # a longer table on the microbiome page starts closed
 _env.globals["tour"] = _tour.anchor  # a step's marker in a template (serve/tour.py)
 _env.globals["tour_panel"] = _tour.current_panel
@@ -600,7 +602,7 @@ def _canonical_get_path(path: str) -> str:
         return base if re.fullmatch(r"[0-9a-f]{16}", tid) else "/setup"
     if path.startswith("/review/") and (path.endswith("/dismiss") or path.endswith("/reopen") or path.endswith("/mask") or path.endswith("/set-aside") or path.endswith("/not-mine")):
         return "/review"
-    if path in PROFILE_SCOPED_PATHS:  # a page of its own under another one, as /trends/microbiome
+    if path in PROFILE_SCOPED_PATHS:  # a page of its own under another one, as /trends/reports
         return path
     for prefix, target in _POST_ONLY_PREFIXES:
         if path.startswith(prefix):
@@ -2144,7 +2146,8 @@ def create_app(state: ServeState) -> FastAPI:
 
     @app.get("/trends")
     async def trends_page(request: Request, profile: str = "", msg: str = "", view: str = "", reading: str = "", undo: str = ""):
-        model = _trends_model(request, profile, view, reading)
+        asked = address.find("sign", reading, home_readings.FORM_SIGNS)
+        model = _trends_model(request, profile, view, asked.key if asked else "")
         cfg = _load(state)
         saved = model["vitals"]["log"].readings.get(undo) if msg == "reading_saved" and model.get("vitals") else None
         try:
@@ -2189,7 +2192,7 @@ def create_app(state: ServeState) -> FastAPI:
                            nav=build_nav_context(state, request, cfg, model.get("profile", profile)), **model)
         _auto_rebuild(state, cfg)
         undo = f"&undo={reading_id}" if msg != "reading_restored" else ""
-        return RedirectResponse(f"/trends?profile={profile}&reading={sign}&msg={msg}{undo}{_kept_view('/trends', view)}", status_code=303)
+        return RedirectResponse(f"/trends?profile={profile}&reading={address.code('sign', sign)}&msg={msg}{undo}{_kept_view('/trends', view)}", status_code=303)
 
     @app.get("/trends/{profile}/vital/{key}.html")
     async def vital_chart(request: Request, profile: str, key: str):
@@ -2197,19 +2200,19 @@ def create_app(state: ServeState) -> FastAPI:
         from diagnoser import trends
 
         cfg = _load(state)
-        if not (_PROFILE_RE.fullmatch(profile) and re.fullmatch(vital_signs.CHART_PATTERN, key)):
+        if not (_PROFILE_RE.fullmatch(profile) and re.fullmatch(address.PATTERN, key)):
             return PlainTextResponse("Not found.", status_code=404)
         typed = home_readings.rows(home_readings.load(cfg.data_root, profile)) if cfg is not None and cfg.data_root else []
         conn = trends.open_cache(state.ctx.cache_db)
         try:
-            chart = next((c for c in vital_signs.vital_signs(conn, profile, typed)["charts"] if c.key == key), None)
+            chart = address.find("vital", key, vital_signs.vital_signs(conn, profile, typed)["charts"])
         finally:
             if conn is not None:
                 conn.close()
         if chart is None:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = trends.page_html(vital_signs.figure(chart), chart.title, theme=_theme(request), text=_text_size(request), panels=1)
+            html = trends.page_html(vital_signs.figure(chart), theme=_theme(request), text=_text_size(request), panels=1)
             csp = trends.chart_csp(html)
         except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
             return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
@@ -2254,19 +2257,19 @@ def create_app(state: ServeState) -> FastAPI:
         """One body scan measure at one site: a series per method, never joined."""
         from diagnoser import trends
 
-        if not (_PROFILE_RE.fullmatch(profile) and re.fullmatch(body_scans.CHART_PATTERN, key)):
+        if not (_PROFILE_RE.fullmatch(profile) and re.fullmatch(address.PATTERN, key)):
             return PlainTextResponse("Not found.", status_code=404)
         conn = trends.open_cache(state.ctx.cache_db)
         if conn is None:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            chart = next((c for c in body_scans.body_scans(conn, profile)["charts"] if c.key == key), None)
+            chart = address.find("scan", key, body_scans.body_scans(conn, profile)["charts"])
         finally:
             conn.close()
         if chart is None:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = trends.page_html(body_scans.figure(chart), chart.title, theme=_theme(request), text=_text_size(request), panels=1)
+            html = trends.page_html(body_scans.figure(chart), theme=_theme(request), text=_text_size(request), panels=1)
             csp = trends.chart_csp(html)
         except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
             return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
@@ -2289,7 +2292,7 @@ def create_app(state: ServeState) -> FastAPI:
         if chart is None:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = trends.page_html(test_numbers.figure(chart), chart.title, theme=_theme(request), text=_text_size(request), panels=1)
+            html = trends.page_html(test_numbers.figure(chart), theme=_theme(request), text=_text_size(request), panels=1)
             csp = trends.chart_csp(html)
         except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
             return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
@@ -2312,13 +2315,13 @@ def create_app(state: ServeState) -> FastAPI:
         if chart is None:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = trends.page_html(score_charts.figure(chart), chart.title, theme=_theme(request), text=_text_size(request), panels=1)
+            html = trends.page_html(score_charts.figure(chart), theme=_theme(request), text=_text_size(request), panels=1)
             csp = trends.chart_csp(html)
         except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
             return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
         return HTMLResponse(html, headers={"Content-Security-Policy": csp})
 
-    @app.get("/trends/microbiome")
+    @app.get("/trends/reports")
     async def microbiome_page(request: Request, profile: str = ""):
         """The gut microbiome reports on a page of their own: one can hold hundreds of values."""
         from diagnoser import trends
@@ -2339,7 +2342,7 @@ def create_app(state: ServeState) -> FastAPI:
             _set_profile_cookie(resp, profile)
         return resp
 
-    @app.get("/trends/{profile}/microbiome/{key}.html")
+    @app.get("/trends/{profile}/report/{key}.html")
     async def microbiome_chart(request: Request, profile: str, key: str):
         """One microbiome measure from one lab and method: another lab's numbers are never on it."""
         from diagnoser import trends
@@ -2356,20 +2359,20 @@ def create_app(state: ServeState) -> FastAPI:
         if trend is None:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = trends.page_html(microbiome.figure(trend), trend.title, theme=_theme(request), text=_text_size(request), panels=1,
+            html = trends.page_html(microbiome.figure(trend), theme=_theme(request), text=_text_size(request), panels=1,
                                     header_html=trends.notes_header(microbiome.chart_notes(trend)))
             csp = trends.chart_csp(html)
         except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
             return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
         return HTMLResponse(html, headers={"Content-Security-Policy": csp})
 
-    @app.get("/trends/{profile}/{loinc}.html")
-    async def trend_chart(request: Request, profile: str, loinc: str, view: str = ""):
+    @app.get("/trends/{profile}/{key}.html")
+    async def trend_chart(request: Request, profile: str, key: str, view: str = ""):
         """One test's chart. `view=set` draws the owner's set range, with a switch and the stale banner above it;
         any other `view` is the printed view, the page exactly as it was before the set view existed."""
         from diagnoser import trends
 
-        if not (_PROFILE_RE.fullmatch(profile) and re.fullmatch(trends.LOINC_PATTERN, loinc)):
+        if not (_PROFILE_RE.fullmatch(profile) and re.fullmatch(address.PATTERN, key)):
             return PlainTextResponse("Not found.", status_code=404)
         view = trends.check_view(view)
         conn = trends.open_cache(state.ctx.cache_db)
@@ -2377,7 +2380,8 @@ def create_app(state: ServeState) -> FastAPI:
             return PlainTextResponse("Not found.", status_code=404)
         header = ""
         try:
-            rows = trends.series(conn, profile, loinc, view)
+            loinc = trends.by_address(conn, key)
+            rows = trends.series(conn, profile, loinc, view) if loinc else []
             days = [r["day"] for r in rows]
             periods = trends.med_periods(conn, profile, min(days), max(days)) if rows else []
             if rows and view == "set":

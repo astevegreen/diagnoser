@@ -190,7 +190,7 @@ def _words(html):
 
 
 def test_the_page_shows_the_reports_and_what_can_be_compared(client):
-    html = client.get("/trends/microbiome?profile=pa").text
+    html = client.get("/trends/reports?profile=pa").text
     text = _words(html[html.index('id="over-time"'):])
     for words in ("can't be compared and are never joined", "Synthetic Gut Lab · 16S rRNA gene sequencing (V4)", "Bacillota also printed as Firmicutes", "Balance scores (1)",
                   "Fixture Metagenomics", "Genus (20)", "2.80 - 4.20", "Lab results in the same report (2)", "Calprotectin 22 ug/g", "not detected"):
@@ -203,7 +203,7 @@ def test_the_page_shows_the_reports_and_what_can_be_compared(client):
 
 
 def test_names_with_markup_are_escaped_on_the_page_and_in_a_chart(client):
-    html = client.get("/trends/microbiome?profile=pa").text
+    html = client.get("/trends/reports?profile=pa").text
     assert "<script" not in html and "<b>Synthetica" not in html and "<img src=x" not in html and "<i>Genus" not in html
     href = re.search(r'href="([^"]+)" target="_blank" rel="noopener">&lt;script&gt;', html).group(1)
     r = client.get(href)
@@ -212,8 +212,8 @@ def test_names_with_markup_are_escaped_on_the_page_and_in_a_chart(client):
 
 
 def test_every_chart_opens_under_a_strict_policy(client):
-    html = client.get("/trends/microbiome?profile=pa").text
-    hrefs = sorted(set(re.findall(r'href="(/trends/pa/microbiome/[^"]+)"', html)))
+    html = client.get("/trends/reports?profile=pa").text
+    hrefs = sorted(set(re.findall(r'href="(/trends/pa/report/[^"]+)"', html)))
     assert len(hrefs) == 3 + 5 + 19 + 1 + 1  # diversity, phyla, the genera with two numbers, the ratio, and the one with markup
     r = client.get(hrefs[0])
     inline, = re.findall(r"<script(?! src)[^>]*>(.*?)</script>", r.text, re.S)
@@ -224,7 +224,7 @@ def test_every_chart_opens_under_a_strict_policy(client):
     assert client.get(hrefs[0].replace("/pa/", "/pb/")).status_code == 404
 
 
-@pytest.mark.parametrize("path", ["/trends/pa/microbiome/nope.html", "/trends/pa/microbiome/0000000000000000.html", "/trends/zz/microbiome/0000000000000000.html"])
+@pytest.mark.parametrize("path", ["/trends/pa/report/nope.html", "/trends/pa/report/0000000000000000.html", "/trends/zz/report/0000000000000000.html"])
 def test_an_unknown_chart_is_not_found(client, path):
     assert client.get(path).status_code == 404
 
@@ -232,12 +232,12 @@ def test_an_unknown_chart_is_not_found(client, path):
 def test_trends_links_each_report_and_a_switch_of_person_stays_on_the_page(client):
     html = client.get("/trends?profile=pa").text
     section = html[html.index('id="microbiome"'):html.index('id="follow-ups"')]
-    link = re.search(r'href="(/trends/microbiome\?profile=pa)#(report-d00000000000000c)"', section)
+    link = re.search(r'href="(/trends/reports\?profile=pa)#(report-d00000000000000c)"', section)
     assert link and f'id="{link.group(2)}"' in client.get(link.group(1)).text
-    r = client.post("/profile/switch", data={"profile": "pb", "next": "/trends/microbiome?profile=pa"}, headers={"Origin": ORIGIN})
-    assert r.headers["location"] == "/trends/microbiome?profile=pb"
-    page = client.get("/trends/microbiome?profile=pb").text
-    assert "No gut microbiome values yet" in page and 'name="next" value="/trends/microbiome?profile=pb"' in page
+    r = client.post("/profile/switch", data={"profile": "pb", "next": "/trends/reports?profile=pa"}, headers={"Origin": ORIGIN})
+    assert r.headers["location"] == "/trends/reports?profile=pb"
+    page = client.get("/trends/reports?profile=pb").text
+    assert "No gut microbiome values yet" in page and 'name="next" value="/trends/reports?profile=pb"' in page
     assert 'id="microbiome"' not in client.get("/trends?profile=pb").text
 
 
@@ -246,7 +246,7 @@ def test_hundreds_of_rows_render(fx):
         _save(fx, doc_id, [_row(f"Synthetica {i}", f"0.{i:03d}1", "%", "Species") for i in range(600)])
     run_rebuild(fx.ctx, fx.cfg)
     client = TestClient(create_app(ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN)
-    html = client.get("/trends/microbiome?profile=pa").text
+    html = client.get("/trends/reports?profile=pa").text
     assert html.count("Species (600)") == 3 and html.count("Synthetica 599") == 3
     assert not re.search(r'<details class="sub" open>\s*<summary>Species', html)
 
@@ -256,13 +256,13 @@ def test_a_cache_from_before_the_table_still_opens_the_page(fx, client):
     conn.execute("DROP TABLE measurements")
     conn.commit()
     conn.close()
-    page = client.get("/trends/microbiome?profile=pa")
+    page = client.get("/trends/reports?profile=pa")
     assert page.status_code == 200 and "No gut microbiome values yet" in page.text
     assert client.get("/trends?profile=pa").status_code == 200  # the results on no chart need that table too
-    assert client.get("/trends/pa/microbiome/0000000000000000.html").status_code == 404
+    assert client.get("/trends/pa/report/0000000000000000.html").status_code == 404
 
 
 def test_no_cache_says_how_to_build_one(fx):
     client = TestClient(create_app(ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN)
-    r = client.get("/trends/microbiome")
+    r = client.get("/trends/reports")
     assert r.status_code == 200 and "There is no records database yet" in r.text
