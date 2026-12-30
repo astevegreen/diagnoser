@@ -1572,8 +1572,8 @@ def cache_state(root: Path, cache_db: Path, *, for_agents: bool = False) -> str:
 
     `for_agents` asks about everything `query` and `doc` can show: every kind of entry, and the papers, people and other
     files too. It leaves out the entries agents must not learn of, a diary's and an answer to a positive skin test: saying
-    "behind" for one would tell that it was made (ARCHITECTURE 5.4)."""
-    from diagnoser import diaries, evidence
+    "behind" for one would tell that it was made (ARCHITECTURE 5.4). And what was sent to Gemini, which changes no answer."""
+    from diagnoser import diaries, evidence, sent_papers
     from diagnoser.trends import open_cache
 
     conn = open_cache(cache_db)
@@ -1583,7 +1583,7 @@ def cache_state(root: Path, cache_db: Path, *, for_agents: bool = False) -> str:
         cached = conn.execute("SELECT profile_id, token FROM profiles ORDER BY profile_id").fetchall()
         for profile_id, token in cached:
             if for_agents:
-                evidence.check_current(conn, root, profile_id, token, None, (*diaries.KINDS, *allergy_log.SKIN_KINDS))
+                evidence.check_current(conn, root, profile_id, token, None, (*diaries.KINDS, *allergy_log.SKIN_KINDS, *sent_papers.KINDS))
             else:
                 evidence.check_current(conn, root, profile_id, token)
             evidence.check_verdicts(conn, root, token)

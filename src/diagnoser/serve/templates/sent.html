@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}What was sent · Diagnoser{% endblock %}
+{% macro table(rows) %}
+<div class="scroll">
+<table>
+  <tr><th>Day</th><th>Paper</th>{% if several %}<th>Whose</th>{% endif %}<th>Pages</th><th>How it went</th><th>Sent to</th></tr>
+  {% for r in rows %}
+  <tr>
+    <td>{{ r.day | day_words }}</td>
+    <td>{% if not r.paper.name %}{% if r.paper.href %}<a href="{{ r.paper.href }}">A paper whose file name isn't known any more</a>{% else %}A paper that isn't here any more{% endif %}{% elif r.paper.href %}<a href="{{ r.paper.href }}"><span class="path">{{ r.paper.name }}</span></a>{% else %}<span class="path">{{ r.paper.name }}</span>{% endif %}</td>
+    {% if several %}<td>{{ r.paper.whose or "Nobody here now" }}</td>{% endif %}
+    <td>{{ r.pages }}</td>
+    <td>{{ r.how }}</td>
+    <td>{{ r.service }}{% if r.model %} <span class="muted">({{ r.model }})</span>{% endif %}{% if r.reading %}<br><span class="muted">{{ r.reading }}</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+</div>
+{% endmacro %}
+{% block body %}
+<header class="page-head">
+  <h1>What was sent</h1>
+  <p class="page-lede">Every time one of your papers was sent to the AI reader, Google's Gemini.</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  <p class="banner calm">Demo mode never sends anything. A paper listed here is made up, and so is its sending.</p>
+  {% endif %}
+</header>
+{% if trouble %}<p class="banner warn" role="alert"><strong>Couldn't check:</strong> {{ trouble }}. Something may have been sent that isn't listed here. If your records are in Google Drive, let it finish, then open this page again.</p>{% endif %}
+
+<section aria-labelledby="sent-heading">
+  <h2 id="sent-heading">Papers sent, the newest first</h2>
+  <ul>
+    <li>This list starts with the version of Diagnoser that added this page. A paper sent before that isn't listed.</li>
+    <li>A paper is listed just before it goes. If the sending failed, it is listed too.</li>
+    <li>The same paper can be listed more than once: when it was tried again, when pages that scanned badly were sent a second time, or when a second model read it too.</li>
+  </ul>
+  {% if rows %}
+  {{ table(rows[:shown]) }}
+  {% if rows | length > shown %}
+  <details><summary>And {{ rows | length - shown }} older</summary>{{ table(rows[shown:]) }}</details>
+  {% endif %}
+  {% elif not trouble %}
+  <p>No paper has been sent since this list began.</p>
+  {% endif %}
+  <p>To keep a paper from being sent, press "Keep on this computer" beside it on <a href="/setup/run/extract">New papers</a>.</p>
+</section>
+{% endblock %}

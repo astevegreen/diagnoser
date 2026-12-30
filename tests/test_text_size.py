@@ -40,7 +40,7 @@ def test_the_pick_is_kept_in_a_cookie_and_applied_to_the_page(fx):
         cookie = r.headers["set-cookie"]
         assert f"{TEXT_COOKIE}={size}" in cookie and "HttpOnly" in cookie and "SameSite=strict" in cookie
         assert f"Max-Age={400 * 24 * 3600}" in cookie  # kept for a later visit, not only while the window is open
-        for path in ("/", "/review", "/medications", "/issues", "/trends", "/briefs", "/setup"):
+        for path in ("/", "/review", "/medications", "/issues", "/trends", "/briefs", "/setup", "/sent"):
             page = c.get(path).text
             assert _meta(size) in page and f'value="{size}" aria-pressed="true"' in page, path
 

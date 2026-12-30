@@ -256,6 +256,10 @@ class GeminiTranscriber:
             self._client = _make_client(key)
         return self._client
 
+    def prepare(self) -> None:
+        """Everything a request needs besides itself; a UserError when there is no key."""
+        self._get_client()
+
     def config(self, text: bool = False, timeout_s: int | None = None):
         from google.genai import types
 
@@ -442,6 +446,8 @@ def transcribe_cached(
         else:  # this build accepts what it refused before: no second payment
             _keep(staging_path, staging, slot, key | _version(kept.get("model_version")) | {"reply": kept["reply"]}, drop=REJECTED + slot)
             return extraction, True
+    if (prepare := getattr(transcriber, "prepare", None)) is not None:
+        prepare()  # what stops it before anything goes, such as no key: `before` writes down that a request goes
     if request.before is not None:
         request.before()
     try:

@@ -106,7 +106,7 @@ NAV_GROUPS = (
     # What the records say first; the work of getting records in second.
     ("Health", (("/issues", "Issues"), ("/medications", "Medications"), ("/trends", "Trends"), ("/diaries", "Diaries"), ("/briefs", "Briefs"), ("/possibilities", "Possibilities"), ("/garmin", "Garmin"), ("/genome", "Genome"))),
     ("Records", (("/review", "Review"), ("/spot-check", "Spot-check"), ("/duplicates", "Duplicates"), ("/inventory", "Inventory"))),
-    ("Settings", (("/setup", "Setup"), ("/mappings", "LOINC map"), ("/ranges", "Set ranges"), ("/panels", "Panel names"), ("/safety", "Safety rules"), ("/sources", "Source map"), ("/phone", "Phone queue"), ("/share-check", "Share check"))),
+    ("Settings", (("/setup", "Setup"), ("/mappings", "LOINC map"), ("/ranges", "Set ranges"), ("/panels", "Panel names"), ("/safety", "Safety rules"), ("/sources", "Source map"), ("/phone", "Phone queue"), ("/sent", "What was sent"), ("/share-check", "Share check"))),
 )
 # The groups the sidebar links one by one. The pages of every other group are listed on Records & setup
 # (upkeep.py), so a new upkeep page is one more link above.
@@ -161,6 +161,11 @@ MESSAGES = {
     "folder_failed": ("fail", "Whose papers are in that folder couldn't be saved. Try again, or add the person on Setup and pick the folder there."),
     "pictures_saved": ("ok", "Saved. Pictures you marked as documents can be read now. Your answers are kept when Diagnoser looks in your folders again."),
     "authors_saved": ("ok", "Saved who wrote those files. Files written by you or an AI chat are listed below to check before anything is sent."),
+    "authors_failed": ("fail", "Not everything could be saved. Look at the papers below, then try again."),
+    "paper_kept": ("ok", "Saved. What you chose to keep stays on this computer and isn't sent. The next time you read papers, its text is kept here as a note. Its results aren't read out into your lists and charts."),
+    "authors_kept": ("ok", "Saved who wrote those files. What you chose to keep stays on this computer and isn't sent. Files written by you or an AI chat are listed below to check before anything is sent."),
+    "paper_not_kept": ("ok", "Saved. That paper isn't kept back any more. It is sent the next time you read papers, once you have said who wrote it. One that you or an AI chat wrote waits until you have checked what would be sent."),
+    "keep_failed": ("fail", "Your choice couldn't be saved, so nothing changed. Try again."),
     "folder_authors_saved": ("ok", "Saved folder default authors. New files in those folders will use them; personal files still wait for your approval before sending."),
     "sending_send": ("ok", "Saved. That file is sent as you saw it, the next time you read papers."),
     "sending_note": ("ok", "Saved. That file stays on this computer: the next time you read papers, Diagnoser keeps it as a local note."),
@@ -2959,7 +2964,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(share_router(state, _render, _load))
     app.include_router(card_router(state, _render, _load))
 
-    from diagnoser.serve import briefs, diaries, genome, missing, panels, possibilities, ranges, results, safety, search, spotcheck, timelines, whose
+    from diagnoser.serve import briefs, diaries, genome, missing, panels, possibilities, ranges, results, safety, search, sent, spotcheck, timelines, whose
 
     app.include_router(briefs.router(state))
     app.include_router(possibilities.router(state))
@@ -2979,6 +2984,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(safety.router(state))
     app.include_router(search.router(state))
     app.include_router(whose.router(state))
+    app.include_router(sent.router(state, _render, _load, build_nav_context))
 
     @app.get("/static/plotly-{digest}.min.js")
     async def plotly_js(digest: str):

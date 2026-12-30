@@ -58,6 +58,7 @@ def test_grouped_nav_renders_on_all_primary_routes_with_strict_csp(fx):
         ("/safety", "Safety rules"),
         ("/sources", "Source map"),
         ("/phone", "Phone queue"),
+        ("/sent", "What was sent"),
         ("/share-check", "Share check"),
     ]
 

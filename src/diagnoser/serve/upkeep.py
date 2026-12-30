@@ -279,6 +279,7 @@ PAGES: dict[str, Page] = {
     "/panels": Page(_DECIDE, "Choose which tests a panel's name stands for.", _panels),
     "/safety": Page(_DECIDE, "Accept, change or decline the drafted safety rules.", _safety),
     "/setup": Page(_KEEP, "Connect the records, set up each person, update and back up.", _setup),
+    "/sent": Page(_KEEP, "Every paper that was sent to the AI reader, with the day.", idle="Nothing to do; look when you want to know what was sent"),
     "/share-check": Page(_KEEP, "Check files for personal details before sharing them.",
                          idle="Run it before you share files"),
 }
