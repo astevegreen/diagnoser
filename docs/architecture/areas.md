@@ -133,5 +133,6 @@ A wish for one of these is new scope, so it is the owner's decision:
 
 - **Platform:** a Mac version, a hosted or shared server, a phone app, and live sync with a watch.
 - **Analysis:** risk scores and calculators, drift from a person's own baseline, watch data from the days before a blood test, noticing that a lab changed its method, and a full check of what interferes with a test or depletes a nutrient. Only the biotin rule is built.
+- **AI on this computer,** which is planned for v2.
 - **Registers:** radiation, screening, and a family-history graph.
-- **Papers and sources:** a new-patient sheet, a comparison after a visit, copies of MedlinePlus or guidelines, SNOMED, and blacking out names in a PDF.
+- **Papers and sources:** a new-patient sheet, a comparison after a visit, copies of MedlinePlus or guidelines, SNOMED, blacking out names in a PDF, a fixed set of questions about every symptom (OLDCARTS), and the first README's full pipeline for removing names.
