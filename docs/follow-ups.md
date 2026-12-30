@@ -462,7 +462,6 @@ Wanted by several testers, for the owner to pick from (scope):
   - [ ] **Home now has two big primary buttons** (Paper for the doctor, Add new papers). Check in the next playtest round that people pick the right one.
   - [ ] **A card long enough to run onto a second printed page** was never looked at (technical).
 - [ ] **A quicker way to check a pile of papers.** One tester had 14, checked one and gave up. 43 results are 43 blocks of boxes.
-- [ ] **Keep one paper from being sent to the AI reader** ("keep this one here"). A tester claimed to have written a letter so that it wouldn't be sent. Also asked for: a record of what was sent.
 - [ ] **Delete a paper and everything made from it.**
 - [ ] **A diary by the clock** (a later step of the shared diaries, below), with meals, sleep, fever and how the tablets are working; clock times and half tablets that are more than typed words.
 - [ ] **Reminders** on the right day, and a due date worked out from "in six months".
