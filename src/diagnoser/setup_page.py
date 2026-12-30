@@ -379,7 +379,7 @@ def _cache_current(cache_db: Path, root: Path) -> str:
     """`brief.cache_state` by the checks `context` makes: this page counts new documents on its own."""
     from diagnoser import brief
 
-    return brief.cache_state(root, cache_db, papers=False)
+    return brief.cache_state(root, cache_db)
 
 
 MAPPINGS_FOR = "Labs print the same test under different names. Matching the names puts that test's results on one chart in Trends."

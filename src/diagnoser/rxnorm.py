@@ -35,7 +35,7 @@ from typing import Protocol
 
 from diagnoser import events, genome, regimen
 from diagnoser.paths import atomic_write_text
-from diagnoser.scrub import NOT_SENT, sendable
+from diagnoser.scrub import not_sent, sendable
 
 BASE_URL = "https://rxnav.nlm.nih.gov/REST"
 CACHE = "rxnav"
@@ -216,5 +216,5 @@ def summary(n: dict[str, int]) -> str:
     if n["left"]:
         line += f" {n['left']} left for the next run."
     if n["not_sent"]:
-        line += NOT_SENT.format(n["not_sent"])
+        line += " " + not_sent(n["not_sent"])
     return line

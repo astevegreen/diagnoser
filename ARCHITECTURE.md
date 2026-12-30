@@ -87,7 +87,7 @@ Being a medical device is a non-goal. Whether these limits are enough once the a
 
 **4.3 Pages that read the log directly must agree with a rebuild** on the order of entries, on a phone answer that arrived twice, and on a line cut off while it was being written. Use `events.read`, never a reader of your own.
 
-**4.4 Everything that reads the database says what it does when the database is behind the files.** It refuses, warns, or adds the newer entries itself. The brief and the evidence for an AI refuse. The agents' `query` and `doc` commands answer, with a warning beside the answer.
+**4.4 Everything that reads the database says what it does when the database is behind the files.** It refuses, warns, or adds the newer entries itself. The brief and the evidence for an AI refuse. The agents' other commands (`query`, `doc`, `label`, and those that propose a test's code or a medicine) answer, with a warning beside the answer. The warning never comes from an entry agents must not learn of (5.4).
 
 **4.5 A decision stays with its row.** A row is named by what it says (`rowkey.py`), and each correction records what the row became. The list `rowkey.LATER` only grows at its end, or older decisions lose their rows.
 

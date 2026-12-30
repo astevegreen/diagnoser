@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 
 from diagnoser.paths import atomic_write_text
 from diagnoser.rxnorm import fold, no_match_expired
-from diagnoser.scrub import NOT_SENT, sendable
+from diagnoser.scrub import not_sent, sendable
 
 BASE_URL = "https://api.ods.od.nih.gov/dsld/v9"
 CACHE = "dsld"
@@ -189,7 +189,7 @@ def summary(n: dict[str, int]) -> str:
     if n["left"]:
         line += f" {n['left']} left for the next run."
     if n["not_sent"]:
-        line += NOT_SENT.format(n["not_sent"])
+        line += " " + not_sent(n["not_sent"])
     return line
 
 

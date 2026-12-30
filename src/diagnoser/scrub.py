@@ -194,7 +194,10 @@ def refuse_proposed(root: Path, fields: dict[str, list[str | None]]) -> None:
             raise UserError(f"not proposed: an identifier is in the {name} ({', '.join(left)}); leave it out")
 
 
-NOT_SENT = " {} not sent: it holds something on your privacy list, or looks like an ID or a contact detail."
+def not_sent(n: int) -> str:
+    """What a lookup says of the names `sendable` kept back."""
+    said = "1 name wasn't sent: it holds" if n == 1 else f"{n} names weren't sent: each holds"
+    return f"{said} something on your privacy list, or looks like an ID or a contact detail. If that is a mistake, correct the name on Medications, or the privacy list."
 
 
 def sendable(root: Path, names: list[str]) -> list[str]:

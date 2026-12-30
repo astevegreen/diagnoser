@@ -206,7 +206,7 @@ def read(root: Path, kinds: tuple[str, ...] | None, profile: str | None = None) 
     return [(who, ev) for _key, who, ev in read_keyed(root, kinds, profile)]
 
 
-def read_counted(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> tuple[list[tuple[str, dict]], int]:
+def read_counted(root: Path, kinds: tuple[str, ...] | None, profile: str | None = None) -> tuple[list[tuple[str, dict]], int]:
     """As `read`, and how many event files (or folders of them) couldn't be opened. Above 0 the events aren't all there, so
     what is made from them must say so, and must not be taken for the whole log. A count only: never which files."""
     kept, skipped = _read(root, kinds, profile)

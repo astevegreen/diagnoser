@@ -2638,7 +2638,7 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse("/mappings", status_code=303)
 
     def _medications_model(request: Request | None, cfg, profile: str) -> dict:
-        from diagnoser import medications, rxnorm
+        from diagnoser import medications, rxnorm, scrub
 
         tokens = [t for t, _ in _profiles(cfg.data_root if cfg else None)]
         chosen = _resolve_profile(request, tokens, profile)
@@ -2649,13 +2649,17 @@ def create_app(state: ServeState) -> FastAPI:
             except (UserError, OSError) as exc:
                 state.log(exc)
                 model = {"unread": True}
-        names_waiting = 0
+        names_waiting, kept_back = 0, 0  # to look up, and never sent: Setup's button can't clear those
         if chosen:
             try:
-                names_waiting = len(rxnorm.pending_names(cfg.data_root, chosen))
+                pending = rxnorm.pending_names(cfg.data_root, chosen)
+                names_waiting = len(pending)
+                names_waiting = len(scrub.sendable(cfg.data_root, pending))
+                kept_back = len(pending) - names_waiting
             except (UserError, OSError):
                 pass
         return {"profiles": tokens, "profile": chosen, "names_waiting": names_waiting,
+                "names_not_sent": scrub.not_sent(kept_back) if kept_back else "",
                 "auto_lookup_med_names": bool(cfg.auto_lookup_med_names), **model}
 
     @app.get("/medications")

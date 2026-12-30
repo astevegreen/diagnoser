@@ -4,6 +4,8 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **A medicine's name is checked when it is sent.** A name that holds something on your privacy list isn't looked up, even when you listed it after you saved the medicine, or when it came from a genome report. Setup and Medications say how many were kept back.
+- **An AI helper is told when the database is behind your files,** instead of getting an old answer with nothing said.
 - **Dates on every page have the month as a word,** such as "6 Mar 2027". A date you type, a file's name and a paper's own words stay as they are.
 - **The LOINC map page is written in plainer words.** It says what a code is for, and what to do when you don't know one.
 - **Smaller things on the page.** The picture beside a medicine or a diagnosis can be opened larger, file names keep a readable width on a phone, and a page with nothing to show yet says there is no records database yet.
