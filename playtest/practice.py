@@ -55,6 +55,11 @@ def make_reader(world):
     first: dict[str, float] = {}
 
     class Reader(GeminiTranscriber):
+        def prepare(self):
+            if not keystore.get_gemini_key():
+                super().prepare()  # says that there is no key, in the app's own words
+            # With one there is nothing to make ready: `seal` refuses a real client, and `transcribe` below judges the key.
+
         def transcribe(self, request):
             notes = world.notes()
             trouble = notes.get("trouble", [])
