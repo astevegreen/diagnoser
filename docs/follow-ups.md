@@ -464,7 +464,8 @@ Wanted by several testers, for the owner to pick from (scope):
 - [x] **A quicker way to check a pile of papers.** One tester had 14, checked one and gave up. 43 results are 43 blocks of boxes. Built: a result with no warning is two short lines on Review, and its boxes open with Change. Each paper is still checked and verified on its own.
   - [ ] **Check in the next playtest round** that people compare the lines with the paper, and don't only press Verify.
   - [ ] **Try Change with a screen reader** (technical). Pressing it hides the line that had the focus. In Edge's engine, Tab then goes to the first box.
-- [ ] **Delete a paper and everything made from it.**
+- [x] **Delete a paper and everything made from it.** Built: Delete for good, under Recently dismissed on Review ([decisions 17 and 18](decisions/README.md)).
+  - [ ] **A way back for a file deleted by mistake:** let the app read it again from the original. Today it is never offered again.
 - [ ] **A diary by the clock** (a later step of the shared diaries, below), with meals, sleep, fever and how the tablets are working; clock times and half tablets that are more than typed words.
 - [ ] **Reminders** on the right day, and a due date worked out from "in six months".
 - [ ] **What a test means**, in plain words (medical).
@@ -507,10 +508,7 @@ The owner chose one shared base with the bowel and headache diaries first (optio
 
 `ARCHITECTURE.md` marks each place where the code doesn't meet a rule yet with *Today*. The plan was agreed with Antigravity over agent-bridge.
 
-- [ ] **Delete Diagnoser's copy of a paper for good.** What goes and what stays was settled on 30 Dec 2026: [decisions 17 and 18](decisions/README.md). For whoever builds it:
-  - the copies kept when a paper was taken out or moved are in its own staging file (`not_mine`) and in the other person's (`moved_from`), and more than one deep after several moves;
-  - its file is still in the person's folder, so the marker has to stop the app from offering it again;
-  - the words on the page need the owner's OK.
+- [x] **Delete Diagnoser's copy of a paper for good** ([decisions 17 and 18](decisions/README.md)): `delete_paper.py`.
 - [ ] **Stop finding a row by its place,** just before the owner's final import ([decision 19](decisions/README.md)): `rowkey.Resolver`, `rowdrop._fold` and `reconcile._answers` still apply an entry without a `row_key`. `rowdrop.dropped_by_position`, `review.decision_rows` and `untraced.count` handle such entries too.
 - [ ] **A lab's name can pass for the person's own words about an allergy.** `auto_read_allowed` and `row_rejected` keep the lab's name (`lab_key`) and the model's, and `allergy_log._said` reads both, so a lab named "... Allergy ..." could hold back "No known allergies". Leave the two fields out in `_NOT_WORDS`, then move `auto_read_allowed` from `TAKEN_FOR_THEIRS` to `ONLY_A_KEY` in `tests/test_event_kinds.py`.
 - [ ] **A copy of the records that anyone can open,** before 1.0 (ARCHITECTURE 1.6): a page for any browser, plus spreadsheets ([decision 20](decisions/README.md)). The words on the page need the owner's OK.

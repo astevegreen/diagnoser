@@ -2142,7 +2142,7 @@ def unread_documents(root: Path, inv: inventory.Inventory, staged: bool = False)
     done = {p.stem for p in (root / "verified").glob("*/*.json")}
     return sorted(
         (e for e in inv.entries.values() if sending.needs_author(e) and not e.missing and not e.problem and e.doc_id not in done
-         and extract.is_staged(root, e.doc_id) == staged),
+         and extract.is_staged(root, e.doc_id) == staged and not inventory.is_deleted(root, e.doc_id)),
         key=lambda e: (e.root, inventory.folder_of(e.path), e.path),
     )
 

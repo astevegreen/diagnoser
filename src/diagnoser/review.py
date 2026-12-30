@@ -86,7 +86,7 @@ from diagnoser import cultures, date_order, doclines, family, ideas, left_out, m
 from diagnoser.dates import date_precision, day_words, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
-from diagnoser.inventory import PERSONAL, Inventory, read_original
+from diagnoser.inventory import PERSONAL, Inventory, is_marker, read_original
 from diagnoser.layout import DOC_ID, PROFILE, is_junk
 from diagnoser.pages import DIGITAL, IMAGE, LINE_KINDS, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text
@@ -677,6 +677,7 @@ def progress_counts(root: Path, *, auto_read: bool = False) -> dict[str, int]:
                         isinstance(data, dict)
                         and "record" in data
                         and data.get("status") == "skipped"
+                        and not is_marker(data)
                         and not verified_path(root, prof_dir.name, f.stem).exists()
                     ):
                         skipped += 1
@@ -2762,7 +2763,7 @@ def dismiss(root: Path, profile: str, doc_id: str, machine: str, reason: str = "
     return event
 
 
-DISMISSED_SHOWN = 20
+DISMISSED_SHOWN = 200  # an older one can't be restored or deleted from the page
 
 
 def restore(root: Path, profile: str, doc_id: str, machine: str, now: str | None = None) -> dict:
@@ -2775,6 +2776,8 @@ def restore(root: Path, profile: str, doc_id: str, machine: str, now: str | None
         raise UserError(f"document {doc_id} isn't staged") from None
     if not isinstance(staging, dict) or "record" not in staging or staging.get("status") != "skipped":
         raise UserError("that document isn't dismissed; reload the page")
+    if is_marker(staging):
+        raise UserError("that paper was deleted for good, so there is nothing to put back")
     if staging.get("not_mine"):
         raise UserError("that paper was taken out as somebody else's; use Put it back")
     if verified_path(root, profile, doc_id).exists():
@@ -2814,7 +2817,7 @@ def dismissed_items(root: Path, limit: int = DISMISSED_SHOWN) -> list[dict]:
             continue
         if not isinstance(data, dict) or "record" not in data or data.get("status") != "skipped":
             continue
-        if verified_path(root, profile, doc_id).exists():
+        if is_marker(data) or verified_path(root, profile, doc_id).exists():
             continue
         rec = data["record"] if isinstance(data["record"], dict) else {}
         out.append({

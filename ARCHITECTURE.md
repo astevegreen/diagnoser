@@ -75,7 +75,7 @@ Being a medical device is a non-goal. Whether these limits are enough once the a
 
 **3.4 Code reads a row's `trust`,** and never works it out from a date or a folder. A portal file has no checking date, and a mapped spreadsheet has one although only a sample of its rows may have been checked.
 
-**3.5 The papers in the person's own folders are never changed or deleted.** Taking a paper out of the records hides it, and it can be put back. Deleting Diagnoser's copy for good is a separate, confirmed step that also says what it leaves behind ([decision 17](docs/decisions/README.md)). *Today* only hiding is built.
+**3.5 The papers in the person's own folders are never changed or deleted.** Taking a paper out of the records hides it, and it can be put back. Deleting Diagnoser's copy for good is a separate, confirmed step that also says what it leaves behind ([decision 17](docs/decisions/README.md)).
 
 ## 4. Where the truth lives
 
