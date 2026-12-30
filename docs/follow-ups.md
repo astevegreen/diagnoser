@@ -22,7 +22,6 @@ Owner decisions and the backlog. Delete an item once it is resolved, or move it 
 
 Technical, no owner decision needed:
 
-  The direction, now built: after Verify, show all the paper's medicine lines beside the person's list, say which are word for word the same, and let the person make each change themselves, with no Yes worked out by the app. "metFORMIN (GLUCOPHAGE) 500 MG tablet" should count as Metformin, since otherwise a hospital list of ten medicines raises ten questions.
 - [ ] **A paper that uses a name from before a correction.** Its line waits on the paper's medicines page, where "It's already on my list" settles it, and later papers with the same words follow that answer. The comparison with the papers (`reconcile.py`) knows an entry by its present name and its drug code only.
 - [ ] **Two computers saving at the same moment** (technical, low). The check that the list is still what the page showed holds within one computer. An entry the other computer made isn't seen until Google Drive has brought it, as everywhere on Medications.
 - [ ] **Undo an answer about a paper's medicine line** (technical). An answer that changed the list is put right on Medications; the medicines page itself has no undo, for the reason in the next entry. An answer that changed nothing can be given again. A stop made there gets no "Undo the stop" button either, though Medications has one. When it gets one, the page must also drop that stop from "What changed on your list" (`paper_medicines._changes` doesn't read `STOP_UNDONE`).
@@ -502,8 +501,6 @@ The owner chose one shared base with the bowel and headache diaries first (optio
 - [ ] **More diaries:** food and symptoms, cycle (its dates hidden from agents), baby kicks, and Parkinson's by the clock. Each should be a definition and nothing else; the wording of its questions is the owner's (medical).
 - [ ] **Import from a spreadsheet or another app**, with clock times.
 - [ ] **A diary the person makes**, with questions of their own.
-
-Owner decisions, none urgent:
 
 ## From the architecture document (`docs/architecture`, 27 Dec 2026)
 

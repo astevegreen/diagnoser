@@ -49,7 +49,7 @@ End every task with:
 - Running any write/ingest command on real data (`extract`, `import`, `rebuild`, `backup`, `record-differential`); only `doctor`, `inventory`, and the scrubbed read/proposal commands listed under Privacy are cleared.
 - Anything medical or interpretive: what a result, diagnosis or brief means and how it is worded.
 - System and security settings (BitLocker, the global Antigravity config, the App's deny rules): say how, and let the owner do it.
-- Scope beyond `ARCHITECTURE.md` section 1 and what the owner has already decided in `docs/follow-ups.md`, money, identity and accounts, and deleting data or history.
+- Any new feature the owner hasn't decided on (`docs/follow-ups.md`, `docs/decisions/`), anything under "Left out of 1.0" in `docs/architecture/areas.md`, money, identity and accounts, and deleting data or history.
 
 Ask with numbered options, recommendation first; the owner is often on the phone. Decide technical questions yourself and give the reason in the PR.
 
