@@ -268,9 +268,11 @@ class FilesHeld(UserError):
     """An event file couldn't be opened, so nothing can tell what is missing."""
 
 
-def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, kinds: tuple[str, ...] = WATCHED) -> None:
+def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, kinds: tuple[str, ...] | None = WATCHED,
+                  leave_out: tuple[str, ...] = ()) -> None:
     """Refuse when the cache lacks (or no longer matches) an entry of these `kinds` in the event files. The brief leaves
     out the set-range decisions, which it checks itself, and the typed home readings, which it doesn't print (`brief.current`).
+    With `kinds` None it compares every kind but those of `leave_out`.
 
     Compared without the order: SQLite sorts a hand-typed event's missing, empty or numeric time differently from
     `events.read`, and the mismatch would refuse for ever, whatever `rebuild` does.
@@ -282,13 +284,15 @@ def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile
         layout = None
     if skew := versioning.schema_skew(layout[0] if layout else None, SCHEMA_VERSION):
         raise UserError(versioning.cache_refusal(skew))
-    marks = ", ".join("?" * len(kinds))
-    cached = [json.loads(p) for (p,) in conn.execute(
-        f"SELECT payload FROM events WHERE profile_id = ? AND kind IN ({marks})", (profile_id, *kinds))]
+    if kinds is None:
+        rows = conn.execute("SELECT payload FROM events WHERE profile_id = ?", (profile_id,))
+    else:
+        rows = conn.execute(f"SELECT payload FROM events WHERE profile_id = ? AND kind IN ({', '.join('?' * len(kinds))})", (profile_id, *kinds))
+    cached = [ev for (p,) in rows if (ev := json.loads(p)).get("kind") not in leave_out]
     logged, files_skipped = events.read_counted(root, kinds, profile)
     if files_skipped:
         raise FilesHeld(f"{events.files_said(files_skipped)}, so entries may be missing; {_HELD_HINT}")
-    written = [ev for _, ev in logged]
+    written = [ev for _, ev in logged if ev.get("kind") not in leave_out]
     if sorted(json.dumps(ev, sort_keys=True) for ev in cached) != sorted(json.dumps(ev, sort_keys=True) for ev in written):
         raise UserError("the cache doesn't match the owner's latest entries; run `uv run diagnoser rebuild` and try again")
 

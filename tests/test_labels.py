@@ -16,6 +16,13 @@ RECORDINGS = json.loads((Path(__file__).parent / "recordings" / "openfda.json").
 
 
 @pytest.fixture(autouse=True)
+def privacy_list(tmp_path):
+    """A lookup sends nothing without a usable privacy list (`scrub.sendable`)."""
+    (tmp_path / "private").mkdir(exist_ok=True)
+    (tmp_path / "private" / "identities.json").write_text('{"profiles": {}}', encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
 def no_network(monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("tried to open a network connection")
@@ -71,7 +78,7 @@ def test_no_label_is_cached_as_empty_and_a_failure_is_not_cached(tmp_path):
     client, _ = _client()
     assert client.label("nonexistentium") == {}
     n = labels.refresh(tmp_path, client, ["nonexistentium", "clopidogrel"], pause=0)
-    assert n == {"fetched": 1, "missing": 1, "failed": 0, "left": 0}
+    assert n == {"fetched": 1, "missing": 1, "failed": 0, "left": 0, "not_sent": 0}
     assert labels.cached(tmp_path, "NONEXISTENTIUM") == {}
     bad, _ = _client(fail=True)
     assert labels.refresh(tmp_path, bad, ["examplestatin"], pause=0)["failed"] == 1

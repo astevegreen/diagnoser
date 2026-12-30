@@ -18,6 +18,13 @@ RECORDINGS = json.loads((Path(__file__).parent / "recordings" / "rxnav.json").re
 
 
 @pytest.fixture(autouse=True)
+def privacy_list(tmp_path):
+    """A lookup sends nothing without a usable privacy list (`scrub.sendable`)."""
+    (tmp_path / "private").mkdir(exist_ok=True)
+    (tmp_path / "private" / "identities.json").write_text('{"profiles": {}}', encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
 def no_network(monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("tried to open a network connection")
@@ -94,7 +101,7 @@ def test_refresh_caches_and_asks_once(fx):
     genome.run_import(fx.data_root, fx.cfg.genome_reports, today="2026-11-30")
     client, rec = _client()
     n = rxnorm.refresh(fx.data_root, client, rxnorm.pending_names(fx.data_root), pause=0)
-    assert n == {"fetched": 3, "unmatched": 0, "failed": 0, "left": 0}
+    assert n == {"fetched": 3, "unmatched": 0, "failed": 0, "left": 0, "not_sent": 0}
     assert rxnorm.pending_names(fx.data_root) == []
     asked = len(rec.requests)
     rxnorm.refresh(fx.data_root, client, ["clopidogrel", "CODEINE"], pause=0)

@@ -35,6 +35,7 @@ from typing import Protocol
 
 from diagnoser import events, genome, regimen
 from diagnoser.paths import atomic_write_text
+from diagnoser.scrub import not_sent, sendable
 
 BASE_URL = "https://rxnav.nlm.nih.gov/REST"
 CACHE = "rxnav"
@@ -159,9 +160,11 @@ def pending_names(root: Path, profile: str | None = None) -> list[str]:
 
 
 def refresh(root: Path, client: RxNorm, names: list[str], limit: int = MAX_PER_RUN, pause: float = PAUSE) -> dict[str, int]:
-    """Look up names the cache lacks; returns counts (fetched, unmatched, failed, left)."""
-    n = {"fetched": 0, "unmatched": 0, "failed": 0, "left": 0}
-    todo = [name for name in names if cached(root, name) is None]
+    """Look up names the cache lacks; returns counts (fetched, unmatched, failed, left, not_sent)."""
+    n = {"fetched": 0, "unmatched": 0, "failed": 0, "left": 0, "not_sent": 0}
+    wanted = [name for name in names if cached(root, name) is None]
+    todo = sendable(root, wanted)
+    n["not_sent"] = len(wanted) - len(todo)
     for i, name in enumerate(todo):
         if i >= limit:
             n["left"] = len(todo) - limit
@@ -212,4 +215,6 @@ def summary(n: dict[str, int]) -> str:
     line = f"RxNorm: {n['fetched']} name(s) resolved, {n['unmatched']} with no match, {n['failed']} failed (asked again next run)."
     if n["left"]:
         line += f" {n['left']} left for the next run."
+    if n["not_sent"]:
+        line += " " + not_sent(n["not_sent"])
     return line

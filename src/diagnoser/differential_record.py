@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -542,10 +543,13 @@ def write_run(root: Path, run: dict) -> Path:
 
 
 def _insert(cache_db: Path, profile_id: int, run: dict) -> bool:
-    """The run's rows in the cache; False when it can't be written now (`rebuild` adds them)."""
+    """The run's rows in the cache; False when it can't be written now (`rebuild` adds them).
+
+    The file keeps the time it was made: a later one would hide a paper or a mapping changed since then (`brief.files_behind`)."""
     try:
+        made = cache_db.stat()
         conn = sqlite3.connect(f"file:{cache_db.as_posix()}?mode=rw", uri=True)
-    except sqlite3.Error:
+    except (sqlite3.Error, OSError):
         return False
     try:
         with conn:
@@ -555,3 +559,4 @@ def _insert(cache_db: Path, profile_id: int, run: dict) -> bool:
         return False
     finally:
         conn.close()
+        os.utime(cache_db, ns=(made.st_atime_ns, made.st_mtime_ns))

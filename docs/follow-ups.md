@@ -514,8 +514,7 @@ The owner chose one shared base with the bowel and headache diaries first (optio
   - backups, the original file and the synced folder's own bin are outside, and the page says so.
 - [ ] **Owner: fix names and formats before 1.0?** It is the cheapest time, since nobody else has records yet: the `verified/` folder, which also holds accepted papers; finding a row by its position when it has no key (`rowkey.py`); the order of `LATER`. Each needs a check of its own. Options: 1. (recommended) list what each would cost, then choose; 2. leave them.
 - [ ] **Show how an imported value arrived** (ARCHITECTURE 3.1). Pages print it with no mark, like one a person checked. The Duplicates page shows no mark on any value (`NO_MARK_YET` in `tests/test_results_say_who_checked.py`).
-- [ ] **Say when the database is behind in `query` and `doc`** (ARCHITECTURE 4.4).
 - [ ] **Titles and addresses that hold a health word** (ARCHITECTURE 5.7): charts, diaries, a saved home reading and the gut microbiome page.
-- [ ] **Check a medicine's name against the privacy list when it is sent** (ARCHITECTURE 5.2). Saving one already refuses a listed name (`medications._refuse_identifiers`), but a name listed later isn't checked again before a lookup.
 - [ ] **A lab's name can pass for the person's own words about an allergy.** `auto_read_allowed` and `row_rejected` keep the lab's name (`lab_key`) and the model's, and `allergy_log._said` reads both, so a lab named "... Allergy ..." could hold back "No known allergies". Leave the two fields out in `_NOT_WORDS`, then move `auto_read_allowed` from `TAKEN_FOR_THEIRS` to `ONLY_A_KEY` in `tests/test_event_kinds.py`.
 - [ ] **A copy of the records that anyone can open,** before 1.0 (ARCHITECTURE 1.6).
+- [ ] **Two changes the agents' warning doesn't see** (ARCHITECTURE 4.4): a new inventory run, which changes only the counts of papers, and a switch of Auto-read, until the next update.
