@@ -1540,15 +1540,18 @@ def papers_behind(conn: sqlite3.Connection, root: Path, cache_db: Path, profile:
     return files.keys() != held or any(made < at <= now + 5 for at in files.values())
 
 
-# What a rebuild reads besides the log, the checked papers and profiles.toml, and agents see the result of: what was confirmed
-# on Mappings, imported files, looked-up medicine names and an AI's runs. Not the papers that wait on Review, whose results count for nothing yet,
-# nor the phone's answers as they came (`imports/phone`): each is an entry of the log too, and one can be a diary's.
-ALSO_READ = ("mappings", "imports", "refcache/rxnav", "differentials")
+# What a rebuild reads besides the log, the checked papers, an AI's runs and profiles.toml, and agents see the result of: what was
+# confirmed on Mappings, imported files and looked-up medicine names. Not the phone's answers as they came (`imports/phone`): each is an
+# entry of the log too, and one can be a diary's. Not the inventory or the papers that wait on Review, whose results count for nothing yet,
+# nor a switch of Auto-read (docs/follow-ups.md).
+ALSO_READ = ("mappings", "imports", "refcache/rxnav")
 
 
-def files_behind(root: Path, cache_db: Path) -> bool:
-    """Whether a file of `ALSO_READ` was written since the cache was made, by its time alone, as `papers_behind` judges it.
-    One taken away isn't seen."""
+def files_behind(conn: sqlite3.Connection, root: Path, cache_db: Path) -> bool:
+    """Whether the cache lacks an AI's run, or a file of `ALSO_READ` was written since it was made, by its time alone, as
+    `papers_behind` judges it. One taken away isn't seen."""
+    if {p.stem for rel, p in iter_files(root / "differentials") if rel.endswith(".json")} != {r for (r,) in conn.execute("SELECT run_id FROM differential_runs")}:
+        return True
     made, now = cache_db.stat().st_mtime, time.time()
     for name in ALSO_READ:
         for rel, path in iter_files(root / name):
@@ -1580,7 +1583,7 @@ def cache_state(root: Path, cache_db: Path, *, for_agents: bool = False) -> str:
             evidence.check_verdicts(conn, root, token)
         if for_agents:
             people = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles", {})
-            if set(people) - {token for _, token in cached} or any(papers_behind(conn, root, cache_db, token) for _, token in cached) or files_behind(root, cache_db):
+            if set(people) - {token for _, token in cached} or any(papers_behind(conn, root, cache_db, token) for _, token in cached) or files_behind(conn, root, cache_db):
                 return "behind"
         return "current"
     except evidence.FilesHeld:

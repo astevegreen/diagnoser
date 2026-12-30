@@ -517,3 +517,4 @@ The owner chose one shared base with the bowel and headache diaries first (optio
 - [ ] **Titles and addresses that hold a health word** (ARCHITECTURE 5.7): charts, diaries, a saved home reading and the gut microbiome page.
 - [ ] **A lab's name can pass for the person's own words about an allergy.** `auto_read_allowed` and `row_rejected` keep the lab's name (`lab_key`) and the model's, and `allergy_log._said` reads both, so a lab named "... Allergy ..." could hold back "No known allergies". Leave the two fields out in `_NOT_WORDS`, then move `auto_read_allowed` from `TAKEN_FOR_THEIRS` to `ONLY_A_KEY` in `tests/test_event_kinds.py`.
 - [ ] **A copy of the records that anyone can open,** before 1.0 (ARCHITECTURE 1.6).
+- [ ] **Two changes the agents' warning doesn't see** (ARCHITECTURE 4.4): a new inventory run, which changes only the counts of papers, and a switch of Auto-read, until the next update.

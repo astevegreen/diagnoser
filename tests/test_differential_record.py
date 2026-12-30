@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 import socket
 import sqlite3
 from datetime import timedelta, timezone
@@ -12,7 +13,7 @@ from test_brief import _profiles
 from dx_scenario import ISSUE, TODAY, add_item, ago, confirm_list, exclude, put, rebuild, scenario, stamp
 
 from diagnoser import differential_record as rec
-from diagnoser import dates, evidence, issues, literature, redflags, signals
+from diagnoser import brief, dates, evidence, issues, literature, redflags, signals
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.fixtures import OWNER
 from diagnoser.rebuild import dump_hash
@@ -89,6 +90,16 @@ def test_rebuild_gives_the_rows_the_command_wrote(dx):
     first = dump_hash(dx.ctx.cache_db)
     rebuild(dx)
     assert dump_hash(dx.ctx.cache_db) == first
+
+
+def test_recording_a_run_neither_hides_a_later_change_nor_looks_like_one(dx):
+    record(dx, submission(bundle(dx)))
+    assert brief.cache_state(dx.data_root, dx.ctx.cache_db, for_agents=True) == "current"
+    mapped = dx.data_root / "mappings" / "loinc_map.json"
+    made = dx.ctx.cache_db.stat().st_mtime
+    os.utime(mapped, (made + 0.01, made + 0.01))
+    record(dx, submission(bundle(dx)))
+    assert brief.cache_state(dx.data_root, dx.ctx.cache_db, for_agents=True) == "behind"
 
 
 def test_the_file_is_written_even_when_the_cache_is_not(dx, monkeypatch):
