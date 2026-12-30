@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, normalize, range_drafts, rebuild
+from diagnoser import address, events, normalize, range_drafts, rebuild
 from diagnoser import set_ranges as sr
 from diagnoser.cli import build_parser
 from diagnoser.range_drafts import Draft
@@ -122,9 +122,9 @@ def test_the_drafted_table_shows_every_draft_under_a_plain_name_with_its_source(
     text = unescape(html)
     assert "No drafted ranges yet" not in text
     for d in range_drafts.DRAFTS:
-        assert f'id="draft-{d.draft_id}"' in html and f'<a href="{d.source_url}" rel="noopener noreferrer"' in html
+        assert f'id="draft-{address.code('range', d.draft_id)}"' in html and f'<a href="{d.source_url}" rel="noopener noreferrer"' in html
     for code in normalize.UNITS:  # named by the records where they hold the test, else by `NAMES`
-        assert re.search(rf'<h3 id="test-{re.escape(code)}">[^<]+ <span class="muted">LOINC {re.escape(code)},', html), code
+        assert re.search(rf'<h3 id="test-{address.code('lab', code)}">[^<]+ <span class="muted">LOINC {re.escape(code)},', html), code
     assert f'{range_drafts.NAMES[OTHER]} <span class="muted">LOINC {OTHER},' in html  # a test the fixtures lack
 
 
@@ -182,7 +182,7 @@ def test_an_accept_writes_one_event_per_ticked_profile(fx, drafts, rebuilds):
     a, b = drafts(draft(age_max=50), draft("syn-b", low=30.0, high=40.0, age_min=50))
     c = client(fx)
     r = c.post("/ranges/accept", data={"draft_id": a.draft_id, "profiles": ["pa", "pb"]}, headers=POST)
-    assert r.status_code == 303 and r.headers["location"] == f"/ranges?msg=range_accepted#draft-{a.draft_id}"
+    assert r.status_code == 303 and r.headers["location"] == f"/ranges?msg=range_accepted#draft-{address.code('range', a.draft_id)}"
     assert len(rebuilds) == 1
     for tok in ("pa", "pb"):
         evs = written(fx, tok, sr.ACCEPTED)
@@ -242,7 +242,7 @@ def test_a_change_is_accepted_and_marked_as_changed_by_you(fx, drafts, rebuilds)
     c = client(fx)
     r = c.post("/ranges/change", data={"draft_id": d.draft_id, "profiles": ["pb"], "low": "12.5", "high": "18",
                                        "high_inclusive": "1"}, headers=POST)
-    assert r.status_code == 303 and r.headers["location"] == f"/ranges?msg=range_changed#draft-{d.draft_id}"
+    assert r.status_code == 303 and r.headers["location"] == f"/ranges?msg=range_changed#draft-{address.code('range', d.draft_id)}"
     held = sr.decisions_now(fx.data_root, "pb").ranges[d.draft_id]
     assert (held["low"], held["high"], held["low_inclusive"], held["high_inclusive"], held["changed"]) == (12.5, 18.0, False, True, True)
     assert held["body"] == d.body and held["source_year"] == d.source_year  # the citation stays the draft's
@@ -341,7 +341,7 @@ def test_one_form_per_test_ticks_who_keeps_the_printed_range(fx, drafts, rebuild
     test = {"loinc": TEST, "unit": UNIT}
     assert boxes() == {"pa": False, "pb": False}
     r = c.post(url, data=test | {"profiles": ["pa", "pb"]}, headers=POST)
-    assert r.status_code == 303 and r.headers["location"] == f"/ranges?msg=printed_saved#test-{TEST}"
+    assert r.status_code == 303 and r.headers["location"] == f"/ranges?msg=printed_saved#test-{address.code('lab', TEST)}"
     assert boxes() == {"pa": True, "pb": True} and c.get("/ranges").text.count('name="shown"') == 2
     c.post(url, data=test | {"profiles": ["pa"], "shown": ["pa", "pb"]}, headers=POST)
     assert boxes() == {"pa": True, "pb": False}

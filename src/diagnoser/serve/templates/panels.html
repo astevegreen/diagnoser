@@ -40,7 +40,7 @@
   <h2>Drafted panels</h2>
   <p class="muted">A draft does nothing until you accept it. What you accept counts for everyone here, because a panel holds the same tests whoever has it; each person's follow-ups look only at that person's reports. It only suggests a report: you still close the follow-up.</p>
   {% for d in drafts %}
-  <details class="med-card" id="panel-{{ d.id }}">
+  <details class="med-card" id="panel-{{ address_code("panel", d.id) }}">
     <summary><strong>{{ d.name[:1] | upper }}{{ d.name[1:] }}</strong> · {{ d.size }} tests{% if d.conditional_word %} and the {{ d.conditional_word }}{% endif %} as drafted <span class="badge {{ d.status[0] }}">{{ d.status[1] }}</span></summary>
     {% if d.accepted %}
     <p id="held-{{ d.id }}"><strong>In force:</strong> {{ d.accepted.tests | map(attribute="label") | join("; ") }}. <strong>Named by:</strong> {{ d.accepted.names | join(", ") }}.</p>
@@ -98,7 +98,7 @@
 <section id="orphans">
   <h2>Accepted panels whose draft is gone</h2>
   {% for p in orphans %}
-  <div id="panel-{{ p.panel_id }}">
+  <div id="panel-{{ address_code("panel", p.panel_id) }}">
     <p><strong>{{ p.name }}</strong>, still in force: {{ p.tests | map(attribute="label") | join("; ") }}. Named by {{ p.names | join(", ") }}.</p>
     {{ sources(p.sources) }}
     <form method="post" action="/panels/withdraw"><input type="hidden" name="panel_id" value="{{ p.panel_id }}"><button type="submit" class="secondary" aria-label="Withdraw the {{ p.name }}">Withdraw</button></form>

@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, panel_drafts, panels
+from diagnoser import address, events, panel_drafts, panels
 from diagnoser.fixtures import write_demo_history
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve.app import CSP, ServeState, create_app
@@ -41,7 +41,7 @@ def written(fx) -> list[tuple[str, str]]:
 
 
 def badge(html: str, panel_id: str = "pd-lipid") -> str:
-    return unescape(re.search(rf'id="panel-{panel_id}">.*?<span class="badge \w+">(.*?)</span></summary>', html, re.DOTALL).group(1))
+    return unescape(re.search(rf'id="panel-{address.code('panel', panel_id)}">.*?<span class="badge \w+">(.*?)</span></summary>', html, re.DOTALL).group(1))
 
 
 def loop(c: TestClient) -> str:
@@ -64,7 +64,7 @@ def test_accept_then_withdraw_reaches_the_follow_up(pfx):
     c = client(pfx)
     assert "Suggested:" not in loop(c)
     r = c.post("/panels/accept", data=FORM, headers=POST)
-    assert (r.status_code, r.headers["location"]) == (303, "/panels?msg=panel_accepted#panel-pd-lipid")
+    assert (r.status_code, r.headers["location"]) == (303, f"/panels?msg=panel_accepted#panel-{address.code('panel', 'pd-lipid')}")
     assert written(pfx) == [("pa", panels.ACCEPTED)]
     page = c.get("/panels").text
     assert badge(page).startswith("accepted as written") and 'id="held-pd-lipid"' in page and 'id="cache-state"' not in page

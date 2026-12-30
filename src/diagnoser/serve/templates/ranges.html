@@ -52,9 +52,9 @@
   {% else %}
   <p class="muted">Each draft gives its numbers, bound rule and conditions as its source states them. Accept it as written for the ticked profiles, or change its numbers first. A profile is ticked in advance where the draft's sex condition fits the sex set on Setup; change the ticks as you like.</p>
   {% for g in groups %}
-  <h3 id="test-{{ g.loinc }}">{{ test_label(g) }}</h3>
+  <h3 id="test-{{ address_code("lab", g.loinc) }}">{{ test_label(g) }}</h3>
   {% for d in g.drafts %}
-  <details class="med-card" id="draft-{{ d.id }}">
+  <details class="med-card" id="draft-{{ address_code("range", d.id) }}">
     <summary><strong>{{ d.numbers }}{% if not d.numberless %} {{ g.unit }}{% endif %}</strong> · {{ d.conditions }} · {{ d.source.body }}, {{ d.source.year }}
       {% for p in d.profiles %}<span class="badge {{ p.status[0] }}">{{ p.name }}: {{ p.status[1] }}</span> {% endfor %}</summary>
     <p class="muted">Kind: {{ d.kind }}. Source: {{ source_line(d.source) }}.</p>

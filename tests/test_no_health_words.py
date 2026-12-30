@@ -10,7 +10,7 @@ import pytest
 from conftest import confirm_settings
 from starlette.testclient import TestClient
 
-from diagnoser import address, diaries, home_readings, trends, vital_signs
+from diagnoser import address, diaries, home_readings, panel_drafts, range_drafts, safety_drafts, trends, vital_signs
 from diagnoser.body_scans import METRICS
 from diagnoser.fixtures_tracking import write_demo_tracking
 from diagnoser.serve.app import ServeState, create_app
@@ -19,9 +19,10 @@ SRC = Path(trends.__file__).parent
 ORIGIN = "http://127.0.0.1:8377"
 PAGES = ("/", "/trends?profile=pa", "/trends?profile=pa&view=set", "/trends/reports?profile=pa", "/diaries?profile=pa", "/issues?profile=pa", "/phone?profile=pa",
          "/medications?profile=pa", "/garmin?profile=pa", "/briefs?profile=pa", "/duplicates?profile=pa", "/genome?profile=pa", "/possibilities?profile=pa", "/ranges?profile=pa", "/mappings?profile=pa",
-         "/inventory", "/review?profile=pa", "/setup")
+         "/panels", "/safety", "/inventory", "/review?profile=pa", "/setup")
 KEYS = {d.key for d in diaries.DIARIES} | {s.key for s in vital_signs.SIGNS} | {m.key for m in METRICS} | {"microbiome"}
-LOINC = re.compile(r"(?<![\w-])\d{3,5}-\d(?![\w-])")
+LOINC = re.compile(r"(?<!\w)\d{3,5}-\d(?!\d)")
+DRAFTS = {d.panel_id for d in panel_drafts.DRAFTS} | {d.draft_id for d in (*range_drafts.DRAFTS, *safety_drafts.DRAFTS)}
 
 
 @pytest.fixture
@@ -33,14 +34,16 @@ def client(fx, run):
 
 
 def _words(url: str) -> list[str]:
-    """What an address says that it shouldn't: a key of a diary or a measurement, or a test's code. Its fragment counts too."""
+    """What an address says that it shouldn't: a key of a diary or a measurement, a test's code, or a drafted range, rule or panel.
+    Its fragment counts too."""
     parts = re.split(r"[/?&=#.]", unquote(url))
-    return [p for p in parts if p in KEYS or any(p.startswith(f"{k}-") for k in KEYS) or LOINC.fullmatch(p)]
+    return [p for p in parts if p in KEYS or any(p.startswith(f"{k}-") for k in KEYS) or LOINC.search(p) or any(d in p for d in DRAFTS)]
 
 
 def test_the_check_sees_the_words():
     assert _words("/trends/pa/4548-4.html") and _words("/diaries?profile=pa&diary=headache") and _words("/trends/pa/vital/pulse-home.html")
     assert _words("/trends/microbiome?profile=pa") and not _words("/trends?profile=pa&view=set#tests")
+    assert _words("/ranges?msg=x#test-4548-4") and _words("/safety#draft-sr-chest-pain") and _words("/panels#panel-pd-lipid")
 
 
 @pytest.mark.parametrize("path", PAGES)
@@ -73,6 +76,20 @@ def test_the_address_after_saving_doesnt_say_what_was_saved(client):
     r = client.post("/trends/pa/reading", data=form, headers=post)
     assert r.status_code == 303
     assert "reading=" in r.headers["location"] and not _words(r.headers["location"])
+
+
+def test_the_address_after_a_decision_on_a_draft_opens_at_its_code(client):
+    test, whole = range_drafts.DRAFTS[0], next(d for d in range_drafts.DRAFTS if d.age_min is None and d.age_max is None)
+    lipid = next(d for d in panel_drafts.DRAFTS if d.panel_id == "pd-lipid")
+    rule = next(d for d in safety_drafts.DRAFTS if not d.choices)
+    ticked = {"draft_id": rule.draft_id, "draft_hash": safety_drafts.draft_hash(rule), "profiles": "pa", "earlier": "new"}
+    for path, form in (("/ranges/printed/test", {"loinc": test.loinc, "unit": test.unit, "profiles": "pa"}), ("/ranges/accept", {"draft_id": whole.draft_id, "profiles": "pa"}),
+                       ("/panels/accept", {"panel_id": lipid.panel_id, "draft_hash": panel_drafts.draft_hash(lipid)}),
+                       ("/safety/decline", ticked), ("/safety/accept", ticked)):
+        r = client.post(path, data=form, headers={"Origin": ORIGIN})
+        assert r.status_code == 303, path
+        to, at = r.headers["location"].split("#")
+        assert not _words(r.headers["location"]) and f'id="{at}"' in client.get(to).text, path
 
 
 def test_the_page_opens_on_what_the_code_stands_for(client):

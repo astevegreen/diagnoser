@@ -100,7 +100,7 @@ def plotly_js() -> tuple[bytes, str, str]:
     return body, f"/static/plotly-{digest.hexdigest()[:16]}.min.js", f"sha256-{base64.b64encode(digest.digest()).decode('ascii')}"
 
 VIEWS = ("printed", "set")  # the range a chart draws: the lab's printed range (the default), or the owner's set range
-SET_SUFFIX = " · My set range"  # the set view's chart title and tab title end with it
+SET_SUFFIX = " · My set range"  # the set view's drawn title ends with it
 
 _SERIES_SQL = """
 SELECT substr(r.collected_at, 1, 10) AS day, r.value_std, r.comparator, r.ref_low_std, r.ref_high_std,

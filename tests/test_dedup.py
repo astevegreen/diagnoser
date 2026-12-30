@@ -1,6 +1,7 @@
 """The de-dup override on the page (PLAN §5.1 `duplicate_of`; an owner action, §4.5)."""
 
 import json
+import re
 import shutil
 import sqlite3
 from datetime import timezone
@@ -80,6 +81,7 @@ def test_the_view_lists_each_joined_group_and_each_near_miss(dfx):
 def test_the_page_shows_both_with_their_controls(dfx):
     r = _client(dfx).get("/duplicates")
     assert r.status_code == 200 and "<script" not in r.text
+    assert len(re.findall(r"<li>[^<]*<(?:(?!</li>).)*Imported", r.text, re.S)) == 4  # two results, each in a portal's file and a mapped one
     assert "Keep this one" in r.text and "Not the same result" in r.text and "Same, keep the first" in r.text
     listed = _client(dfx).get("/records").text
     assert 'href="/duplicates"' in listed or 'href="/duplicates?' in listed

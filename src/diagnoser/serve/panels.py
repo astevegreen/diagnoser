@@ -14,7 +14,7 @@ import sqlite3
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from diagnoser import panel_drafts, panels, trends
+from diagnoser import address, panel_drafts, panels, trends
 from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
 from diagnoser.serve.ranges import _WRITE_FAILED, _people, _text
@@ -118,7 +118,7 @@ def router(state) -> APIRouter:
         except (UserError, OSError) as exc:
             return page(request, cfg, 422, error=str(exc) if isinstance(exc, UserError) else _WRITE_FAILED)
         _auto_rebuild(state, cfg)
-        return RedirectResponse(f"/panels?msg={msg}#panel-{panel_id}", status_code=303)
+        return RedirectResponse(f"/panels?msg={msg}#panel-{address.code('panel', panel_id)}", status_code=303)
 
     def accept(cfg, form, tokens):
         draft = _draft(form)
