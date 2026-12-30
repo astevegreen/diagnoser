@@ -212,7 +212,7 @@ def _theirs(root: Path, profile: str, doc_id: str) -> tuple[dict, dict | None]:
     """The paper as it stands in this person's records: its staging file, and its verified one when it was checked."""
     verified = read(review.verified_path(root, profile, doc_id))
     staging = read(_path(root, profile, doc_id))
-    if verified is None and (staging or {}).get(inventory.DELETED):
+    if verified is None and inventory.is_marker(staging):
         raise UserError("this paper was deleted for good")
     if staging is None and verified is None:
         raise UserError("that paper isn't in these records; reload the page")
@@ -300,6 +300,9 @@ def give(root: Path, choices: dict[str, str], machine: str, now: str | None = No
             continue
         docs = [doc_id, *(p.doc_id for p in inv.parts_of(doc_id) if p.doc_id != doc_id)]
         settled |= set(docs)
+        if not (docs := [d for d in docs if not inventory.is_deleted(root, d)]):
+            refused.append("this paper was deleted for good")
+            continue
         held = {d: who for d in docs if (who := owners.holder(d)) is not None}
         twice = [(d, p.parent.name, "") for d in held if picked and review.verified_path(root, to, d).exists()
                  for p in sorted((root / "verified").glob(f"*/{d}.json")) if p.parent.name != to]

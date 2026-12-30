@@ -52,10 +52,12 @@ def about(root: Path, profile: str, doc_id: str) -> dict:
     """What the page that asks shows. Raises UserError when the paper can't be deleted."""
     parts = _ready(root, profile, doc_id)
     rec = (not_mine.read(review.staging_path(root, profile, doc_id)) or {}).get("record") or {}
+    names = not_mine.household(root)
+    entered = [(names[who], e) for who in names if any(e := not_mine.entered_from(root, who, parts))]  # it may have been with somebody else before
     entry = inventory.Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id)
-    return {"profile": profile, "doc_id": doc_id, "me": not_mine.household(root).get(profile, profile), "parts": len(parts),
+    return {"profile": profile, "doc_id": doc_id, "me": names.get(profile, profile), "parts": len(parts),
             "doc_date": rec.get("doc_date"), "doc_type": rec.get("doc_type"), "filename": entry.name if entry and entry.path else "",
-            "entered": not_mine.entered_from(root, profile, parts)}
+            "entered": entered}
 
 
 @not_mine.one_at_a_time

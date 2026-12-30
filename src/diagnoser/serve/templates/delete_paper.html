@@ -27,10 +27,13 @@
     <li>Briefs you saved or handed over. They can show results from this paper, and whole pages of it.</li>
     <li>Possibilities that were recorded, when they name this paper.</li>
     <li>A health-record file you imported, if it holds the same results.</li>
+    <li>A test's name as the paper prints it, if you or Diagnoser matched it to a code. Other papers use it too.</li>
     <li>Diagnoser's log, with your decisions about this paper and when it was sent to the AI reader.</li>
     <li>Your backups, and the bin of Google Drive or another synced folder, until those are cleared.</li>
-    {% for name in entered.medicines %}<li>The medicine {{ name }}, which you entered from it. To take it back, use "That was a mistake" on the <a href="/medications?profile={{ profile }}">Medications page</a>.</li>{% endfor %}
-    {% for title in entered.issues %}<li>The issue {{ title }}, which you entered from it. To change or close it, open the <a href="/issues?profile={{ profile }}">Issues page</a>.</li>{% endfor %}
+    {% for person, list in entered %}
+    {% for name in list.medicines %}<li>{{ name }} on {{ person }}'s medicine list, entered from this paper. To take it back, use "That was a mistake" on the Medications page.</li>{% endfor %}
+    {% for title in list.issues %}<li>The issue {{ title }} on {{ person }}'s list, entered from this paper. You can change or close it on the Issues page.</li>{% endfor %}
+    {% endfor %}
   </ul>
   <form method="post" action="/review/{{ profile }}/{{ doc_id }}/delete">
     <p><label class="checkbox-row"><input type="checkbox" name="sure" value="1" required> I understand that this can't be undone.</label></p>

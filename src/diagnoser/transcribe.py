@@ -45,6 +45,7 @@ from diagnoser.contract import (
     AUTHOR_LINES, PROMPT, PROMPT_VERSION, TEXT_PROMPT, TEXT_PROMPT_VERSION, Extraction, TextExtraction, validate, validate_text,
 )
 from diagnoser.errors import UserError
+from diagnoser.inventory import is_deleted
 from diagnoser.paths import atomic_write_text
 
 DEFAULT_MODEL = "gemini-4-hydrogen"  # owner, 8 Dec 2026: both passes; a poor page is re-sent at a higher resolution
@@ -480,7 +481,10 @@ def _reject(staging_path: Path, staging: dict, slot: str, key: dict, reply, erro
 
 def _keep(staging_path: Path, staging: dict, slot: str, entry: dict, drop: str | None = None) -> None:
     """Add one transcript to the staging file as it is now: the owner may have saved a draft while Gemini read.
-    `staging`, as it was before the call, stands in only when the file can't be read any more."""
+    `staging`, as it was before the call, stands in only when the file can't be read any more. A paper that was deleted
+    for good meanwhile keeps nothing, not even a reply that was paid for."""
+    if staging_path.parent.parent.name == "staging" and is_deleted(staging_path.parents[2], staging_path.stem):
+        raise UserError("it was deleted for good while it was being read, so nothing of it was kept")
     try:
         now = json.loads(staging_path.read_text(encoding="utf-8")) if staging_path.exists() else {}
     except (OSError, ValueError):

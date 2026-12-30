@@ -101,7 +101,7 @@ from diagnoser import cultures, date_order, doclines, family, ideas, left_out, m
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, is_iso_day, read_event_date
 from diagnoser.errors import UserError
-from diagnoser.inventory import PERSONAL, Inventory, is_deleted, is_read, profile_of, read_original, root_owners, sha256_file
+from diagnoser.inventory import DELETED, PERSONAL, Inventory, is_deleted, is_read, profile_of, read_original, root_owners, sha256_file
 from diagnoser import ocr
 from diagnoser.checks import _norm, _same_value
 from diagnoser.measurements import split_pressure
@@ -576,7 +576,7 @@ def stage(
     checks = [*checks, *blanked]
     # Of the reading before this one, with where it was put then.
     for k in ("date_reads", "date_order", "unread_rows", "unread_lines", "unread_medicines", "allergy_lines", "unchecked_medicine_pages",
-              "checks_run", "waits_for", "wrong_person", whose_paper.FIELD, whose_paper.CHECKED, "not_mine"):
+              "checks_run", "waits_for", "wrong_person", whose_paper.FIELD, whose_paper.CHECKED, "not_mine", DELETED, "deleted_machine"):
         staging.pop(k, None)
     if extra.get("date_order") is None:
         extra.pop("date_order", None)
@@ -615,7 +615,9 @@ def stage(
 def _still_theirs(root: Path, doc_id: str, profile: str) -> None:
     """Refuse when the paper was given to someone else (on Inventory, or with "This paper isn't mine") while it was being
     read: whose it is was worked out at its turn, and a reading takes a while. A paper the inventory doesn't list, or that
-    is nobody's for certain, keeps the person it was read for."""
+    is nobody's for certain, keeps the person it was read for. Refuse too when it was deleted for good."""
+    if is_deleted(root, doc_id):
+        raise UserError(sending.DELETED_MEANWHILE)
     try:
         entry = Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id)
         now = profile_of(entry, root_owners(root)) if entry is not None else None

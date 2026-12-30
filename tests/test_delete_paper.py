@@ -6,10 +6,12 @@ import sqlite3
 
 import pytest
 
-from diagnoser import delete_paper, extract, inventory, not_mine, rebuild, review, setup_page
+from diagnoser import delete_paper, extract, inventory, not_mine, rebuild, review, sending, setup_page
 from diagnoser.errors import UserError
+from diagnoser.serve import sent
 from test_not_mine import _files, _rows, paper, two_parts  # noqa: F401 - fixtures
 from test_review import POST, _client, _form, rfx  # noqa: F401 - a fixture
+from test_sending import home  # noqa: F401 - a fixture
 
 VALUE = "Creatinine"  # printed on the paper, so it is in every copy of what was read
 
@@ -139,6 +141,88 @@ def test_one_cut_short_is_still_listed_and_can_be_finished(paper, monkeypatch): 
     assert [d["doc_id"] for d in review.dismissed_items(root)] == [doc]
     delete_paper.delete(root, "pa", doc, "desktop")
     assert _kept(paper) == [review.staging_path(root, "pa", doc)] and inventory.is_deleted(root, doc)
+
+
+@pytest.mark.asks_author
+@pytest.mark.parametrize("before", [False, True])
+def test_a_paper_deleted_while_it_is_being_read_keeps_nothing(home, before):  # noqa: F811
+    """Another part of its text was deleted, which marks this one too, while it was with the AI reader."""
+    root, doc = home.root, home.note
+    sending.set_authors(root, {doc: "provider"})
+    answer = home.fake.transcribe
+    marker = review.staging_path(root, "pb" if before else "pa", doc)  # it may be under somebody else
+
+    def meanwhile(request):
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps({"doc_id": doc, "profile": marker.parent.name, "status": "skipped", "record": {}, inventory.DELETED: "2026-12-30T12:00:00Z"}), encoding="utf-8")
+        return answer(request)
+
+    home.fake.transcribe = meanwhile
+    rep = home.run(doc)
+    assert (rep.staged, rep.skipped) == (0, {sending.DELETED_MEANWHILE: 1})
+    assert [p for d in ("staging", "verified") for p in (root / d).rglob(f"{doc}*")] == [marker]
+    assert inventory.is_deleted(root, doc) and "transcripts" not in json.loads(marker.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("holds", ["verified", "not_mine", "transcripts", "record"])
+def test_a_marker_that_holds_a_paper_again_can_be_reached(paper, holds):  # noqa: F811
+    """Two computers at once: one deleted the paper, and the other's save of it came through as well."""
+    root, doc = paper.data_root, paper.doc
+    checked = review.verified_path(root, "pa", doc).read_bytes()
+    not_mine.take_out(root, "pa", doc, "desktop")
+    out = _marker(paper)
+    delete_paper.delete(root, "pa", doc, "desktop")
+    if holds == "verified":
+        review.verified_path(root, "pa", doc).write_bytes(checked)
+        assert not inventory.is_deleted(root, doc)
+        not_mine.take_out(root, "pa", doc, "desktop")
+    else:
+        more = {holds: out[holds] if holds in out else {"1": {"reply": VALUE}}}
+        review.staging_path(root, "pa", doc).write_text(json.dumps(_marker(paper) | more), encoding="utf-8")
+    assert not inventory.is_deleted(root, doc) and [d["doc_id"] for d in review.dismissed_items(root)] == [doc]
+    delete_paper.delete(root, "pa", doc, "desktop")
+    assert inventory.is_deleted(root, doc) and VALUE not in json.dumps(_marker(paper))
+
+
+def test_a_new_part_can_be_given_when_an_older_one_was_deleted(paper, monkeypatch):  # noqa: F811
+    root, new = paper.data_root, "00000000000000bb"
+    not_mine.take_out(root, "pa", paper.doc, "desktop")
+    delete_paper.delete(root, "pa", paper.doc, "desktop")
+    path = root / "private" / "inventory.json"
+    inv = inventory.Inventory.load(path)
+    inv.entries[new] = dataclasses.replace(inv.entries[paper.doc], doc_id=new, profile=None)
+    path.write_text(inv.to_json(), encoding="utf-8")
+    monkeypatch.setattr(inventory.Inventory, "parts_of", lambda self, d: [self.entries[paper.doc], self.entries[new]])
+    assert not_mine.give(root, {new: "pb"}, "desktop").refused == ()
+    assert inventory.Inventory.load(path).entries[new].profile == "pb"
+    monkeypatch.undo()
+    assert not_mine.give(root, {paper.doc: "pb"}, "desktop").refused == ("this paper was deleted for good",)
+
+
+def test_what_was_sent_has_no_link_to_a_deleted_paper(paper):  # noqa: F811
+    root, doc = paper.data_root, paper.doc
+    inv = inventory.Inventory.load(root / "private" / "inventory.json")
+    not_mine.take_out(root, "pa", doc, "desktop")
+    assert sent._paper(root, inv, {}, {}, doc, "pa").href == "/review"
+    delete_paper.delete(root, "pa", doc, "desktop")
+    assert sent._paper(root, inv, {}, {}, doc, "pa").href == ""
+
+
+def test_an_old_dismissal_can_still_be_reached(paper):  # noqa: F811
+    root = paper.data_root
+    for i in range(30):
+        review.staging_path(root, "pa", f"{i:016x}").write_text(json.dumps({"status": "skipped", "record": {"doc_type": "other"}}), encoding="utf-8")
+    assert len(review.dismissed_items(root)) == 30
+
+
+def test_the_page_names_what_anybody_entered_from_it(paper, monkeypatch):  # noqa: F811
+    root, doc = paper.data_root, paper.doc
+    not_mine.take_out(root, "pa", doc, "desktop", to="pb")
+    not_mine.take_out(root, "pb", doc, "desktop")
+    monkeypatch.setattr(not_mine, "entered_from", lambda root, who, docs: not_mine.Entered(("Examplestatin",), ("Sore knee",)) if who == "pa" else not_mine.Entered())
+    said = _client(paper).get(f"/review/pb/{doc}/delete").text
+    name = not_mine.household(root)["pa"]
+    assert f"Examplestatin on {name}" in said and "Sore knee" in said
 
 
 def test_the_page_says_what_stays_and_asks_first(paper):  # noqa: F811
