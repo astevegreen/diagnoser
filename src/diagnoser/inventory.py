@@ -727,6 +727,7 @@ def is_read(data_root: Path, doc_id: str) -> bool:
     return False
 
 
+_HOLDS = ("record", "transcripts", "not_mine", "moved_from")  # what a staging file can hold of a paper
 DELETED = "deleted_at"  # in the staging file that is left of a paper deleted for good (`delete_paper`): when
 
 
@@ -734,7 +735,7 @@ def is_marker(staging: object) -> bool:
     """Whether a staging file is only what is left of a deleted paper. One that holds anything of a paper again (another
     computer's save won over the marker, say) is a paper like any other: it is listed, and can be deleted again."""
     return (isinstance(staging, dict) and bool(staging.get(DELETED)) and staging.get("status") == "skipped"
-            and not any(staging.get(k) for k in ("record", "transcripts", "not_mine", "moved_from")))
+            and not any(staging.get(k) for k in _HOLDS))
 
 
 def is_deleted(data_root: Path, doc_id: str) -> bool:
@@ -742,9 +743,13 @@ def is_deleted(data_root: Path, doc_id: str) -> bool:
     marked = False
     for path in (data_root / "staging").glob(f"*/{doc_id}.json"):
         try:
-            marked = marked or is_marker(json.loads(path.read_text(encoding="utf-8")))
+            staging = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        if is_marker(staging):
+            marked = True
+        elif isinstance(staging, dict) and any(staging.get(k) for k in _HOLDS):
+            return False  # another computer filed it under somebody else at the same moment
     return marked and not any((data_root / "verified").glob(f"*/{doc_id}.json"))
 
 

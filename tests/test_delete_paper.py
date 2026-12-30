@@ -164,7 +164,7 @@ def test_a_paper_deleted_while_it_is_being_read_keeps_nothing(home, before):  # 
     assert inventory.is_deleted(root, doc) and "transcripts" not in json.loads(marker.read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("holds", ["verified", "not_mine", "transcripts", "record"])
+@pytest.mark.parametrize("holds", ["verified", "not_mine", "transcripts", "record", "somebody else"])
 def test_a_marker_that_holds_a_paper_again_can_be_reached(paper, holds):  # noqa: F811
     """Two computers at once: one deleted the paper, and the other's save of it came through as well."""
     root, doc = paper.data_root, paper.doc
@@ -176,12 +176,16 @@ def test_a_marker_that_holds_a_paper_again_can_be_reached(paper, holds):  # noqa
         review.verified_path(root, "pa", doc).write_bytes(checked)
         assert not inventory.is_deleted(root, doc)
         not_mine.take_out(root, "pa", doc, "desktop")
+    elif holds == "somebody else":
+        other = review.staging_path(root, "pb", doc)
+        other.parent.mkdir(parents=True, exist_ok=True)
+        other.write_text(json.dumps(out | {"profile": "pb"}), encoding="utf-8")
     else:
         more = {holds: out[holds] if holds in out else {"1": {"reply": VALUE}}}
         review.staging_path(root, "pa", doc).write_text(json.dumps(_marker(paper) | more), encoding="utf-8")
     assert not inventory.is_deleted(root, doc) and [d["doc_id"] for d in review.dismissed_items(root)] == [doc]
     delete_paper.delete(root, "pa", doc, "desktop")
-    assert inventory.is_deleted(root, doc) and VALUE not in json.dumps(_marker(paper))
+    assert inventory.is_deleted(root, doc) and not any(VALUE in p.read_text(encoding="utf-8") for p in _kept(paper))
 
 
 def test_a_new_part_can_be_given_when_an_older_one_was_deleted(paper, monkeypatch):  # noqa: F811
