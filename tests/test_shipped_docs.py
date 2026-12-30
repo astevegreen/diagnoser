@@ -11,8 +11,8 @@ REPO = Path(__file__).resolve().parents[1]
 README, GUIDE = REPO / "README.md", REPO / "docs" / "setup-windows.md"
 
 # Today's faults (Dec 2026). They may only get fewer: never add one, and take one out when it is mended.
-ONLY_IN_THE_README = [" and diary entries"]  # words of the README's list that the setup guide leaves out
-LINKS_TO_UNSHIPPED = {("README.md", "PLAN.md")}
+ONLY_IN_THE_README: list[str] = []  # words of the README's list that the setup guide leaves out
+LINKS_TO_UNSHIPPED: set[tuple[str, str]] = set()
 
 
 def _lines(text: str, start: str, end: str, mark: str) -> list[str]:

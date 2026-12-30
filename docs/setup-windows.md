@@ -88,7 +88,7 @@ The page opens in Edge with invented people and records. Try the review screen, 
    - Markdown and text notes, Word files and saved web pages go to Gemini too, with the names on your privacy list masked, unless you run `extract --text-as-note` (or tick that box on the page), which keeps them on this machine unless you later press **Read results from this** and confirm. Spreadsheets you have mapped stay local. Your own writing and AI chats are treated more carefully, PDFs included: you say on the **Extract** page who wrote each file, more personal details are masked, and nothing goes until you have looked at what would be sent and approved it. In a scan or a photo nothing can be masked.
    - The names of drugs, supplements and their ingredients go to public US reference services when you run `import --refs` or press **Look up medication names**, and after you save a medicine if you turn on automatic lookup on **Medications** (off by default). No person is named.
    - If you use an AI coding agent on this folder, whatever it reads goes to its maker. Step 6 limits that. When it searches for studies with `diagnoser literature`, the search terms (such as a condition, an ingredient or a test) go to PubMed, with no name or date.
-   - Your data root holds transcripts, the log and the list of names to remove, as plain files. If you put it in Google Drive (step 4), Google stores them too, and phone entries (step 8), any ticked warning signs included, pass through Google Forms and stay in the Form's responses.
+   - Your data root holds transcripts, the log and the list of names to remove, as plain files. If you put it in Google Drive (step 4), Google stores them too, and phone entries (step 8), any ticked warning signs and diary entries included, pass through Google Forms and stay in the Form's responses.
    - Everything else stays on this machine.
 
 ## 4. Your data root and raw roots
@@ -205,7 +205,7 @@ These are guardrails against accidents, not a security boundary.
 
    When one works, `uv run diagnoser extract --all` does the rest. It sends Markdown and text notes, Word files and saved web pages to Gemini as well, not only scans; text costs little, but it is sent. Add `--text-as-note` to keep them on this machine. Pictures wait until you mark them as documents under **Pictures** on the Inventory page.
 
-5. On the page, **Review** shows each document beside what was read. Correct it and press Verify. Nothing counts until you have verified it.
+5. On the page, **Review** shows each document beside what was read. Correct it and press Verify. Nothing from these pages counts until you do, unless you turn on **Auto-read** (step 12).
 6. Build the cache that the trends and lists are drawn from. Run it again after each batch of reviews:
 
    ```powershell

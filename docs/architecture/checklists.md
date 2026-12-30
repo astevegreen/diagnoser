@@ -1,6 +1,6 @@
 # When you add X, also check Y
 
-For whoever changes the code, a person or an AI. Each list names the places that are easy to miss, and why it matters. The rules behind them are in [ARCHITECTURE.md](../../ARCHITECTURE.md).
+For whoever changes the code, a person or an AI. Each list names the places that are easy to miss, and why it matters. The rules behind them are in [ARCHITECTURE.md](../../ARCHITECTURE.md), and those for one part of the app in [areas.md](areas.md).
 
 - Paths are under `src/diagnoser/` unless they start with `tests/`, `docs/` or `tools/`.
 - **No test** means that nothing fails if you forget, so check it by hand and say so in the pull request.
