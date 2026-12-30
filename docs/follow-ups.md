@@ -506,13 +506,11 @@ The owner chose one shared base with the bowel and headache diaries first (optio
 
 `ARCHITECTURE.md` marks each place where the code doesn't meet a rule yet with *Today*. The plan was agreed with Antigravity over agent-bridge.
 
-- [ ] **Delete Diagnoser's copy of a paper for good.** Decided 27 Dec 2026, the owner: hide by default, plus a buried, confirmed "Delete Diagnoser's copy for good" that deletes the paper's files in `staging/` and `verified/`, leaves `events/` as it is, and says plainly what stays outside Diagnoser. To settle when it is built, because the two folders aren't the only places inside Diagnoser that hold the paper:
-  - saved briefs in `exports/` can hold its pages, recorded possibilities in `differentials/` can hold its results, and a portal file is kept whole in `imports/`: delete these too, or name them on the page;
-  - the database holds its rows until the next update, and the log keeps what was typed about it;
-  - a paper that was taken out or moved keeps the first person's files whole, in their own staging file (`not_mine`) and in the other person's (`moved_from`), and more than one deep after several moves;
-  - its file is still in the person's folder, so the app must not offer to read it again;
-  - backups, the original file and the synced folder's own bin are outside, and the page says so.
-- [ ] **Owner: fix names and formats before 1.0?** It is the cheapest time, since nobody else has records yet: the `verified/` folder, which also holds accepted papers; finding a row by its position when it has no key (`rowkey.py`); the order of `LATER`. Each needs a check of its own. Options: 1. (recommended) list what each would cost, then choose; 2. leave them.
+- [ ] **Delete Diagnoser's copy of a paper for good.** What goes and what stays was settled on 30 Dec 2026: [decisions 17 and 18](decisions/README.md). For whoever builds it:
+  - the copies kept when a paper was taken out or moved are in its own staging file (`not_mine`) and in the other person's (`moved_from`), and more than one deep after several moves;
+  - its file is still in the person's folder, so the marker has to stop the app from offering it again;
+  - the words on the page need the owner's OK.
+- [ ] **Stop finding a row by its place,** just before the owner's final import ([decision 19](decisions/README.md)): `rowkey.Resolver`, `rowdrop.dropped_by_position` and `review.decision_rows` still take an entry without a `row_key`.
 - [ ] **A lab's name can pass for the person's own words about an allergy.** `auto_read_allowed` and `row_rejected` keep the lab's name (`lab_key`) and the model's, and `allergy_log._said` reads both, so a lab named "... Allergy ..." could hold back "No known allergies". Leave the two fields out in `_NOT_WORDS`, then move `auto_read_allowed` from `TAKEN_FOR_THEIRS` to `ONLY_A_KEY` in `tests/test_event_kinds.py`.
-- [ ] **A copy of the records that anyone can open,** before 1.0 (ARCHITECTURE 1.6).
+- [ ] **A copy of the records that anyone can open,** before 1.0 (ARCHITECTURE 1.6): a page for any browser, plus spreadsheets ([decision 20](decisions/README.md)). The words on the page need the owner's OK.
 - [ ] **Two changes the agents' warning doesn't see** (ARCHITECTURE 4.4): a new inventory run, which changes only the counts of papers, and a switch of Auto-read, until the next update.
