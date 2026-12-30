@@ -304,6 +304,7 @@ def test_a_failed_shared_write_does_not_fail_the_backup(fx, machine_a, usb, monk
     assert backup.last_status(ctx)["source"] == "machine"  # the per-machine record still holds it
 
 
+@pytest.mark.plants_files
 def test_a_drive_conflict_copy_of_the_shared_file_warns_with_advice(fx, machine_a):
     (fx.data_root / "private" / "backup_state (1).json").write_text("{}", encoding="utf-8")
     (fx.data_root / "private" / "inventory (1).json").write_text("{}", encoding="utf-8")

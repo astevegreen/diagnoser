@@ -1027,15 +1027,8 @@ Owner decisions, none urgent:
   - its file is still in the person's folder, so the app must not offer to read it again;
   - backups, the original file and the synced folder's own bin are outside, and the page says so.
 - [ ] **Owner: fix names and formats before 1.0?** It is the cheapest time, since nobody else has records yet: the `verified/` folder, which also holds accepted papers; finding a row by its position when it has no key (`rowkey.py`); the order of `LATER`. Each needs a check of its own. Options: 1. (recommended) list what each would cost, then choose; 2. leave them.
-- [ ] **Structural tests,** in a pull request of their own:
-  - after every test that uses the `fx` data folder, `check_layout` finds nothing unexpected, with a marker for the tests that plant files (28 on 27 Dec 2026);
-  - every module that reads results is listed as showing trust, and tried with a row of each state, or as not needing to, with the reason;
-  - every table in `records.RECORD_COLUMNS` is classified for agents, row identity, search and withholding;
-  - no new import cycle and no new import of `serve/` from below it, imports inside functions included, and `diagnoser/__init__.py` stays light;
-  - the README and the setup guide list the same things leaving the computer, and no shipped page links to one that isn't shipped (`README.md` links to `PLAN.md`);
-  - every event kind is in one list: whether it holds typed text, what agents may see, and who reads it. With it, an unknown kind could be reported (ARCHITECTURE 6.3).
 - [ ] **Tidying,** in a pull request of its own: mark `PLAN.md` as history and keep it, move its lasting rules out, archive the finished items of this file, and correct three small faults (the diary line in `docs/setup-windows.md` section 3; "Nothing counts until you have verified it" there, which auto-read makes untrue; the M0 and M1.0 lines in `AGENTS.md` and `CLAUDE.md`).
-- [ ] **Show how an imported value arrived** (ARCHITECTURE 3.1). Pages print it with no mark, like one a person checked.
+- [ ] **Show how an imported value arrived** (ARCHITECTURE 3.1). Pages print it with no mark, like one a person checked. The Duplicates page shows no mark on any value (`NO_MARK_YET` in `tests/test_results_say_who_checked.py`).
 - [ ] **Say when the database is behind in `query` and `doc`** (ARCHITECTURE 4.4).
 - [ ] **Titles and addresses that hold a health word** (ARCHITECTURE 5.7): charts, diaries, a saved home reading and the gut microbiome page.
 - [ ] **Check a medicine's name against the privacy list when it is sent** (ARCHITECTURE 5.2). Saving one already refuses a listed name (`medications._refuse_identifiers`), but a name listed later isn't checked again before a lookup.

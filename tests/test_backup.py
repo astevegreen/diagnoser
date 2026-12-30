@@ -310,6 +310,7 @@ def test_backup_refuses_a_destination_inside_the_data(keyed):
 
 # Written out, not read from layout.BACKED_UP, so that dropping a folder there fails here.
 @pytest.mark.parametrize("folder", ["private", "staging", "verified", "events", "differentials", "imports", "inbox", "exports", "mappings"])
+@pytest.mark.plants_files
 def test_every_managed_folder_is_in_the_archive(fx, folder):
     planted = fx.data_root / folder / "sub" / "x.bin"
     planted.parent.mkdir(parents=True, exist_ok=True)
@@ -333,6 +334,7 @@ def test_an_unreachable_raw_root_refuses(keyed, tmp_path):
 
 
 @pytest.mark.parametrize("where", ["raw", "data"])
+@pytest.mark.plants_files
 def test_a_folder_that_cant_be_read_refuses(keyed, tmp_path, monkeypatch, where):
     from diagnoser import backup
 
@@ -355,6 +357,7 @@ def test_a_folder_that_cant_be_read_refuses(keyed, tmp_path, monkeypatch, where)
     assert "Quillon" not in message and str(fx.base) not in message
 
 
+@pytest.mark.plants_files
 def test_a_failing_layout_refuses(keyed, tmp_path):
     fx, cfg, _ = keyed
     (fx.data_root / "Quillon notes.txt").write_text("x", encoding="utf-8")
@@ -548,6 +551,7 @@ def test_a_drive_conflict_copy_of_the_lock_or_form_file_warns_and_backup_proceed
     assert (fx.data_root / "locks" / "verify (1).lock").exists()
 
 
+@pytest.mark.plants_files
 def test_a_conflict_copy_of_another_shared_file_still_refuses_backup(keyed, tmp_path):
     fx, cfg, _ = keyed
     (fx.data_root / "private" / "inventory (1).json").write_text("{}", encoding="utf-8")

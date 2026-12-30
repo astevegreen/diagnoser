@@ -53,6 +53,7 @@ addopts = "-q"
 tmp_path_retention_policy = "failed"
 markers = [
     "asks_author: keep the rule that a file without an author is never sent, which tests/conftest.py otherwise answers for each file",
+    "plants_files: leaves a file in the data folder that layout.py doesn't know, on purpose; any other test that does fails",
     "real_disk_flush: keep the disk flushes that tests/conftest.py otherwise turns off",
     "slow: runs a real program (Edge, RapidOCR, a Python process) for seconds; under -n these run last",
 ]

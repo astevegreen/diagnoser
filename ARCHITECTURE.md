@@ -67,6 +67,7 @@ Being a medical device is a non-goal. Whether these limits are enough once the a
 *Today:*
 - only lab results and measurements carry a state;
 - an imported value prints with no mark, just like a verified one;
+- the Duplicates page shows no mark on any value;
 - the `verified/` folder and the status `verified` also hold accepted values.
 
 **3.2 Verified means that it matches the paper.** It doesn't mean that the paper is right, or that a clinician agrees.
@@ -143,7 +144,7 @@ All in `src/diagnoser/`. Each layer may use the ones above it in this table.
 | What comes out | The brief, charts, evidence for an AI, agents' queries | `brief`, `trends`, `evidence`, `query`, `differential_record` |
 | The page and commands | What people and agents use | `serve/`, `setup_page`, `cli`, `doctor`, `backup` |
 
-**7.1 New code points one way.** A layer doesn't import one below it in the table, not even inside a function. *Today* older code does: three groups of modules import each other in a circle (74, 32 and 3 modules), held apart by imports inside functions. `inventory` also takes a class from `serve/`. Don't add to these.
+**7.1 New code points one way.** A layer doesn't import one below it in the table, not even inside a function. *Today* older code does: three groups of modules import each other in a circle (74, 32 and 3 modules), held apart by imports inside functions. `inventory` also takes a class from `serve/`. Don't add to these: `tests/test_import_direction.py` lists them, and the list may only get shorter.
 
 **7.2 `diagnoser/__init__.py` stays light.** The guard loads it each time an agent uses a tool.
 
@@ -159,19 +160,19 @@ Tests are in `tests/`. "Part" means that a test covers some of the rule, and rev
 | 2.2, 2.3 Unknown, and no false calm | Part: `test_brief_unread_papers.py`, `test_upkeep.py`, `test_flare.py` |
 | 2.4, 2.6 The person decides, and attention | Review only |
 | 2.5 Medical rules start off | `test_safety_rules.py`, `test_flare.py`, `test_ranges_page.py` |
-| 3.1, 3.4 Trust | Part: `test_not_checked_rows.py`, `test_trust.py`, `test_trust_consumers.py`. A new page that forgets the mark fails nothing |
+| 3.1, 3.4 Trust | `test_results_say_who_checked.py`: each module that reads results is tried with a row of each state, or listed with the reason it isn't. Also `test_not_checked_rows.py`, `test_trust.py`, `test_trust_consumers.py` |
 | 3.2, 3.3 Meaning and source | Review only |
 | 3.5 Originals | Review only |
 | 4.1, 4.2 Files and rebuild | `test_rebuild.py`, `test_restore.py` |
 | 4.3 Same reading of the log | `test_rebuild.py`, `test_phone_two_machines.py`, `test_event_partial_line.py` |
 | 4.4 Database behind | Part: `test_evidence.py`, `test_brief.py`, `test_search.py` |
-| 4.5 Decisions stay with their row | `test_rowkey.py`, `test_measurements.py`. The order of `LATER`: review only |
+| 4.5 Decisions stay with their row | `test_rowkey.py`, `test_measurements.py`; the order of `LATER`: `test_record_tables.py` |
 | 4.6 Only added to | Review only |
-| 4.7 Known files | `test_layout.py`, `test_rebuild.py` |
-| 5.1 What leaves | Review only |
+| 4.7 Known files | `test_layout.py`, `test_rebuild.py`, and `tests/conftest.py` after every test that uses the invented data folder |
+| 5.1 What leaves | Part: `test_shipped_docs.py`, that the two lists agree. That nothing else leaves: review |
 | 5.2 Gemini and lookups | Part: `test_contract.py`, `test_sending.py`, `test_rxnorm.py`, `test_labels.py`, `test_dsld.py`, `test_literature.py` |
-| 5.3 Agents' copy | `test_query.py`, `test_leaks.py` |
-| 5.4 No trace | `test_diaries.py`, `test_measurements.py`, `test_set_range_agents.py` |
+| 5.3 Agents' copy | `test_query.py`, `test_leaks.py`, and what agents may see of each table and each kind of log entry: `test_record_tables.py`, `test_event_kinds.py` |
+| 5.4 No trace | `test_diaries.py`, `test_measurements.py`, `test_set_range_agents.py`, `test_event_kinds.py` |
 | 5.5 No owner-only command | `test_cli.py` |
 | 5.6 The local page | `test_serve.py` |
 | 5.7 No health words | Part: `test_search.py`, for searches only |
@@ -180,4 +181,5 @@ Tests are in `tests/`. "Part" means that a test covers some of the rule, and rev
 | 6.2 Cut-short writes | `test_event_partial_line.py`, `test_backup.py` |
 | 6.3, 6.4 Versions | Part: `test_version_skew.py`, `test_backup_page.py` |
 | 6.5 Local days | `test_local_days.py` |
-| 7.1, 7.2 Direction, and staying light | Review only |
+| 7.1 Direction | Part: `test_import_direction.py`, for new circles and for importing `serve/` from below it. The order of the other layers: review |
+| 7.2 Staying light | `test_import_direction.py` |

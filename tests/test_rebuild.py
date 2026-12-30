@@ -28,6 +28,7 @@ def test_two_rebuilds_give_identical_dump_hashes(fx, no_network):
     assert dump_hash(fx.ctx.cache_db) == first
 
 
+@pytest.mark.plants_files
 def test_rebuild_refuses_a_failing_layout(fx):
     (fx.data_root / "private" / "profiles (conflict).toml").write_text("", encoding="utf-8")
     with pytest.raises(UserError):
