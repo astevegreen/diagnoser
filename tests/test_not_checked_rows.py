@@ -507,8 +507,8 @@ def _lines(page: str) -> list[str]:
     return [" ".join(re.sub(r"<[^>]+>", " ", x).split()) for x in found]
 
 
-def test_a_result_with_no_warning_is_one_line_that_says_all_that_was_read(fx):
-    """Verify counts these rows as checked, so nothing that was read may be only in the closed boxes."""
+def test_a_result_with_no_warning_is_one_line_that_says_all_its_boxes_hold(fx):
+    """Verify counts these rows as checked, so nothing in the closed boxes may be missing from the line."""
     root = fx.data_root
     odd = {"page": 1, "name": "Femoral neck", "value_raw": "-1.2", "unit_raw": "T-score", "site": "Left hip", "method": "DXA", "measured_at": "2026-03-14",
            "ref_text": "above -1.0", "flag": "L", "section": "Bone density", "kind": "bone_density", "setting": "home", "position": "supine"}
@@ -518,11 +518,11 @@ def test_a_result_with_no_warning_is_one_line_that_says_all_that_was_read(fx):
     _state, c = _client(fx)
     page = c.get(f"/review/pa/{DOC}").text
     said = _lines(page)
+    words = {"bone_density": "Bone density", "home": "Home"}  # what the boxes say, not the stored code
     assert len(said) == 3 and "Glucose" in said[0] and "92.0" in said[0]
     for row, line in zip([*model["labs"], *model["others"][0]["rows"]], said):
-        table = "lab_results" if "analyte_raw" in row["values"] else "measurements"
         for f, v in row["values"].items():
-            assert not v or (review.day_words(v) if f in ("collected_at", "measured_at") else review.shown(table, f, v)) in line, (f, v, line)
+            assert not v or (review.day_words(v) if f in ("collected_at", "measured_at") else words.get(v, v)) in line, (f, v, line)
     assert _Page(page).form["lab-0-value_raw"] == "92.0"  # its boxes are there, closed, and are posted
 
 
@@ -530,7 +530,7 @@ def test_a_line_says_which_parts_the_reading_left_empty(fx):
     _staged(fx.data_root, lab_results=[_lab("Glucose", 92.0) | {"unit_raw": None, "ref_text": None, "flag": None}])
     _state, c = _client(fx)
     (line,) = _lines(c.get(f"/review/pa/{DOC}").text)
-    assert "no unit" in line and "Range none" in line and "Flag none" in line
+    assert "no unit read" in line and "Range none read" in line and "Flag none read" in line
 
 
 def test_a_doubtful_dropped_or_nameless_row_keeps_its_boxes(fx):

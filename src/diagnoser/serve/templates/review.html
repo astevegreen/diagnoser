@@ -225,11 +225,11 @@
       {% macro line_of(row, day) %}
         {% set line = row.line %}
         <summary class="result-line">
-          <span class="result-top"><strong class="result-name">{{ line.name }}</strong> <strong>{{ line.value }}{% if line.unit %} {{ line.unit }}{% endif %}</strong>{% if not line.unit %} <span class="muted">no unit</span>{% endif %} <span class="result-change">Change</span></span>
+          <span class="result-top"><strong class="result-name">{{ line.name }}</strong> <strong>{{ line.value }}{% if line.unit %} {{ line.unit }}{% endif %}</strong>{% if not line.unit %} <span class="muted">no unit read</span>{% endif %} <span class="result-change">Change</span></span>
           <span class="result-rest"><span class="muted">Row {{ row.i + 1 }}{% if row.place %}, {{ row.place }}{% endif %}</span>
-            <span><span class="muted">Range</span> {{ line.range or "none" }}</span>
-            <span><span class="muted">Flag</span> {{ line.flag or "none" }}</span>
-            <span><span class="muted">{{ day }}</span> {{ line.day or "no date" }}{% if row.date_read %} <span class="muted">from {{ row.date_read }}{{ row.date_how }}</span>{% endif %}{% if row.date_from_doc %} <span class="muted">(document's date)</span>{% endif %}</span>
+            <span><span class="muted">Range</span> {{ line.range or "none read" }}</span>
+            <span><span class="muted">Flag</span> {{ line.flag or "none read" }}</span>
+            <span><span class="muted">{{ day }}</span> {{ line.day or "none read" }}{% if row.date_read %} <span class="muted">from {{ row.date_read }}{{ row.date_how }}</span>{% endif %}{% if row.date_from_doc %} <span class="muted">(document's date)</span>{% endif %}</span>
             {% for label, value in line.more %}<span><span class="muted">{{ label }}</span> {{ value }}</span>
             {% endfor %}</span>
         </summary>

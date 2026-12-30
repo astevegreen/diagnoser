@@ -463,6 +463,7 @@ Wanted by several testers, for the owner to pick from (scope):
   - [ ] **A card long enough to run onto a second printed page** was never looked at (technical).
 - [x] **A quicker way to check a pile of papers.** One tester had 14, checked one and gave up. 43 results are 43 blocks of boxes. Built: a result with no warning is two short lines on Review, and its boxes open with Change. Each paper is still checked and verified on its own.
   - [ ] **Check in the next playtest round** that people compare the lines with the paper, and don't only press Verify.
+  - [ ] **Try Change with a screen reader** (technical). Pressing it hides the line that had the focus. In Edge's engine, Tab then goes to the first box.
 - [ ] **Delete a paper and everything made from it.**
 - [ ] **A diary by the clock** (a later step of the shared diaries, below), with meals, sleep, fever and how the tablets are working; clock times and half tablets that are more than typed words.
 - [ ] **Reminders** on the right day, and a due date worked out from "in six months".
