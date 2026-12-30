@@ -1,6 +1,7 @@
 """The record "What was sent" (sent_papers.py, serve/sent.py): written before each request, on synthetic data only."""
 
 import json
+import re
 import sqlite3
 from html import unescape
 from types import SimpleNamespace
@@ -249,6 +250,14 @@ def test_demo_mode_says_its_sendings_are_made_up(home):
 
 
 def test_nothing_else_in_the_app_sends_a_paper():
-    """Every reading goes through `extract._ask`, which writes it down; what else calls Gemini sends invented pages."""
-    source = (inventory.Path(extract.__file__)).read_text(encoding="utf-8")
-    assert source.count("before=") == 1 and "transcriber.transcribe(probe_request())" in source
+    """Every reading goes through `extract._ask`, which writes it down; what else calls Gemini sends invented pages.
+    A new call fails here: give its request to `_ask` first, then add it."""
+    calls = [(p.name, line.strip()) for p in sorted(inventory.Path(extract.__file__).parent.rglob("*.py"))
+             for line in p.read_text(encoding="utf-8").splitlines() if re.search(r"(?<!def )transcribe_cached\(|\.transcribe\(", line)]
+    kept = [line for name, line in calls if name == "extract.py" and "transcribe_cached(" in line]
+    assert len(kept) == 4, kept
+    assert [c for c in calls if c[1] not in kept] == [
+        ("extract.py", "transcriber.transcribe(probe_request())"),
+        ("reading_testset.py", "reply = reader.transcribe(request)"),
+        ("transcribe.py", "reply = transcriber.transcribe(request)"),
+    ]

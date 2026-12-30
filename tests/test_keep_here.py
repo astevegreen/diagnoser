@@ -239,6 +239,49 @@ def test_a_new_copy_of_a_kept_paper_is_kept(home):
     assert new.kept_as_note
 
 
+def test_the_next_file_in_a_place_kept_apart_is_kept_too(home):
+    """A monthly export: the owner said that each is a paper of its own, and keeps this one here."""
+    first = home.key("digital")
+    _resave(home.fx, "digital")
+    rescan(home)
+    (second,) = [e.doc_id for e in inventory.Inventory.load(home.root / "private" / "inventory.json").entries.values() if e.new_copy_of == first]
+    assert inventory.set_kept_apart(home.root, second, True) and keep(home, second) == 1
+    _resave(home.fx, "digital")
+    now = inventory.scan(home.fx.cfg).inventory.entries.values()  # the scan by itself, before `write` looks again
+    (third,) = [e for e in now if e.kept_apart and e.doc_id != second]
+    assert third.kept_as_note
+
+
+def kept_while_it_scans(home, monkeypatch, *docs):
+    """`rescan`, with the papers kept on the page after the scan read the inventory and before it saves."""
+    write = inventory.write
+    monkeypatch.setattr(inventory, "write", lambda cfg, inv: (keep(home, *docs), write(cfg, inv))[1])
+    rescan(home)
+
+
+def test_a_new_copy_found_while_its_paper_is_being_kept_is_kept(home, monkeypatch):
+    doc_id = home.key("digital")
+    sending.set_authors(home.root, {doc_id: "provider"})
+    _resave(home.fx, "digital")
+    kept_while_it_scans(home, monkeypatch, doc_id)
+    (new,) = [e for e in inventory.Inventory.load(home.root / "private" / "inventory.json").entries.values() if e.new_copy_of == doc_id]
+    assert new.kept_as_note
+
+
+@pytest.mark.parametrize("was", [35, 5])  # in parts already, or one document until now
+def test_the_parts_a_text_gets_while_it_is_being_kept_are_kept(long, monkeypatch, was):
+    save(long, chat(was))
+    now = inventory.Inventory.load(long.root / "private" / "inventory.json").entries.values()
+    ids = [e.doc_id for e in now if not e.missing and e.path.endswith("chat.md")]
+    sending.set_authors(long.root, dict.fromkeys(ids, "provider"))
+    e = long.entry(ids[0])
+    sending.set_folder_author(long.root, e.root, inventory.folder_of(e.path), "provider")
+    save(long, chat(60), scan=False)
+    kept_while_it_scans(long, monkeypatch, *ids)
+    later = parts(long)
+    assert len(later) > len(ids) and all(p.kept_as_note for p in later)
+
+
 # ---- the pages ----------------------------------------------------------------------------------------------------
 
 
@@ -310,6 +353,28 @@ def test_read_results_says_it_was_kept_here_and_then_sends_it(home, monkeypatch,
     assert (r.status_code, snap) == (422, None) and home.fake.calls == [] and home.entry(doc_id).kept_as_note
     _, snap = read_it(home, c, url, monkeypatch)
     assert snap["status"] == "completed" and len(home.fake.calls) >= 1 and not home.entry(doc_id).kept_as_note
+
+
+@pytest.mark.parametrize("which", ["scan", "digital"])
+def test_read_results_never_promises_that_nothing_is_sent_for_a_scan(home, which):
+    """The first look's reply is here, but a page that scanned badly can still need its second."""
+    doc_id = home.key(which)
+    sending.set_authors(home.root, {doc_id: "provider"})
+    answer = home.fake.transcribe
+    if which == "scan":  # kept between its two looks
+        home.fake.transcribe = lambda request: (answer(request), keep(home, doc_id))[0]
+        home.run(doc_id)
+    else:
+        home.run(doc_id)
+        path = home.root / "staging" / "pa" / f"{doc_id}.json"
+        kept = {"transcripts": json.loads(path.read_text(encoding="utf-8"))["transcripts"]}
+        path.write_text(json.dumps(kept), encoding="utf-8")
+        assert keep(home, doc_id) == 1
+    home.run(doc_id, engine=Words())
+    page = unescape(home.client().get(f"/review/pa/{doc_id}/results").text)
+    assert "the reply that is already here" in page
+    assert ("nothing is sent" in page) == (which == "digital")
+    assert ("a page that scanned badly may be sent to Google's Gemini a second time" in page) == (which == "scan")
 
 
 def test_reviews_own_answer_to_who_wrote_it_doesnt_lift_it(home):

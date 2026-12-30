@@ -87,7 +87,7 @@
           <tr>
             <td>{{ file_name(r) }}</td>
             <td><select name="author-{{ r.doc_id }}" aria-label="Who wrote {{ r.name }}">{{ author_options("", "Same as the answer above") }}</select></td>
-            <td><label class="checkbox-row"><input type="checkbox" name="keep-{{ r.doc_id }}" value="1"> Keep on this computer<span class="visually-hidden">: {{ r.name }}</span></label></td>
+            <td><label class="checkbox-row"><input type="checkbox" name="keep-{{ r.doc_id }}" value="1" aria-label="Keep on this computer: {{ r.name }}"> Keep on this computer</label></td>
           </tr>
           {% endfor %}
         </table>

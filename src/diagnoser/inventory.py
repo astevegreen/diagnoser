@@ -703,8 +703,8 @@ def _flag_new_copies(
             e.kept_apart = found[0]
         elif found:
             e.new_copy_of = found[0]
-            if entries[found[0]].kept_as_note:  # the paper saved again, which the owner keeps here
-                e.sending = KEEP_NOTE
+        if any(entries[d].kept_as_note for d in found):  # what the owner keeps here stays here when it is saved again
+            e.sending = KEEP_NOTE
 
 
 def _has_record(path: Path) -> bool:
@@ -789,8 +789,14 @@ def write(cfg: MachineConfig, inv: Inventory) -> None:
     for doc_id, e in inv.entries.items():
         if doc_id not in current.entries:
             _apply_folder_author(e, current.folder_authors)
-            if (before := current.entries.get(e.new_copy_of or "")) is not None and before.kept_as_note:  # kept here while the scan ran
+            if (before := current.entries.get(e.new_copy_of or e.kept_apart or "")) is not None and before.kept_as_note:  # kept here while the scan ran
                 e.sending = KEEP_NOTE
+    for text in inv.long_texts.values():  # and the parts that a text kept here meanwhile got in this scan, as `long_texts._take_in` does
+        parts = [inv.entries[d] for d, _, _ in text.parts if d in inv.entries]
+        held = {p.kept_as_note for p in parts if p.doc_id in current.entries or p.sending}
+        for p in parts:
+            if p.doc_id not in current.entries and (held == {True} or True in held and p.author not in PERSONAL):
+                p.sending = KEEP_NOTE
     atomic_write_text(path, inv.to_json())
 
 
