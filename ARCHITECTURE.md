@@ -87,7 +87,7 @@ Being a medical device is a non-goal. Whether these limits are enough once the a
 
 **4.3 Pages that read the log directly must agree with a rebuild** on the order of entries, on a phone answer that arrived twice, and on a line cut off while it was being written. Use `events.read`, never a reader of your own.
 
-**4.4 Everything that reads the database says what it does when the database is behind the files.** It refuses, warns, or adds the newer entries itself. The brief and the evidence for an AI refuse. *Today* the agents' `query` and `doc` commands say nothing.
+**4.4 Everything that reads the database says what it does when the database is behind the files.** It refuses, warns, or adds the newer entries itself. The brief and the evidence for an AI refuse. The agents' `query` and `doc` commands answer, with a warning beside the answer.
 
 **4.5 A decision stays with its row.** A row is named by what it says (`rowkey.py`), and each correction records what the row became. The list `rowkey.LATER` only grows at its end, or older decisions lose their rows.
 
@@ -99,7 +99,7 @@ Being a medical device is a non-goal. Whether these limits are enough once the a
 
 **5.1 Nothing leaves the computer unless the person was told.** The full list is in the [setup guide, section 3](docs/setup-windows.md#3-before-your-own-records). The README has the same list.
 
-**5.2 Gemini only transcribes, and is the only service that receives pages.** A person's own notes are masked, shown first and sent only once approved. A picture can't be masked, and the page says so. Lookups send the name of a medicine or the terms of a search, and no person's name or date. Saving a medicine refuses anything on the privacy list. *Today* nothing checks again when the name is sent, so a name added to that list later could still go.
+**5.2 Gemini only transcribes, and is the only service that receives pages.** A person's own notes are masked, shown first and sent only once approved. A picture can't be masked, and the page says so. Lookups send the name of a medicine or the terms of a search, and no person's name or date. Saving a medicine refuses anything on the privacy list, and a lookup checks its name again before it is sent.
 
 **5.3 AI agents read a cleaned copy, never the records themselves.** They get the tables and columns in `query.READABLE`, with names masked. The commands they may run on real records are in [AGENTS.md](AGENTS.md).
 
@@ -166,12 +166,12 @@ Tests are in `tests/`. "Part" means that a test covers some of the rule, and rev
 | 3.5 Originals | Review only |
 | 4.1, 4.2 Files and rebuild | `test_rebuild.py`, `test_restore.py` |
 | 4.3 Same reading of the log | `test_rebuild.py`, `test_phone_two_machines.py`, `test_event_partial_line.py` |
-| 4.4 Database behind | Part: `test_evidence.py`, `test_brief.py`, `test_search.py` |
+| 4.4 Database behind | Part: `test_evidence.py`, `test_brief.py`, `test_search.py`, `test_agents_told_behind.py` |
 | 4.5 Decisions stay with their row | `test_rowkey.py`, `test_measurements.py`; the order of `LATER`: `test_record_tables.py` |
 | 4.6 Only added to | Review only |
 | 4.7 Known files | `test_layout.py`, `test_rebuild.py`, and `tests/conftest.py` after every test that uses the invented data folder |
 | 5.1 What leaves | Part: `test_shipped_docs.py`, that the two lists agree. That nothing else leaves: review |
-| 5.2 Gemini and lookups | Part: `test_contract.py`, `test_sending.py`, `test_rxnorm.py`, `test_labels.py`, `test_dsld.py`, `test_literature.py` |
+| 5.2 Gemini and lookups | Part: `test_contract.py`, `test_sending.py`, `test_rxnorm.py`, `test_labels.py`, `test_dsld.py`, `test_literature.py`, `test_lookup_names_checked.py` |
 | 5.3 Agents' copy | `test_query.py`, `test_leaks.py`, and what agents may see of each table and each kind of log entry: `test_record_tables.py`, `test_event_kinds.py` |
 | 5.4 No trace | `test_diaries.py`, `test_measurements.py`, `test_set_range_agents.py`, `test_event_kinds.py` |
 | 5.5 No owner-only command | `test_cli.py` |

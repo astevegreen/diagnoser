@@ -45,6 +45,8 @@ every table and column, and its comments say what is left out; a column left out
   letter's doubt, never as a finding.
 - **Medications:** `record_med_mentions` says what documents name, and its `context` how (`stopped`, `allergy`): quote it. The owner's own list isn't readable by name here;
   point to the Medications page.
+- **"the database is behind the files"** (or nothing could tell) means the newest entries or papers may be missing. Say so with the answer, and never
+  give "not found" without it.
 - **"more not shown"** after the rows means the answer may be in the rest: narrow the SELECT and run it again.
 - **A typed home reading** (`home_readings`) has no document: cite it as "typed by you" with its date.
 

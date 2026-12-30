@@ -34,6 +34,7 @@ from urllib.parse import urlsplit
 
 from diagnoser.paths import atomic_write_text
 from diagnoser.rxnorm import fold, no_match_expired
+from diagnoser.scrub import NOT_SENT, sendable
 
 BASE_URL = "https://api.ods.od.nih.gov/dsld/v9"
 CACHE = "dsld"
@@ -163,9 +164,11 @@ def pending_names(root: Path) -> list[str]:
 
 
 def refresh(root: Path, client: Supplements, names: list[str], limit: int = MAX_PER_RUN, pause: float = PAUSE) -> dict[str, int]:
-    """Look up names the cache lacks; returns counts (fetched, missing, failed, left)."""
-    n = {"fetched": 0, "missing": 0, "failed": 0, "left": 0}
-    todo = list(dict.fromkeys(name for name in names if cached(root, name) is None))
+    """Look up names the cache lacks; returns counts (fetched, missing, failed, left, not_sent)."""
+    n = {"fetched": 0, "missing": 0, "failed": 0, "left": 0, "not_sent": 0}
+    wanted = list(dict.fromkeys(name for name in names if cached(root, name) is None))
+    todo = sendable(root, wanted)
+    n["not_sent"] = len(wanted) - len(todo)
     for i, name in enumerate(todo):
         if i >= limit:
             n["left"] = len(todo) - limit
@@ -185,6 +188,8 @@ def summary(n: dict[str, int]) -> str:
     line = f"Supplements: {n['fetched']} found in DSLD, {n['missing']} not found, {n['failed']} failed (asked again next run)."
     if n["left"]:
         line += f" {n['left']} left for the next run."
+    if n["not_sent"]:
+        line += NOT_SENT.format(n["not_sent"])
     return line
 
 

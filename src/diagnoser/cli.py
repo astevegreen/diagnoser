@@ -532,6 +532,21 @@ def _read_gate(ctx: Context, what: str, out: _Out):
     return cfg
 
 
+BEHIND = {
+    "behind": "Note: the database is behind the files. Something was added, changed or removed since it was last updated, so this "
+              "answer can be out of date or incomplete. The owner updates it with Update database on Setup.",
+    "unchecked": "Note: nothing could tell whether the database is behind the files, so this answer can be out of date or incomplete.",
+}
+
+
+def _say_if_behind(ctx: Context, root: Path, out: _Out) -> None:
+    """What an agent's read command says beside its answer when the database is behind the files (ARCHITECTURE 4.4)."""
+    from diagnoser import brief
+
+    if note := BEHIND.get(brief.cache_state(root, ctx.cache_db)):
+        out(note, err=True)
+
+
 def cmd_query(ctx: Context, args, out: _Out) -> int:
     from diagnoser import query
     from diagnoser.agent_scrub import for_agents
@@ -541,6 +556,7 @@ def cmd_query(ctx: Context, args, out: _Out) -> int:
         raise UserError('give one SELECT, quoted: `uv run diagnoser query "SELECT ..."`')
     scrub = for_agents(cfg.data_root)
     names, rows, more = query.run_query(ctx.cache_db, args.sql, scrub, args.limit)
+    _say_if_behind(ctx, cfg.data_root, out)
     out("	".join(names))
     for r in rows:
         out("	".join(r))
@@ -556,7 +572,9 @@ def cmd_doc(ctx: Context, args, out: _Out) -> int:
     if not args.doc_id:
         raise UserError("give a doc_id: `uv run diagnoser doc <doc_id>`")
     scrub = for_agents(cfg.data_root)
-    out(query.dump_document(query.document(ctx.cache_db, args.doc_id, scrub)))
+    found = query.dump_document(query.document(ctx.cache_db, args.doc_id, scrub))
+    _say_if_behind(ctx, cfg.data_root, out)
+    out(found)
     return EXIT_OK
 
 

@@ -1540,6 +1540,36 @@ def papers_behind(conn: sqlite3.Connection, root: Path, cache_db: Path, profile:
     return files.keys() != held or any(made < at <= now + 5 for at in files.values())
 
 
+def cache_state(root: Path, cache_db: Path, *, papers: bool = True) -> str:
+    """"current", "behind" (it doesn't match the event files, a birth date or sex changed since, or, with `papers`, a document
+    or a person was added, changed or taken away) or "unchecked" (the check itself failed, or an event file can't be opened;
+    nothing is logged, since a message may hold a path)."""
+    from diagnoser import evidence
+    from diagnoser.trends import open_cache
+
+    conn = open_cache(cache_db)
+    if conn is None:
+        return "unchecked"
+    try:
+        cached = conn.execute("SELECT profile_id, token FROM profiles ORDER BY profile_id").fetchall()
+        for profile_id, token in cached:
+            evidence.check_current(conn, root, profile_id, token)
+            evidence.check_verdicts(conn, root, token)
+        if papers:
+            people = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles", {})
+            if set(people) - {token for _, token in cached} or any(papers_behind(conn, root, cache_db, token) for _, token in cached):
+                return "behind"
+        return "current"
+    except evidence.FilesHeld:
+        return "unchecked"
+    except UserError:
+        return "behind"
+    except Exception:
+        return "unchecked"
+    finally:
+        conn.close()
+
+
 def allergies_now(root: Path, cache_db: Path, profile: str) -> tuple[allergy_log.Standing, list[str]]:
     """(where the profile's allergies stand, `paper_allergies`), to work out once and hand to `current`."""
     from diagnoser.trends import open_cache

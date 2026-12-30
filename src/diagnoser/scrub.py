@@ -194,6 +194,19 @@ def refuse_proposed(root: Path, fields: dict[str, list[str | None]]) -> None:
             raise UserError(f"not proposed: an identifier is in the {name} ({', '.join(left)}); leave it out")
 
 
+NOT_SENT = " {} not sent: it holds something on your privacy list, or looks like an ID or a contact detail."
+
+
+def sendable(root: Path, names: list[str]) -> list[str]:
+    """The names a lookup may send to an outside service (ARCHITECTURE 5.2): those with nothing on the privacy list and no
+    identifier's shape. Saving a medicine refuses such a name already, but the list can grow after that, and a name from a
+    Genome card was never typed. Without a usable list nothing may be sent, so this raises."""
+    if not names:
+        return []
+    scrub = Scrubber.from_identities(root / "private" / "identities.json")
+    return [n for n in names if not scrub.survivors(n, free_text=True)]
+
+
 def _is_name(term: str) -> bool:
     """Whether a listed text reads as a name: no digit, `_` or `@` (an identifier, a phone number or an email)."""
     return not re.search(r"[\d_@]", term)

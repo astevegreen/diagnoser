@@ -2683,6 +2683,7 @@ def create_app(state: ServeState) -> FastAPI:
     def _maybe_start_bg_med_lookup(state: ServeState, cfg: MachineConfig) -> threading.Thread | None:
         """Start an opt-in background medication name lookup after save, keeping demo-mode refusal and encryption gate."""
         from diagnoser import rebuild, rxnorm, setup_page
+        from diagnoser.scrub import sendable
 
         if not cfg.auto_lookup_med_names:
             return None
@@ -2706,7 +2707,7 @@ def create_app(state: ServeState) -> FastAPI:
             _say(not_looked_up, exc)
             return None
         try:
-            if not rxnorm.pending_names(cfg.data_root):
+            if not sendable(cfg.data_root, rxnorm.pending_names(cfg.data_root)):  # one that is never sent would start this at every save
                 return None
         except UserError as exc:
             _say(not_looked_up, exc)
