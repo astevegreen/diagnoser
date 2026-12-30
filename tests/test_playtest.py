@@ -678,6 +678,33 @@ def test_the_reading_service_can_refuse_the_key_or_stay_silent(tmp_path, monkeyp
     assert silent.transcribe(None) == "read"
 
 
+@pytest.mark.slow
+def test_the_sealed_copy_reads_papers_once_the_key_is_saved(tmp_path):
+    """With the reader the page itself makes: the seal refuses a real client, and that must not stop the stand-in."""
+    world = build(tmp_path / "pc", "sam", FIRST)
+    _person(world)
+    out = _sealed(world, "2027-01-04T10:00", """
+import json
+from diagnoser import cli, extract, inventory, keystore, sending
+from playtest import practice
+from playtest.world import PRACTICE_KEY
+practice.READ_SECONDS = 0
+cfg = world.context().require()
+inventory.write(cfg, inventory.scan(cfg).inventory)
+ids = [paper["sha"][:16] for paper in world.notes()["papers"].values()]
+sending.set_authors(cfg.data_root, dict.fromkeys(ids, "provider"))
+def read():
+    rep = extract.run_extract(cfg, cli.make_transcriber(), ids)
+    return [rep.staged, list(rep.skipped)]
+without = read()
+keystore.store_gemini_key(PRACTICE_KEY)
+print(json.dumps([len(ids), without, read()]))
+""")
+    papers, (none, why), (staged, skipped) = json.loads(out.splitlines()[-1])
+    assert none == 0 and "no Gemini API key" in " ".join(why)
+    assert papers and staged == papers and not skipped
+
+
 def test_the_moved_clock_starts_at_the_visits_hour_and_runs_on(tmp_path):
     world = build(tmp_path / "pc", "ottoline", FIRST)
     assert [world.start(i).strftime("%H:%M") for i in range(4)] == ["10:00", "16:30", "10:00", "19:30"]
