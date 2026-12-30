@@ -727,9 +727,23 @@ def is_read(data_root: Path, doc_id: str) -> bool:
     return False
 
 
+DELETED = "deleted_at"  # in the staging file that is left of a paper deleted for good (`delete_paper`): when
+
+
+def is_deleted(data_root: Path, doc_id: str) -> bool:
+    """Whether the person deleted Diagnoser's copy of this paper for good. Its file may still be in their folder."""
+    for path in (data_root / "staging").glob(f"*/{doc_id}.json"):
+        try:
+            if json.loads(path.read_text(encoding="utf-8")).get(DELETED):
+                return True
+        except (OSError, ValueError, AttributeError):
+            continue
+    return False
+
+
 def read_original(data_root: Path, e: Entry) -> str | None:
     """The doc_id of a document already read that this file looks like a new copy of, else None."""
-    if e.new_copy_of and e.new_copy_of != e.doc_id and is_read(data_root, e.new_copy_of):
+    if e.new_copy_of and e.new_copy_of != e.doc_id and is_read(data_root, e.new_copy_of) and not is_deleted(data_root, e.new_copy_of):
         return e.new_copy_of
     return None
 

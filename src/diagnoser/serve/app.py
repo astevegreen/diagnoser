@@ -181,6 +181,7 @@ MESSAGES = {
     "dismissed": ("ok", "Dismissed from the review queue. The original file was left untouched."),
     "reading_set_aside": ("ok", "The reading is set aside: the note is as it was. Reading it again is free."),
     "not_mine": ("ok", "Taken out of these records, with everything read from it. The original file is untouched. A medicine or an issue that you entered from it yourself stays on their lists."),
+    "deleted_for_good": ("ok", "Deleted for good: what was read from the paper, and every copy Diagnoser kept of it. The original file is untouched, and Diagnoser won't offer it again."),
     "filed_under": ("ok", "Taken out of these records and filed under the other person, where it waits on Review to be checked. " + _LISTS_STAY + " To undo that later, open the paper under the other person and choose This paper isn't mine."),
     "put_back": ("ok", "Put back: the paper, and everything read from it, is in these records again."),
     "restored": ("ok", "Restored: the document is back in the review queue, with any draft you had."),
@@ -605,7 +606,7 @@ def _canonical_get_path(path: str) -> str:
         base = path[: -len("/cancel")]
         tid = base.rsplit("/", 1)[-1]
         return base if re.fullmatch(r"[0-9a-f]{16}", tid) else "/setup"
-    if path.startswith("/review/") and (path.endswith("/dismiss") or path.endswith("/reopen") or path.endswith("/mask") or path.endswith("/set-aside") or path.endswith("/not-mine")):
+    if path.startswith("/review/") and (path.endswith("/dismiss") or path.endswith("/reopen") or path.endswith("/mask") or path.endswith("/set-aside") or path.endswith("/not-mine") or path.endswith("/delete")):
         return "/review"
     if path in PROFILE_SCOPED_PATHS:  # a page of its own under another one, as /trends/reports
         return path

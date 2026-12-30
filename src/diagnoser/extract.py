@@ -101,7 +101,7 @@ from diagnoser import cultures, date_order, doclines, family, ideas, left_out, m
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, is_iso_day, read_event_date
 from diagnoser.errors import UserError
-from diagnoser.inventory import PERSONAL, Inventory, is_read, profile_of, read_original, root_owners, sha256_file
+from diagnoser.inventory import PERSONAL, Inventory, is_deleted, is_read, profile_of, read_original, root_owners, sha256_file
 from diagnoser import ocr
 from diagnoser.checks import _norm, _same_value
 from diagnoser.measurements import split_pressure
@@ -1598,6 +1598,8 @@ class Batch:
                 return ALREADY_VERIFIED
             if self.named and (who := taken_out(root, doc_id)):
                 return f"taken out of {who}'s records as somebody else's; put it back or file it under its owner on Review first"
+            if self.named and is_deleted(root, doc_id):
+                return "deleted for good, so it isn't read again"
             if self.named and has_open_reading(root, doc_id):
                 return "results read from its note wait on Review; verify them or set the reading aside there"
         if not self.named and is_staged(root, doc_id):

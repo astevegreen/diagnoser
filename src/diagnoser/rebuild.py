@@ -20,7 +20,7 @@ from diagnoser import (allergy_log, biometrics, date_order, differentials, event
                        regimen, regimen_propose, rowdrop, rowkey, rxnorm, set_ranges, skipped, trust, untraced, wearables)
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
-from diagnoser.inventory import Inventory, profile_of, root_owners
+from diagnoser.inventory import DELETED, Inventory, profile_of, root_owners
 from diagnoser.layout import check_layout, cleanup_our_tmp, iter_files, phone_copies
 from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records, load_withheld
@@ -114,7 +114,7 @@ def _read_staging(item: tuple[str, Path]) -> tuple[str, str | None]:
     if not isinstance(data, dict) or "record" not in data:
         return rel, None
     if data.get("status") == "skipped":
-        return rel, NOBODYS if data.get("not_mine") else "skipped"
+        return rel, NOBODYS if data.get("not_mine") or data.get(DELETED) else "skipped"
     if data.get("moved_from"):
         from diagnoser import not_mine
 

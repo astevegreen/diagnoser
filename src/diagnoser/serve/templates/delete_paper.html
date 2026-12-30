@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_doc.html" import doc_ref %}
+{% block title %}Delete a paper for good · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/review">← Review</a></p>
+  <h1>Delete Diagnoser's copy for good</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if error %}<p class="banner fail" role="alert">Not deleted: {{ error | linked }}.</p>{% endif %}
+{% if closed %}
+<p><a href="/review">Back to Review</a></p>
+{% else %}
+<section>
+  <p>{{ doc_ref(doc_id, doc_type, doc_date) }}{% if filename %}, from the file <strong class="path">{{ filename }}</strong>,{% endif %} is already out of {{ me }}'s records. You can also leave it like that: it counts for nothing, and you can still restore it.</p>
+  {% if parts > 1 %}<p>It is one of {{ parts }} parts of a long text. All of them are deleted together.</p>{% endif %}
+  <h2>What is deleted</h2>
+  <ul>
+    <li>Everything that was read from the paper, with what you corrected or typed on Review.</li>
+    <li>Every copy of that which Diagnoser kept so the paper could be put back.</li>
+  </ul>
+  <h2>What stays</h2>
+  <ul>
+    <li>The original file, in your own folder. Diagnoser never deletes your files, and it won't offer this one again.</li>
+    <li>Briefs you saved or handed over. They can show results from this paper, and whole pages of it.</li>
+    <li>Possibilities that were recorded, when they name this paper.</li>
+    <li>A health-record file you imported, if it holds the same results.</li>
+    <li>Diagnoser's log, with your decisions about this paper and when it was sent to the AI reader.</li>
+    <li>Your backups, and the bin of Google Drive or another synced folder, until those are cleared.</li>
+    {% for name in entered.medicines %}<li>The medicine {{ name }}, which you entered from it. To take it back, use "That was a mistake" on the <a href="/medications?profile={{ profile }}">Medications page</a>.</li>{% endfor %}
+    {% for title in entered.issues %}<li>The issue {{ title }}, which you entered from it. To change or close it, open the <a href="/issues?profile={{ profile }}">Issues page</a>.</li>{% endfor %}
+  </ul>
+  <form method="post" action="/review/{{ profile }}/{{ doc_id }}/delete">
+    <p><label class="checkbox-row"><input type="checkbox" name="sure" value="1" required> I understand that this can't be undone.</label></p>
+    <button type="submit" class="danger">Delete for good</button>
+    <a href="/review" class="btn-link secondary">Leave it as it is</a>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

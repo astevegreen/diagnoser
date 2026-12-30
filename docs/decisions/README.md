@@ -119,7 +119,7 @@ Taking a paper out hides it, and it can be put back. A second step, harder to fi
 - It deletes what was read from the paper, in `staging/` and `verified/`. The log stays as it is, since it is only added to.
 - It says plainly what stays outside Diagnoser.
 - **Why:** hiding by mistake can be undone, and a person can still have a paper gone.
-- **Not built yet.**
+- **Built** in `delete_paper.py`.
 
 ## 18. What goes when a paper is deleted for good (30 Dec 2026)
 
@@ -129,7 +129,7 @@ Adds to 17. The delete takes every copy of that paper that Diagnoser keeps for i
 - **Stays, named on the page:** saved briefs (`exports/`), recorded possibilities (`differentials/`) and whole portal files (`imports/`) that hold a part of it. Also the log, backups, the original, and the synced folder's own bin.
 - **A small marker** stops the app from offering the file again.
 - **Turned down:** deleting those briefs, possibilities and portal files too, since a portal file can hold many other records; and waiting until after 1.0.
-- **Not built yet.**
+- **Built** in `delete_paper.py`.
 
 ## 19. One format changes before 1.0: no row is found by its place (30 Dec 2026)
 

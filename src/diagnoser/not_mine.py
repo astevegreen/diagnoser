@@ -46,7 +46,7 @@ FHIR = ("this came with a health-record file, which is one person's as a whole, 
         "Drop its rows below instead")
 
 
-def _one_at_a_time(move: Callable) -> Callable:
+def one_at_a_time(move: Callable) -> Callable:
     """Every move of a paper holds one lock from its first look to its last write, so of two presses at once the second sees
     what the first did. It is the lock of the medicine list's saves, which read the papers too, and no move waits for another."""
     @functools.wraps(move)
@@ -69,7 +69,7 @@ def _path(root: Path, profile: str, doc_id: str) -> Path:
     return review.staging_path(root, profile, doc_id)
 
 
-def _read(path: Path) -> dict | None:
+def read(path: Path) -> dict | None:
     """A file's content, or None when there is no such file. One that can't be opened stops whoever asks."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -82,7 +82,7 @@ def _read(path: Path) -> dict | None:
     return data
 
 
-def _damaged(root: Path, path: Path) -> UserError:
+def damaged(root: Path, path: Path) -> UserError:
     """What a page says of one file of a paper that can't be read: which one, and what to do when waiting doesn't help."""
     kind, who = path.parent.parent.name, path.parent.name
     name = household(root).get(who, who)
@@ -95,7 +95,7 @@ def _damaged(root: Path, path: Path) -> UserError:
 def _peek(path: Path) -> dict:
     """The same for a look around: a file that can't be read says nothing."""
     try:
-        return _read(path) or {}
+        return read(path) or {}
     except (OSError, UserError):
         return {}
 
@@ -112,10 +112,11 @@ def _files_of(root: Path, doc_id: str) -> list[Path]:
     return [p for kind in ("staging", "verified") for p in sorted((root / kind).glob(f"*/{doc_id}.json"))]
 
 
-def _together(root: Path, doc_id: str) -> list[str]:
-    """The paper, and the other parts of the long text it is a part of: one text is one person's."""
+def together(root: Path, doc_id: str) -> list[str]:
+    """The paper, and the other parts of the long text it is a part of: one text is one person's. A part that was deleted for
+    good (`delete_paper`) is nobody's."""
     inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
-    return list(dict.fromkeys([doc_id, *(p.doc_id for p in inv.parts_of(doc_id))]))
+    return list(dict.fromkeys([doc_id, *(p.doc_id for p in inv.parts_of(doc_id) if not inventory.is_deleted(root, p.doc_id))]))
 
 
 # ---- where a paper is ----------------------------------------------------------------
@@ -209,8 +210,10 @@ def is_away(root: Path, profile: str, doc_id: str) -> bool:
 
 def _theirs(root: Path, profile: str, doc_id: str) -> tuple[dict, dict | None]:
     """The paper as it stands in this person's records: its staging file, and its verified one when it was checked."""
-    verified = _read(review.verified_path(root, profile, doc_id))
-    staging = _read(_path(root, profile, doc_id))
+    verified = read(review.verified_path(root, profile, doc_id))
+    staging = read(_path(root, profile, doc_id))
+    if verified is None and (staging or {}).get(inventory.DELETED):
+        raise UserError("this paper was deleted for good")
     if staging is None and verified is None:
         raise UserError("that paper isn't in these records; reload the page")
     if (verified or (staging or {}).get("record") or {}).get("source_kind") == "fhir":
@@ -279,7 +282,7 @@ class Given(NamedTuple):
     refused: tuple[str, ...] = ()  # why the rest stayed
 
 
-@_one_at_a_time
+@one_at_a_time
 def give(root: Path, choices: dict[str, str], machine: str, now: str | None = None, *, picked: bool = False,
          failed: Callable[[OSError], object] = lambda exc: None) -> Given:
     """Say whose papers are, for several at once: {doc_id: a person of this household}. A paper nobody has read yet is
@@ -339,7 +342,7 @@ def about(root: Path, profile: str, doc_id: str) -> dict:
         raise UserError("this paper is already dismissed. Restore it on the Review page first")
     names = household(root)
     rec = verified or staging.get("record") or {}
-    parts = _together(root, doc_id)
+    parts = together(root, doc_id)
     return {
         "profile": profile, "doc_id": doc_id, "me": names.get(profile, profile), "doc_date": rec.get("doc_date"), "doc_type": rec.get("doc_type"),
         "others": [(t, n) for t, n in names.items() if t != profile], "parts": len(parts),
@@ -429,7 +432,7 @@ def _standing(root: Path, profile: str, doc_id: str) -> tuple[dict, dict | None,
     return files, data, before
 
 
-@_one_at_a_time
+@one_at_a_time
 def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", now: str | None = None) -> list[dict]:
     """Take a paper, and the other parts of its text, out of this person's records; file it under `to` when that is given.
     All of the parts go or none; only one that was never read is left out. Finishes a move there that was begun.
@@ -445,7 +448,7 @@ def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", 
     unread: dict[str, str | None] = {}  # the parts nobody has read yet, and whose the Inventory says they are
     begun: set[str] = set()  # the parts that `to` has already and may have begun to check: only this person's files are left
     inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
-    for d in _together(root, doc_id):
+    for d in together(root, doc_id):
         if d != doc_id and not _path(root, profile, d).exists() and not review.verified_path(root, profile, d).exists():
             if d in inv.entries and not _files_of(root, d):
                 unread[d] = inv.entries[d].profile
@@ -462,7 +465,7 @@ def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", 
             if d == doc_id:
                 raise UserError("this paper is already out of these records; reload the page")
             continue
-        theirs = (_read(_path(root, to, d)) or {}) if to else {}
+        theirs = (read(_path(root, to, d)) or {}) if to else {}
         if to and ("record" in theirs or review.verified_path(root, to, d).exists()):
             if _path(root, to, d) not in [p for p, _, _ in _copies(root, profile, d)]:
                 raise UserError(f"{household(root)[to]}'s records already hold this paper, so it can only be taken out here")
@@ -563,17 +566,17 @@ def forget_unfinished(root: Path, profile: str, doc_id: str) -> None:
         raise
 
 
-@_one_at_a_time
+@one_at_a_time
 def put_back(root: Path, profile: str, doc_id: str, machine: str, now: str | None = None) -> bool:
     """Undo `take_out`, for every part of the text, and finish an undo that was begun. Returns whether the paper counts
     again at once: it does when it was checked before, and otherwise it waits on Review as it did."""
     now = now or review._now()
-    parts = _together(root, doc_id)
+    parts = together(root, doc_id)
     for path in [p for d in parts for p in _files_of(root, d)]:
         try:
-            _read(path)  # one that can't be read may be a part to bring back, so nothing is written yet
+            read(path)  # one that can't be read may be a part to bring back, so nothing is written yet
         except UserError:
-            raise _damaged(root, path) from None
+            raise damaged(root, path) from None
     found = {d: c[0] for d in parts if (c := _copies(root, profile, d))}
     names = household(root)
     for d in dict.fromkeys([doc_id, *found]):
@@ -589,7 +592,7 @@ def put_back(root: Path, profile: str, doc_id: str, machine: str, now: str | Non
     try:
         for d, (_, _, block) in found.items():
             home, checked = _path(root, profile, d), review.verified_path(root, profile, d)
-            staging, verified, was = _read(home), _read(checked), block["files"]
+            staging, verified, was = read(home), read(checked), block["files"]
             again = again or bool(review.date_order.of(was.get("staging") or {}))
             event = _event("document_restored", now, d, why=WHY)
             if staging is not None and "record" in staging and staging.get("status") != "skipped":  # they never lost it

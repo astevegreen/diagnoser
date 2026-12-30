@@ -16,7 +16,7 @@ from fastapi import APIRouter, Request
 from diagnoser import events, not_mine, sent_papers
 from diagnoser.dates import local_day
 from diagnoser.errors import UserError
-from diagnoser.inventory import Inventory, is_read, profile_of, root_owners
+from diagnoser.inventory import Inventory, is_deleted, is_read, profile_of, root_owners
 
 PATH = "/sent"
 SHOWN = 50  # the rows open at first; older ones are folded in below them
@@ -47,7 +47,7 @@ def _paper(root: Path, inv: Inventory, owners: dict, people: dict[str, str], doc
     entry, held_by = inv.entries.get(doc_id), not_mine.holder(root, doc_id)
     if held_by:
         href = f"/review/{held_by}/{doc_id}"
-    elif entry is None or entry.missing:
+    elif entry is None or entry.missing or is_deleted(root, doc_id):
         href = ""
     else:
         href = "/review" if is_read(root, doc_id) else "/setup/run/extract"  # set aside on Review, or never read
