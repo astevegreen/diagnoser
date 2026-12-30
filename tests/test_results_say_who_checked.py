@@ -120,16 +120,16 @@ def _evidence(fx, conn):
     return [bundle["labs"], bundle["measurements"]]
 
 
-# module -> what it gives, and how many of the rows above are in it. Agents get the state's own name, people the words of `trust.MARKS`.
+# module -> what it gives, and how many marks that holds: one fewer means that a value lost its own. Agents get the state's own name, people the words of `trust.MARKS`.
 SHOWS = {
     "body_scans": (lambda fx, conn: body_scans.body_scans(conn, "pa"), 1),
     "brief": (_brief, 1),
     "evidence": (_evidence, 1 + len(MEASURED)),
-    "issue_timeline": (_timeline, 2),
+    "issue_timeline": (_timeline, 16),  # a day of labs and one for each kind measured, in the drawing and its list
     "microbiome": (lambda fx, conn: microbiome.microbiome(conn, "pa"), 2),
     "query": (lambda fx, conn: query.document(fx.ctx.cache_db, DOC, scrub.Scrubber([])), 1 + len(MEASURED)),
     "serve.search": (_search, 2),
-    "test_numbers": (lambda fx, conn: test_numbers.test_numbers(conn, "pa"), 1),
+    "test_numbers": (lambda fx, conn: test_numbers.test_numbers(conn, "pa"), 2),
     "trends": (lambda fx, conn: [trends.tests(conn, "pa"), trends.chart_html("2345-7", trends.series(conn, "pa", "2345-7"))], 2),
     "vital_signs": (lambda fx, conn: vital_signs.vital_signs(conn, "pa"), 1),
 }
