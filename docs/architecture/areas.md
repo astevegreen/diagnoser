@@ -42,6 +42,7 @@ Rules that matter only when you work on that part. The rules for the whole app a
 
 - **A picture isn't a paper until the person says so.** A folder can hold a photo of skin, or of somebody. Its place, time and device are never sent or kept.
 - **A date is copied as printed.** One order, day first or month first, is chosen for the whole paper on this computer, with the reason. Only a proved or confirmed order teaches a lab's order, never a guess.
+- **A result drawn as a line in Review says everything its boxes hold,** and names each part that wasn't read, because Verify counts it as checked (`review._line`).
 - **A paper that seems to be somebody else's says so in Review,** and its results never count until the person has answered.
 - **What Gemini is sent goes in the request itself,** with no web search and no stored copy: those keep the data for longer.
 - **A long text is cut between turns, entries or headings,** and a part is named by its own words, so a longer copy keeps the parts already approved.

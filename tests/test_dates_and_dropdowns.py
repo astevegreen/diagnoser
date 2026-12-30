@@ -267,8 +267,8 @@ def test_review_date_pickers_fallbacks_and_dropdowns(fx):
     assert '<input type="date" name="doc_date" value="2025-03-14">' in page
 
     # collected_at: T-timestamp falls back to text input; compact YYYYMMDD uses date picker
-    assert '<input type="text" name="lab-0-collected_at" value="2025-03-14T08:10:00Z"' in page
-    assert '<input type="date" name="lab-1-collected_at" value="2025-03-10">' in page
+    assert '<input autocomplete="off" type="text" name="lab-0-collected_at" value="2025-03-14T08:10:00Z"' in page
+    assert '<input autocomplete="off" type="date" name="lab-1-collected_at" value="2025-03-10">' in page
 
     # follow_ups due_by: valid compact uses date picker; malformed uses text input
     assert '<input type="date" name="fu-0-due_by" value="2025-09-01"' in page

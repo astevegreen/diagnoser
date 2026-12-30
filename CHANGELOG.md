@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Checking a paper is shorter.** On Review, a lab result or measurement with no warning is now two short lines instead of a block of boxes, with everything its boxes hold. Press **Change** beside one to open its boxes. A result with a warning keeps its boxes and its picture. What Verify means is the same.
 - **Keep a paper on this computer.** On New papers, each paper that would be sent to the AI reader has a **Keep on this computer** button, whoever wrote it. You can also choose it before you say who wrote it. The paper's text is then kept as a note, but its results aren't read out into your lists and charts. **Let it be sent** takes that back. Changing who wrote the paper doesn't. **Update every computer first:** an older version doesn't know this choice for a clinic's paper. It asks again who wrote it, and once you answer there, the paper can be sent.
 - **See what was sent.** A new page, **What was sent**, lists each time a paper went to the AI reader: the day, the paper, its pages, and whether they went as pictures or as text. It starts with this version. What a computer with an older version sends isn't on it.
 - **An imported value says so.** A value that came in a portal's file or a spreadsheet has "Imported" beside it on the page, its chart and the doctor brief, as nobody has checked it line by line. It counts as before.

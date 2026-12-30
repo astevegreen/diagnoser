@@ -1387,6 +1387,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
                 "page_dropped": i in gone.get(table, set()),
                 "date_read": printed, "date_how": date_order.how(staging, printed, said_order),
             })
+            if table in FOLDED:
+                out[-1]["line"] = _line(table, out[-1])
         return out
 
     labs = rows("lab_results", "lab", LAB_FIELDS)
@@ -1590,6 +1592,24 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "has_draft": False, "reopened": None, "position": 0, "total": 0, "next": None,
         "progress": {"verified": 0, "waiting": 0, "total": 0, "skipped": 0},
     }
+
+
+def _line(table: str, row: dict) -> dict | None:
+    """What one line says of a result that needs no boxes yet, or None when the row is drawn with its boxes.
+
+    Verify counts the row as checked, so the line says everything its boxes hold: that no unit, range, flag or date was
+    read, and every other filled field by name. A row with a warning, a dropped one, and one without a name
+    or a value keep their boxes."""
+    values = row["values"]
+    name = values["analyte_raw" if table == "lab_results" else "name"]
+    if row["checks"] or row["drop"] or row["page_dropped"] or not (name and values["value_raw"]):
+        return None
+    day = values[_DATED[table]]
+    words = {"kind": dict(KIND_LABELS), "setting": dict(SETTING_LABELS)}  # as the boxes say them
+    shown_apart = ("analyte_raw", "name", "value_raw", "unit_raw", "ref_text", "flag", _DATED[table])
+    return {"name": name, "value": values["value_raw"], "unit": values["unit_raw"], "range": values["ref_text"], "flag": values["flag"],
+            "day": day_words(day) if day else "",
+            "more": [(labels(table).get(f, f), words.get(f, {}).get(v, v)) for f, v in values.items() if v and f not in shown_apart]}
 
 
 def _offered(kinds: list[str], picked: str) -> dict | None:
