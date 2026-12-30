@@ -48,6 +48,7 @@ steps ask you to do something yourself; the panel in the corner says what, and m
 "/safety" = "Owner decisions on the drafted red flags and medicine signals."
 "/sources" = "Matching wearable files to a mapping, for the set-up person."
 "/phone" = "The phone Form is mentioned on the Issues step; this queue is for its quick notes and the names it doesn't know."
+"/sent" = "A list to look at when somebody wants to know what was sent; there is nothing to do on it."
 "/share-check" = "A check before sharing files, for the set-up person."
 
 # ---------------------------------------------------------------------------------------------------------

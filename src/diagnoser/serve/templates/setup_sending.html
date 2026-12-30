@@ -59,7 +59,7 @@
       <button type="submit" name="choice" value="leave" class="secondary">Leave out</button>
     </div>
   </form>
-  <p class="muted">Nothing is sent from this page. If the file, its author or your privacy list changes, you are asked again.</p>
+  <p class="muted">Nothing is sent from this page. {% if entry.kept_as_note %}This file stays on this computer until you choose something else here, even if you change who wrote it.{% else %}If the file, its author or your privacy list changes, you are asked again.{% endif %}</p>
 </section>
 {% endif %}
 {% endblock %}

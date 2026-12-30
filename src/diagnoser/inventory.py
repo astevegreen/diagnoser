@@ -89,7 +89,8 @@ KIND_LABELS = {DIGITAL: "digital", SCAN: "scan", SCAN_TEXT: "scan with a text la
 PICTURE_DOCUMENT, PICTURE_OTHER = "document", "not_document"
 PICTURE_CHOICES = (PICTURE_DOCUMENT, PICTURE_OTHER)
 # Who wrote a document (`Entry.author`, one of records.AUTHORS); None until the owner says. A personal one is sent only
-# once the owner has seen what would go (`Entry.sending`, sending.py).
+# once the owner has seen what would go (`Entry.sending`, sending.py). KEEP_NOTE holds for any document, whoever wrote it
+# and before anyone has said so: it is never sent.
 SEND, KEEP_NOTE, LEAVE_OUT = "send", "note", "leave"
 SENDING_CHOICES = (SEND, KEEP_NOTE, LEAVE_OUT)
 
@@ -144,7 +145,7 @@ class Entry:
     picture: str | None = None  # the owner's word on an image file: "document" or "not_document"
     author: str | None = None  # the owner's word on who wrote it: a clinic ("provider"), "self" or "ai"
     author_assumed: bool = False  # `author` is the folder's remembered answer; nobody has said it of this file
-    sending: str | None = None  # the owner's word on a personal document: "send", "note" (keep it here) or "leave"
+    sending: str | None = None  # the owner's word: "note" (keep it here) on any document, "send" or "leave" on a personal one
     approved: str | None = None  # for "send": the mark of exactly what the owner was shown (sending.py)
     part: Part | None = None  # for a part of a long text; `path` is the file's and `sha256` is of the part's own lines
     parts: list[tuple[str, int, int]] = field(default_factory=list)  # a long text's own: each part's doc_id, first and last line
@@ -183,8 +184,8 @@ class Entry:
 
     @property
     def kept_as_note(self) -> bool:
-        """A personal document the owner keeps on this computer: read into a scrubbed note, never sent."""
-        return self.author in PERSONAL and self.sending == KEEP_NOTE
+        """A document the owner keeps on this computer, whoever wrote it: read into a scrubbed note, never sent."""
+        return self.sending == KEEP_NOTE
 
     @property
     def left_out(self) -> bool:
@@ -192,6 +193,7 @@ class Entry:
 
     @classmethod
     def from_json(cls, doc_id: str, v: dict) -> "Entry":
+        author = v.get("author") or v.get(_AUTHOR_OF_KEPT)
         return cls(
             doc_id=doc_id,
             root=v["root"],
@@ -211,7 +213,7 @@ class Entry:
             new_copy_of=v.get("new_copy_of"),
             kept_apart=v.get("kept_apart"),
             picture=v.get("picture") if v.get("picture") in PICTURE_CHOICES else None,
-            author=v.get("author") if v.get("author") in AUTHORS else None,
+            author=author if author in AUTHORS else None,
             author_assumed=bool(v.get("author_assumed", False)),
             sending=v.get("sending") if v.get("sending") in SENDING_CHOICES else None,
             approved=v.get("approved") if isinstance(v.get("approved"), str) else None,
@@ -226,6 +228,8 @@ class Entry:
             value = getattr(self, key)
             if value is not None:
                 out[key] = value
+        if self.kept_as_note and self.author is not None and self.author not in PERSONAL:
+            out[_AUTHOR_OF_KEPT] = out.pop("author")
         if self.page_kinds:
             out["page_kinds"] = list(self.page_kinds)
         if self.copies:
@@ -241,6 +245,9 @@ class Entry:
         return out
 
 
+# Where the file names the author of a clinic's document that is kept here. A version from before such a document could be kept
+# would send it; it doesn't know this key, so it finds no author there and sends nothing until somebody gives one.
+_AUTHOR_OF_KEPT = "author_of_kept"
 _PART_FIELDS = ("sha256", "n", "total", "line", "line_end", "head")
 
 
@@ -696,6 +703,8 @@ def _flag_new_copies(
             e.kept_apart = found[0]
         elif found:
             e.new_copy_of = found[0]
+        if any(entries[d].kept_as_note for d in found):  # what the owner keeps here stays here when it is saved again
+            e.sending = KEEP_NOTE
 
 
 def _has_record(path: Path) -> bool:
@@ -777,9 +786,21 @@ def write(cfg: MachineConfig, inv: Inventory) -> None:
                 setattr(inv.entries[doc_id], name, getattr(e, name))
         if doc_id in inv.entries and (e.kept_apart or inv.entries[doc_id].kept_apart):  # only the page changes this on a known file
             inv.entries[doc_id].new_copy_of, inv.entries[doc_id].kept_apart = e.new_copy_of, e.kept_apart
+    # Where a paper that is kept here stood, if this scan found it gone from there: another file has its place now.
+    left = {_stem_key(*loc) for d, k in current.entries.items() if k.kept_as_note and (d not in inv.entries or inv.entries[d].missing) for loc in k.locations}
     for doc_id, e in inv.entries.items():
         if doc_id not in current.entries:
             _apply_folder_author(e, current.folder_authors)
+            if e.part is None and left & {_stem_key(*loc) for loc in e.locations}:
+                e.sending = KEEP_NOTE
+            if (before := current.entries.get(e.new_copy_of or e.kept_apart or "")) is not None and before.kept_as_note:  # kept here while the scan ran
+                e.sending = KEEP_NOTE
+    for text in inv.long_texts.values():  # and the parts that a text kept here meanwhile got in this scan, as `long_texts._take_in` does
+        parts = [inv.entries[d] for d, _, _ in text.parts if d in inv.entries]
+        held = {p.kept_as_note for p in parts if p.doc_id in current.entries or p.sending}
+        for p in parts:
+            if p.doc_id not in current.entries and (held == {True} or True in held and p.author not in PERSONAL):
+                p.sending = KEEP_NOTE
     atomic_write_text(path, inv.to_json())
 
 

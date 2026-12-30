@@ -19,7 +19,7 @@ SRC = Path(trends.__file__).parent
 ORIGIN = "http://127.0.0.1:8377"
 PAGES = ("/", "/trends?profile=pa", "/trends?profile=pa&view=set", "/trends/reports?profile=pa", "/diaries?profile=pa", "/issues?profile=pa", "/phone?profile=pa",
          "/medications?profile=pa", "/garmin?profile=pa", "/briefs?profile=pa", "/duplicates?profile=pa", "/genome?profile=pa", "/possibilities?profile=pa", "/ranges?profile=pa", "/mappings?profile=pa",
-         "/panels", "/safety", "/inventory", "/review?profile=pa", "/setup")
+         "/panels", "/safety", "/inventory", "/review?profile=pa", "/setup", "/setup/run/extract", "/sent")
 KEYS = {d.key for d in diaries.DIARIES} | {s.key for s in vital_signs.SIGNS} | {m.key for m in METRICS} | {"microbiome"}
 LOINC = re.compile(r"(?<!\w)\d{3,5}-\d(?!\d)")
 DRAFTS = {d.panel_id for d in panel_drafts.DRAFTS} | {d.draft_id for d in (*range_drafts.DRAFTS, *safety_drafts.DRAFTS)}

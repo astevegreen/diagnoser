@@ -54,6 +54,7 @@ class Papers:
 
     def form(self) -> dict[str, str]:
         section = re.search(r'<section id="send-again".*?</section>', self.page(), re.DOTALL)[0]
+        section = section[section.index('<form method="post" action="/setup/run/extract" '):]  # past the buttons that keep one paper here
         assert section.count("<button") == 1
         return {n: unescape(v) for n, v in re.findall(r'type="hidden" name="(\w+)" value="([^"]*)"', section)}
 
@@ -143,7 +144,7 @@ def test_the_same_limits_and_questions_hold_when_a_paper_goes_again(papers, monk
     # The key: without one there is no button, and the page says where to add it.
     monkeypatch.setattr(keystore, "has_gemini_key", lambda: False)
     section = re.search(r'<section id="send-again".*?</section>', papers.page(), re.DOTALL)[0]
-    assert "<button" not in section and 'href="/setup#gemini-key"' in section
+    assert "again</button>" not in section and 'href="/setup#gemini-key"' in section
 
 
 @pytest.mark.asks_author

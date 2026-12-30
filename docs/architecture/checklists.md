@@ -74,6 +74,7 @@ Anything that sends data off the computer. A new service, a new dependency and a
 10. **Errors.** Show fixed words. `errors.redact` removes file paths only, not names or keys. `tests/test_leaks.py`
 11. **Tell people.** Two lists say what leaves the computer: `README.md`, and [setup-windows.md](../setup-windows.md), section 3. Change both. `tests/test_shipped_docs.py`
 12. **Block the network in its tests.** `tests/conftest.py` stops only the Gemini reader and the key store. No test.
+13. **A request that holds a paper** is written down right before it goes (`sent_papers.record`), and doesn't go when that fails. One the person keeps on this computer never goes (`Entry.kept_as_note`). `tests/test_sent_papers.py`, `tests/test_keep_here.py`
 
 ## A medical rule
 

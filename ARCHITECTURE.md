@@ -164,8 +164,8 @@ Tests are in `tests/`. "Part" means that a test covers some of the rule, and rev
 | 4.5 Decisions stay with their row | `test_rowkey.py`, `test_measurements.py`; the order of `LATER`: `test_record_tables.py` |
 | 4.6 Only added to | Review only |
 | 4.7 Known files | `test_layout.py`, `test_rebuild.py`, and `tests/conftest.py` after every test that uses the invented data folder |
-| 5.1 What leaves | Part: `test_shipped_docs.py`, that the two lists agree. That nothing else leaves: review |
-| 5.2 Gemini and lookups | Part: `test_contract.py`, `test_sending.py`, `test_rxnorm.py`, `test_labels.py`, `test_dsld.py`, `test_literature.py`, `test_lookup_names_checked.py` |
+| 5.1 What leaves | Part: `test_shipped_docs.py`, that the two lists agree; `test_sent_papers.py`, that each paper sent is written down first. That nothing else leaves: review |
+| 5.2 Gemini and lookups | Part: `test_contract.py`, `test_sending.py`, `test_keep_here.py`, `test_rxnorm.py`, `test_labels.py`, `test_dsld.py`, `test_literature.py`, `test_lookup_names_checked.py` |
 | 5.3 Agents' copy | `test_query.py`, `test_leaks.py`, and what agents may see of each table and each kind of log entry: `test_record_tables.py`, `test_event_kinds.py` |
 | 5.4 No trace | `test_diaries.py`, `test_measurements.py`, `test_set_range_agents.py`, `test_event_kinds.py` |
 | 5.5 No owner-only command | `test_cli.py` |

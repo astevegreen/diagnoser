@@ -28,7 +28,7 @@ Rules that matter only when you work on that part. The rules for the whole app a
 
 ## Cleaning names out
 
-`scrub.py`, `textdoc.py`, `sending.py`. Tests: `test_scrub.py`, `test_sending.py`.
+`scrub.py`, `textdoc.py`, `sending.py`, `sent_papers.py`. Tests: `test_scrub.py`, `test_sending.py`, `test_keep_here.py`, `test_sent_papers.py`.
 
 - **What identifies the patient has no field to go in,** so it isn't stored with the results.
 - **Free text is cleaned; a result isn't rewritten.** When a name is in a result's own fields, those fields are blanked and the row is flagged, so nobody reads a changed value as the printed one.

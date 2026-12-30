@@ -26,6 +26,7 @@ _TASK_LABELS = {
 
 
 _AUTHOR_FIELD = re.compile(rf"author-({DOC_ID})")
+_KEEP_FIELD = re.compile(rf"keep-({DOC_ID})")
 _MARK_FIELD = re.compile(rf"mark-({DOC_ID})")
 _SENDING_MSG = {inventory.SEND: "sending_send", inventory.KEEP_NOTE: "sending_note", inventory.LEAVE_OUT: "sending_leave"}
 
@@ -603,16 +604,19 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             if m and (author := value if value in AUTHORS else folder):
                 choices[m.group(1)] = author
         choices = _for_whole_files(cfg.data_root, choices)
+        keep = [m.group(1) for k, v in form.multi_items() if v == "1" and (m := _KEEP_FIELD.fullmatch(k))]
+        kept = changed = 0
         try:
+            kept = sending.keep_here(cfg.data_root, keep, True) if keep else 0  # first, so that nothing is ever ready to send in between
             changed = sending.set_authors(cfg.data_root, choices)
             if folder in AUTHORS and remember and root_token and folder_name:
                 changed += sending.set_folder_author(cfg.data_root, root_token, folder_name, folder, apply_undecided=False)
         except (UserError, OSError) as exc:
             state.log(exc)
-            changed = 0
+            return RedirectResponse("/setup/run/extract?msg=authors_failed#authors", status_code=303)
         left = _authors(cfg)
         at = "#authors" if left["undecided"] or left["to_check"] else ""  # else the page's top: what is ready, and the button
-        return RedirectResponse(f"/setup/run/extract?msg={'authors_saved' if changed else 'unchanged'}{at}", status_code=303)
+        return RedirectResponse(f"/setup/run/extract?msg={'authors_kept' if kept and changed else 'paper_kept' if kept else 'authors_saved' if changed else 'unchanged'}{at}", status_code=303)
 
     @router.post("/setup/run/extract/folder-authors")
     async def setup_folder_authors(request: Request):
@@ -806,6 +810,26 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
     @router.get("/setup/run/extract/new-copy")
     def setup_new_copy_reload():
         return RedirectResponse("/setup/run/extract#new-copies", status_code=303)
+
+    @router.post("/setup/run/extract/keep")
+    def setup_keep_here(doc_id: str = Form(""), choice: str = Form("")):
+        """Keep one paper on this computer, whoever wrote it, or take that back. For a long text, all of it."""
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/setup?msg=noconfig", status_code=303)
+        if choice not in ("keep", "back") or not re.fullmatch(DOC_ID, doc_id):
+            return RedirectResponse("/setup/run/extract", status_code=303)
+        try:
+            changed = sending.keep_here(cfg.data_root, [doc_id], choice == "keep")
+        except (UserError, OSError) as exc:
+            state.log(exc)
+            return RedirectResponse("/setup/run/extract?msg=keep_failed", status_code=303)
+        said = ("paper_kept" if choice == "keep" else "paper_not_kept") if changed else "unchanged"
+        return RedirectResponse(f"/setup/run/extract?msg={said}", status_code=303)
+
+    @router.get("/setup/run/extract/keep")
+    def setup_keep_here_reload():
+        return RedirectResponse("/setup/run/extract", status_code=303)
 
     def _to_review(cfg) -> tuple[str, str] | None:
         """Where a finished run sends the owner: the first paper to check, when one waits."""

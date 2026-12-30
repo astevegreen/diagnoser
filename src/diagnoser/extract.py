@@ -74,6 +74,9 @@ the same choice of documents as the run itself) with an estimate of their cost.
 A run over the machine's page ceiling (machine.toml `[extract] page_ceiling`,
 default 50) asks first, and a document longer than it is refused: split it.
 
+Every request that holds a paper is written down right before it goes, or it
+doesn't go (`_ask`, sent_papers.py).
+
 Nothing is verified here: the owner verifies on the page (M1 review), which
 moves the record to `verified/`. Output is counts only.
 """
@@ -94,7 +97,7 @@ from pathlib import Path
 from diagnoser.config import EXTRACT_PAGE_CEILING
 from diagnoser.checks import (EVENTS, Check, check_dates, check_events, check_family, check_flags, check_homes, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, check_doubts,
                               check_skin_allergies, check_wrong_person, comparator, page_dates, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number, unread_result_rows)
-from diagnoser import cultures, date_order, doclines, family, ideas, left_out, medicine_lines, questionnaires, sending, textdoc, whose_paper
+from diagnoser import cultures, date_order, doclines, family, ideas, left_out, medicine_lines, questionnaires, sending, sent_papers, textdoc, whose_paper
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, is_iso_day, read_event_date
 from diagnoser.errors import UserError
@@ -825,6 +828,21 @@ def pair_ready(cfg, model: str | None) -> str:
     return second if passed() and passed(second_reader=READER, second_model=second) else ""
 
 
+def _ask(request: TranscribeRequest, still: Callable[..., None], root: Path, profile: str, machine: str, doc_id: str, model: str,
+         reading: str = sent_papers.FIRST) -> TranscribeRequest:
+    """The request with what is done right before each time it goes: `still` checks that it may, then it is written down.
+    One that can't be written down doesn't go. A reply that is kept is used without either."""
+    def before(sent: bool = False) -> None:
+        sent = sent or reading != sent_papers.FIRST  # these follow an earlier request with the same paper
+        still(sent=sent)
+        try:
+            sent_papers.record(root, profile, machine, doc_id, model, request, reading)
+        except UserError as exc:
+            raise UserError(f"{sending.SENT_BEFORE}{exc}") if sent else exc from None
+
+    return replace(request, before=before)
+
+
 class OwnerChanged(UserError):
     """What the owner says about a document changed between its two readings, so it wasn't sent to the second model."""
 
@@ -926,7 +944,8 @@ def extract_document(
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
     said = {"author": cleared.author, "approved": cleared.mark} if cleared else {}
     still = partial(sending.recheck, root, entry, path, held)  # reading the pages takes a while
-    ex, cached = transcribe_cached(transcriber, TranscribeRequest(entry.sha256, tuple(read.inputs), before=still, **said), staging_path)
+    ask = partial(_ask, root=root, profile=profile, machine=machine, doc_id=entry.doc_id)
+    ex, cached = transcribe_cached(transcriber, ask(TranscribeRequest(entry.sha256, tuple(read.inputs), **said), still, model=transcriber.model), staging_path)
     all_lines = [" ".join(line) for line in printed_lines(read.words)]
     order = date_order.work_out(root, profile, entry.doc_id, all_lines, ex, scrub(ex.facility))
     day_first = date_order.day_first(order)
@@ -983,8 +1002,8 @@ def extract_document(
     if poor:
         again = tuple(p for p in read.inputs if p.page in poor)
         reread, _ = transcribe_cached(
-            transcriber, TranscribeRequest(entry.sha256, again, hint=SECOND_PASS_HINT, media_resolution=SECOND_PASS_RESOLUTION,
-                                           before=partial(still, sent=True), **said),
+            transcriber, ask(TranscribeRequest(entry.sha256, again, hint=SECOND_PASS_HINT, media_resolution=SECOND_PASS_RESOLUTION, **said),
+                             still, model=transcriber.model, reading=sent_papers.SECOND_LOOK),
             staging_path, slot="second", pages=poor,
         )
         found += compare_passes(rows, [r.model_dump() for r in reread.lab_results], poor)
@@ -1007,7 +1026,7 @@ def extract_document(
                 rec["doc_date"] = detected
         return rec
 
-    def before_second(sent: bool = True) -> None:
+    def still_second(sent: bool = True) -> None:
         try:
             still(sent=True)
         except UserError as exc:
@@ -1015,7 +1034,8 @@ def extract_document(
 
     def read_again() -> dict | None:
         """The second model's record of the same request, taken through the same steps as the first's."""
-        ex = second.read(TranscribeRequest(entry.sha256, tuple(read.inputs), before=before_second, **said), staging_path, entry.doc_id, rep)
+        request = ask(TranscribeRequest(entry.sha256, tuple(read.inputs), **said), still_second, model=second.transcriber.model, reading=sent_papers.SECOND_MODEL)
+        ex = second.read(request, staging_path, entry.doc_id, rep)
         if ex is None:
             return None
         printed: list[dict] = []
@@ -1158,7 +1178,7 @@ def _authored(entry) -> dict:
 def extract_pages_as_note(
     path: Path, entry, profile: str, root: Path, scrub: Scrubber, engine, rep: ExtractReport, personal: textdoc.Masker
 ) -> None:
-    """A PDF or an image of the owner's kept on this computer as one scrubbed note a page, without calling Gemini: a
+    """A PDF or an image the owner keeps on this computer, as one scrubbed note a page, without calling Gemini: a
     digital page's own text, a scan as the local engine reads it."""
     notes, scans = [], 0
     raw_texts: list[str] = []
@@ -1253,7 +1273,7 @@ def kept_reply(root: Path, profile: str, entry, model: str, out: sending.Outgoin
 
 def extract_text_document(
     path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, masker: textdoc.Masker, rep: ExtractReport,
-    personal: textdoc.Masker, held: str, reading=None,
+    personal: textdoc.Masker, held: str, reading=None, *, machine: str = "desktop",
 ) -> None:
     """A route B document: its masked, numbered lines to the transcriber, its rows checked against them. `personal`
     masks one the owner or an AI wrote, of which only what the owner approved is sent. `held`: see `extract_document`."""
@@ -1264,7 +1284,8 @@ def extract_text_document(
     lines, encoding = read.lines, read.encoding
     masked = list(cleared.lines) if cleared else textdoc.masked_entry(path, entry, masker)
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
-    request = replace(_text_request(entry, masked, cleared), before=partial(sending.recheck, root, entry, path, held))
+    request = _ask(_text_request(entry, masked, cleared), partial(sending.recheck, root, entry, path, held), root, profile, machine,
+                   entry.doc_id, transcriber.model)
     ex, cached = transcribe_cached(transcriber, request, staging_path)
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
     order = date_order.work_out(root, profile, entry.doc_id, lines, ex, scrub(ex.facility))
@@ -1356,7 +1377,7 @@ def is_rejected(root: Path, doc_id: str, sha256: str, model: str, approved: str 
 
 
 def uses_gemini(entry, text_as_note: bool) -> bool:
-    """Whether a run would send this document, once it is cleared: not a table, nor one kept as a local note."""
+    """Whether a run would send this document, once it is cleared: not a table, nor one kept on this computer as a note."""
     return entry.source_kind != TABULAR and not (text_as_note and entry.source_kind == TEXT) and not entry.kept_as_note
 
 
@@ -1808,6 +1829,7 @@ def run_extract(
 
     root = cfg.data_root
     engine = engine or make_engine()
+    machine = str(getattr(cfg, "machine_id", "desktop"))
     rep = ExtractReport()
     if decide_waiting and (doc_ids is None or promised is not None):  # a run the owner started, not one for named documents
         rep.auto_read += len(date_settle.decide_again(root, cfg))
@@ -1880,7 +1902,7 @@ def run_extract(
                         else:
                             if transcriber is None:
                                 raise UserError("a Gemini API key is needed to structure text, Word and web-page files (or use --text-as-note)")
-                            extract_text_document(path, entry, profile, root, transcriber, scrub, batch.masker, rep, batch.personal, batch.way(doc_id), reading)
+                            extract_text_document(path, entry, profile, root, transcriber, scrub, batch.masker, rep, batch.personal, batch.way(doc_id), reading, machine=machine)
                     elif entry.source_kind == TABULAR:
                         extract_tabular_document(path, entry, profile, root, scrub, rep)
                     elif entry.kept_as_note:
@@ -1891,7 +1913,7 @@ def run_extract(
                         extract_document(
                             path, entry, profile, root, transcriber, scrub, engine, rep, batch.personal, batch.way(doc_id),
                             auto_read=bool(getattr(cfg, "auto_read_digital_labs", False)),
-                            machine=str(getattr(cfg, "machine_id", "desktop")),
+                            machine=machine,
                             second=second if doc_id in counted_twice else None,
                             reading=reading,
                         )
@@ -1940,6 +1962,9 @@ class KeptReplies:
     def __init__(self, model: str):
         self.model = model
         self.usage: list[dict[str, int]] = []
+
+    def prepare(self) -> None:
+        raise UserError(NOT_KEPT)
 
     def transcribe(self, request: TranscribeRequest) -> dict:
         raise UserError(NOT_KEPT)

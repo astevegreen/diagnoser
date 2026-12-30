@@ -84,6 +84,7 @@ KINDS: dict[str, Kind] = {
     "document_restored": Kind(TYPED, NAMED, True, "allergy_log"),  # it can repeat a dismissal's reason
     "document_note_read": Kind(NO_WORDS, NAMED, False, "note_reading"),
     "document_reading_set_aside": Kind(NO_WORDS, NAMED, False, "note_reading"),
+    "paper_sent": Kind(NO_WORDS, HIDDEN, False, "sent_papers"),  # changes no answer, so no database is behind for one
     "row_dropped": Kind(NO_WORDS, NAMED, True, "rowdrop"),
     "row_confirmed": Kind(NO_WORDS, NAMED, True, "trust"),
     "row_rejected": Kind(TYPED, NAMED, True, "trust"),
