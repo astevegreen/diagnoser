@@ -66,6 +66,7 @@ def test_the_reader_counts_what_it_could_not_open(held):
     assert events.read_counted(held.data_root, regimen.EVENT_KINDS, "pa")[1] == 0
 
 
+@pytest.mark.plants_files
 def test_a_folder_that_cannot_be_listed_counts_too(held, monkeypatch):
     held.open()
     real = os.scandir

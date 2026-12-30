@@ -177,6 +177,7 @@ def test_every_machine_toml_value_fails(share):
     assert {p for k, p in _found(share.check().hard) if k == share_check.MACHINE_VALUE} == set(files)
 
 
+@pytest.mark.plants_files
 def test_user_name_home_path_and_machine_names_fail(share):
     cfg = share.fx.ctx.load()
     cfg.machine_id = "glimmerbox"

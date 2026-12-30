@@ -2,13 +2,13 @@
 // tool tests; the data path guard runs on every change regardless. CI pipes the change's file names in:
 //   git diff --name-only --no-renames -z HEAD^1 HEAD | node tools/ci-docs-only.mjs
 // and gets `docs_only=true` or `docs_only=false` on stdout, for $GITHUB_OUTPUT.
-// A note is Markdown or text under docs/, or Markdown at the root (a root .txt may be tooling config). CLAUDE.md, AGENTS.md and ARCHITECTURE.md are rules, so they keep the full
+// A note is Markdown or text under docs/, or Markdown at the root (a root .txt may be tooling config). CLAUDE.md, AGENTS.md and ARCHITECTURE.md are rules, and README.md holds a list that a test compares, so they keep the full
 // run, as does a doc under docs/ whose file name a Python test mentions (tests/test_setup_guide.py reads one).
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 const NOTE = /\.(md|txt)$/i;
-const RULES = new Set(["CLAUDE.md", "AGENTS.md", "ARCHITECTURE.md"]);
+const RULES = new Set(["CLAUDE.md", "AGENTS.md", "ARCHITECTURE.md", "README.md"]);
 
 // True when every path is a note no test reads. No paths at all is not docs-only: run everything.
 export function docsOnly(paths, testText) {

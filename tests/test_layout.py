@@ -2,6 +2,8 @@
 
 import unicodedata
 
+import pytest
+
 from diagnoser.inventory import Inventory
 from diagnoser.layout import check_layout, cleanup_our_tmp
 
@@ -13,6 +15,7 @@ def test_fixture_layout_is_clean(fx):
     assert rep.ignored >= 4  # .DS_Store, Thumbs.db, desktop.ini, AppleDouble
 
 
+@pytest.mark.plants_files
 def test_conflict_copies_fail_in_private_and_mappings(fx):
     (fx.data_root / "private" / "inventory (1).json").write_text("{}", encoding="utf-8")
     (fx.data_root / "mappings" / "loinc_map (conflict).json").write_text("{}", encoding="utf-8")
@@ -22,6 +25,7 @@ def test_conflict_copies_fail_in_private_and_mappings(fx):
     assert "mappings/loinc_map (conflict).json" in rep.unexpected
 
 
+@pytest.mark.plants_files
 def test_unknown_top_level_entry_fails(fx):
     (fx.data_root / "notes.txt").write_text("x", encoding="utf-8")
     (fx.data_root / "scratch").mkdir()
@@ -45,6 +49,7 @@ def test_phone_imports_and_gsheet_are_accepted(fx):
     assert rep.ok and not rep.import_candidates, rep.details()
 
 
+@pytest.mark.plants_files
 def test_import_folders_keep_their_own_names(fx):
     d = fx.data_root / "imports" / "pa" / "garmin" / "2025-03-14-0a1b2c3d"
     d.mkdir(parents=True)
@@ -54,6 +59,7 @@ def test_import_folders_keep_their_own_names(fx):
     assert not check_layout(fx.data_root).ok
 
 
+@pytest.mark.plants_files
 def test_event_file_must_match_its_month(fx):
     (fx.data_root / "events" / "pa" / "2025-03" / "desktop-2025-04-01.jsonl").write_text("", encoding="utf-8")
     rep = check_layout(fx.data_root)
@@ -108,12 +114,14 @@ def test_nfd_name_resolves_to_the_same_inventory_entry(fx):
     assert a is not None and a == b
 
 
+@pytest.mark.plants_files
 def test_nfd_names_in_managed_folders_are_reported_in_nfc(fx):
     (fx.data_root / "verified" / unicodedata.normalize("NFD", "pé")).mkdir()
     rep = check_layout(fx.data_root)
     assert "verified/pé/" in rep.unexpected
 
 
+@pytest.mark.plants_files
 def test_summary_has_counts_but_no_names(fx):
     (fx.data_root / "private" / "Quillon notes.txt").write_text("x", encoding="utf-8")
     rep = check_layout(fx.data_root)
@@ -131,6 +139,7 @@ def test_drive_conflict_copies_of_lock_and_form_files_warn_with_advice(fx):
     assert (fx.data_root / "locks" / "verify (1).lock").exists()  # never deleted for the owner
 
 
+@pytest.mark.plants_files
 def test_a_conflict_copy_of_any_other_shared_file_still_fails(fx):
     (fx.data_root / "private" / "profiles (1).toml").write_text("", encoding="utf-8")
     (fx.data_root / "locks" / "verify (copy).lock").write_text("", encoding="utf-8")

@@ -351,6 +351,7 @@ def test_no_verified_file_is_left_without_its_event(rfx, monkeypatch):
     assert not review.verified_path(rfx.data_root, "pa", doc).exists() and review.queue(rfx.data_root)[0] == ("pa", doc)
 
 
+@pytest.mark.plants_files
 def test_a_badly_named_staging_file_stays_out_of_the_queue(rfx):
     (rfx.data_root / "staging" / "pa" / "not-a-doc.json").write_text(json.dumps({"record": {}}), encoding="utf-8")
     assert all(d != "not-a-doc" for _, d in review.queue(rfx.data_root))

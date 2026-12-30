@@ -21,6 +21,7 @@ def page(fx):
     return fx, client
 
 
+@pytest.mark.plants_files
 def test_the_list_holds_the_profiles_rendered_briefs_newest_first(page):
     fx, client = page
     write_demo_brief(fx, "pa", "2026-12-01")

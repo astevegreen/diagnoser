@@ -61,6 +61,7 @@ def test_inventory_excludes_are_checked(fx):
     assert c.detail == "3 path(s): 1 outside every raw root and the Genome reports, so they do nothing; 2 not on this machine"
 
 
+@pytest.mark.plants_files
 def test_bad_names_fail_with_counts_only(fx):
     (fx.data_root / "private" / "identities (1).json").write_text("{}", encoding="utf-8")
     checks, log = run_doctor(fx.ctx)

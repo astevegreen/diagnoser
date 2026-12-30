@@ -44,6 +44,7 @@ def _client(fx):
     return TestClient(create_app(ServeState(ctx=fx.ctx, port=8765, mode="fixtures")), base_url="http://127.0.0.1:8765")
 
 
+@pytest.mark.plants_files
 def test_layout_and_precommit_cover_source_mappings_and_new_data_extensions(fx):
     p = fx.data_root / "mappings" / "sources" / "pa" / "quest.toml"
     p.parent.mkdir(parents=True, exist_ok=True)

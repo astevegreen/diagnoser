@@ -13,9 +13,27 @@ from pathlib import Path
 
 import pytest
 
+from event_kinds import why_not
+
+from diagnoser import events
+
+_append = events.append
+
+
+def _append_known(root, profile, machine, event):
+    """Every entry a test writes is of a listed kind, and holds words only where the list says so. Put in place before any
+    module that takes `append` by name is imported."""
+    if wrong := why_not(event):
+        pytest.fail(wrong, pytrace=False)
+    return _append(root, profile, machine, event)
+
+
+events.append = _append_known
+
 from diagnoser import gates, inventory, rebuild
 from diagnoser.config import Context
 from diagnoser.fixtures import Fixture, build_fixtures
+from diagnoser.layout import check_layout
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 
@@ -103,14 +121,28 @@ def _portable_fx_template(tmp_path_factory):
     return _FixtureTemplate(tmp_path_factory.mktemp("fx-template") / "fx", machine_id="laptop", portable=True)
 
 
-@pytest.fixture
-def fx(tmp_path, bitlocker, _fx_template):
-    return _fx_template.write(tmp_path / "fx")
+def _only_known_files(request, root: Path) -> None:
+    """Fail a test whose data folder ends with a file or folder that `layout.py` doesn't know (ARCHITECTURE 4.7): on a real
+    computer, that would stop the next rebuild. `plants_files` tests put one there on purpose, or leave a write cut short."""
+    if not request.node.get_closest_marker("plants_files"):
+        if unknown := check_layout(root).unexpected:
+            pytest.fail(f"layout.py doesn't know these in the data folder (ARCHITECTURE 4.7): {unknown}", pytrace=False)
 
 
 @pytest.fixture
-def portable_fx(tmp_path, bitlocker, _portable_fx_template):
-    return _portable_fx_template.write(tmp_path / "fx")
+def fx(request, tmp_path, bitlocker, _fx_template):
+    made = _fx_template.write(tmp_path / "fx")
+    root = made.data_root
+    yield made
+    _only_known_files(request, root)
+
+
+@pytest.fixture
+def portable_fx(request, tmp_path, bitlocker, _portable_fx_template):
+    made = _portable_fx_template.write(tmp_path / "fx")
+    root = made.data_root
+    yield made
+    _only_known_files(request, root)
 
 
 @pytest.fixture(autouse=True)
