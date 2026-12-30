@@ -56,7 +56,7 @@
   <h3 id="in-force-{{ p.token }}">{{ p.name }} <span class="muted"><code>{{ p.token }}</code></span></h3>
   {% for r in p.rules %}
   <div class="med-card">
-    <p><strong>{{ r.title }}</strong> <span class="muted">accepted {{ r.day }}</span>
+    <p><strong>{{ r.title }}</strong> <span class="muted">accepted {{ r.day | day_words }}</span>
       {% if r.draft_moved %}<span class="badge warn">the draft has changed since; your accepted copy stays in force</span>{% endif %}
       {% if r.draft_gone %}<span class="badge warn">the draft is no longer in the table; your accepted copy stays in force</span>{% endif %}</p>
     <p class="muted">{{ r.condition }}{% if r.picked %} Your picks: {{ r.picked | join("; ") }}.{% endif %}{% if r.rule_kind == "flag" %} {{ "It also reads earlier entries." if r.earlier else "It reads only entries made after you accepted it." }}{% endif %}</p>

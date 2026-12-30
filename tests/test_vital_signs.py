@@ -262,7 +262,7 @@ def test_a_typed_reading_shows_at_once_beside_the_documents_home_readings(fx):
         ("Left arm, Seated, Synthetic cuff", [128]), ("", [118, 128])]
     assert [[p.value for p in s.points[0]] for s in by_key["blood-pressure-clinic"].series] == [[140]]
     text = _text(_section(c))
-    assert "2024-05-02 07:30 Blood pressure 128/82 mmHg Left arm, Seated, Synthetic cuff" in text and "2024-05-02 07:45" in text
+    assert "2 May 2024 07:30 Blood pressure 128/82 mmHg Left arm, Seated, Synthetic cuff" in text and "2 May 2024 07:45" in text
     chart = c.get("/trends/pa/vital/blood-pressure-home.html")
     assert chart.status_code == 200 and "typed on the page" in chart.text
     assert "'unsafe-inline'" not in chart.headers["content-security-policy"].split("style-src")[0]
@@ -340,7 +340,7 @@ def test_a_typed_reading_needs_no_rebuild_and_no_cache(fx, monkeypatch):
     assert not fx.ctx.cache_db.exists() and "Add a home reading" in _section(c)
     assert _post(c, WEIGHT).status_code == 303
     text = _text(_section(c))
-    assert "77.66 kg (171.2 lb)" in text and "2024-05-02 07:30 Weight 171.2 lb" in text
+    assert "77.66 kg (171.2 lb)" in text and "2 May 2024 07:30 Weight 171.2 lb" in text
     assert c.get("/trends/pa/vital/weight-home.html").status_code == 200 and not fx.ctx.cache_db.exists()
     assert "171.2" not in c.get("/trends?profile=pb").text and c.get("/trends/pb/vital/weight-home.html").status_code == 404
 
@@ -437,7 +437,7 @@ def test_a_removed_reading_can_be_brought_back_later(fx):
     _post(c, WEIGHT)  # the banner is long gone
     html = _section(c)
     block = html[html.index('id="removed-readings"'):]
-    assert block.startswith('id="removed-readings">') and "2024-05-02 07:30 Blood pressure 128/82 mmHg" in _text(block)  # closed
+    assert block.startswith('id="removed-readings">') and "2 May 2024 07:30 Blood pressure 128/82 mmHg" in _text(block)  # closed
     assert f'name="reading_id" value="{reading_id}"' in block and "Removed readings" not in _section(c, "pb")
     assert _post(c, {"action": "restore", "reading_id": reading_id}).status_code == 303
     assert reading_id in home_readings.load(fx.data_root, "pa").readings and "Removed readings" not in _section(c)

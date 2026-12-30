@@ -765,7 +765,7 @@ def test_the_page_shows_each_mention_before_the_answer_and_asks_again_for_a_new_
     _verified(fx, DOC, doc_type="clinic_note", notes=[{"page": 1, "text": "Mother is allergic to latex."}])
     run_rebuild(fx.ctx, fx.cfg)
     box = _box(client)
-    assert 'Mother is <mark class="hit">allergic</mark> to latex.' in box and f'href="/review/pa/{DOC}/rows">clinic note, 2025-05-01</a>' in box
+    assert 'Mother is <mark class="hit">allergic</mark> to latex.' in box and f'href="/review/pa/{DOC}/rows">clinic note, 1 May 2025</a>' in box
     assert box.index("to latex.") < box.index("No known allergies</button>") and "The search can miss some" in box and ">New<" not in box
     r = client.post("/briefs/pa/allergies", data={"action": "none"}, headers=POST)  # not from a page that showed it
     assert r.status_code == 422 and "changed since the page was loaded" in r.text and not events.read(fx.data_root, allergy_log.KINDS, "pa")

@@ -83,7 +83,7 @@ def test_the_page_lists_each_unmapped_name_once_with_its_count_and_proposal(mfx,
     r = _client(mfx).get("/mappings")
     assert r.status_code == 200
     assert r.text.count('name="key" value="vitamin d"') == 1 and "2 result(s)" in r.text
-    assert f"Proposed by an agent: <code>{VITAMIN_D}</code>" in r.text
+    assert f"Suggested by an AI tool: <code>{VITAMIN_D}</code>" in r.text
     assert "hemoglobin a1c" in r.text  # the confirmed map is listed too
 
 
@@ -196,7 +196,7 @@ def test_confirming_a_name_with_unconvertible_rows_warns_but_still_saves(mixed):
     assert r.status_code == 303 and r.headers["location"] == "/mappings?msg=mapped_warn#confirmed"
     assert normalize.load_map(mixed.data_root)["vitamin d"] == VITAMIN_D
     page = _client(mixed).get("/mappings?msg=mapped_warn").text
-    assert "Saved to the map, but some of its rows won&#39;t convert" in page
+    assert "The code is saved, but some of the results are in a unit that Diagnoser can&#39;t convert" in page
     assert f"2 rows in pmol/L won&#39;t convert under {VITAMIN_D}" in page
     run_rebuild(mixed.ctx, mixed.cfg)  # the rows now carry the code, and the map still names them
     assert f"2 rows in pmol/L won&#39;t convert under {VITAMIN_D}" in _client(mixed).get("/mappings").text
@@ -307,10 +307,10 @@ def test_the_page_lists_a_names_specimens_apart(gfx):
 def test_each_specimen_gets_its_own_code_and_the_rest_wait(gfx):
     assert _save(gfx, "glucose|serum or plasma", SERUM).status_code == 303
     assert _save(gfx, "glucose|urine", URINE).status_code == 303
-    assert "The map has changed since the last database update" in _client(gfx).get("/mappings").text
+    assert "A code has changed since the last database update" in _client(gfx).get("/mappings").text
     run_rebuild(gfx.ctx, gfx.cfg)
     assert _glucose(gfx) == [SERUM, SERUM, URINE, None, None]
-    assert "The map has changed" not in _client(gfx).get("/mappings").text
+    assert "A code has changed" not in _client(gfx).get("/mappings").text
     entry = next(w for w in _model(gfx)["waiting"] if w["key"] == "glucose")
     assert entry["count"] == 2 and entry["unrecorded"] == 1  # the unknown specimen and the row with none
 
@@ -343,7 +343,7 @@ def test_propose_for_one_specimen(gfx, run):
     run_rebuild(gfx.ctx, gfx.cfg)
     assert _glucose(gfx) == [None] * 5
     page = _client(gfx).get("/mappings").text
-    assert page.count(f"Proposed by an agent: <code>{URINE}</code>") == 1
+    assert page.count(f"Suggested by an AI tool: <code>{URINE}</code>") == 1
     r = _client(gfx).post("/mappings", data={"key": "glucose|urine", "action": "reject"}, headers=POST)
     assert r.headers["location"] == "/mappings?msg=rejected" and mappings.proposals(gfx.data_root) == {}
 
@@ -359,7 +359,7 @@ def test_propose_a_specimen_under_a_name_the_map_already_covers(gfx, run):
     run_rebuild(gfx.ctx, gfx.cfg)
     code, _, err = run(gfx.ctx, "map", "propose", "Glucose", URINE, "--specimen", "Urine")
     assert code == 0, err
-    assert f"Proposed by an agent: <code>{URINE}</code>" in _client(gfx).get("/mappings").text
+    assert f"Suggested by an AI tool: <code>{URINE}</code>" in _client(gfx).get("/mappings").text
     code, _, err = run(gfx.ctx, "map", "propose", "Glucose", URINE)
     assert code == 2 and "already has a code" in err
 
@@ -405,7 +405,7 @@ def test_clear_lab_names_auto_code_with_undo_and_map_override(fx, run):
     r = c.post("/mappings", data={"key": "ferritin", "loinc": FERRITIN, "action": "undo_auto"}, headers=POST)
     assert r.status_code == 303 and r.headers["location"] == "/mappings?msg=auto_undone"
     assert ("ferritin", FERRITIN) in normalize.auto_undone(fx.data_root)
-    assert "The map has changed since the last database update" in c.get("/mappings").text
+    assert "A code has changed since the last database update" in c.get("/mappings").text
     run_rebuild(fx.ctx, fx.cfg)
     conn = sqlite3.connect(fx.ctx.cache_db)
     try:
@@ -487,7 +487,7 @@ def test_one_button_saves_the_ticked_suggestions_and_updates_the_database(sfx):
     assert _codes(sfx) == [None, None]
     assert list(_picks(sfx).values()) == [left]
     page = _client(sfx).get("/mappings?msg=mapped_all").text
-    assert "The ticked codes are saved" in page and "The map has changed since" not in page
+    assert "The ticked codes are saved" in page and "A code has changed since" not in page
 
 
 def test_only_what_the_page_suggests_can_be_saved_together(sfx):
@@ -590,14 +590,14 @@ def test_a_busy_database_still_saves_the_codes_and_says_so(sfx):
         state.run_lock.release()
     assert r.status_code == 303 and normalize.load_map(sfx.data_root)["hemoglobin|blood"] == HEMOGLOBIN
     page = client.get(r.headers["location"]).text
-    assert "the database refresh was skipped" in page and "The map has changed since" in page
+    assert "the database refresh was skipped" in page and "A code has changed since" in page
 
 
 def test_a_saved_code_can_be_changed_or_taken_out_on_the_page(mfx):
     before = normalize.load_map(mfx.data_root)
     _save(mfx, "vitamin d", VITAMIN_D)
     page = _client(mfx).get("/mappings").text
-    assert f'name="saved" value="{VITAMIN_D}"' in page and "Take out of the map" in page
+    assert f'name="saved" value="{VITAMIN_D}"' in page and "Take this code out" in page
     assert _save(mfx, "vitamin d", "1989-3").headers["location"] == "/mappings?msg=mapped"
     assert normalize.load_map(mfx.data_root) == before | {"vitamin d": "1989-3"}
 
@@ -727,7 +727,7 @@ def test_a_name_saved_for_any_specimen_can_still_get_a_code_for_no_specimen(mfx,
     run_rebuild(mfx.ctx, mfx.cfg)
     assert run(mfx.ctx, "map", "propose", "Glucose", SERUM, "--no-specimen")[0] == 0
     page = _client(mfx).get("/mappings").text
-    assert f'name="key" value="{BLANK}"' in page and "Reject the proposal" in page
+    assert f'name="key" value="{BLANK}"' in page and "Turn it down" in page
     assert _save(mfx, BLANK, SERUM).status_code == 303
     run_rebuild(mfx.ctx, mfx.cfg)
     assert _coded(mfx, DOC3)[0] == SERUM

@@ -216,16 +216,16 @@ MESSAGES = {
     "skin_test_unsure": ("ok", "Saved: not sure yet. Nothing was added to your allergy list. You are asked again under Allergies."),
     "skin_test_undone": ("ok", "Undone. That skin test waits for your answer again, under Allergies."),
     "brief_draft_set_aside": ("ok", "Those drafted questions won't be printed. Your own are unchanged, and a new draft would show here."),
-    "mapped": ("ok", "Saved to the map. Press Update database on Setup to fill the codes into the cache."),
-    "mapped_warn": ("warn", "Saved to the map, but some of its rows won't convert under that code: they get no standard value and stay "
-                    "out of the trend charts. The map below says which. Press Update database on Setup to fill the codes into the cache."),
-    "mapped_all": ("ok", "The ticked codes are saved to the map. You can change or take out each one under The map."),
+    "mapped": ("ok", "The code is saved. Press Update database on Setup so that your results get it."),
+    "mapped_warn": ("warn", "The code is saved, but some of the results are in a unit that Diagnoser can't convert for it. They stay "
+                    "off the charts. The list below says which. Press Update database on Setup so that your results get their codes."),
+    "mapped_all": ("ok", "The ticked codes are saved. You can change or take out each one under Codes you saved."),
     "charted_all": ("ok", "Saved. Each result of those tests that has a date and a unit Diagnoser knows is on a chart now. You can change this on the LOINC map page."),
     "charted_some": ("warn", "Saved, except for suggestions that had changed since the page was loaded. Look at the ones below again."),
-    "mapped_some": ("warn", "Saved to the map, except for suggestions that had changed since the page was loaded. Look at the ones below again."),
-    "unmapped": ("ok", "Taken out of the map. Press Update database on Setup to take the code off its results. If the test is one Diagnoser matches by itself, "
+    "mapped_some": ("warn", "Saved, except for suggestions that had changed since the page was loaded. Look at the ones below again."),
+    "unmapped": ("ok", "The code is taken out. Press Update database on Setup to take the code off its results. If the test is one Diagnoser matches by itself, "
                  "that match comes back; press Not this test there to undo it."),
-    "rejected": ("ok", "Proposal rejected. Nothing in the map changed."),
+    "rejected": ("ok", "Turned down. No code was saved or changed."),
     "auto_undone": ("ok", "Automatic match undone. Press Update database on Setup to update charts, or enter a different code below."),
     "wearable_assigned": ("ok", "Saved. The next Import inbox & Garmin on Setup imports the file with the mapping you picked."),
     "wearable_cleared": ("ok", "Pick cleared. The file stays in inbox/ until you pick a mapping."),

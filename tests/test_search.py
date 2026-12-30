@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import diaries, events, followups, issues, medications, phone_queue, rebuild, records, regimen, rowdrop, rowkey
+from diagnoser.dates import day_words
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import launcher, loose_ends, search
 from diagnoser.serve.app import CSP, ServeState, create_app
@@ -131,7 +132,7 @@ def test_every_kind_is_found_with_its_date_and_a_link_that_lands_on_it(full):
              "questionnaires": "2025-01-20", "cultures": "2025-01-21", "follow_ups": "2025-02-03", "issues": "2026-09-11", "diaries": "2026-09-12"}
     assert list(dates) == [k for k, _ in search.KINDS] == re.findall(r'class="search-group" id="search-([a-z_]+)"', html)
     for key, day in dates.items():
-        assert day in _group(html, key), key
+        assert day_words(day) in _group(html, key), key
     assert len(_links(html)) == 19  # two in medications (the log and a document), in conditions (with the allergy) and in cultures (with the antibiotic)
     client = _client(full)
     for href in _links(html):
@@ -239,8 +240,8 @@ def test_results_are_capped_per_kind_newest_first_and_it_says_so(demo):
     group = _group(_post(demo, "flimflam"), "results")
     assert len(_links(group)) == search.SHOWN
     assert f"Showing the newest {search.SHOWN} of {search.SHOWN + 5}." in group
-    days = re.findall(r"nowrap\">(\d{4}-\d\d-\d\d)", group)
-    assert days == sorted(days, reverse=True) and days[0] == "2024-01-25"
+    days = re.findall(r"nowrap\">(\d{1,2}) Jan 2024", group)
+    assert [int(d) for d in days] == sorted(map(int, days), reverse=True) and days[0] == "25"
     assert "Showing the newest" not in _post(demo, "ldl")
 
 

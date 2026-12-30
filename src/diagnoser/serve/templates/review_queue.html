@@ -46,7 +46,7 @@
       <tbody>
         {% for item in items %}
         <tr>
-          <td class="nowrap">{{ item.doc_date or "—" }}</td>
+          <td class="nowrap">{{ item.doc_date | day_words or "—" }}</td>
           <td>{% if item.filename != item.doc_id %}<span class="path">{{ item.filename }}</span><br>{% endif %}<code>{{ item.doc_id }}</code></td>
           <td><code>{{ item.profile }}</code></td>
           <td>{{ (item.doc_type or "not set") | replace("_", " ") }}</td>
@@ -59,7 +59,7 @@
             {% if item.reading %}<span class="tag warn">Results read from a note</span>{% elif item.reopened %}<span class="tag warn">Correction</span>{% endif %}
             {% if item.has_draft %}<span class="tag ok">Draft saved</span>{% endif %}
             {% if item.flagged %}<span class="tag warn">{{ item.flagged }} check(s)</span>{% endif %}
-            {% if item.date_doubt %}<span class="tag warn">Dates to check</span><br><span class="muted">{{ item.date_doubt }}</span>{% endif %}
+            {% if item.date_doubt %}<span class="tag warn">Dates to check</span><br><span class="muted">{{ item.date_doubt | day_words }}</span>{% endif %}
             {% if item.possible_duplicate %}<span class="tag warn">Possible duplicate</span>{% endif %}
             {% if item.new_copy_of %}<br><span class="muted">Looks like a new copy of <code>{{ item.new_copy_of }}</code> (<a href="/setup/run/extract#new-copies">not a copy?</a>)</span>{% endif %}
           </td>

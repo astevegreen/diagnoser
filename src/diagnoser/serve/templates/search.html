@@ -34,7 +34,7 @@
   <ul class="search-hits">
     {% for h in g.hits %}
     <li>
-      <div class="search-hit-head"><a href="{{ h.href }}" target="_blank" rel="noopener">{{ marked(h.title) }}</a> <span class="muted tabular nowrap">{{ h.date or "no date" }}</span></div>
+      <div class="search-hit-head"><a href="{{ h.href }}" target="_blank" rel="noopener">{{ marked(h.title) }}</a> <span class="muted tabular nowrap">{{ h.date | day_words or "no date" }}</span></div>
       {% if h.detail %}<p>{{ h.detail }}</p>{% endif %}
       {% for label, pieces in h.found %}<p>{% if label %}<span class="muted">{{ label }}:</span> {% endif %}{{ marked(pieces) }}</p>{% endfor %}
       {% if h.source %}<p class="muted">{{ h.source }}</p>{% endif %}

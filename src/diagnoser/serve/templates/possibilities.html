@@ -7,24 +7,24 @@
 {%- endmacro %}
 {% macro evidence(rows) -%}
 <ul>{% for e in rows %}
-  <li><strong>{{ e.kind.replace("_", " ") }}</strong>{% if e.cited %}: {{ e.cited }}{% endif %}{% if e.note %}. {{ e.note }}{% endif %} <span class="muted">({{ source(e) }})</span></li>{% endfor %}
+  <li><strong>{{ e.kind.replace("_", " ") }}</strong>{% if e.cited %}: {{ e.cited | day_words }}{% endif %}{% if e.note %}. {{ e.note }}{% endif %} <span class="muted">({{ source(e) }})</span></li>{% endfor %}
 </ul>
 {%- endmacro %}
 {% macro ruling(x) -%}
 <li><strong>{{ x.match_label }}</strong>{% if x.match_code %} ({{ x.match_code }}){% endif %}: {{ x.reason }}
-  <span class="muted">{{ scopes[x.scope] }}, from {{ bases[x.basis] }}, {{ x.stated_at | local_day }}{% if x.doc_id %}, document {{ doc_ref(x.doc_id, (doc_names or {}).get(x.doc_id, {}).get("doc_type"), (doc_names or {}).get(x.doc_id, {}).get("doc_date")) }}{% if x | place %}, {{ x | place }}{% endif %}{% endif %}{% if x.issue_id %}; issue: {{ x.issue }}{% endif %}</span>
+  <span class="muted">{{ scopes[x.scope] }}, from {{ bases[x.basis] }}, {{ x.stated_at | local_day | day_words }}{% if x.doc_id %}, document {{ doc_ref(x.doc_id, (doc_names or {}).get(x.doc_id, {}).get("doc_type"), (doc_names or {}).get(x.doc_id, {}).get("doc_date")) }}{% if x | place %}, {{ x | place }}{% endif %}{% endif %}{% if x.issue_id %}; issue: {{ x.issue }}{% endif %}</span>
   {% if x.active %}
   <details><summary>Withdraw</summary>
     <form method="post" action="/possibilities/{{ profile }}">
       <input type="hidden" name="action" value="withdraw"><input type="hidden" name="excl_id" value="{{ x.excl_id }}">
       <label>Why you're withdrawing it <input name="reason" size="28"></label> <button type="submit" class="secondary">Withdraw it</button>
     </form></details>
-  {% else %}<span class="muted">Withdrawn {{ x.withdrawn_at | local_day }}{% if x.withdrawn_reason %}: {{ x.withdrawn_reason }}{% endif %}</span>{% endif %}
+  {% else %}<span class="muted">Withdrawn {{ x.withdrawn_at | local_day | day_words }}{% if x.withdrawn_reason %}: {{ x.withdrawn_reason }}{% endif %}</span>{% endif %}
 </li>
 {%- endmacro %}
 {% macro search_row(s, whose=False) -%}
 <li><code>{{ s.query }}</code>
-  <span class="muted">{{ s.ts | local_day }}, {% if s.failed %}sent, no answer{% elif s.sent %}sent{% else %}answered from the cache (sent earlier){% endif %};
+  <span class="muted">{{ s.ts | local_day | day_words }}, {% if s.failed %}sent, no answer{% elif s.sent %}sent{% else %}answered from the copy kept here (sent earlier){% endif %};
   {{ s.pmids | length }} PMID{{ '' if s.pmids | length == 1 else 's' }}{% if s.count is not none and s.count > s.pmids | length %} of {{ s.count }} found{% endif %}</span>
   {% if s.pmids %}<br><span class="muted">{{ s.pmids | join(", ") }}</span>{% endif %}
   {% if whose %}<br><span class="muted">Issue: {{ s.issue }}{% if s.run_id %}; used by run <code>{{ s.run_id }}</code>{% else %}; no run recorded from it{% endif %}</span>{% endif %}
@@ -54,7 +54,7 @@
 {% for r in runs %}
 {% set first_run = loop.first %}
 <section class="run">
-  <h2>{{ r.title }} <span class="muted">{{ r.run.ts | local_day }}, {{ r.run.model }}, prompt {{ r.run.prompt_version }}</span></h2>
+  <h2>{{ r.title }} <span class="muted">{{ r.run.ts | local_day | day_words }}, {{ r.run.model }}, prompt {{ r.run.prompt_version }}</span></h2>
   {% if r.broken %}
   <p class="banner fail">Run <code>{{ r.run.run_id }}</code> can't be shown: its file doesn't hold what a run holds.</p>
   {% else %}
@@ -62,7 +62,7 @@
   <details{% if loop.index == 1 %} open{% if first_run %} {{ tour("possibility") }}{% endif %}{% endif %}>
     <summary><strong>{{ h.label }}</strong>{% if h.icd10 %} ({{ h.icd10 }}){% endif %} <span class="muted">{{ h.status_label }}</span></summary>
     {% for m in h.reopened %}
-    <p class="banner warn">Previously ruled out ({{ m.reason }}, {{ m.stated_at | local_day }}), reopened because of {{ m.because }}</p>
+    <p class="banner warn">Previously ruled out ({{ m.reason }}, {{ m.stated_at | local_day | day_words }}), reopened because of {{ m.because }}</p>
     {% endfor %}
     {% for m in h.may_match %}
     <p class="banner warn">May match something you ruled out: {{ m.label }} ({{ m.reason }})</p>

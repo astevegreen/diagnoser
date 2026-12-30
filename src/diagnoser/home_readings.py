@@ -338,7 +338,7 @@ def _ask_again(log: Log, reading: Reading, form: dict, how: str) -> None:
     The tick carries how many copies the owner was shown, so pressing the button twice on it still adds one."""
     copies = sum(r.same == reading.same for r in log.readings.values())
     if copies and str(form.get("again") or "") != str(copies):
-        raise AlreadySaved(f"this reading is already on your list: {reading.sign.label} {reading.value}, {reading.when}. If it is another reading, {how}", copies)
+        raise AlreadySaved(f"this reading is already on your list: {reading.sign.label} {reading.value}, {dates.day_words(reading.when)}. If it is another reading, {how}", copies)
 
 
 def act(root: Path, profile: str, form: dict, machine: str) -> tuple[str, str]:

@@ -224,7 +224,7 @@ def test_the_page_marks_the_suggestion_and_preselects_it(pfx):
     client = TestClient(create_app(ServeState(ctx=pfx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
     page = client.get("/trends").text
     form = page.split("Recheck TSH in nine months.", 1)[1].split("</form>", 1)[0]
-    assert re.search(rf"Suggested: [a-z ]+, 2025-03-14 <span class=\"muted doc-id\"><code>{vendor}</code></span> \(1 result\)", form)
+    assert re.search(rf"Suggested: [a-z ]+, 14 Mar 2025 <span class=\"muted doc-id\"><code>{vendor}</code></span> \(1 result\)", form)
     assert f'<option value="{vendor}" selected>' in form and "· suggested</option>" in form
     assert "d000000000000001" not in form  # an earlier TSH result is no answer
     lipid = page.split("Repeat the lipid panel in six months.", 1)[1].split("</form>", 1)[0]

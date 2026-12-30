@@ -60,7 +60,7 @@
   {% if model.proposals %}
   {% for p in model.proposals %}
   <div class="maprow">
-    <p><strong><code>{{ p.profile }}/{{ p.source }}</code></strong> <span class="muted">proposed {{ p.ts | local_day }}</span></p>
+    <p><strong><code>{{ p.profile }}/{{ p.source }}</code></strong> <span class="muted">proposed {{ p.ts | local_day | day_words }}</span></p>
     {% if p.preview %}
     <p class="muted">First {{ p.preview | length }} parsed row(s):</p>
     <div class="scroll">
@@ -74,7 +74,7 @@
         <td>{{ r.unit_raw or "" }}</td>
         <td>{{ r.ref_text or "" }}</td>
         <td>{{ r.flag or "" }}</td>
-        <td>{{ r.collected_at }}</td>
+        <td>{{ r.collected_at | day_words }}</td>
       </tr>
       {% endfor %}
     </table>
@@ -87,7 +87,7 @@
     <table>
       <tr><th>Day</th><th>Metric</th><th>Value</th><th>Unit</th></tr>
       {% for r in p.daily.rows %}
-      <tr><td class="nowrap">{{ r.date }}</td><td><code>{{ r.metric }}</code></td><td>{{ r.value }}</td><td>{{ r.unit }}</td></tr>
+      <tr><td class="nowrap">{{ r.date | day_words }}</td><td><code>{{ r.metric }}</code></td><td>{{ r.value }}</td><td>{{ r.unit }}</td></tr>
       {% endfor %}
     </table>
     </div>

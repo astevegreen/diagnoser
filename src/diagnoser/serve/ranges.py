@@ -21,7 +21,7 @@ from fastapi.responses import RedirectResponse
 
 from diagnoser import range_drafts, trends
 from diagnoser import set_ranges as sr
-from diagnoser.dates import local_day, normalize_compact_date, resolve_date_form
+from diagnoser.dates import day_words, local_day, normalize_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 
 MESSAGES = {
@@ -169,7 +169,7 @@ def _status(draft: range_drafts.Draft, decided: sr.Decisions) -> tuple[str, str]
         if (draft.loinc, draft.unit) in decided.printed:
             return "calm", "test kept on the lab's printed range"
         return "calm", "not accepted"
-    day = local_day(held["accepted_at"])
+    day = day_words(local_day(held["accepted_at"]))
     if held["draft_hash"] != range_drafts.draft_hash(draft):
         return "warn", f"accepted {day}; the draft has changed since"
     return "ok", f"changed by you {day}" if held["changed"] else f"accepted as written {day}"

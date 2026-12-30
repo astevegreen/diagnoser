@@ -346,7 +346,7 @@ def test_backup_status_uses_local_date_across_utc_midnight(fx, monkeypatch):
     r_est = c.get("/")
     assert r_est.status_code == 200
     assert "Today" in r_est.text
-    assert "today (2026-12-08)" in r_est.text
+    assert "today (8 Dec 2026)" in r_est.text
 
     # Status with only last_backup_at resolves local date in last_status()
     status_path.write_text(

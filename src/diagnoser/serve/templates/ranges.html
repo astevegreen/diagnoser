@@ -121,7 +121,7 @@
       <td>{{ a.numbers }}{% if not a.numberless %} {{ a.unit }}{% endif %}<br><span class="muted">{{ a.kind }}</span></td>
       <td>{{ a.conditions }}</td>
       <td>{{ source_line(a.source) }}</td>
-      <td class="nowrap">{{ a.day }}
+      <td class="nowrap">{{ a.day | day_words }}
         {% if a.changed %}<br><span class="badge info">changed by you</span>{% endif %}
         {% if a.draft_moved %}<br><span class="badge warn">the draft has changed since</span>{% endif %}
         {% if a.draft_gone %}<br><span class="badge warn">the draft is no longer in the table</span>{% endif %}</td>
@@ -159,9 +159,9 @@
     {% for x in p.periods %}
     <tr>
       <td>{{ x.variable | capitalize }}: {{ x.label }}</td>
-      <td>{{ x.start }}</td>
-      <td>{% if x.end_precision is none %}no end yet{% elif x.end_precision == "unknown" %}ended, date not known{% else %}{{ x.end }}{% endif %}</td>
-      <td><form method="post" action="/ranges/condition" class="inline"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="target" value="{{ x.event_id }}"><button type="submit" class="ghost" aria-label="Remove the {{ x.variable }} period from {{ x.start }} for {{ p.name }}">Remove</button></form></td>
+      <td>{{ x.start | day_words }}</td>
+      <td>{% if x.end_precision is none %}no end yet{% elif x.end_precision == "unknown" %}ended, date not known{% else %}{{ x.end | day_words }}{% endif %}</td>
+      <td><form method="post" action="/ranges/condition" class="inline"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="target" value="{{ x.event_id }}"><button type="submit" class="ghost" aria-label="Remove the {{ x.variable }} period from {{ x.start | day_words }} for {{ p.name }}">Remove</button></form></td>
     </tr>
     {% endfor %}
   </table>
@@ -215,13 +215,13 @@
     <tr><th>Day</th><th>Document</th><th>Tests</th><th>Mark</th><th><span class="visually-hidden">Actions</span></th></tr>
     {% for w in p.draws %}
     <tr>
-      <td class="nowrap">{{ w.day }}</td>
+      <td class="nowrap">{{ w.day | day_words }}</td>
       <td><code>{{ w.doc_id }}</code></td>
       <td>{{ w.tests | join(", ") }}</td>
       <td>{% if w.mark is none %}not marked{% elif w.mark %}fasting{% else %}not fasting{% endif %}</td>
       <td class="queue-actions">
         {% for value, label in (("yes", "Fasting"), ("no", "Not fasting"), ("clear", "Clear the mark")) %}
-        <form method="post" action="/ranges/fasting" class="inline"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="doc_id" value="{{ w.doc_id }}"><input type="hidden" name="day" value="{{ w.day }}"><input type="hidden" name="fasting" value="{{ value }}"><button type="submit" class="{{ 'ghost' if value == 'clear' else 'secondary' }}" aria-label="{{ label }}: the draw of {{ w.day }} for {{ p.name }}">{{ label }}</button></form>
+        <form method="post" action="/ranges/fasting" class="inline"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="doc_id" value="{{ w.doc_id }}"><input type="hidden" name="day" value="{{ w.day }}"><input type="hidden" name="fasting" value="{{ value }}"><button type="submit" class="{{ 'ghost' if value == 'clear' else 'secondary' }}" aria-label="{{ label }}: the draw of {{ w.day | day_words }} for {{ p.name }}">{{ label }}</button></form>
         {% endfor %}
       </td>
     </tr>

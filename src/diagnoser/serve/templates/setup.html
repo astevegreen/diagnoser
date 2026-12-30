@@ -452,7 +452,7 @@
       {% endif %}
     </summary>
     {% if backup_status %}
-    <p class="banner ok">Last backed up on <strong>{{ backup_status.last_backup_date }}</strong> ({{ backup_status.files }} file(s)).</p>
+    <p class="banner ok">Last backed up on <strong>{{ backup_status.last_backup_date | day_words }}</strong> ({{ backup_status.files }} file(s)).</p>
     {% endif %}
     {% if backup_keys %}
     <p class="muted">Backup key(s) in use on this computer: {% for fp in backup_keys %}<code>{{ fp }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. A fingerprint names a key without giving it away. Lost the key? <a href="/setup/backup/key">Add another key</a>.</p>
@@ -520,7 +520,7 @@
     <form method="post" action="/setup/auto-read/allow" class="setup-form stopped-lab">
       {% for id in s.ids %}<input type="hidden" name="stop" value="{{ id }}">{% endfor %}
       <p><strong>{{ s.lab }}</strong>, read by <code>{{ s.model }}</code><br>
-      <span class="muted">{{ s.ids | length }} wrong value{{ "" if s.ids | length == 1 else "s" }}, the last marked on {{ s.ts | local_day }}.</span>
+      <span class="muted">{{ s.ids | length }} wrong value{{ "" if s.ids | length == 1 else "s" }}, the last marked on {{ s.ts | local_day | day_words }}.</span>
       {% for profile, doc_id in s.waiting %}<a href="/review/{{ profile }}/{{ doc_id }}">Check its document{% if s.waiting | length > 1 %} {{ loop.index }}{% endif %}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
       <button type="submit" class="secondary" aria-label="Allow {{ s.lab }} again, read by {{ s.model }}">Allow again</button>
     </form>
@@ -530,8 +530,8 @@
     {% if reading_test %}
     {% macro verdict(t) %}
       {% if not t.last %}hasn't taken the test yet.
-      {% elif t.last.passed %}<strong>passed</strong> on {{ t.last.recorded_at | local_day }}.
-      {% else %}<strong>failed</strong> on {{ t.last.recorded_at | local_day }}: {{ t.last.silent_errors }} mistake(s) no check noticed, {{ t.last.caught_errors or 0 }} that a check noticed, {{ t.last.false_alarms }} false alarm(s).{% endif %}
+      {% elif t.last.passed %}<strong>passed</strong> on {{ t.last.recorded_at | local_day | day_words }}.
+      {% else %}<strong>failed</strong> on {{ t.last.recorded_at | local_day | day_words }}: {{ t.last.silent_errors }} mistake(s) no check noticed, {{ t.last.caught_errors or 0 }} that a check noticed, {{ t.last.false_alarms }} false alarm(s).{% endif %}
       {% if t.test_changed %}The made-up reports have changed since then, so a new run would say more.{% endif %}
     {% endmacro %}
     {% macro mistakes(t) %}{% if t.last and t.last.mistakes %}

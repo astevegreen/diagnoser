@@ -150,7 +150,7 @@ def test_a_finished_symptom_starts_a_closed_issue_with_its_dates(shelf):
     issue = _only(shelf)
     assert (issue["status"], issue["onset"], issue["ended"]) == ("closed", "2024-03", "2025-01")
     assert [ev["kind"] for ev in _events(shelf)] == [issues.REPORTED, issues.CLOSED]
-    assert "since 2024-03, ended 2025-01" in _page(shelf)
+    assert "since Mar 2024, ended Jan 2025" in _page(shelf)
     assert "tingling in both feet</a> (closed)" in _rows(shelf, doc)
 
 

@@ -551,6 +551,8 @@ th:first-child, td:first-child { padding-inline-start: var(--space-2); }
 th:last-child, td:last-child { padding-inline-end: var(--space-2); }
 td, th { overflow-wrap: break-word; }
 td code, li code, p code, .path { overflow-wrap: anywhere; }
+/* A file's name can break anywhere, so its column would shrink to a few letters on a phone; the table scrolls instead. */
+td:has(> .path) { min-inline-size: 11rem; }
 td.num, th.num { text-align: right; }
 
 /* ---- 10. Disclosures: a chevron that turns and content that slides ----------------------- */

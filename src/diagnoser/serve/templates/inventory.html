@@ -218,7 +218,7 @@
         <td><code>{{ r.e.doc_id }}</code></td>
         <td>{% if r.profile %}<code>{{ r.profile }}</code> {{ inv.names.get(r.profile, "") }}{% else %}—{% endif %}</td>
         <td><code>{{ r.e.root }}</code> <span class="path">{{ r.e.path }}</span>
-          {% for root, path in r.e.copies %}<br><span class="muted">also at <code>{{ root }}</code> {{ path }}</span>{% endfor %}</td>
+          {% for root, path in r.e.copies %}<br><span class="muted">also at <code>{{ root }}</code> <span class="path">{{ path }}</span></span>{% endfor %}</td>
         <td>{{ r.kinds }}{% if r.e.problem %} <span class="banner fail tag">{{ r.e.problem }}</span>{% endif %}</td>
       </tr>
       {% endfor %}

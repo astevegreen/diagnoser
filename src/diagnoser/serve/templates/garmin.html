@@ -29,7 +29,7 @@
     <tr><th>Week</th><th>From</th><th>Type</th><th>Activities</th><th>Time (h:mm)</th><th>Distance (km)</th><th>Pace (per km)</th><th>Load</th></tr>
     {% for w in activities %}
     {% set same = not loop.first and loop.previtem.iso_week == w.iso_week %}
-    <tr><td class="nowrap">{{ "" if same else w.iso_week }}</td><td class="nowrap">{{ "" if same else w.monday }}</td><td>{{ w.type }}</td><td>{{ w.activities }}</td>
+    <tr><td class="nowrap">{{ "" if same else w.iso_week }}</td><td class="nowrap">{{ "" if same else w.monday | string | day_words }}</td><td>{{ w.type }}</td><td>{{ w.activities }}</td>
       <td>{{ w.time or "–" }}</td><td>{{ num(w.km, 1) }}</td><td>{{ w.pace or "–" }}</td><td>{{ num(w.training_load) }}</td></tr>
     {% endfor %}
   </table>
@@ -47,7 +47,7 @@
   <table>
     <tr><th>Week</th><th>From</th><th>HRV (ms)</th><th>Nights</th><th>Acute load</th><th>Chronic load</th><th>Ratio</th></tr>
     {% for w in wellness %}
-    <tr><td class="nowrap">{{ w.iso_week }}</td><td class="nowrap">{{ w.monday }}</td><td>{{ num(w.hrv) }}</td><td>{{ w.nights or "–" }}</td><td>{{ num(w.acute) }}</td><td>{{ num(w.chronic) }}</td><td>{{ num(w.acwr, 1) }}</td></tr>
+    <tr><td class="nowrap">{{ w.iso_week }}</td><td class="nowrap">{{ w.monday | string | day_words }}</td><td>{{ num(w.hrv) }}</td><td>{{ w.nights or "–" }}</td><td>{{ num(w.acute) }}</td><td>{{ num(w.chronic) }}</td><td>{{ num(w.acwr, 1) }}</td></tr>
     {% endfor %}
   </table>
   </div>
@@ -77,9 +77,9 @@
   <table>
     <tr><th>Week</th><th>From</th>{% for c in measured.columns %}<th>{{ c.label }}{% if c.unit %} ({{ c.unit }}){% endif %}<br><span class="muted">{{ c.source }}{% if c.vendor %} · vendor{% endif %}</span></th>{% endfor %}</tr>
     {% for w in measured.rows %}
-    <tr><td class="nowrap">{{ w.iso_week }}</td><td class="nowrap">{{ w.monday }}</td>
+    <tr><td class="nowrap">{{ w.iso_week }}</td><td class="nowrap">{{ w.monday | string | day_words }}</td>
       {% for v in w["values"] %}{% set flagged = w["beside"][loop.index0] %}<td>{% if v is none %}–{% else %}{{ num(v[0], 1) }} <span class="muted">({{ v[1] }})</span>{% endif %}
-        {%- for d in flagged %}<span class="hint nowrap">{{ d.date }}: {{ num(d.value, 1) }} · {{ d.source }} {{ num(d.other, 1) }} ({{ pct(d.pct) }})</span>{% endfor %}</td>{% endfor %}</tr>
+        {%- for d in flagged %}<span class="hint nowrap">{{ d.date | day_words }}: {{ num(d.value, 1) }} · {{ d.source }} {{ num(d.other, 1) }} ({{ pct(d.pct) }})</span>{% endfor %}</td>{% endfor %}</tr>
     {% endfor %}
   </table>
   </div>

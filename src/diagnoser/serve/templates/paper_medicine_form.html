@@ -84,7 +84,7 @@
   {% if groups | length > 1 and heading %}<h3>{{ heading }}</h3>{% endif %}
   <ul class="answer-list">{% for e in entries %}
     <li><form method="post" action="{{ home }}/{{ line.id }}"><input type="hidden" name="do" value="listed"><input type="hidden" name="seen" value="{{ line.seen }}"><input type="hidden" name="item_id" value="{{ e.item_id }}"><input type="hidden" name="shown" value="{{ step.one_press(line, "listed", e.item_id) }}">
-      <button type="submit" class="secondary big">It is {{ entry_text(e) }}{% if not e.open %} ({{ e.when }}){% endif %}</button></form></li>
+      <button type="submit" class="secondary big">It is {{ entry_text(e) }}{% if not e.open %} ({{ e.when | day_words }}){% endif %}</button></form></li>
   {% endfor %}</ul>
   {% endfor %}
   <p><a href="{{ home }}">Go back</a></p>

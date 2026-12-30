@@ -83,7 +83,7 @@ from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, measured_fields, parse_range, signed_number, to_number
 from diagnoser import cultures, date_order, doclines, family, ideas, left_out, markdown_view, measurements, medicine_lines, pictures, questionnaires, rowkey, typed_over, whose_paper
-from diagnoser.dates import date_precision, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
+from diagnoser.dates import date_precision, day_words, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
 from diagnoser.inventory import PERSONAL, Inventory, read_original
@@ -300,6 +300,8 @@ _DAY_FIELDS = {"lab_results": "collected_at", "follow_ups": "due_by", "measureme
 _DATED = {t: _DAY_FIELDS[t] for t in ("lab_results", "measurements", *_SCORED)}
 # table -> its date that may be a year or a month alone; the screen offers a date box and a text box for it.
 _PARTIAL_DATES = {"conditions": "onset"} | {t: day for t, (day, _) in HAPPENED.items()}
+# Every field that holds a date, for a page that only shows the row (`shown`).
+_SHOWN_AS_DATES = {*_DAY_FIELDS.values(), *_PARTIAL_DATES.values(), "onset", "ended"}
 # The same for every table: a symptom has two such dates, and no add form.
 _ANY_PARTIAL = {t: (day,) for t, day in _PARTIAL_DATES.items()} | {"symptoms": ("onset", "ended")}
 
@@ -1608,7 +1610,9 @@ def labels(table: str) -> dict[str, str]:
 
 
 def shown(table: str, field: str, value) -> str:
-    """A field's value as the owner's pages print it: a choice in its words."""
+    """A field's value as the owner's pages print it: a choice in its words, and a date with the month as a word."""
+    if field in _SHOWN_AS_DATES:
+        return day_words(str(value or ""))
     _, choices = CHOICES.get(table, {}).get(field, ("", ()))
     return dict(choices).get(value) or str(value or "")
 

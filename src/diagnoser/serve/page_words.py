@@ -28,6 +28,7 @@ _WHERE = r"(?: in (?:a|your own|their own) terminal| there)?"
 
 # Whole phrases first. The rest names the page's way already, with a command beside it, which is dropped.
 _PHRASES = [(re.compile(pattern), words) for pattern, words in (
+    (r"there is no cache yet", "there is no records database yet"),
     (rf"on the page \({_ANY}, then Agent data settings\)", "under Agent data settings on the Home page"),
     (r"restore it, then run `uv run diagnoser doctor`", "open the Privacy list section on Setup, or ask the person who set this up to put the file back"),
     (r"run `uv run diagnoser init` with the same data root, then check .*? and run `uv run diagnoser doctor`", f"{HELPER} to finish it"),

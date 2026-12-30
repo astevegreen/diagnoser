@@ -3,11 +3,13 @@
 import json
 import shutil
 import sqlite3
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import events, fhir, review, rowdrop, rowkey, spotcheck
+from diagnoser.dates import day_words
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER
 from diagnoser.rebuild import build
@@ -128,7 +130,7 @@ def test_the_page_shows_the_sample_and_saves_the_check(sfx):
     r = c.post(url, data={"seen": doc["seen"]}, headers=POST)
     assert (r.status_code, r.headers["location"]) == (303, "/spot-check?msg=spot_checked")
     html = c.get("/spot-check?msg=spot_checked").text
-    assert "No FHIR import waits" in html and "checked 20" in html
+    assert "No FHIR import waits" in html and f"checked {day_words(date.today().isoformat())}" in html
     assert 'href="/spot-check"' in c.get("/").text
 
 

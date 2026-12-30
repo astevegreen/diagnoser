@@ -4,6 +4,9 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Dates on every page have the month as a word,** such as "6 Mar 2027". A date you type, a file's name and a paper's own words stay as they are.
+- **The LOINC map page is written in plainer words.** It says what a code is for, and what to do when you don't know one.
+- **Smaller things on the page.** The picture beside a medicine or a diagnosis can be opened larger, file names keep a readable width on a phone, and a page with nothing to show yet says there is no records database yet.
 - **Medications asks when a medicine's name may be wrong:** one typing slip from a usual medicine's name, named otherwise on its paper, or not found by the name lookup. It asks right after the entry is added and at the top of the page, offers a correction or the wrong-medicine check, and never changes a name by itself. "The name is right" is asked once for each name.
 - **Put right a medicine entered under the wrong name.** Correcting a name now asks whether it is the same medicine written another way, or the wrong medicine. For the wrong medicine, a page shows the old and new name side by side, and which warnings and lab-chart marks stop or start, before anything is saved. The earlier name then stops counting for warnings, marks, lookups and what AI tools read. The correction can be taken back, and the name history keeps both names.
 - **A mark from Review on a paper's medicines page** says to open the paper on Review and tick its Drop box there, as that page has none.

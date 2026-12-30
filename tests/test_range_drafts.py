@@ -224,7 +224,7 @@ def test_an_mdrd_range_accepted_from_the_earlier_draft_stays_and_reads_as_change
     set_ranges.accept(fx.data_root, "pa", "desktop", range_drafts.accepted(was), ts="2026-12-11T10:00:00Z")
     held = set_ranges.decisions_now(fx.data_root, "pa")
     assert held.ranges[now.draft_id]["low"] == 90.0
-    assert _status(now, held) == ("warn", "accepted 2026-12-11; the draft has changed since")
+    assert _status(now, held) == ("warn", "accepted 11 Dec 2026; the draft has changed since")
     set_ranges.accept(fx.data_root, "pa", "desktop", range_drafts.accepted(now), ts="2026-12-21T10:00:00Z")
     held = set_ranges.decisions_now(fx.data_root, "pa")
     assert list(held.ranges) == [now.draft_id] and held.ranges[now.draft_id]["low"] is None
