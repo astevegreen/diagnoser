@@ -731,8 +731,8 @@ def test_the_review_page_switches_the_order_in_one_press(reports):
     doc = reports.add()
     client = TestClient(create_app(ServeState(ctx=reports.fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
     page = html.unescape(client.get(f"/review/pa/{doc}").text)
-    assert "Read as 2025-05-03 from 05/03/2025, month first, because nothing on the document says which it is." in page
-    assert "So 05/03/2025 is 2025-05-03; day first it would be 2025-03-05." in page
+    assert "Read as 3 May 2025 from 05/03/2025, month first, because nothing on the document says which it is." in page
+    assert "So 05/03/2025 is 3 May 2025; day first it would be 5 Mar 2025." in page
     body = page[page.index(f'action="/review/pa/{doc}"'):]
     assert body.index('value="draft"') < body.index('value="read_day_first"')  # Enter in a box saves a draft
     row = re.search(r'<div class="setup-btn-row">(.*?)</div>', body[body.index('id="date-order"'):], re.DOTALL).group(1)
@@ -740,7 +740,7 @@ def test_the_review_page_switches_the_order_in_one_press(reports):
     got = client.post(f"/review/pa/{doc}", data=reports.form(doc) | {"action": "read_day_first"}, headers={"origin": ORIGIN})
     assert got.status_code == 303 and got.headers["location"].endswith("msg=order_applied")
     page = html.unescape(client.get(f"/review/pa/{doc}").text)
-    assert "Read as 2025-03-05 from 05/03/2025, day first, as you said on this page." in page
+    assert "Read as 5 Mar 2025 from 05/03/2025, day first, as you said on this page." in page
     assert 'name="date_order" value="day_first"' in page and 'name="date_order_said" value="on"' in page
     # A verify that is refused shows the page again with the choice kept.
     got = client.post(f"/review/pa/{doc}", data=reports.form(doc) | {"action": "verify", "doc_date": "soon"}, headers={"origin": ORIGIN})

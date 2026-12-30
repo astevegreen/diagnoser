@@ -83,7 +83,7 @@ from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, measured_fields, parse_range, signed_number, to_number
 from diagnoser import cultures, date_order, doclines, family, ideas, left_out, markdown_view, measurements, medicine_lines, pictures, questionnaires, rowkey, typed_over, whose_paper
-from diagnoser.dates import date_precision, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
+from diagnoser.dates import date_precision, day_words, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
 from diagnoser.inventory import PERSONAL, Inventory, read_original
@@ -300,6 +300,8 @@ _DAY_FIELDS = {"lab_results": "collected_at", "follow_ups": "due_by", "measureme
 _DATED = {t: _DAY_FIELDS[t] for t in ("lab_results", "measurements", *_SCORED)}
 # table -> its date that may be a year or a month alone; the screen offers a date box and a text box for it.
 _PARTIAL_DATES = {"conditions": "onset"} | {t: day for t, (day, _) in HAPPENED.items()}
+# Every field that holds a date, for a page that only shows the row (`shown`).
+_SHOWN_AS_DATES = {*_DAY_FIELDS.values(), *_PARTIAL_DATES.values(), "onset", "ended"}
 # The same for every table: a symptom has two such dates, and no add form.
 _ANY_PARTIAL = {t: (day,) for t, day in _PARTIAL_DATES.items()} | {"symptoms": ("onset", "ended")}
 
@@ -998,7 +1000,7 @@ def refused_screen(root: Path, profile: str, doc_id: str, form: dict[str, str]) 
         model["labs"] = [lab for lab in model["labs"] if lab["i"] not in ticked]
         model["total_rows"] -= len(ticked)
     if form.get("action") == "apply_date" and form.get("picked_doc_date"):
-        notes.append(f"You had picked {form['picked_doc_date']} as the date for all rows.")
+        notes.append(f"You had picked {day_words(form['picked_doc_date'])} as the date for all rows.")
     return model | {"stale": True, "typed_notes": notes}
 
 
@@ -1028,7 +1030,7 @@ def _second_words(staging: dict) -> tuple[dict[tuple, str], list[str]]:
         name = "analyte_raw" if table == "lab_results" else "name"
         lead = " ".join(str(row[f]) for f in (name, "value_raw", "unit_raw") if row.get(f)) or "a row with a name or ID in it, not shown"
         more = ("ref_text", "flag", "specimen", "section", "site", "method", "kind", "setting", "position", _DATED[table])
-        return ", ".join([lead, *(f"{FIELD_LABELS[f].lower()} {row[f]}" for f in more if row.get(f))])
+        return ", ".join([lead, *(f"{FIELD_LABELS[f].lower()} {day_words(row[f]) if f == _DATED[table] else row[f]}" for f in more if row.get(f))])
 
     on_rows: dict[tuple, str] = {}
     notes: list[str] = []
@@ -1043,7 +1045,7 @@ def _second_words(staging: dict) -> tuple[dict[tuple, str], list[str]]:
             if "facility" in second:
                 notes.append(f"the laboratory as {second['facility']}" if second["facility"] else "no laboratory")
             if "doc_date" in second:
-                notes.append(f"the document's date as {second['doc_date']}")
+                notes.append(f"the document's date as {day_words(second['doc_date'])}")
             if "doc_type" in second:
                 notes.append(f"the kind of document as {dict(DOC_TYPES).get(second['doc_type'], second['doc_type'] or 'unknown')}")
             if not second:
@@ -1608,7 +1610,9 @@ def labels(table: str) -> dict[str, str]:
 
 
 def shown(table: str, field: str, value) -> str:
-    """A field's value as the owner's pages print it: a choice in its words."""
+    """A field's value as the owner's pages print it: a choice in its words, and a date with the month as a word."""
+    if field in _SHOWN_AS_DATES:
+        return day_words(str(value or ""))
     _, choices = CHOICES.get(table, {}).get(field, ("", ()))
     return dict(choices).get(value) or str(value or "")
 

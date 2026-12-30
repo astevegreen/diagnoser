@@ -89,7 +89,7 @@ def test_a_result_in_words_is_listed_with_every_date_and_word_oldest_first(nfx):
     assert words["count"] == 3 and all(r["results"] == [] for r in _rows_all(nfx) if r["why"] != ["words"])
     page = " ".join(unescape(re.sub(r"<[^>]+>", " ", _client(nfx).get("/trends?profile=pb").text)).split())
     assert "Results in words" in page and "aren't numbers" not in page
-    assert re.search(r"2025-08-01: Negative .*2025-11-20: Weakly positive .*2026-03-02: Positive \(lab's flag: A\)", page)
+    assert re.search(r"1 Aug 2025: Negative .*20 Nov 2025: Weakly positive .*2 Mar 2026: Positive \(lab's flag: A\)", page)
 
 
 def test_the_page_names_them_and_one_press_puts_the_suggested_ones_on_charts(nfx):

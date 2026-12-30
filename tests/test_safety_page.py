@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+from datetime import date
 from html import unescape
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from diagnoser import events, issues, safety_drafts
 from diagnoser import safety_rules as sf
+from diagnoser.dates import day_words
 from diagnoser.safety_drafts import DRAFTS, draft_hash
 from diagnoser.serve import app as serve_app
 from diagnoser.serve.app import CSP, ServeState, create_app
@@ -122,13 +124,13 @@ def test_a_signal_is_not_asked_about_earlier_entries(fx):
 def test_decline_and_withdraw(fx):
     c = client(fx)
     assert c.post("/safety/decline", data=form(), headers=POST).status_code == 303
-    assert "declined 20" in c.get("/safety").text and rules(fx) == {}
+    assert f"declined {day_words(date.today().isoformat())}" in c.get("/safety").text and rules(fx) == {}
     accept(c)
     r = c.post("/safety/decline", data=form(profiles=("pa", "pb")), headers=POST)
     assert r.status_code == 422 and "withdraw it first" in r.text and sf.decisions_now(fx.data_root, "pb").declined == {}
     assert c.post("/safety/withdraw", data={"profile": "pb", "rule_id": CALF}, headers=POST).status_code == 422
     assert c.post("/safety/withdraw", data={"profile": "pa", "rule_id": CALF}, headers=POST).status_code == 303
-    assert rules(fx) == {} and "withdrawn 20" in c.get("/safety").text
+    assert rules(fx) == {} and f"withdrawn {day_words(date.today().isoformat())}" in c.get("/safety").text
 
 
 def test_the_page_says_when_an_accepted_draft_changed_or_went(fx, monkeypatch):

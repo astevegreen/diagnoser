@@ -57,7 +57,7 @@ from diagnoser import (
 from diagnoser.config import (
     EXTRACT_PAGE_CEILING, SECOND_MODEL_RE, ConfigError, Context, MachineConfig, same_model, validate_exclude_pattern,
 )
-from diagnoser.dates import is_ahead, local_day, normalize_compact_date, normalize_valid_compact_date, not_yet
+from diagnoser.dates import day_words, is_ahead, local_day, normalize_compact_date, normalize_valid_compact_date, not_yet
 from diagnoser.errors import UserError, log_exception, redact
 from diagnoser.paths import _canon, atomic_write_text, is_exclude_pattern, is_within, nfc
 from diagnoser.serve.page_words import page_words
@@ -555,7 +555,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     agent_done = bool(cfg.agent_settings.settled)
     agent_optional = bool(cfg.agent_settings.not_used and not cfg.agent_settings.confirmed)
     if cfg.agent_settings.confirmed:
-        agent_status = f"Confirmed on {local_day(cfg.agent_settings.confirmed_at)}."
+        agent_status = f"Confirmed on {day_words(local_day(cfg.agent_settings.confirmed_at))}."
     elif cfg.agent_settings.not_used:
         agent_status = "Skipped — you marked that you don't use Claude or Antigravity on this computer. AI tools can't read your records through Diagnoser."
     else:
@@ -1070,7 +1070,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
         ),
         "backup": (
             _badge("warn", "Confirm a key") if backup_unconfirmed
-            else _badge("ok", f"Last backed up {backup_status['last_backup_date']}") if backup_status
+            else _badge("ok", f"Last backed up {day_words(backup_status['last_backup_date'])}") if backup_status
             else _badge("calm", "Ready (optional)") if backup.effective_recipients(cfg)
             else _badge("calm", "Optional — key not set yet")
         ),

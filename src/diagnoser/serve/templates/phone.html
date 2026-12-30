@@ -26,7 +26,7 @@
   {% set t = typed if typed is defined and typed and typed.action == "note_confirm" and typed.note == n.id else none %}
   {% set issue = t.issue_id if t else n.draft.issue_id %}
   <div class="maprow">
-    <p><strong>{{ n.text }}</strong> <span class="muted">sent {{ n.day }}</span></p>
+    <p><strong>{{ n.text }}</strong> <span class="muted">sent {{ n.day | day_words }}</span></p>
     {% if note_issues %}
     <form method="post" action="/phone/{{ profile }}">
       <input type="hidden" name="action" value="note_confirm"><input type="hidden" name="note" value="{{ n.id }}">

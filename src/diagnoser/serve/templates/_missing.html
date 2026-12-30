@@ -1,7 +1,7 @@
 {# Trends' "Mentioned, not found here" (serve/missing.py). An empty list never says the records are complete. #}
 {% from "_doc.html" import doc_ref %}
 {% macro gap_text(g) -%}
-<p><strong>{{ g.title }}</strong>{% if g.kind == "study" %} · {% if not g.when %}no date given{% elif g.when_partial %}{{ g.when }}, year not given{% else %}{{ g.when }}{% endif %}{% elif g.kind == "follow_up" %} · was due by {{ g.when }}{% endif %}{% if g.mark != "open" %} <span class="badge calm">{{ {"asked": "asked for it", "have": "have it", "not_needed": "not needed"}[g.mark] }} {{ g.marked_on | local_day }}</span>{% endif %}</p>
+<p><strong>{{ g.title }}</strong>{% if g.kind == "study" %} · {% if not g.when %}no date given{% elif g.when_partial %}{{ g.when | day_words }}, year not given{% else %}{{ g.when | day_words }}{% endif %}{% elif g.kind == "follow_up" %} · was due by {{ g.when | day_words }}{% endif %}{% if g.mark != "open" %} <span class="badge calm">{{ {"asked": "asked for it", "have": "have it", "not_needed": "not needed"}[g.mark] }} {{ g.marked_on | local_day | day_words }}</span>{% endif %}</p>
 {% for m in g.mentions[:5] %}
 <p>“{{ m.line }}” <span class="muted">{{ m.place | place }}{% if m.place | place %} of {% endif %}{{ doc_ref(m.doc_id, m.doc_type, m.doc_date) }}</span></p>
 {% endfor %}

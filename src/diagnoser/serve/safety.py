@@ -17,7 +17,7 @@ from fastapi.responses import RedirectResponse
 
 from diagnoser import flare, medications, safety_drafts
 from diagnoser import safety_rules as sf
-from diagnoser.dates import local_day
+from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
 from diagnoser.serve.ranges import _WRITE_FAILED, _people, _profile, _text, _ticked
 
@@ -33,12 +33,12 @@ def _status(draft: safety_drafts.Draft, d: sf.Decisions) -> tuple[str, str]:
     """(badge level, text) for one person's answer to one draft."""
     now = safety_drafts.draft_hash(draft)
     if held := d.rules.get(draft.draft_id):
-        day = local_day(held["accepted_at"])
+        day = day_words(local_day(held["accepted_at"]))
         return ("ok", f"in force since {day}") if held["draft_hash"] == now else ("warn", f"in force since {day}; the draft has changed since")
     if no := d.declined.get(draft.draft_id):
-        return ("calm", f"declined {local_day(no['at'])}") if no["draft_hash"] == now else ("warn", f"declined {local_day(no['at'])}; the draft has changed since")
+        return ("calm", f"declined {day_words(local_day(no['at']))}") if no["draft_hash"] == now else ("warn", f"declined {day_words(local_day(no['at']))}; the draft has changed since")
     if draft.draft_id in d.withdrawn:
-        return "calm", f"withdrawn {local_day(d.withdrawn[draft.draft_id])}"
+        return "calm", f"withdrawn {day_words(local_day(d.withdrawn[draft.draft_id]))}"
     return "calm", "not accepted"
 
 

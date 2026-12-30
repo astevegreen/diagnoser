@@ -159,7 +159,7 @@ def test_a_database_behind_the_files_shows_why_and_no_card(fx):
 
 def test_no_database_yet_says_what_to_do(fx):
     html = _card(_client(fx), status=422)
-    assert "there is no cache yet" in html and "large-card" not in html and 'href="/setup"' in html
+    assert "there is no records database yet" in html and "large-card" not in html and 'href="/setup"' in html
 
 
 def test_papers_newer_than_the_database_warn_and_take_the_print_button_away(fx):

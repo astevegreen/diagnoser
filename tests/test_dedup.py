@@ -197,7 +197,7 @@ def _group_across_the_utc_day(fx):
     (path.parent / f"{LETTER}.json").write_text(json.dumps(letter), encoding="utf-8")
     run_rebuild(fx.ctx, fx.cfg)
     ((a, b),) = [p for p in _model(fx)["near"] if "fhir" in (p[0]["source_kind"], p[1]["source_kind"])]
-    assert "2025-06-01 and 2025-06-02" in _client(fx).get("/duplicates").text
+    assert "1 Jun 2025 and 2 Jun 2025" in _client(fx).get("/duplicates").text
     _client(fx).post("/duplicates/pa", data={"decision": "same", "a": a["ref"], "b": b["ref"]}, headers=POST)
     run_rebuild(fx.ctx, fx.cfg)
     (group,) = _model(fx)["groups"]

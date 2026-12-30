@@ -167,21 +167,22 @@ _MONTH_YEAR_RE = re.compile(r"(0?[1-9]|1[0-2])[/-]([0-9]{4})")
 _NAMED_MONTH_RE = re.compile(rf"(?:([0-9]{{1,2}})(?:st|nd|rd|th)?\s+)?{_MONTH_NAME}(?:\s+([0-9]{{1,2}})(?:st|nd|rd|th)?)?,?\s+([0-9]{{4}})", re.IGNORECASE)
 
 
-_DAY_IN_TEXT_RE = re.compile(r"(?<![A-Za-z0-9-])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![A-Za-z0-9-])")
+_DAY_IN_TEXT_RE = re.compile(r"(?<![A-Za-z0-9-])([0-9]{4}-[0-9]{2}-[0-9]{2})(?:T([0-9]{2}:[0-9]{2}(?::[0-9]{2})?))?(?![A-Za-z0-9+-]|:[0-9])")
 
 
 def day_words(value):
     """A date as a person reads it, with the month as a word: "2027-03-06" is "6 Mar 2027" and "2027-03" is "Mar 2027", in
-    English whatever the computer's language. Each full date inside a longer text is written so too, and anything else is
-    left as it is. For a page and the printed brief only: what is stored, typed or read by an agent stays `YYYY-MM-DD`."""
+    English whatever the computer's language. A time printed beside a day follows it, "6 Mar 2027 08:15". Each full date
+    inside a longer text is written so too, and anything else, a stamp with its zone included, is left as it is. For a page
+    and the printed brief only: what is stored, typed or read by an agent stays `YYYY-MM-DD`."""
     if not isinstance(value, str):
         return value
 
     def said(m: re.Match) -> str:
-        if not is_iso_day(m.group()):
+        if not is_iso_day(m[1]):
             return m.group()
-        year, month, day = m.group().split("-")
-        return f"{int(day)} {_MONTHS[int(month) - 1].capitalize()} {year}"
+        year, month, day = m[1].split("-")
+        return f"{int(day)} {_MONTHS[int(month) - 1].capitalize()} {year}" + (f" {m[2]}" if m[2] else "")
 
     if date_precision(value) == "month":
         return f"{_MONTHS[int(value[5:]) - 1].capitalize()} {value[:4]}"

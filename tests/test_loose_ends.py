@@ -71,7 +71,7 @@ def clean(demo, monkeypatch):
 def test_nothing_left_says_what_was_checked_and_when(clean):
     text = _block(clean)
     assert text.startswith("Nothing waiting to be done today")
-    assert re.search(r"Checked \d{4}-\d\d-\d\d \d\d:\d\d: overdue follow-ups, medication list confirmation, medication differences to sort out, Review, ", text)
+    assert re.search(r"Checked \d{1,2} [A-Z][a-z]{2} \d{4} \d\d:\d\d: overdue follow-ups, medication list confirmation, medication differences to sort out, Review, ", text)
     assert "This is about tasks, not about health." in text
     assert "Couldn't check" not in text
 

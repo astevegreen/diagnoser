@@ -930,9 +930,9 @@ def test_the_review_page_says_where_a_printed_date_was_read_from(fx):
     rep = extract.run_extract(fx.cfg, FakeTranscriber({sha256_file(fx.files["letterhead"]): reply}), [_id(fx, "letterhead")])
     assert rep.staged == 1, rep.problems
     page = _client(fx).get(f"/review/pa/{_id(fx, 'letterhead')}").text
-    assert page.count("Read as 2025-03-14 from 03/14/2025, month first.") == 2  # the document date and the first lab row
-    assert "Read as 2025-03-14T08:15 from 3-14-2025 08:15, month first." in page
-    assert "Read as 2025-09-12 from 09/12/2025, month first, as the document's own dates show." in __import__("html").unescape(page)  # a follow-up's due date
+    assert page.count("Read as 14 Mar 2025 from 03/14/2025, month first.") == 2  # the document date and the first lab row
+    assert "Read as 14 Mar 2025 08:15 from 3-14-2025 08:15, month first." in page
+    assert "Read as 12 Sep 2025 from 09/12/2025, month first, as the document's own dates show." in __import__("html").unescape(page)  # a follow-up's due date
 
 
 def test_review_shows_unread_rows_banner_and_adds_lab_result(ofx):
@@ -1021,6 +1021,7 @@ def test_review_wrong_person_banner_and_candidate_date_prompt(ofx):
     assert 'id="whose-paper"' in html and "Whose paper is this?" in html and "It's someone else's" in html
     assert 'id="candidate-dates"' in html
     assert 'value="2025-03-14"' in html and 'value="2025-03-16"' in html
+    assert "> 14 Mar 2025</label>" in html and "> 16 Mar 2025</label>" in html
 
     # Multi-date column table (distinct row dates > 1) hides the single-question prompt.
     st["record"]["lab_results"][0]["collected_at"] = "2025-03-14"

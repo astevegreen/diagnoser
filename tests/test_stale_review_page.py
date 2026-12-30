@@ -247,4 +247,4 @@ def test_a_refused_page_says_what_its_fields_cant_hold(doc):
     ticked = html.unescape(client.post(url, data={"action": "verify", "lab-1-drop": "on", "lab-4-drop": "on"}, headers=POST).text)
     assert "You had ticked Drop for result 2, 5 of the table" in ticked and 'name="lab-1-value_raw"' not in ticked
     got = client.post(url, data={"action": "apply_date", "picked_doc_date": "2025-03-14"}, headers=POST).text
-    assert "You had picked 2025-03-14 as the date for all rows." in got
+    assert "You had picked 14 Mar 2025 as the date for all rows." in got

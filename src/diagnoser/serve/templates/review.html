@@ -24,7 +24,7 @@
 {% if stale %}<p><a href="/review/{{ profile }}/{{ doc_id }}" target="_blank" rel="noopener">Open the document as it is now</a> in a new tab. This page can't save any more.{% for n in typed_notes %} {{ n }}{% endfor %}</p>{% endif %}
 {% if lock %}<p class="banner warn">Verification may be running on <code>{{ lock.machine }}</code>: it opened the review screen {% if lock.minutes == 0 %}less than a minute{% else %}{{ lock.minutes }} minute(s){% endif %} ago. Verifying the same document on both machines at once ends with the second one refused, so finish on one. This is only a warning; Drive syncs with a lag.</p>{% endif %}
 {% if reading %}<p class="banner warn">Results read from your note: check the rows below. {% if reopened %}The verified note stays in force until you press Verify, which saves revision {{ reopened.from_revision + 1 }} and keeps revision {{ reopened.from_revision }}.{% else %}Nothing counts until you press Verify.{% endif %}</p>
-<p class="muted">{% if reading.carried %}Your note's text is kept as the first row under Notes, with anything you typed. Tick its Drop box if you don't want it beside the rows. {% endif %}The type, date and author you had set are kept.{% if reading.doc_date %} Gemini read the date as {{ reading.doc_date }}; yours is kept, so change it below if Gemini is right.{% endif %}{% if reading.doc_type %} Gemini read the type as {{ reading.doc_type }}; yours is kept.{% endif %}</p>
+<p class="muted">{% if reading.carried %}Your note's text is kept as the first row under Notes, with anything you typed. Tick its Drop box if you don't want it beside the rows. {% endif %}The type, date and author you had set are kept.{% if reading.doc_date %} Gemini read the date as {{ reading.doc_date | day_words }}; yours is kept, so change it below if Gemini is right.{% endif %}{% if reading.doc_type %} Gemini read the type as {{ reading.doc_type }}; yours is kept.{% endif %}</p>
 {% elif reopened %}<p class="banner warn">Correcting revision {{ reopened.from_revision }}: Verify saves revision {{ reopened.from_revision + 1 }}, and revision {{ reopened.from_revision }} is kept. Until then the records database keeps revision {{ reopened.from_revision }}. <a href="/review/{{ profile }}/{{ doc_id }}/ai-view">See what AI sees</a></p>{% endif %}
 {% if whose and not stale %}
 <fieldset class="banner warn" id="whose-paper">
@@ -142,7 +142,7 @@
       {# On every paper, whatever was found: the check on allergies misses some (owner, 26 Dec 2026). #}
       <p class="banner warn" id="compare-allergies">The app can miss an allergy. Compare the allergies with the paper yourself.</p>
       {% if source_kind == "tabular" %}
-      <p class="muted">Type: <code>{{ doc.doc_type }}</code> · Date: <code>{{ doc.doc_date }}</code></p>
+      <p class="muted">Type: <code>{{ doc.doc_type }}</code> · Date: <code>{{ doc.doc_date | day_words }}</code></p>
       <h2>Lab results</h2>
       {% if flagged %}
       <p class="banner warn">{{ flagged }} row(s) need a look.</p>
@@ -158,7 +158,7 @@
           <td>{{ lab["values"].unit_raw }}</td>
           <td>{{ lab["values"].ref_text }}</td>
           <td>{{ lab["values"].flag }}</td>
-          <td class="nowrap">{{ lab["values"].collected_at }}</td>
+          <td class="nowrap">{{ lab["values"].collected_at | day_words }}</td>
           <td><input type="checkbox" name="lab-{{ lab.i }}-drop"{% if lab.drop %} checked{% endif %}></td>
         </tr>
         {% if lab.checks %}
@@ -178,13 +178,13 @@
         <label>Date {% if not doc.doc_date or (doc.doc_date | is_iso_day) %}<input type="date" name="doc_date" value="{{ doc.doc_date }}">{% else %}<input type="text" name="doc_date" value="{{ doc.doc_date }}" placeholder="YYYY-MM-DD">{% endif %}</label>
       </div>
       {% if doc_date_check %}<ul class="checks"><li>{{ doc_date_check }}</li></ul>{% endif %}
-      {% if doc_date_read %}<p class="muted">Read as {{ doc.doc_date }} from {{ doc_date_read }}{{ doc_date_how }}. Change it if the page says another day.</p>{% endif %}
+      {% if doc_date_read %}<p class="muted">Read as {{ doc.doc_date | day_words }} from {{ doc_date_read }}{{ doc_date_how }}. Change it if the page says another day.</p>{% endif %}
       {% if date_order %}
       <input type="hidden" name="date_order" value="{{ date_order.order }}">
       {% if date_order.said %}<input type="hidden" name="date_order_said" value="on">{% endif %}
       <fieldset class="lab{% if date_order.unsure %} flagged{% endif %}" id="date-order">
         <legend>Are these dates {{ date_order.words }}?</legend>
-        <p>This document's dates were read {{ date_order.words }}, {{ date_order.why }}.{% for e in date_order.examples %} So {{ e.printed }} is {{ e.now }}; {{ date_order.other_words }} it would be {{ e.other }}.{% endfor %}</p>
+        <p>This document's dates were read {{ date_order.words }}, {{ date_order.why }}.{% for e in date_order.examples %} So {{ e.printed }} is {{ e.now | day_words }}; {{ date_order.other_words }} it would be {{ e.other | day_words }}.{% endfor %}</p>
         {% if date_order.apart %}<p>{{ date_order.apart }} of the dates printed this way {{ "was" if date_order.apart == 1 else "were" }} changed or moved since the document was read. The button may leave {{ "it" if date_order.apart == 1 else "them" }} as {{ "it is" if date_order.apart == 1 else "they are" }}, so check each date.</p>{% endif %}
         <div class="setup-btn-row"><button type="submit" name="action" value="read_{{ date_order.other }}" class="secondary" formnovalidate>No, read them all {{ date_order.other_words }}</button>
         {% if not date_order.said %}<button type="submit" name="action" value="read_{{ date_order.order }}" class="secondary" formnovalidate>Yes, {{ date_order.words }}</button>{% endif %}</div>
@@ -195,7 +195,7 @@
       <fieldset class="lab" id="candidate-dates">
         <legend>This page prints several dates — which is the collection date?</legend>
         {% for d in candidate_dates %}
-        <label><input type="radio" name="picked_doc_date" value="{{ d }}"{% if doc.doc_date == d %} checked{% endif %}> {{ d }}</label>
+        <label><input type="radio" name="picked_doc_date" value="{{ d }}"{% if doc.doc_date == d %} checked{% endif %}> {{ d | day_words }}</label>
         {% endfor %}
         <p><button type="submit" name="action" value="apply_date" class="secondary">Use this date for all rows</button></p>
       </fieldset>
@@ -232,7 +232,7 @@
           {% set cv = lab["values"].collected_at %}
           <label>Collected {% if not cv or (cv | is_iso_day) %}<input type="date" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}">{% else %}<input type="text" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}" placeholder="YYYY-MM-DD"{% if focus == "lab-" ~ lab.i ~ "-collected_at" %} autofocus{% endif %}>{% endif %}</label>
         </div>
-        {% if lab.date_read %}<p class="muted">Read as {{ lab["values"].collected_at }} from {{ lab.date_read }}{{ lab.date_how }}. Change it if the page says another day.</p>{% endif %}
+        {% if lab.date_read %}<p class="muted">Read as {{ lab["values"].collected_at | day_words }} from {{ lab.date_read }}{{ lab.date_how }}. Change it if the page says another day.</p>{% endif %}
         {% if lab.date_from_doc %}<p class="muted">Collected: document's date.</p>{% endif %}
         <label class="drop"><input type="checkbox" name="lab-{{ lab.i }}-drop"{% if lab.drop %} checked{% endif %}> Drop this row (not a result)</label>
       </fieldset>
@@ -292,7 +292,7 @@
           {% endif %}
           {% endfor %}
         </div>
-        {% if row.date_read %}<p class="muted">Read as {{ row["values"].due_by or row["values"].measured_at or row["values"].given_at or row["values"].done_at or row["values"].answered_at or row["values"].collected_at }} from {{ row.date_read }}{{ row.date_how }}. Change it if the page says another day.</p>{% endif %}
+        {% if row.date_read %}<p class="muted">Read as {{ (row["values"].due_by or row["values"].measured_at or row["values"].given_at or row["values"].done_at or row["values"].answered_at or row["values"].collected_at) | day_words }} from {{ row.date_read }}{{ row.date_how }}. Change it if the page says another day.</p>{% endif %}
         {% if row.date_from_doc %}<p class="muted">{% if group.table == "measurements" %}Measured on: document's date. Set Taken at to home and it is left out, unless you type another.{% elif group.table == "questionnaires" %}Filled in on: document's date.{% else %}Collected on: document's date.{% endif %}</p>{% endif %}
         {% if row.remembered_fact %}<p class="muted">Answered on an earlier record: {{ row.remembered_fact }} (change below if this document is different).</p>{% endif %}
         {% if row.said %}

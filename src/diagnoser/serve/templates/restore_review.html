@@ -16,17 +16,17 @@
   <table>
     <thead><tr><td></td><th scope="col">On this computer now</th><th scope="col">In the backup</th></tr></thead>
     <tbody>
-    {{ row("Last changed", now.last_change or "no records yet", coming.last_change or "not known") }}
+    {{ row("Last changed", now.last_change | day_words or "no records yet", coming.last_change | day_words or "not known") }}
     {{ row("People with records", now.people, coming.people) }}
     {{ row("Reviewed documents", now.documents, coming.documents) }}
     {{ row("Days with typed entries", now.entry_days, coming.entry_days) }}
-    {{ row("Newest typed entry", now.last_entry or "none", coming.last_entry or "none") }}
+    {{ row("Newest typed entry", now.last_entry | day_words or "none", coming.last_entry | day_words or "none") }}
     {{ row("Files of records in all", now.files, coming.files) }}
     </tbody>
   </table>
   </div>
   {% if made_on %}<p class="muted">The backup was made on the computer called <code>{{ made_on }}</code>.</p>{% endif %}
-  {% if newer_here %}<p class="banner warn"><strong>What is here is newer than the backup.</strong> After a restore, Diagnoser shows the records as they were on {{ coming.last_change }}. What came later stays only in the folder that is set aside.</p>
+  {% if newer_here %}<p class="banner warn"><strong>What is here is newer than the backup.</strong> After a restore, Diagnoser shows the records as they were on {{ coming.last_change | day_words }}. What came later stays only in the folder that is set aside.</p>
   {% elif apart %}<p class="banner warn"><strong>{{ apart }} file{{ "" if apart == 1 else "s" }} of records here {{ "isn't" if apart == 1 else "aren't" }} in the backup, or {{ "differs" if apart == 1 else "differ" }} from it.</strong> After a restore, what {{ "it holds stays" if apart == 1 else "they hold stays" }} only in the folder that is set aside.</p>{% endif %}
   {% if in_drive %}<p class="banner warn">Your data folder is in Google Drive, so every computer that shares it gets the restored records too. Stop Diagnoser on the others first.</p>{% endif %}
 </section>

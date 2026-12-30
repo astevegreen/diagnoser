@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Brief {{ day }} · Diagnoser{% endblock %}
+{% block title %}Brief {{ day | day_words }} · Diagnoser{% endblock %}
 {% block main_attrs %} class="wide"{% endblock %}
 {% block body %}
 <header>
   <p><a href="/briefs?profile={{ profile }}">← Briefs</a></p>
-  <h1>Brief of {{ day }}</h1>
+  <h1>Brief of {{ day | day_words }}</h1>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}

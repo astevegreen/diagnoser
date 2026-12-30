@@ -41,8 +41,8 @@ def test_an_evening_entry_shows_that_evenings_day_on_issues(fx):
     _event(fx, issues.CHECKIN, issue="Quorble twinge", severity=3)
     assert len(issues.load(fx.data_root, "pa").checkins) == 1
     text = _page(fx, "/issues?profile=pa")
-    assert "2026-03-01 reported" in text and "1 check-in, last 2026-03-01" in text
-    assert "2026-03-02" not in text
+    assert "1 Mar 2026 reported" in text and "1 check-in, last 1 Mar 2026" in text
+    assert "2 Mar 2026" not in text and "2026-03-02" not in text
 
 
 def test_the_allergy_question_names_that_evenings_day(fx):

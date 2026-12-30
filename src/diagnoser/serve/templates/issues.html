@@ -29,12 +29,12 @@
 {% macro flare_checks(f, issue_id) -%}
 <section class="flare-check" id="flare-{{ issue_id }}">
   <h3>Flare check</h3>
-  <p>{% if f.tested %}<strong>{{ f.tested }}.</strong> {% endif %}Two separate checks of this issue's severity scores, under the rule you accepted on {{ f.accepted }}. They speak about scores, not about the cause, and neither one is an all-clear.</p>
-  {% for n in f.notes %}<p class="hint">{{ n }}</p>{% endfor %}
+  <p>{% if f.tested %}<strong>{{ f.tested | day_words }}.</strong> {% endif %}Two separate checks of this issue's severity scores, under the rule you accepted on {{ f.accepted | day_words }}. They speak about scores, not about the cause, and neither one is an all-clear.</p>
+  {% for n in f.notes %}<p class="hint">{{ n | day_words }}</p>{% endfor %}
   {% for c in f.checks %}
   <div class="med-card">
     <p><strong>{{ c.title }}</strong> <span class="badge {{ c.level }}">{{ c.outcome }}</span></p>
-    <p>{{ c.numbers | join(" ") }}{% if c.course %} {{ c.course }}{% endif %}</p>
+    <p>{{ c.numbers | join(" ") | day_words }}{% if c.course %} {{ c.course | day_words }}{% endif %}</p>
     <details class="sub"><summary>What it rests on</summary>
       <p>{{ c.basis.text }} You picked: {{ c.basis.picked | join("; ") }}.</p>
       {% if c.basis.ours %}<p class="hint"><span class="badge warn">Technical choice, not a published figure</span> {{ c.basis.ours }}</p>{% endif %}
@@ -93,7 +93,7 @@
   {% for f in flags %}
   <form method="post" action="/issues/{{ profile }}" class="banner fail">
     <input type="hidden" name="action" value="ack"><input type="hidden" name="key" value="{{ f.key }}">
-    <p><strong>{{ f.title or "No issue" }}</strong> ({{ f.ts | local_day }}): {{ f.banner if f.banner else "rule " ~ f.rule_id ~ " (no longer listed)" }}</p>
+    <p><strong>{{ f.title or "No issue" }}</strong> ({{ f.ts | local_day | day_words }}): {{ f.banner if f.banner else "rule " ~ f.rule_id ~ " (no longer listed)" }}</p>
     {% if f.sources %}<p class="hint">A safety rule you accepted. Source: {% for s in f.sources %}{% if not loop.first %}; {% endif %}<a href="{{ s.url }}" rel="noopener noreferrer" target="_blank">{{ s.body }}, {{ s.year }}</a>{% endfor %}.</p>{% endif %}
     <button type="submit" class="secondary">Acknowledge</button>
   </form>
@@ -113,7 +113,7 @@
   {% set i = a.issue %}
   <details class="issue"{% if loop.first %} open {{ tour("issue") }}{% endif %}>
     <summary><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
-      <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.last %}, last {{ a.last_day }}{% if a.last.severity_0_10 is not none %} (severity {{ a.last.severity_0_10 }}){% endif %}{% endif %}{% for k in a.asks if k.open %}{% if loop.first %}; <strong>questions waiting</strong>{% endif %}{% endfor %}</span>{% if a.flare and a.flare.met %} <span class="badge warn">flare check met</span>{% endif %}</summary>
+      <span class="muted">since {{ i.onset | day_words or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.last %}, last {{ a.last_day | day_words }}{% if a.last.severity_0_10 is not none %} (severity {{ a.last.severity_0_10 }}){% endif %}{% endif %}{% for k in a.asks if k.open %}{% if loop.first %}; <strong>questions waiting</strong>{% endif %}{% endfor %}</span>{% if a.flare and a.flare.met %} <span class="badge warn">flare check met</span>{% endif %}</summary>
     <p class="issue-chart" id="issue-{{ i.issue_id }}"><a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener"{% if loop.first %} {{ tour("issue-chart") }}{% endif %}>Timeline chart</a> <span class="muted">severity, training load, medications, and markers for labs, imaging and the labs you chose</span></p>
     {% for d in diaries_of(i.issue_id) %}<p>Diary kept with this issue: <a href="/diaries?profile={{ profile }}&amp;diary={{ d.key }}">{{ d.label }}</a></p>{% endfor %}
     {{ told_symptoms(a.symptoms, profile) }}
@@ -285,7 +285,7 @@
           <legend>Tests in your records</legend>
           <p class="muted hint">The ticks count only with "Only the tests I tick below".</p>
           <div class="qa-choices">
-            {% for t in L.rows %}<label><input type="checkbox" name="tests" value="{{ t.key }}"{% if t.ticked %} checked{% endif %}> <span>{{ t.name }}{% if t.code %} <span class="muted">{{ t.code }}</span>{% endif %} <span class="muted">({{ t.results }} result{{ '' if t.results == 1 else 's' }}, last {{ t.last or "undated" }})</span></span></label>{% endfor %}
+            {% for t in L.rows %}<label><input type="checkbox" name="tests" value="{{ t.key }}"{% if t.ticked %} checked{% endif %}> <span>{{ t.name }}{% if t.code %} <span class="muted">{{ t.code }}</span>{% endif %} <span class="muted">({{ t.results }} result{{ '' if t.results == 1 else 's' }}, last {{ t.last | day_words or "undated" }})</span></span></label>{% endfor %}
             {% for k in L.missing %}<label><input type="checkbox" name="tests" value="{{ k }}" checked> <span>{{ k }} <span class="muted">(no results in the database now)</span></span></label>{% endfor %}
           </div>
         </fieldset>
@@ -303,14 +303,14 @@
       <thead><tr><th>When</th><th>What</th></tr></thead>
       <tbody>
         {% for t in a.timeline %}
-        <tr{% if t.kind == "checkin" and t.event_id %} id="entry-{{ t.event_id }}"{% endif %}><td>{{ t.local_date or (t.ts | local_day) }}</td><td>
+        <tr{% if t.kind == "checkin" and t.event_id %} id="entry-{{ t.event_id }}"{% endif %}><td>{{ (t.local_date or (t.ts | local_day)) | day_words }}</td><td>
           {% if t.kind == "change" %}<strong>{{ t.change }}</strong>{% if t.labs %}: {{ t.labs }}{% elif t.reason %}: {{ t.reason }}{% endif %}
           {% else %}check-in{% if t.source == "phone" %} (phone){% endif %}:
             {{ checkin_text(t) }}
             {% if t.event_id %}
             <form method="post" action="/issues/{{ profile }}" class="inline">
               <input type="hidden" name="action" value="remove_checkin"><input type="hidden" name="checkin_id" value="{{ t.event_id }}">
-              <button type="submit" class="secondary undo" aria-label="Remove this check-in from {{ t.local_date or (t.ts | local_day) }}">Remove</button>
+              <button type="submit" class="secondary undo" aria-label="Remove this check-in from {{ (t.local_date or (t.ts | local_day)) | day_words }}">Remove</button>
             </form>
             {% endif %}
           {% endif %}</td></tr>
@@ -332,14 +332,14 @@
   {% for u in unmatched %}
   <form method="post" action="/issues/{{ profile }}">
     <input type="hidden" name="action" value="create"><input type="hidden" name="title" value="{{ u.name }}">
-    <p><strong>{{ u.name }}</strong> <span class="muted">{{ u.count }} check-in{{ '' if u.count == 1 else 's' }}, last {{ u.last }}{% if u.signs_unread %}; {{ unread_signs(u.signs_unread) }}{% endif %}</span>
+    <p><strong>{{ u.name }}</strong> <span class="muted">{{ u.count }} check-in{{ '' if u.count == 1 else 's' }}, last {{ u.last | day_words }}{% if u.signs_unread %}; {{ unread_signs(u.signs_unread) }}{% endif %}</span>
       <button type="submit" class="secondary">Add an issue with this title</button></p>
   </form>
   {% endfor %}
   {% if unnamed %}
   <p><strong>No issue given</strong> <span class="muted">sent from the phone with no issue picked or typed. Attach one to an existing issue below, or log it again under its issue above.</span></p>
   <ul>
-    {% for t in unnamed %}<li>{{ t.local_date or (t.ts | local_day) }}: {{ checkin_text(t) }}
+    {% for t in unnamed %}<li>{{ (t.local_date or (t.ts | local_day)) | day_words }}: {{ checkin_text(t) }}
       {% if t.event_id and issues %}
       <form method="post" action="/issues/{{ profile }}" class="inline">
         <input type="hidden" name="action" value="attach_checkin">
@@ -353,7 +353,7 @@
       {% if t.event_id %}
       <form method="post" action="/issues/{{ profile }}" class="inline">
         <input type="hidden" name="action" value="remove_checkin"><input type="hidden" name="checkin_id" value="{{ t.event_id }}">
-        <button type="submit" class="secondary undo" aria-label="Remove this check-in from {{ t.local_date or (t.ts | local_day) }}">Remove</button>
+        <button type="submit" class="secondary undo" aria-label="Remove this check-in from {{ (t.local_date or (t.ts | local_day)) | day_words }}">Remove</button>
       </form>
       {% endif %}
     </li>
@@ -425,7 +425,7 @@
   <form method="post" action="/issues/{{ profile }}">
     <input type="hidden" name="action" value="reopen"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
     <p id="issue-{{ i.issue_id }}"><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
-      <span class="muted">since {{ i.onset or "onset unknown" }}{% if i.ended %}, ended {{ i.ended }}{% endif %}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.signs_unread %}; {{ unread_signs(a.signs_unread) }}{% endif %}</span>
+      <span class="muted">since {{ i.onset | day_words or "onset unknown" }}{% if i.ended %}, ended {{ i.ended | day_words }}{% endif %}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.signs_unread %}; {{ unread_signs(a.signs_unread) }}{% endif %}</span>
       <a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener">Timeline chart</a></p>
     {{ told_symptoms(a.symptoms, profile) }}
     {{ from_letters(a.letters, profile) }}

@@ -733,7 +733,7 @@ def _reopen(fx) -> None:
 
 def test_a_row_the_models_read_differently_is_shown_with_both_values(lab):
     _read(lab, _model(lab, _changed(row=(0, {"value": "19"})), SECOND))
-    said = "the second model read this row differently: Glucose 19 mg/dL, range 70-99, collected on 2026-03-14"
+    said = "the second model read this row differently: Glucose 19 mg/dL, range 70-99, collected on 14 Mar 2026"
     seen = _screen(lab)
     glucose, ferritin = seen["labs"]
     assert glucose["checks"] == [said] and glucose["values"]["value_raw"] == "91"  # the first model's value stays the draft
@@ -766,7 +766,7 @@ def test_a_row_only_the_first_model_found_is_shown(lab):
 def test_a_row_only_the_second_model_found_is_named_and_holds_no_other(lab):
     _read(lab, _model(lab, _changed(extra={}), SECOND))
     assert _loaded(lab) == [FERRITIN, GLUCOSE]  # those two were read alike
-    note = "a result that isn't below, on page 1: Iron 80 ug/dL, collected on 2026-03-14"
+    note = "a result that isn't below, on page 1: Iron 80 ug/dL, collected on 14 Mar 2026"
     assert _screen(lab)["second_notes"] == [note] and [r["checks"] for r in _screen(lab)["labs"]] == [[], []]
     assert note in _page(lab)
     _reopen(lab)
@@ -908,13 +908,13 @@ def test_a_date_read_differently_holds_its_row_like_any_other_field(either):
     _both(either, _dated(rows=[(1, "05/04/2025")]))
     assert _loaded(either) == [GLUCOSE]
     glucose, ferritin = _screen(either)["labs"]
-    assert glucose["checks"] == [] and ferritin["checks"] == ["the second model read this row differently: Ferritin 45 ng/mL, collected on 2025-05-04"]
+    assert glucose["checks"] == [] and ferritin["checks"] == ["the second model read this row differently: Ferritin 45 ng/mL, collected on 4 May 2025"]
 
 
 def test_the_documents_own_date_read_differently_is_said(either):
     same = [(0, "05/03/2025"), (1, "05/03/2025")]
     _both(either, _dated("05/04/2025", rows=same))
-    assert _screen(either)["second_notes"] == ["the document's date as 2025-05-04"] and _loaded(either) == [FERRITIN, GLUCOSE]
+    assert _screen(either)["second_notes"] == ["the document's date as 4 May 2025"] and _loaded(either) == [FERRITIN, GLUCOSE]
 
 
 def test_what_the_second_model_read_turns_with_the_documents_dates(either):
@@ -923,9 +923,9 @@ def test_what_the_second_model_read_turns_with_the_documents_dates(either):
     assert _order(either, DAY) == []
     seen = _screen(either)
     assert {r["values"]["collected_at"] for r in seen["labs"]} == {"2025-03-05"}
-    assert all(r["checks"][0].endswith("collected on 2025-04-05") for r in seen["labs"]) and seen["second_notes"] == ["the document's date as 2025-04-05"]
+    assert all(r["checks"][0].endswith("collected on 5 Apr 2025") for r in seen["labs"]) and seen["second_notes"] == ["the document's date as 5 Apr 2025"]
     review.apply_date_order(either.data_root, "pa", _doc(either), {"date_order": DAY}, MONTH)
-    assert all(r["checks"][0].endswith("collected on 2025-05-04") for r in _screen(either)["labs"])
+    assert all(r["checks"][0].endswith("collected on 4 May 2025") for r in _screen(either)["labs"])
 
 
 @pytest.mark.parametrize("reply", [

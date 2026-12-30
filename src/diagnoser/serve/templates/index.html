@@ -159,7 +159,7 @@
   <p class="dash-note info"><span>{{ item.text }} <a href="{{ item.href }}">Open</a></span></p>
   {% endfor %}
   {% if loose.clear %}
-  <p class="muted">Checked {{ loose.checked_at }}: {{ loose.checked | join(", ") }}. This is about tasks, not about health.</p>
+  <p class="muted">Checked {{ loose.checked_at | day_words }}: {{ loose.checked | join(", ") }}. This is about tasks, not about health.</p>
   {% endif %}
 </section>
 {% endif %}
@@ -195,7 +195,7 @@
           <div>
             <strong>{{ issue.title }}</strong>{% if issue.body_site %} <span class="muted">({{ issue.body_site }})</span>{% endif %}
             <div class="muted dash-meta">
-              {% if issue.last_date %}Last check-in {{ issue.last_date }}{% if issue.last_severity is not none %} &middot; severity {{ issue.last_severity }}/10{% endif %}{% else %}No check-ins yet{% endif %}
+              {% if issue.last_date %}Last check-in {{ issue.last_date | day_words }}{% if issue.last_severity is not none %} &middot; severity {{ issue.last_severity }}/10{% endif %}{% else %}No check-ins yet{% endif %}
             </div>
           </div>
           <a href="{{ issue.checkin_href }}" class="dash-inline-cta">Check in</a>
@@ -252,7 +252,7 @@
       {% if not dash.meds_files_said %}
       {% if dash.meds_confirmed_date %}
       <p class="{{ 'dash-note warn' if dash.meds_stale else 'muted' }}">
-        Last confirmed {{ dash.meds_confirmed_date }} ({{ dash.meds_confirmed_age }} day{{ '' if dash.meds_confirmed_age == 1 else 's' }} ago).
+        Last confirmed {{ dash.meds_confirmed_date | day_words }} ({{ dash.meds_confirmed_age }} day{{ '' if dash.meds_confirmed_age == 1 else 's' }} ago).
         {% if dash.meds_stale %}Due for monthly confirmation.{% endif %}
       </p>
       {% else %}
@@ -266,7 +266,7 @@
       {% if dash.meds_current %}
       <ul class="dash-list">
         {% for m in dash.meds_current %}
-        <li><strong>{{ m.name }}</strong>{% if m.dose %} <span class="muted">{{ m.dose }}</span>{% endif %}{% if m.since %} <span class="muted">since {{ m.since }}{% if m.taking_since %}; taking it since {{ m.taking_since }}{% endif %}</span>{% endif %}</li>
+        <li><strong>{{ m.name }}</strong>{% if m.dose %} <span class="muted">{{ m.dose }}</span>{% endif %}{% if m.since %} <span class="muted">since {{ m.since | day_words }}{% if m.taking_since %}; taking it since {{ m.taking_since | day_words }}{% endif %}</span>{% endif %}</li>
         {% endfor %}
       </ul>
       {% endif %}
@@ -283,7 +283,7 @@
           {% for m in dash.meds_current %}
           <li>
             <input type="hidden" name="shown" value="{{ m.shown }}">
-            <label><input type="checkbox" name="items" value="{{ m.item_id }}" checked> <strong>{{ m.name }}</strong>{% if m.dose %} <span class="muted">{{ m.dose }}</span>{% endif %}{% if m.since %} <span class="muted">since {{ m.since }}{% if m.taking_since %}; taking it since {{ m.taking_since }}{% endif %}</span>{% endif %}</label>
+            <label><input type="checkbox" name="items" value="{{ m.item_id }}" checked> <strong>{{ m.name }}</strong>{% if m.dose %} <span class="muted">{{ m.dose }}</span>{% endif %}{% if m.since %} <span class="muted">since {{ m.since | day_words }}{% if m.taking_since %}; taking it since {{ m.taking_since | day_words }}{% endif %}</span>{% endif %}</label>
           </li>
           {% endfor %}
         </ul>
@@ -419,9 +419,9 @@
           <div>
             {{ f.text }}
             <div class="muted dash-meta">
-              {% if f.due == "overdue" %}Overdue{% if f.due_by %} ({{ f.due_by }}){% endif %}
-              {% elif f.due == "due_soon" %}Due soon{% if f.due_by %} ({{ f.due_by }}){% endif %}
-              {% elif f.due_by %}Due {{ f.due_by }}
+              {% if f.due == "overdue" %}Overdue{% if f.due_by %} ({{ f.due_by | day_words }}){% endif %}
+              {% elif f.due == "due_soon" %}Due soon{% if f.due_by %} ({{ f.due_by | day_words }}){% endif %}
+              {% elif f.due_by %}Due {{ f.due_by | day_words }}
               {% else %}No due date{% endif %}
             </div>
           </div>
@@ -490,7 +490,7 @@
       {% if dash.last_backup %}
       <p>
         <strong>Last backed up</strong>
-        {% if dash.days_ago == 0 %}today{% elif dash.days_ago == 1 %}1 day ago{% elif dash.days_ago is not none %}{{ dash.days_ago }} days ago{% endif %}{% if dash.last_backup.last_backup_date %} ({{ dash.last_backup.last_backup_date }}){% endif %}.
+        {% if dash.days_ago == 0 %}today{% elif dash.days_ago == 1 %}1 day ago{% elif dash.days_ago is not none %}{{ dash.days_ago }} days ago{% endif %}{% if dash.last_backup.last_backup_date %} ({{ dash.last_backup.last_backup_date | day_words }}){% endif %}.
       </p>
       <p class="muted">{{ dash.last_backup.files }} file(s), {{ "%.1f"|format((dash.last_backup.size_bytes or 0) / 1000000) }} MB{% if dash.last_backup.machine %} from <code>{{ dash.last_backup.machine }}</code>{% endif %}.</p>
       {% elif dash.backup_key_set %}
@@ -537,7 +537,7 @@
   <section id="agent-data">
     <h2>AI tools and your records</h2>
     {% if cfg.agent_settings.confirmed %}
-    <p class="banner ok">Confirmed on {{ cfg.agent_settings.confirmed_at | local_day }}. AI tools you use on this computer, such as Claude or Antigravity, can read your records through Diagnoser, with what is on your privacy lists hidden.</p>
+    <p class="banner ok">Confirmed on {{ cfg.agent_settings.confirmed_at | local_day | day_words }}. AI tools you use on this computer, such as Claude or Antigravity, can read your records through Diagnoser, with what is on your privacy lists hidden.</p>
     <form method="post" action="/settings/agent-data/revoke">
       <button type="submit" class="secondary">Remove the confirmation</button>
     </form>

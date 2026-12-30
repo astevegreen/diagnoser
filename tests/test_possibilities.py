@@ -14,6 +14,7 @@ from test_differential_record import submission
 
 from diagnoser import differentials as dxm
 from diagnoser import evidence, events, issues, redflags
+from diagnoser.dates import day_words
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER
 from diagnoser.serve.app import CSP, ServeState, create_app
@@ -91,7 +92,7 @@ def test_a_run_shows_both_sides_its_sources_and_the_review(recorded):
     page = text(client(fx))
     assert "Left zindle pain" in page
     assert page.index("For symptom") < page.index("Against lab")
-    assert re.search(r"document lab report, \d{4}-\d\d-\d\d [0-9a-f]{16} ?, page 1", page)  # type and date first, the id after
+    assert re.search(r"document lab report, \d{1,2} [A-Z][a-z]{2} \d{4} [0-9a-f]{16} ?, page 1", page)  # type and date first, the id after
     assert "Regimen review: 2 items" in page and "Fakeprofen Not kept as a cause Synthetic. Synthetic note. Label sections were filtered." in page
     assert re.search(r"openfda_labels/\S+", page)
     for new in ("Could this item be the cause?", "Gene–drug notes", "About the drug label", "Why this status", "Why it's ruled out", "never skipped"):
@@ -186,7 +187,7 @@ def test_a_fuzzy_match_and_a_reopening_are_shown(dx):
     rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, submission(b, reopens=[{"excl_id": "ex-00000002", "because": "a new check-in"}]))
     page = text(client(dx))
     assert "May match something you ruled out: Synthetic glimmer findings (Scan was clear.)" in page
-    assert re.search(r"Previously ruled out \(Test was negative\., [0-9-]{10}\), reopened because of a new check-in", page)
+    assert re.search(r"Previously ruled out \(Test was negative\., \d{1,2} [A-Z][a-z]{2} \d{4}\), reopened because of a new check-in", page)
 
 
 def test_a_ruling_is_shown_on_the_local_day_it_was_made(dx, monkeypatch):
@@ -203,9 +204,9 @@ def test_a_ruling_is_shown_on_the_local_day_it_was_made(dx, monkeypatch):
     rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, submission(b, reopens=[{"excl_id": "ex-00000001", "because": "a new check-in"}]))
     monkeypatch.setattr(dates, "LOCAL_ZONE", timezone(timedelta(hours=-5)))  # pinned after recording, so its `today` stays the machine's
     c = client(dx)
-    assert f"Previously ruled out (Test was negative., {ago(21)}), reopened because of a new check-in" in text(c)
+    assert f"Previously ruled out (Test was negative., {day_words(ago(21))}), reopened because of a new check-in" in text(c)
     wide = section(c, "everywhere")
-    assert f", {ago(21)}" in wide and ago(20) not in wide
+    assert f", {day_words(ago(21))}" in wide and day_words(ago(20)) not in wide
 
 
 def test_a_ruling_made_after_the_run_marks_the_older_run_too(recorded):

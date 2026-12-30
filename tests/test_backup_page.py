@@ -273,7 +273,7 @@ def test_records_already_here_are_shown_and_set_aside_only_when_asked(made):
     m = made
     before = m.used()
     page = m.review()
-    assert "Newest typed entry" in page and "2026-12-20" in page and "Set aside the 1 file(s)" in page
+    assert "Newest typed entry" in page and "20 Dec 2026" in page and "Set aside the 1 file(s)" in page
     r = m.run(page, papers="leave")
     assert r.status_code == 422 and "tick the box" in _text(r) and _tree(m.root) == before
 

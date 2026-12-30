@@ -4,7 +4,7 @@
 <header>
   <p><a href="/trends?profile={{ profile }}#timeline">← Trends</a> · <a href="/review/{{ profile }}/{{ doc_id }}/rows">Rows</a>{% if reopened %} · <a href="/review/{{ profile }}/{{ doc_id }}">Back to review</a>{% endif %}</p>
   <h1>What AI sees for <code>{{ doc_id }}</code></h1>
-  <p class="muted">Profile <code>{{ profile }}</code>{% if doc_date %} · {{ doc_date }}{% endif %}{% if doc_type %} · {{ doc_type | replace("_", " ") }}{% endif %} · verified, revision {{ revision }}</p>
+  <p class="muted">Profile <code>{{ profile }}</code>{% if doc_date %} · {{ doc_date | day_words }}{% endif %}{% if doc_type %} · {{ doc_type | replace("_", " ") }}{% endif %} · verified, revision {{ revision }}</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
@@ -15,7 +15,7 @@
 {% endif %}
 
 {% if cache_stale or not from_cache %}
-<p class="banner warn">Showing the live preview from the verified record{% if cache_stale %} (the local cache has un-rebuilt changes){% endif %}. Press <a href="/setup#update-database">Update database on Setup</a> or save a change to refresh the cache.</p>
+<p class="banner warn">Showing the live preview from the verified record{% if cache_stale %} (the records database is behind){% endif %}. Press <a href="/setup#update-database">Update database on Setup</a> or save a change to bring it up to date.</p>
 {% endif %}
 
 <section>

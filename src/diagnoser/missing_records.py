@@ -39,6 +39,7 @@ from pathlib import Path
 
 from diagnoser import body_scans, events, followups, panels, rowkey, semen, test_numbers
 from diagnoser.date_order import DAY_FIRST
+from diagnoser.dates import day_words
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 
@@ -1101,17 +1102,18 @@ def draft(gap: Gap, who: dict[str, str], doc_label: str) -> dict[str, str]:
     """A letter and a shorter portal message asking for the gap. What isn't known is a blank line to fill in: the
     place that did the study is never in the record, so only the document that mentions it is named."""
     m = gap.mentions[0]
-    dated = f"{gap.when} (year: {BLANK})" if gap.when_partial else gap.when or BLANK
+    when = day_words(gap.when)
+    dated = f"{when} (year: {BLANK})" if gap.when_partial else when or BLANK
     if gap.kind == REFERRAL:
-        what, span = f"the visit notes from {gap.subject}", f"Dates: from {gap.since or BLANK} to {BLANK}"
+        what, span = f"the visit notes from {gap.subject}", f"Dates: from {day_words(gap.since) or BLANK} to {BLANK}"
     elif gap.kind == STUDY:
         what, span = f"the report of this test: {gap.title}", f"Date of the test: {dated}"
     else:
-        what, span = f"the results or notes for this follow-up: \"{m['line']}\"", f"Dates: from {m['doc_date'] or BLANK} to {BLANK} (it was due by {gap.when})"
+        what, span = f"the results or notes for this follow-up: \"{m['line']}\"", f"Dates: from {day_words(m['doc_date']) or BLANK} to {BLANK} (it was due by {when})"
     named = f"It is mentioned in this document: {doc_label}, from {m['facility'] or BLANK}."
     letter = "\n".join([
         f"To: {BLANK}", f"Date: {BLANK}", "", "Subject: Request for a copy of my records", "", "Hello,", "", f"Please send me a copy of {what}.", span,
-        f"Where it was done: {BLANK}", named, "", f"Name: {who.get('name') or BLANK}", f"Date of birth: {who.get('birth_date') or BLANK}",
+        f"Where it was done: {BLANK}", named, "", f"Name: {who.get('name') or BLANK}", f"Date of birth: {day_words(who.get('birth_date')) or BLANK}",
         f"Please send it to: {BLANK}", "", "Thank you,", who.get("name") or BLANK])
     message = "\n".join([f"Hello, please send me a copy of {what}.", span, f"Where it was done: {BLANK}", named, "Thank you,", who.get("name") or BLANK])
     return {"letter": letter, "message": message}

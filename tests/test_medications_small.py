@@ -34,7 +34,7 @@ def test_medications_and_home_say_since_when_it_is_taken_beside_the_present_dose
     (row,) = [r for r in medications.page_model(fx.data_root, "pa")["current"] if r["item"]["item_id"] == item]
     assert (row["since"], row["taking_since"]) == ("2026-06-01", "2025-03-01")
     assert "20 mg</span>, since 1 Jun 2026; taking it since 1 Mar 2025" in c.get("/medications?profile=pa").text
-    assert "since 2026-06-01; taking it since 2025-03-01" in c.get("/?profile=pa").text
+    assert "since 1 Jun 2026; taking it since 1 Mar 2025" in c.get("/?profile=pa").text
 
 
 def test_since_when_isnt_said_twice_or_when_nobody_gave_the_first_day(fx):

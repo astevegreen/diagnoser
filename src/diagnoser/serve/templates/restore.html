@@ -66,7 +66,7 @@
     <fieldset>
       <legend>Which records? The newest is first.</legend>
       {% for f in set_aside %}
-      <label class="checkbox-row"><input type="radio" name="folder" value="{{ f.name }}" required{% if loop.first %} checked{% endif %}> Set aside on {{ f.when }} <span class="muted">("{{ f.name }}")</span></label>
+      <label class="checkbox-row"><input type="radio" name="folder" value="{{ f.name }}" required{% if loop.first %} checked{% endif %}> Set aside on {{ f.when | day_words }} <span class="muted">("{{ f.name }}")</span></label>
       {% endfor %}
     </fieldset>
     <div class="setup-btn-row"><button type="submit" class="secondary">See what would change</button></div>
