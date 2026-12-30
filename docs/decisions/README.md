@@ -126,7 +126,7 @@ Taking a paper out hides it, and it can be put back. A second step, harder to fi
 Adds to 17. The delete takes every copy of that paper that Diagnoser keeps for itself, and nothing that also holds other work.
 
 - **Goes:** its files in `staging/` and `verified/`, and the copies kept whole when it was taken out or moved to another person, however deep. The database is updated at once.
-- **Stays, named on the page:** saved briefs, recorded possibilities and whole portal files that hold a part of it. Also the log, backups, the original, and the synced folder's own bin.
+- **Stays, named on the page:** saved briefs (`exports/`), recorded possibilities (`differentials/`) and whole portal files (`imports/`) that hold a part of it. Also the log, backups, the original, and the synced folder's own bin.
 - **A small marker** stops the app from offering the file again.
 - **Turned down:** deleting those briefs, possibilities and portal files too, since a portal file can hold many other records; and waiting until after 1.0.
 - **Not built yet.**
@@ -135,9 +135,9 @@ Adds to 17. The delete takes every copy of that paper that Diagnoser keeps for i
 
 A decision that names its row only by position stops applying. The folder name `verified/` and the order of `rowkey.LATER` stay as they are.
 
-- **When:** just before the owner's final import, while the records are still test data, so nothing has to be converted.
+- **When:** before 1.0, while no records have to be converted.
 - **Why:** an old entry can then never land on the wrong row (4), and the old way doesn't have to be supported for good.
-- **Turned down:** renaming `verified/`. The word is in about 35 code files and 130 test files, and code reads a row's `trust`, not the folder. Reordering `LATER` would only cost decisions their rows.
+- **Turned down:** renaming `verified/`. The name is also a status, and is in about 35 code files and 95 test files. Code reads a row's `trust`, not the folder. Reordering `LATER` would only cost decisions their rows.
 - **Not built yet.**
 
 ## 20. The export for 1.0 is a full copy for the person (30 Dec 2026)
