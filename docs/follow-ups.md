@@ -1032,5 +1032,5 @@ Owner decisions, none urgent:
 - [ ] **Say when the database is behind in `query` and `doc`** (ARCHITECTURE 4.4).
 - [ ] **Titles and addresses that hold a health word** (ARCHITECTURE 5.7): charts, diaries, a saved home reading and the gut microbiome page.
 - [ ] **Check a medicine's name against the privacy list when it is sent** (ARCHITECTURE 5.2). Saving one already refuses a listed name (`medications._refuse_identifiers`), but a name listed later isn't checked again before a lookup.
-- [ ] **A lab's name can pass for the person's own words about an allergy.** `auto_read_allowed` and `row_rejected` keep the lab's name (`lab_key`) and the model's, and `allergy_log._said` reads both, so a lab named "... Allergy ..." could hold back "No known allergies". Leave the two fields out in `_NOT_WORDS`, then empty `TAKEN_FOR_THEIRS` in `tests/test_event_kinds.py`.
+- [ ] **A lab's name can pass for the person's own words about an allergy.** `auto_read_allowed` and `row_rejected` keep the lab's name (`lab_key`) and the model's, and `allergy_log._said` reads both, so a lab named "... Allergy ..." could hold back "No known allergies". Leave the two fields out in `_NOT_WORDS`, then move `auto_read_allowed` from `TAKEN_FOR_THEIRS` to `ONLY_A_KEY` in `tests/test_event_kinds.py`.
 - [ ] **A copy of the records that anyone can open,** before 1.0 (ARCHITECTURE 1.6).

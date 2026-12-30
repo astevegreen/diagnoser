@@ -122,6 +122,8 @@ def test_words_that_arent_the_persons_never_count_as_an_allergy_they_typed():
     """Such words would hold back "No known allergies" (`allergy_log._NOT_THEIRS`)."""
     assert _listed("words", OTHERS) - ONLY_A_KEY - allergy_log._NOT_THEIRS == TAKEN_FOR_THEIRS
     assert "key" in allergy_log._NOT_WORDS
+    mended = {"lab_key", "model"} <= allergy_log._NOT_WORDS
+    assert mended != bool(TAKEN_FOR_THEIRS), "mended: move auto_read_allowed from TAKEN_FOR_THEIRS to ONLY_A_KEY"
 
 
 def test_an_entry_the_list_does_not_describe_fails_the_test_that_writes_it():
