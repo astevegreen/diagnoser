@@ -29,7 +29,7 @@
 {% macro flare_checks(f, issue_id) -%}
 <section class="flare-check" id="flare-{{ issue_id }}">
   <h3>Flare check</h3>
-  <p>{% if f.tested %}<strong>{{ f.tested | day_words }}.</strong> {% endif %}Two separate checks of this issue's severity scores, under the rule you accepted on {{ f.accepted }}. They speak about scores, not about the cause, and neither one is an all-clear.</p>
+  <p>{% if f.tested %}<strong>{{ f.tested | day_words }}.</strong> {% endif %}Two separate checks of this issue's severity scores, under the rule you accepted on {{ f.accepted | day_words }}. They speak about scores, not about the cause, and neither one is an all-clear.</p>
   {% for n in f.notes %}<p class="hint">{{ n | day_words }}</p>{% endfor %}
   {% for c in f.checks %}
   <div class="med-card">

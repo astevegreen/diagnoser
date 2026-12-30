@@ -1021,6 +1021,7 @@ def test_review_wrong_person_banner_and_candidate_date_prompt(ofx):
     assert 'id="whose-paper"' in html and "Whose paper is this?" in html and "It's someone else's" in html
     assert 'id="candidate-dates"' in html
     assert 'value="2025-03-14"' in html and 'value="2025-03-16"' in html
+    assert "> 14 Mar 2025</label>" in html and "> 16 Mar 2025</label>" in html
 
     # Multi-date column table (distinct row dates > 1) hides the single-question prompt.
     st["record"]["lab_results"][0]["collected_at"] = "2025-03-14"

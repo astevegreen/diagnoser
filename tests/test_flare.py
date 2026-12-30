@@ -278,6 +278,7 @@ def test_both_checks_show_on_their_own_with_numbers_and_basis(fx):
     accept(fx)
     text, block = shown(fx)
     assert "Score 7 on 6 Jan 2026." in block and "flare check met" in text
+    assert re.search(r"the rule you accepted on \d{1,2} [A-Z][a-z]{2} \d{4}\.", block)
     assert "Is it unusual for this person? Above the usual range of the earlier scores" in block
     assert "Is it an important change? The rise reaches the figure you picked" in block
     assert "Baseline: 5 earlier days with a score, 1 Jan 2026 to 5 Jan 2026, from 2 to 3." in block

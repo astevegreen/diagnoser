@@ -195,7 +195,7 @@
       <fieldset class="lab" id="candidate-dates">
         <legend>This page prints several dates — which is the collection date?</legend>
         {% for d in candidate_dates %}
-        <label><input type="radio" name="picked_doc_date" value="{{ d }}"{% if doc.doc_date == d %} checked{% endif %}> {{ d }}</label>
+        <label><input type="radio" name="picked_doc_date" value="{{ d }}"{% if doc.doc_date == d %} checked{% endif %}> {{ d | day_words }}</label>
         {% endfor %}
         <p><button type="submit" name="action" value="apply_date" class="secondary">Use this date for all rows</button></p>
       </fieldset>
