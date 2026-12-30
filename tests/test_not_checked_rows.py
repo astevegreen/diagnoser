@@ -499,3 +499,60 @@ def test_a_mapped_table_is_imported_not_confirmed(fx):
     rec = {"doc_id": DOC, "source_kind": "tabular", "verified_at": NOW, "lab_results": [_lab()] * 40}
     tiers = trust.derive_document_tiers(DOC, rec, enabled=False, confirmed_rows={}, qualifications=[], reviewed_labs=set(), suspended=set(), wrong_docs=set())
     assert set(tiers["lab_results"]) == {trust.IMPORTED}
+
+
+def _lines(page: str) -> list[str]:
+    """The words of each result drawn as one line, without its boxes."""
+    found = re.findall(r'<details class="result-row"><summary class="result-line">(.*?)</summary>'.replace("><", r">\s*<"), page, re.DOTALL)
+    return [" ".join(re.sub(r"<[^>]+>", " ", x).split()) for x in found]
+
+
+def test_a_result_with_no_warning_is_one_line_that_says_all_that_was_read(fx):
+    """Verify counts these rows as checked, so nothing that was read may be only in the closed boxes."""
+    root = fx.data_root
+    odd = {"page": 1, "name": "Femoral neck", "value_raw": "-1.2", "unit_raw": "T-score", "site": "Left hip", "method": "DXA", "measured_at": "2026-03-14",
+           "ref_text": "above -1.0", "flag": "L", "section": "Bone density", "kind": "bone_density", "setting": "home", "position": "supine"}
+    _staged(root, lab_results=[_lab("Glucose", 92.0), _lab("Sodium", 140.0, loinc="2951-2")], measurements=[odd])
+    model = review.screen(root, "pa", DOC)
+    assert not model["folded"] and not model["flagged"]
+    _state, c = _client(fx)
+    page = c.get(f"/review/pa/{DOC}").text
+    said = _lines(page)
+    assert len(said) == 3 and "Glucose" in said[0] and "92.0" in said[0]
+    for row, line in zip([*model["labs"], *model["others"][0]["rows"]], said):
+        table = "lab_results" if "analyte_raw" in row["values"] else "measurements"
+        for f, v in row["values"].items():
+            assert not v or (review.day_words(v) if f in ("collected_at", "measured_at") else review.shown(table, f, v)) in line, (f, v, line)
+    assert _Page(page).form["lab-0-value_raw"] == "92.0"  # its boxes are there, closed, and are posted
+
+
+def test_a_line_says_which_parts_the_reading_left_empty(fx):
+    _staged(fx.data_root, lab_results=[_lab("Glucose", 92.0) | {"unit_raw": None, "ref_text": None, "flag": None}])
+    _state, c = _client(fx)
+    (line,) = _lines(c.get(f"/review/pa/{DOC}").text)
+    assert "no unit" in line and "Range none" in line and "Flag none" in line
+
+
+def test_a_doubtful_dropped_or_nameless_row_keeps_its_boxes(fx):
+    root = fx.data_root
+    _three(root)
+    labs = review.screen(root, "pa", DOC)["labs"]
+    assert labs[1]["checks"] and [bool(x["line"]) for x in labs] == [True, False, True]
+    form = _form(review.screen(root, "pa", DOC))
+    review.save_draft(root, "pa", DOC, form | {"lab-0-drop": "on", "lab-2-value_raw": ""})
+    assert [bool(x["line"]) for x in review.screen(root, "pa", DOC)["labs"]] == [False, False, False]
+
+
+def test_a_line_shows_the_draft_and_its_boxes_never_come_back_filled_by_the_browser(fx):
+    """A line that said the old value over boxes holding another would have the person verify what they can't see."""
+    root = fx.data_root
+    _three(root)
+    review.save_draft(root, "pa", DOC, _form(review.screen(root, "pa", DOC)) | {"lab-0-value_raw": "93.5"})
+    _state, c = _client(fx)
+    page = c.get(f"/review/pa/{DOC}?view=all").text
+    assert "93.5" in _lines(page)[0]
+    rows = re.findall(r'<details class="result-row">.*?</details>', page, re.DOTALL)
+    boxes = [b for r in rows for b in re.findall(r"<(?:input|select|textarea)\b[^>]*>", r)]
+    assert boxes and all('autocomplete="off"' in b for b in boxes)
+    css = c.get("/static/app.css").text
+    assert ".result-row[open] > summary { display: none; }" in css  # once open, the old line is gone and can't be closed over them

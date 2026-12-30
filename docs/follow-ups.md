@@ -461,7 +461,8 @@ Wanted by several testers, for the owner to pick from (scope):
 - [x] **One large-print card** with tablets, conditions and allergies, and a big "Paper for the doctor" button on Home (the oldest testers asked for both). Decided 26 Dec 2026, the owner: build these two first of this list. Built: `/card` and the two buttons on Home.
   - [ ] **Home now has two big primary buttons** (Paper for the doctor, Add new papers). Check in the next playtest round that people pick the right one.
   - [ ] **A card long enough to run onto a second printed page** was never looked at (technical).
-- [ ] **A quicker way to check a pile of papers.** One tester had 14, checked one and gave up. 43 results are 43 blocks of boxes.
+- [x] **A quicker way to check a pile of papers.** One tester had 14, checked one and gave up. 43 results are 43 blocks of boxes. Built: a result with no warning is two short lines on Review, and its boxes open with Change. Each paper is still checked and verified on its own.
+  - [ ] **Check in the next playtest round** that people compare the lines with the paper, and don't only press Verify.
 - [ ] **Delete a paper and everything made from it.**
 - [ ] **A diary by the clock** (a later step of the shared diaries, below), with meals, sleep, fever and how the tablets are working; clock times and half tablets that are more than typed words.
 - [ ] **Reminders** on the right day, and a due date worked out from "in six months".

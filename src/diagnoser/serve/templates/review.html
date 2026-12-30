@@ -216,7 +216,27 @@
           {% if emptied and emptied.open %}<p class="banner warn">Boxes in this row were emptied: they may have held part of a text you asked to hide. Fill them in again from the paper{% if row.at %}, page {{ row.at }}{% endif %}.</p>{% endif %}
           {% if emptied and emptied.may_be_none %}<label class="checkbox-row"><input type="checkbox" name="{{ at }}none_printed"{% if row.none_printed == "on" %} checked{% endif %}> The paper prints no {{ emptied.may_be_none | join(" and no ") }} for this row</label>{% endif %}
       {% endmacro %}
+      {# A result with no warning is one line, and pressing it swaps the line for its boxes. The line then stays away, so it
+         can't show an older value than the boxes hold. `quiet` keeps a browser from putting typed text back into boxes
+         that are closed again after a reload. #}
+      {% macro lines_head() %}
+      <p class="muted">Each result is shown as it was read. Compare it with the paper. If something is wrong, press <strong>Change</strong> beside it.</p>
+      {% endmacro %}
+      {% macro line_of(row, day) %}
+        {% set line = row.line %}
+        <summary class="result-line">
+          <span class="result-top"><strong class="result-name">{{ line.name }}</strong> <strong>{{ line.value }}{% if line.unit %} {{ line.unit }}{% endif %}</strong>{% if not line.unit %} <span class="muted">no unit</span>{% endif %} <span class="result-change">Change</span></span>
+          <span class="result-rest"><span class="muted">Row {{ row.i + 1 }}{% if row.place %}, {{ row.place }}{% endif %}</span>
+            <span><span class="muted">Range</span> {{ line.range or "none" }}</span>
+            <span><span class="muted">Flag</span> {{ line.flag or "none" }}</span>
+            <span><span class="muted">{{ day }}</span> {{ line.day or "no date" }}{% if row.date_read %} <span class="muted">from {{ row.date_read }}{{ row.date_how }}</span>{% endif %}{% if row.date_from_doc %} <span class="muted">(document's date)</span>{% endif %}</span>
+            {% for label, value in line.more %}<span><span class="muted">{{ label }}</span> {{ value }}</span>
+            {% endfor %}</span>
+        </summary>
+      {% endmacro %}
       {% macro render_lab_row(lab) %}
+      {% set quiet = ' autocomplete="off"' | safe if lab.line else "" %}
+      {% if lab.line %}<details class="result-row">{{ line_of(lab, "Collected") }}{% endif %}
       <fieldset class="lab{% if lab.checks %} flagged{% endif %}" id="lab-{{ lab.i }}">
         <legend>Row {{ lab.i + 1 }}{% if lab.place %}, {{ lab.place }}{% endif %}</legend>
         {% if lab.checks %}<ul class="checks">{% for c in lab.checks %}<li>{{ c }}</li>{% endfor %}</ul>
@@ -224,20 +244,23 @@
         {% elif page_images and lab.page %}<p class="muted">Check page {{ lab.page }} of the document.</p>{% endif %}{% endif %}
         {% if lab.page_dropped %}<p class="muted">Dropped on the Rows page, so it stays out of the records database; keep it here, since dropping an earlier row would move it.</p>{% endif %}
         <div class="grid">
-          <label>Test <input name="lab-{{ lab.i }}-analyte_raw" value="{{ lab["values"].analyte_raw }}"></label>
-          <label>Value <input name="lab-{{ lab.i }}-value_raw" value="{{ lab["values"].value_raw }}"{% if focus == "lab-" ~ lab.i ~ "-value_raw" %} autofocus{% endif %}></label>
-          <label>Unit <input name="lab-{{ lab.i }}-unit_raw" value="{{ lab["values"].unit_raw }}"></label>
-          <label>Range <input name="lab-{{ lab.i }}-ref_text" value="{{ lab["values"].ref_text }}"></label>
-          <label>Flag <input name="lab-{{ lab.i }}-flag" value="{{ lab["values"].flag }}" size="3"></label>
+          <label>Test <input{{ quiet }} name="lab-{{ lab.i }}-analyte_raw" value="{{ lab["values"].analyte_raw }}"></label>
+          <label>Value <input{{ quiet }} name="lab-{{ lab.i }}-value_raw" value="{{ lab["values"].value_raw }}"{% if focus == "lab-" ~ lab.i ~ "-value_raw" %} autofocus{% endif %}></label>
+          <label>Unit <input{{ quiet }} name="lab-{{ lab.i }}-unit_raw" value="{{ lab["values"].unit_raw }}"></label>
+          <label>Range <input{{ quiet }} name="lab-{{ lab.i }}-ref_text" value="{{ lab["values"].ref_text }}"></label>
+          <label>Flag <input{{ quiet }} name="lab-{{ lab.i }}-flag" value="{{ lab["values"].flag }}" size="3"></label>
           {% set cv = lab["values"].collected_at %}
-          <label>Collected {% if not cv or (cv | is_iso_day) %}<input type="date" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}">{% else %}<input type="text" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}" placeholder="YYYY-MM-DD"{% if focus == "lab-" ~ lab.i ~ "-collected_at" %} autofocus{% endif %}>{% endif %}</label>
+          <label>Collected {% if not cv or (cv | is_iso_day) %}<input{{ quiet }} type="date" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}">{% else %}<input{{ quiet }} type="text" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}" placeholder="YYYY-MM-DD"{% if focus == "lab-" ~ lab.i ~ "-collected_at" %} autofocus{% endif %}>{% endif %}</label>
         </div>
         {% if lab.date_read %}<p class="muted">Read as {{ lab["values"].collected_at | day_words }} from {{ lab.date_read }}{{ lab.date_how }}. Change it if the page says another day.</p>{% endif %}
         {% if lab.date_from_doc %}<p class="muted">Collected: document's date.</p>{% endif %}
-        <label class="drop"><input type="checkbox" name="lab-{{ lab.i }}-drop"{% if lab.drop %} checked{% endif %}> Drop this row (not a result)</label>
+        <label class="drop"><input{{ quiet }} type="checkbox" name="lab-{{ lab.i }}-drop"{% if lab.drop %} checked{% endif %}> Drop this row (not a result)</label>
       </fieldset>
+      {% if lab.line %}</details>{% endif %}
       {% endmacro %}
       {% macro render_other_row(group, row) %}
+      {% set quiet = ' autocomplete="off"' | safe if row.line else "" %}
+      {% if row.line %}<details class="result-row">{{ line_of(row, group.labels.measured_at) }}{% endif %}
       <fieldset class="lab{% if row.checks %} flagged{% endif %}" id="{{ group.prefix }}-{{ row.i }}">
         <legend>{{ group.heading }}, row {{ row.i + 1 }}{% if row.place %}, {{ row.place }}{% endif %}</legend>
         {% if row.checks %}<ul class="checks">{% for c in row.checks %}<li>{{ c }}</li>{% endfor %}</ul>
@@ -251,44 +274,44 @@
           <label class="long">{{ group.labels[f] }} <textarea name="{{ name }}" rows="3"{% if name == focus %} autofocus{% endif %}>{{ row["values"][f] }}</textarea></label>
           {% elif f in choices.get(group.table, {}) %}
           {% set empty, options = choices[group.table][f] %}
-          <label>{{ group.labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
+          <label>{{ group.labels[f] }} <select{{ quiet }} name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
             {% if empty != "pick one" or row["values"][f] not in (options | map("first") | list) %}<option value=""{% if not row["values"][f] %} selected{% endif %}>{{ empty }}</option>{% endif %}
             {% for val, label in options %}<option value="{{ val }}"{% if row["values"][f] == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
           </select></label>
           {% elif f == "status" and group.table in status_labels %}
-          <label>{{ group.labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
+          <label>{{ group.labels[f] }} <select{{ quiet }} name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
             {% if row["values"][f] not in (status_labels[group.table] | map("first") | list) %}<option value="" selected>pick one</option>{% endif %}
             {% for val, label in status_labels[group.table] %}<option value="{{ val }}"{% if row["values"][f] == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
           </select></label>
           {% elif f == "setting" %}
-          <label>{{ group.labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
+          <label>{{ group.labels[f] }} <select{{ quiet }} name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
             <option value=""{% if not row["values"][f] %} selected{% endif %}>not stated</option>
             {% for val, label in setting_labels %}<option value="{{ val }}"{% if row["values"][f] == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
           </select></label>
           {% elif f == "basis" %}
-          <label>{{ group.labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
+          <label>{{ group.labels[f] }} <select{{ quiet }} name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
             {% set vals = ["", "test", "clinician", "self"] %}{% if row["values"][f] not in vals %}{% set vals = vals + [row["values"][f]] %}{% endif %}{% for b in vals %}<option value="{{ b }}"{% if row["values"][f] == b %} selected{% endif %}>{{ b or "not stated" }}</option>{% endfor %}
           </select></label>
           {% elif f == "context" %}
-          <label>{{ group.labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
+          <label>{{ group.labels[f] }} <select{{ quiet }} name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
             <option value=""{% if not row["values"][f] %} selected{% endif %}>not stated</option>
             {% for val, label in context_labels %}<option value="{{ val }}"{% if row["values"][f] == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
             {% if row["values"][f] and row["values"][f] not in context_codes %}<option value="{{ row["values"][f] }}" selected>{{ row["values"][f] }}</option>{% endif %}
           </select></label>
           {% elif f == "kind" %}
-          <label>{{ group.labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
+          <label>{{ group.labels[f] }} <select{{ quiet }} name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
             <option value=""{% if not row["values"][f] %} selected{% endif %}>not stated</option>
             {% for val, label in kind_labels %}<option value="{{ val }}"{% if row["values"][f] == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
           </select></label>
           {% elif f in ("due_by", "measured_at", "answered_at", "collected_at") %}
           {% set fv = row["values"][f] %}
-          <label>{{ group.labels[f] }} {% if not fv or (fv | is_iso_day) %}<input type="date" name="{{ name }}" value="{{ fv }}"{% if name == focus %} autofocus{% endif %}>{% else %}<input type="text" name="{{ name }}" value="{{ fv }}" placeholder="YYYY-MM-DD"{% if name == focus %} autofocus{% endif %}>{% endif %}</label>
+          <label>{{ group.labels[f] }} {% if not fv or (fv | is_iso_day) %}<input{{ quiet }} type="date" name="{{ name }}" value="{{ fv }}"{% if name == focus %} autofocus{% endif %}>{% else %}<input{{ quiet }} type="text" name="{{ name }}" value="{{ fv }}" placeholder="YYYY-MM-DD"{% if name == focus %} autofocus{% endif %}>{% endif %}</label>
           {% elif f in ("onset", "ended", "given_at", "done_at") %}
           {% set ov = row["values"][f] %}
           {% set is_day = ov and (ov | is_iso_day) %}
-          <label>{{ group.labels[f] }} <input type="date" name="{{ name }}" value="{{ ov if is_day else '' }}"{% if name == focus %} autofocus{% endif %}> <input type="text" name="{{ name }}_partial" value="{{ ov if ov and not is_day else '' }}" placeholder="{% if f in ("onset", "ended") %}or YYYY-MM / YYYY / text{% else %}or YYYY-MM / YYYY{% endif %}"><input type="hidden" name="{{ name }}_was_partial" value="{{ ov if ov and not is_day else '' }}"></label>
+          <label>{{ group.labels[f] }} <input{{ quiet }} type="date" name="{{ name }}" value="{{ ov if is_day else '' }}"{% if name == focus %} autofocus{% endif %}> <input{{ quiet }} type="text" name="{{ name }}_partial" value="{{ ov if ov and not is_day else '' }}" placeholder="{% if f in ("onset", "ended") %}or YYYY-MM / YYYY / text{% else %}or YYYY-MM / YYYY{% endif %}"><input type="hidden" name="{{ name }}_was_partial" value="{{ ov if ov and not is_day else '' }}"></label>
           {% else %}
-          <label>{{ group.labels[f] }} <input name="{{ name }}" value="{{ row["values"][f] }}"{% if name == focus %} autofocus{% endif %}></label>
+          <label>{{ group.labels[f] }} <input{{ quiet }} name="{{ name }}" value="{{ row["values"][f] }}"{% if name == focus %} autofocus{% endif %}></label>
           {% endif %}
           {% endfor %}
         </div>
@@ -297,14 +320,15 @@
         {% if row.remembered_fact %}<p class="muted">Answered on an earlier record: {{ row.remembered_fact }} (change below if this document is different).</p>{% endif %}
         {% if row.said %}
         {% set name = group.prefix ~ "-" ~ row.i ~ "-said" %}
-        <label>Who says so <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
+        <label>Who says so <select{{ quiet }} name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
           {% if row.said.waiting %}<option value=""{% if not row.said.value %} selected{% endif %}>pick one</option>{% endif %}
           {% for val, label in said_labels %}<option value="{{ val }}"{% if row.said.value == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
         </select></label>
         {% endif %}
         {% if group.table == "ideas" and row["values"].ruled_out_by in rules_out %}<p class="muted">Ruled out already: once this document is verified, its Rows page offers to add it to your Ruled out list.</p>{% endif %}
-        <label class="drop"><input type="checkbox" name="{{ group.prefix }}-{{ row.i }}-drop"{% if row.drop %} checked{% endif %}> Drop this row (not on the page)</label>
+        <label class="drop"><input{{ quiet }} type="checkbox" name="{{ group.prefix }}-{{ row.i }}-drop"{% if row.drop %} checked{% endif %}> Drop this row (not on the page)</label>
       </fieldset>
+      {% if row.line %}</details>{% endif %}
       {% endmacro %}
       {% for name, value in kept_fields or [] %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
       <h2>Lab results</h2>
@@ -323,10 +347,12 @@
       <details class="unflagged-rows" id="other-lab_results"{% if show_all or folded.lab_results.checked %} open{% endif %}>
         <summary>{{ unflagged_labs | length }} lab row(s) with no warning</summary>
         <input type="hidden" name="folded-lab_results" value="{{ folded.lab_results.rows }}">
+        {% if unflagged_labs | selectattr("line") | list %}{{ lines_head() }}{% endif %}
         {% for lab in unflagged_labs %}{{ render_lab_row(lab) }}{% endfor %}
         <label class="checkbox-row"><input type="checkbox" name="checked-lab_results"{% if folded.lab_results.checked %} checked{% endif %}> I checked these {{ unflagged_labs | length }} row(s) against the document</label>
       </details>
       {% else %}
+      {% if labs | selectattr("line") | list %}{{ lines_head() }}{% endif %}
       {% for lab in labs %}{{ render_lab_row(lab) }}{% else %}
       <p class="muted">No lab results were read from this document.</p>
       {% endfor %}
@@ -367,13 +393,16 @@
       <details class="unflagged-rows" id="other-{{ group.table }}"{% if show_all or fold.checked %} open{% endif %}>
         <summary>{{ g_unflagged | length }} {{ group.heading | lower }} row(s) with no warning</summary>
         <input type="hidden" name="folded-{{ group.table }}" value="{{ fold.rows }}">
+        {% if g_unflagged | selectattr("line") | list %}{{ lines_head() }}{% endif %}
         {% for row in g_unflagged %}{{ render_other_row(group, row) }}{% endfor %}
         <label class="checkbox-row"><input type="checkbox" name="checked-{{ group.table }}"{% if fold.checked %} checked{% endif %}> I checked these {{ g_unflagged | length }} row(s) against the document</label>
       </details>
       {% else %}
+      {% if g_unflagged | selectattr("line") | list %}{{ lines_head() }}{% endif %}
       {% for row in g_unflagged %}{{ render_other_row(group, row) }}{% endfor %}
       {% endif %}
       {% else %}
+      {% if group.rows | selectattr("line") | list %}{{ lines_head() }}{% endif %}
       {% for row in group.rows %}{{ render_other_row(group, row) }}{% endfor %}
       {% endif %}
       {% if group.table == "symptoms" and group.rows %}<p class="muted">Once this document is verified, its Rows page can start an issue from a symptom, or add it to one you have.</p>{% endif %}

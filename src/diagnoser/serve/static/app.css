@@ -666,6 +666,16 @@ fieldset.flagged legend { color: var(--warn-fg); }
 .row-crop img { display: block; max-inline-size: 100%; block-size: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
 details.unflagged-rows { margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
 details.unflagged-rows > summary { cursor: pointer; font-weight: 600; color: var(--ink-2); }
+/* One result: its name and value, then the rest in smaller words. Pressing it swaps both lines for its boxes. */
+.result-row { margin: 0; }
+summary.result-line { display: block; margin: 0; padding: var(--space-2) var(--space-1); border-block-end: 1px solid var(--line); font-size: var(--text-ui); overflow-wrap: anywhere; }
+summary.result-line::before, summary.result-line::-webkit-details-marker { display: none; }
+summary.result-line:hover { background: var(--surface-2); }
+.result-row[open] > summary { display: none; }
+.result-top { display: flex; align-items: baseline; gap: var(--space-3); }
+.result-name { flex: 1 1 0; min-inline-size: 0; }
+.result-change { color: var(--accent); text-decoration: underline; }
+.result-rest { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); font-size: var(--text-sm); }
 .unread-lines { margin: 0 0 var(--space-2); padding: 0; list-style: none; }
 .word-results { margin: 0; padding: 0; list-style: none; }
 .unread-lines li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-1) 0; overflow-wrap: anywhere; }
