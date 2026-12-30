@@ -12,6 +12,24 @@ It needs Claude Code signed in (the testers run on that subscription) and Micros
 
 The round is written to `playtest/rounds/<time>/`, which git ignores. Read `report.md` first. Each person's folder holds, per visit, `actions.jsonl` (every action and thought), `pages.jsonl` (the text of each screen) and `shots/` (the pictures).
 
+## Use a practice machine from another program
+
+A program outside this repo can seat its own testers at a practice machine. No tester runs and nothing is spent here.
+
+```powershell
+uv run python -m playtest.machine build <folder> <person> --first-day 2027-01-04
+uv run python -m playtest.practice <folder> 2027-01-04T10:00
+uv run python -m playtest.machine arrive <folder> 1
+```
+
+- `build` makes the machine in a new or empty folder, for a person's key in `playtest/people.py` (`linda`, `ruth`). The first day is today unless you give one. Choose a folder outside the repository and your home, as a round does, and don't move it afterwards: the machine holds its own full path.
+- `playtest.practice` serves it, sealed, until it is ended. It prints one JSON line per window to open: `{"open": url, "kind": "app"}` (or `"tour"`).
+- `arrive` puts the next visit's papers there. Visits count from 0, `build` prepares visit 0, and the others come in order, once each. End `playtest.practice` first: both write the machine's notes.
+
+`build` and `arrive` each print one JSON object: `folder`, `person` (the key), `name`, `first_day`, `visits` (how many there are), `visit` (the one it is now ready for), `sitter` (who sits down for it, now and then somebody else), `starts` (the time to give `playtest.practice`), `story`, and `folders` (the real paths of the `Documents`, `Downloads` and `USB drive` a tester may look in; show the tester nothing else in the machine). When something is wrong, there is one line on stderr, nothing on stdout, and exit code 2.
+
+A visit's `restart` trouble is played by this repo's desk, so it doesn't happen here. The reading service's troubles do.
+
 ## Who plays
 
 | Person | Computers | Medicine |
@@ -79,6 +97,7 @@ Treat a finding as a lead: open the app, see it for yourself, then fix it. Once 
 |---|---|
 | `playtest/people.py`, `records.py` | the people, their stories and their papers |
 | `playtest/world.py` | builds a practice machine |
+| `playtest/machine.py` | builds one for a program outside this repo, and describes it as JSON |
 | `playtest/practice.py`, `clock.py` | runs the real app sealed off, on a chosen day |
 | `playtest/desk.py` | the tester's screen, mouse, keyboard and folders |
 | `playtest/marks.py` | what the app itself points at on the page of a paper being checked |
@@ -87,6 +106,7 @@ Treat a finding as a lead: open the app, see it for yourself, then fix it. Once 
 | `playtest/doctors.py`, `make_brief.py` | the doctors who read a brief, and the brief made for a person who made none |
 | `playtest/needs.py` | what each person would want, how they are asked, and the table |
 | `playtest/signals.py`, `run.py` | the measurements, the round and the report |
+| `tests/test_playtest_machine.py` | checks `machine.py`, and that `practice.py` serves what it built |
 | `tests/test_playtest.py` | checks the seals, the stories and the measurements; the desk's browser actions have no test but the kept browser and a download (they need Edge and `--group playtest`) |
 
 To add a person, add a `Person` to `people.py`, their needs to `needs.py`, and any new papers to `records.py`; the tests check that the story gives nothing away.

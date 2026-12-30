@@ -8,7 +8,7 @@
     <base>/usb                       a folder that plays an external disk
     <base>/app, <base>/appdata       the app's own folders, never shown to the tester
     <base>/browser-state.json        the browser's cookies and saved settings, kept between visits
-    <base>/world.json                the harness's notes: the person, the first day, the stand-in's replies, the keyring
+    <base>/world.json                the harness's notes: the person, the first day, the visit, the stand-in's replies, the keyring
 """
 
 from __future__ import annotations
@@ -88,6 +88,7 @@ def arrive(world: World, visit: int) -> None:
     """Put a visit's papers in the Medical folder, and teach the stand-in reader to read them."""
     notes, person = world.notes(), world.person
     first = date.fromisoformat(notes["first_day"])
+    notes["visit"] = visit  # the last one whose papers are here
     notes["trouble"] = list(person.visits[visit].trouble)
     for i, key in enumerate(person.visits[visit].papers):
         paper, at = PAPERS[key], person.visits[visit].day
