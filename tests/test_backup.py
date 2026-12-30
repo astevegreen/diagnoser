@@ -333,8 +333,7 @@ def test_an_unreachable_raw_root_refuses(keyed, tmp_path):
     assert "unplugged" not in _refused(fx, cfg, tmp_path, "raw root pb1 isn't reachable")
 
 
-@pytest.mark.parametrize("where", ["raw", "data"])
-@pytest.mark.plants_files
+@pytest.mark.parametrize("where", ["raw", pytest.param("data", marks=pytest.mark.plants_files)])
 def test_a_folder_that_cant_be_read_refuses(keyed, tmp_path, monkeypatch, where):
     from diagnoser import backup
 

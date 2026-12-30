@@ -52,7 +52,7 @@ The look is in [design-system.md](../design-system.md), section 7.
 5. **No scripts,** unless the page is listed in `_SCRIPT_PAGE_PATH`. Charts under `/trends/` have their own policy (`trends.chart_csp`). Add the page to the list in `tests/test_nav_and_profile_switcher.py` by hand.
 6. **Saving** is a POST with the session cookie and the origin check. `tests/test_serve.py`
 7. **Demo mode.** Decide what the page refuses there, and say so on it.
-8. **Data that is behind, unread or from another version:** show a banner. Say "nothing" only when everything was read. A page that shows a result also says how it was checked (`trust.MARKS`). `tests/test_results_say_who_checked.py`
+8. **Data that is behind, unread or from another version:** show a banner. Say "nothing" only when everything was read. A page that shows a result also says how it was checked (`trust.MARKS`). `tests/test_results_say_who_checked.py` covers the module that reads the result, not the page.
 9. **A refused form keeps what was typed,** unless it holds an identifier (`serve/refill.py`).
 10. **Words.** Name the button, not the command. A page's name in a banner becomes a link, so its address must exist. `tests/test_page_words.py`, `tests/test_banner_links.py`
 11. **A box for symptoms** carries the emergency words beside it. Add the place to `tests/test_emergency_words.py` by hand.

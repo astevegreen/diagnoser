@@ -160,7 +160,7 @@ Tests are in `tests/`. "Part" means that a test covers some of the rule, and rev
 | 2.2, 2.3 Unknown, and no false calm | Part: `test_brief_unread_papers.py`, `test_upkeep.py`, `test_flare.py` |
 | 2.4, 2.6 The person decides, and attention | Review only |
 | 2.5 Medical rules start off | `test_safety_rules.py`, `test_flare.py`, `test_ranges_page.py` |
-| 3.1, 3.4 Trust | `test_results_say_who_checked.py`: each module that reads results is tried with a row of each state, or listed with the reason it isn't. Also `test_not_checked_rows.py`, `test_trust.py`, `test_trust_consumers.py` |
+| 3.1, 3.4 Trust | Part: `test_results_say_who_checked.py`, `test_not_checked_rows.py`, `test_trust.py`, `test_trust_consumers.py`. Each module that reads results from the database passes on how they were checked, or is listed with the reason it doesn't. That a new page prints it, and anything read from the files: review |
 | 3.2, 3.3 Meaning and source | Review only |
 | 3.5 Originals | Review only |
 | 4.1, 4.2 Files and rebuild | `test_rebuild.py`, `test_restore.py` |

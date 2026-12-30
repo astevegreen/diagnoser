@@ -7,6 +7,7 @@ is the owner's (AGENTS.md)."""
 
 import ast
 import inspect
+import re
 from typing import NamedTuple
 
 import pytest
@@ -99,5 +100,11 @@ def test_later_only_grows_at_its_end():
     assert rowkey.LATER == LATER_SO_FAR, "a new table is last, as it should be: add it to LATER_SO_FAR"
 
 
+def _searched() -> set[str]:
+    """The tables search reads: given to its `_rows`, or named in its SQL. A tab with a table's name reads nothing."""
+    calls = [n for n in ast.walk(ast.parse(inspect.getsource(search))) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "_rows"]
+    return {n.args[1].value for n in calls} | {t for s in _strings(search) for t in re.findall(r"\bFROM (\w+)", s)}
+
+
 def test_search_reads_what_the_list_says():
-    assert {t for t, said in TABLES.items() if said.searched} == {t for t in TABLES if {t, records.TABLE_NAMES.get(t, t)} & _strings(search)}
+    assert {t for t, said in TABLES.items() if said.searched} == set(TABLES) & _searched()

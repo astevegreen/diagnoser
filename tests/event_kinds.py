@@ -81,13 +81,13 @@ KINDS: dict[str, Kind] = {
     "document_revised": Kind(NO_WORDS, NAMED, True, "rowkey"),
     "document_reopened": Kind(NO_WORDS, NAMED, False, "allergy_log"),
     "document_dismissed": Kind(TYPED, NAMED, True, "allergy_log"),
-    "document_restored": Kind(NO_WORDS, NAMED, True, "allergy_log"),
+    "document_restored": Kind(TYPED, NAMED, True, "allergy_log"),  # it can repeat a dismissal's reason
     "document_note_read": Kind(NO_WORDS, NAMED, False, "note_reading"),
     "document_reading_set_aside": Kind(NO_WORDS, NAMED, False, "note_reading"),
     "row_dropped": Kind(NO_WORDS, NAMED, True, "rowdrop"),
     "row_confirmed": Kind(NO_WORDS, NAMED, True, "trust"),
     "row_rejected": Kind(TYPED, NAMED, True, "trust"),
-    "auto_read_allowed": Kind(NO_WORDS, NAMED, True, "trust"),
+    "auto_read_allowed": Kind(OTHERS, NAMED, True, "trust"),  # a lab's name
     "dedup_override": Kind(NO_WORDS, NAMED, True, "normalize"),
     "follow_up_closed": Kind(TYPED, NAMED, False, "followups"),
     "missing_record_marked": Kind(OTHERS, NAMED, False, "missing_records"),

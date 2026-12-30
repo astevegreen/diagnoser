@@ -137,7 +137,7 @@ def test_the_list_of_circles_only_shrinks():
     kept = _without_listed(graph)
     gone = [f"{n} -> {m}" for n, ms in CLOSES_A_CIRCLE.items() for m in ms if m not in graph.get(n, ()) or not _reaches(kept, m, n)]
     assert not gone, f"these no longer close a circle; take them out of CLOSES_A_CIRCLE: {gone}"
-    assert sum(map(len, CLOSES_A_CIRCLE.values())) <= 74, "the list may only get shorter"
+    assert sum(map(len, CLOSES_A_CIRCLE.values())) == 74, "the list may only get shorter; when it does, lower this number with it"
 
 
 def test_nothing_below_the_page_imports_it():
