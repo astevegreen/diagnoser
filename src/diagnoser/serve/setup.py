@@ -162,7 +162,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 status_code=403,
                 is_fixtures=(state.mode == "fixtures"),
             )
-            return _page(request, 403, error=plain, error_fixes=fixes, active_section=active_section, sent=sent)
+            return _page(request, 403, error=plain + sent_papers.after(exc), error_fixes=fixes, active_section=active_section, sent=sent)
         except setup_page.NotAllRead as exc:
             return _page(request, 422, error=setup_page.redact_message(state.ctx, cfg, str(exc), extra_labels=extra_labels) + sent_papers.after(exc),
                          error_fixes=[exc.fix], active_section=active_section)

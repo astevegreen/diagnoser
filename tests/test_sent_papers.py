@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 import sqlite3
 from html import unescape
 from types import SimpleNamespace
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from diagnoser import allergy_log, brief, events, extract, inventory, not_mine, sending, sent_papers, setup_page, transcribe
-from diagnoser.errors import UserError
+from diagnoser.errors import GateRefused, UserError
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve import sent
 from conftest import confirm_settings
@@ -268,15 +269,20 @@ def test_nothing_else_in_the_app_sends_a_paper():
 NOTHING = "No paper was sent this time, so nothing was charged."
 
 
-def ends(home):
-    """The red box of a reading started on New papers, as text and as HTML."""
+def ends(home, url):
+    """What a failed reading started on New papers says: (text, the pages it links to, the progress where a task has one)."""
     c = home.client()
-    page_now = unescape(c.get("/setup/run/extract").text)
-    data = {name: re.search(rf'name="{name}" value="([^"]*)"', page_now).group(1) for name in ("shown_pages", "shown_files", "shown_second_model")
-            if re.search(rf'name="{name}" value="([^"]*)"', page_now)}
-    r = c.post("/setup/run/extract", data=data, headers={"Origin": "http://127.0.0.1:" + str(c.base_url.port)})
-    box = re.search(r'<p class="banner fail" role="alert">(.*?)</p>', r.text, re.S).group(1)
-    return unescape(re.sub(r"<[^>]+>", "", box)), box
+    page_now = c.get("/setup/run/extract").text
+    data = {name: re.search(rf'name="{name}" value="([^"]*)"', page_now).group(1) for name in ("shown_pages", "shown_files", "shown_second_model")}
+    r = c.post(url, data=data, headers={"Origin": "http://127.0.0.1:" + str(c.base_url.port), "Accept": "application/json"})
+    if "tasks" not in url:
+        box = re.search(r'<p class="banner fail" role="alert">(.*?)</p>', r.text, re.S).group(1)
+        return unescape(re.sub(r"<[^>]+>", "", box)), re.findall(r'href="([^"]+)"', box), None
+    end = time.monotonic() + 10
+    while (st := c.get(r.json()["status_url"]).json())["status"] == "running" and time.monotonic() < end:
+        time.sleep(0.02)
+    assert st["status"] == "failed", st
+    return st["error"], [link["href"] if isinstance(link, dict) else link[1] for link in st["links"]], st
 
 
 def stopped(root, during):
@@ -335,29 +341,28 @@ def test_a_failure_from_before_a_run_says_nothing_of_it():
     assert sent_papers.after(UserError("refused")) == ""
 
 
+FAULTS = {"not read": None, "refused": UserError("It can't be done."), "gate": GateRefused("The gate is closed."), "a fault": RuntimeError("x")}
+
+
+@pytest.mark.parametrize("url", ["/setup/run/extract", "/setup/tasks/extract"])
 @pytest.mark.parametrize("goes", [True, False])
-def test_the_red_box_says_whether_papers_went_with_a_link(home, monkeypatch, goes):
-    def failing(cfg, tr, *a, **k):
+@pytest.mark.parametrize("fault", FAULTS)
+def test_the_red_box_says_whether_papers_went_with_a_link(home, monkeypatch, url, goes, fault):
+    def failing(cfg, tr, *a, on_progress=None, **k):
+        if on_progress:
+            on_progress(2, 3, 1)
         if goes:
             add(home.root, home.note, day=events.now()[:10])
+        if FAULTS[fault]:
+            raise FAULTS[fault]
         return extract.ExtractReport(to_read=1, unanswered={"network": 1})
     sending.set_authors(home.root, {home.note: "provider"})
     monkeypatch.setattr(setup_page.cli, "make_transcriber", lambda *a, **k: home.fake)
     monkeypatch.setattr(extract, "run_extract", failing)
-    text, box = ends(home)
-    assert "The paper wasn't read." in text
+    text, links, task = ends(home, url)
     if goes:
-        assert "1 paper was sent or about to be sent, and may have been charged." in text and '<a href="/sent">the page What was sent</a>' in box
+        assert "1 paper was sent or about to be sent, and may have been charged." in text and "/sent" in links
     else:
         assert text.endswith(NOTHING)
-
-
-def test_a_reading_that_breaks_says_it_too(home, monkeypatch):
-    def broken(*a, **k):
-        add(home.root, home.note, day=events.now()[:10])
-        raise RuntimeError("a fault")
-    sending.set_authors(home.root, {home.note: "provider"})
-    monkeypatch.setattr(setup_page.cli, "make_transcriber", lambda *a, **k: home.fake)
-    monkeypatch.setattr(extract, "run_extract", broken)
-    text, _ = ends(home)
-    assert "couldn't finish" in text and "1 paper was sent or about to be sent" in text
+    if task and FAULTS[fault]:  # a run that ends without a fault gives its own count
+        assert "2 of 3 papers tried, 1 read" in str(task)

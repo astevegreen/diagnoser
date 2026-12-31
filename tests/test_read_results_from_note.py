@@ -369,6 +369,7 @@ def test_a_failed_reading_leaves_the_note(fx, monkeypatch, verified):
     before = doc.but_transcripts()
     snap = doc.read()
     assert snap["status"] == "failed" and "charged once" in snap["error"] and "note is as it was" in snap["error"]
+    assert "1 paper was sent or about to be sent, and may have been charged." in snap["error"] and "/sent" in str(snap["links"])
     assert doc.but_transcripts() == before and note_reading.held(fx.data_root, "pa", doc.id)
     assert "charged for this document once" in doc.client.get(f"{doc.url}/results").text
 
@@ -377,6 +378,17 @@ def test_a_failed_reading_leaves_the_note(fx, monkeypatch, verified):
 
     doc.fake.during = down
     assert doc.read()["status"] == "failed" and doc.but_transcripts() == before
+
+
+@pytest.mark.parametrize("fault", [UserError("It can't be done."), RuntimeError("x")])
+def test_a_note_reading_that_stops_before_sending_says_nothing_went(doc, monkeypatch, fault):
+    def stops(*a, on_progress, **k):
+        on_progress(1, 1, 0)
+        raise fault
+    monkeypatch.setattr(extract, "run_extract", stops)
+    snap = doc.read()
+    assert snap["status"] == "failed" and "No paper was sent this time, so nothing was charged." in snap["error"]
+    assert "1 of 1 paper" in str(snap)
 
 
 def test_cancelling_while_gemini_reads_leaves_the_note(doc):
