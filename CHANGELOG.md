@@ -5,6 +5,9 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 ## [Unreleased]
 
 - **Your medicines are compared only with papers that were read.** A prescription on your list counts as missing from your papers only once a checked paper names a medicine: a blood test alone, or no paper at all, no longer raises that question on Medications or counts in the brief. Medications says when nothing could be compared yet, and how many papers still wait to be read and checked.
+- **Setup keeps what you typed when it refuses it.** A backup folder it can't use stays in its box, and a refused skip list keeps its ticks and patterns. The button beside the reason leads to that form instead of opening an empty one.
+- **Setup calls your records folders by name,** such as "Papers, in Documents", instead of "r1".
+- **After you save the AI reader key, Setup leads on to your papers:** an **Add new papers** button under the message, once a person is added. It looks in your folders first, as the one on Home does.
 - **One file that can't be imported no longer stops a backup.** The backup is made with the file in it. Setup, under Encrypted backup, names the file and says why it couldn't be imported, and Home shows that not everything went in. **Update every computer first:** an older version shows such a backup as a complete one.
 - **The brief says how many diagnoses from your checked papers aren't answered yet,** under your issues, also when none is listed. It gives the number and never the diagnosis. The preview links to where you answer them. The large-print card says it too.
 - **Less to type for each medicine on a paper.** The form now also starts with the amount and how often when the paper says it another plain way, such as "once daily" for "once a day". A time of day, such as "in the morning", goes in the box for anything more. Check them against the paper before you save.
