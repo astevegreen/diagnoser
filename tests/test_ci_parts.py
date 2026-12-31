@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from conftest import _part, in_part
+from conftest import _part, in_part, pytest_collection_modifyitems
 
 CI = (Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
@@ -22,6 +23,18 @@ def test_the_parts_hold_every_test_once_and_share_the_slow_ones(n):
     assert parts == [in_part(tests[::-1], k, n) for k in range(1, n + 1)]  # whatever order they were collected in
 
 
+def test_the_option_trims_what_pytest_runs_to_its_part():
+    items = [SimpleNamespace(nodeid=f"t::{i}", get_closest_marker=lambda name, i=i: name if i % 4 == 0 else None) for i in range(20)]
+    ran = []
+    for part in [(1, 3), (2, 3), (3, 3)]:
+        left, mine = [], list(items)
+        hook = SimpleNamespace(pytest_deselected=lambda items: left.extend(items))
+        pytest_collection_modifyitems(SimpleNamespace(getoption=lambda name: part, hook=hook), mine)
+        assert 6 <= len(mine) <= 7 and len(mine) + len(left) == 20
+        ran += [item.nodeid for item in mine]
+    assert sorted(ran) == sorted(item.nodeid for item in items)
+
+
 @pytest.mark.parametrize("text", ["0/3", "4/3", "1", "1/0", "a/b", ""])
 def test_a_part_that_does_not_exist_is_refused(text):
     with pytest.raises(pytest.UsageError):
@@ -32,6 +45,12 @@ def test_ci_lists_every_part_and_splits_by_how_many_it_lists():
     parts = [int(p) for p in re.search(r"^ +part: \[(.+)\]$", CI, re.MULTILINE)[1].split(",")]
     assert parts == list(range(1, len(parts) + 1))
     assert "--part ${{ matrix.part }}/${{ strategy.job-total }}" in CI
+
+
+def test_one_listed_part_runs_the_tool_tests():
+    step = CI.split("- name: Run tool and hook tests", 1)[1].split("\n\n", 1)[0]
+    assert "&& matrix.part == 1\n" in step  # the parts count up from 1, so there is always one
+    assert CI.count("run: node --test") == 1
 
 
 def test_the_required_job_runs_whatever_happens_and_passes_only_when_every_part_did():
