@@ -247,6 +247,11 @@ def test_doctor_tells_a_missing_global_hook_from_a_broken_one(fx, run):
     code, out, err = run(fx.ctx, "guard", "--apply")
     assert code == 0 and "left as it was" in out and script.read_text(encoding="utf-8") == before
 
+    # Undone for Claude Code only: Antigravity still names the file that is gone.
+    settings.write_text("{}", encoding="utf-8")
+    script.unlink()
+    assert status()["Claude Code global hook"] == "fail" and status()["Global hook file"] == "fail"
+
 
 def test_the_installed_hook_follows_the_denied_folders(fx, run):
     """It holds its own list, so an apply after a change in machine.toml writes it again, and never narrows it blindly."""

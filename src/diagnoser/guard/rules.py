@@ -284,7 +284,8 @@ def hook_answers(python: Path, script: Path) -> bool:
         ):
             try:
                 proc = subprocess.run([str(python), "-I", str(script), kind], input=json.dumps(payload).encode(),
-                                      capture_output=True, timeout=30)
+                                      capture_output=True, timeout=30,
+                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # the page may run under pythonw
                 if kind == "claude":
                     ok = proc.returncode == (2 if denied else 0) and (b"(.local)" in proc.stderr) == denied
                 else:
@@ -581,7 +582,8 @@ def rule_file_status(ctx: Context, gen: Generated) -> list[tuple[str, str, str]]
     data, err = load(t.claude_global)
     h = None if err else _global_claude_hook(data)
     again = "; run `uv run diagnoser guard --apply-global`"
-    if h is None and not err and not t.hook_script.exists():
+    agy, _ = load(t.agy_global_hooks)
+    if h is None and not err and not t.hook_script.exists() and HOOK_SCRIPT not in json.dumps((agy or {}).get(GROUP, {})):
         out.append(("info", "Claude Code global hook", "not installed, so Claude Code sessions in other folders have no guard" + again))
         return out + _precommit_status(t)
     if h is None:
