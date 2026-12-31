@@ -142,7 +142,7 @@ def test_posting_saves_a_draft_or_verifies_and_moves_on(rfx):
     assert r.headers["location"] == f"/review/pa/{doc}?msg=draft"
     assert "Draft saved" in c.get(r.headers["location"]).text
     r = c.post(f"/review/pa/{doc}", data=form | {"action": "verify"}, headers=POST)
-    assert r.headers["location"] == "/review/next?msg=verified"
+    assert r.headers["location"] == f"/review/next?msg=verified&charts=pa/{doc}"
     assert c.get("/review/next?msg=verified").headers["location"] == f"/review/pb/{_id(rfx, 'spouse')}?msg=verified"
     assert review.verified_path(rfx.data_root, "pa", doc).exists()
 
@@ -632,7 +632,7 @@ def test_a_verify_that_cannot_mark_the_staging_file_still_counts(rfx, monkeypatc
     form = _form(review.screen(rfx.data_root, "pa", doc))
     _lock_staging(monkeypatch)
     r = _client(rfx).post(f"/review/pa/{doc}", data=form | {"action": "verify"}, headers=POST)
-    assert r.headers["location"] == "/review/next?msg=verified"
+    assert r.headers["location"] == f"/review/next?msg=verified&charts=pa/{doc}"
     assert ("pa", doc) not in review.queue(rfx.data_root) and _verified(rfx, doc)["revision"] == 1
     assert sum(e["kind"] == "document_verified" for e in _events(rfx, "pa")) == 1
 
@@ -682,7 +682,7 @@ def test_the_page_reopens_from_the_timeline(vfx):
     again = c.post(f"/review/pa/{doc}/reopen", headers=POST)
     assert again.headers["location"] == f"/review/pa/{doc}"
     done = c.post(f"/review/pa/{doc}", data=_form(review.screen(vfx.data_root, "pa", doc)) | {"action": "verify"}, headers=POST)
-    assert done.headers["location"].endswith("msg=revised")
+    assert done.headers["location"].startswith("/review/next?msg=revised")
     bad = c.post(f"/review/pb/{_id(vfx, 'spouse')}/reopen", headers=POST)
     assert bad.headers["location"] == "/trends?profile=pb&msg=noreopen"
 

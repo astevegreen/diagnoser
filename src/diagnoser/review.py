@@ -32,7 +32,8 @@ the browser's own means: Tab between fields, `accesskey` on the buttons.
   value or a result. A maximum or a severity is never filled in.
 - **Collection date:** a lab row, a measurement, a questionnaire, a culture or an antibiotic whose report prints no date of its own opens
   with the document's date, marked as such, for the owner to change or clear
-  (owner, 3 Dec 2026). Only what the form sends is saved. A correction isn't
+  (owner, 3 Dec 2026). Only what the form sends is saved, but a row
+  typed in by hand with no date takes the document's date, as its form says. A correction isn't
   prefilled: an empty date there is what the owner verified.
 - **Highlighted:** rows with a check from extract (the same-row check, the
   two engines or two passes disagreeing, a flag against the range) are
@@ -1721,7 +1722,7 @@ def _added(record: dict, form: dict[str, str], table: str = "measurements") -> l
     out = []
     for n, row in enumerate(_added_rows(form, table).values()):
         where, at = f"added {_ADDED_NAMES[table]} {n + 1}", row.pop("at", "")
-        to_fill = _to_fill(row)
+        to_fill, from_line = _to_fill(row), bool(row.get(FILLED))
         for mark in _ROW_MARKS:
             row.pop(mark, None)
         if not at.isascii() or not at.isdigit() or int(at) < 1 or (isinstance(last, int) and int(at) > last):
@@ -1738,6 +1739,10 @@ def _added(record: dict, form: dict[str, str], table: str = "measurements") -> l
         if to_fill:
             raise UserError(f"{where}: the {' and the '.join(_FROM_LINE[f] for f in to_fill)} may have held part of a text you asked to hide, so it was emptied. "
                             "Fill it in from the paper, or tick that the paper prints none")
+        if table == "lab_results" and not from_line and not item.get("collected_at") and record.get("doc_date"):
+            # So that it reaches its chart; the form says so. A row filled in from a printed line has no date only where
+            # the page's results have several, so it stays undated.
+            item["collected_at"] = record["doc_date"]
         if table == "measurements" and not item.get("measured_at") and item.get("setting") != "home" and record.get("doc_date"):
             item["measured_at"] = record["doc_date"]  # as the rows that were read are offered; the form says so
         if table in _SCORED and not item.get(_DATED[table]) and record.get("doc_date"):
@@ -1860,7 +1865,7 @@ def add_line(root: Path, profile: str, doc_id: str, form: dict[str, str], key: s
         if n is None:
             raise UserError(f"no more than {ADD_MAX} rows can be added to one document")
         updated |= {f"{ADDED[table]}-{n}-{f}": v for f, v in (fields | {FILLED: key, EMPTIED: "", NONE_PRINTED: ""}).items()}
-        if table == "lab_results":  # an empty measurement date takes the document's by itself; an undated result is in no trend
+        if table == "lab_results":  # an empty measurement date takes the document's by itself; a result from a line stays undated, in no trend
             labs = _prefilled(date_order.reread(staging, form.get("date_order"))).get("lab_results") or []
             days = {form.get(f"lab-{i}-collected_at", r.get("collected_at") or "") for i, r in enumerate(labs)
                     if r.get("page") == found["page"] and not _leaves(form, "lab", i)} or {form.get("doc_date", "")}

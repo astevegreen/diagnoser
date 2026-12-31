@@ -204,13 +204,14 @@ CONFIRM, NO_CODE, SAVED, NO_TEST_UNIT, NO_CONVERSION, NO_DATE, WORDS = "confirm"
 _ONE_RESULT = ("day", "result", "unit", "flag", "mark", "doc_id", "doc_type", "doc_date")  # what `results` keeps of each result in words
 
 
-def not_charted(conn: sqlite3.Connection, profile: str, suggested: list[dict], confirmed: dict[str, str]) -> list[dict]:
+def not_charted(conn: sqlite3.Connection, profile: str, suggested: list[dict], confirmed: dict[str, str], doc_id: str | None = None) -> list[dict]:
     """The lab results that `tests` leaves out, one entry per test name, specimen and reasons, each with its latest result:
     {"name", "specimen", "count", "day", "result", "unit", "flag", "mark", "why", "suggestion", "doc_id", "doc_type", "doc_date", "results"}.
     A test whose results are words ("Negative") has every one of them in `results`, oldest first, so a change from one to the next shows.
 
     `suggested` is what the LOINC map page offers to save (`mappings.page_model`) and `confirmed` the saved map: a name with a
-    likely code waits for the person's yes, which this only reports. A copy of a result counts with the one it repeats."""
+    likely code waits for the person's yes, which this only reports. A copy of a result counts with the one it repeats.
+    `doc_id` leaves only that paper's results."""
     from diagnoser import lab_names, normalize
 
     rows = conn.execute(
@@ -219,9 +220,10 @@ def not_charted(conn: sqlite3.Connection, profile: str, suggested: list[dict], c
         FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
         WHERE p.token = ? AND r.duplicate_of IS NULL
           AND (r.loinc IS NULL OR r.value_std IS NULL OR r.collected_at IS NULL OR r.collected_at = '')
+          AND (? IS NULL OR d.doc_id = ?)
         ORDER BY COALESCE(NULLIF(r.collected_at, ''), d.doc_date, ''), r.id
         """,
-        (profile,),
+        (profile, doc_id, doc_id),
     ).fetchall()
     offers = {s["key"]: s for s in suggested}
     try:

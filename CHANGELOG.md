@@ -6,6 +6,8 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 - **Empty pages say what comes first.** With nobody added, Trends, LOINC map, Duplicates, Garmin, Genome and Gut microbiome offer "Add the first person" instead of asking for a database. Records & setup says "Add a person first", "Nothing to check yet" or "Press Update database first", and keeps "Couldn't check" for something that is there and can't be read.
 - **An empty Inventory says why it is empty:** the records folder or a papers folder can't be opened, no folder is connected, nothing was scanned yet, or the last scan listed no files.
+- **Right after you check a paper, the app asks whether to put its tests on charts.** It is the question Trends asks, for that paper's tests, already ticked. They stay off the charts until you say yes, and Trends keeps asking if you don't answer.
+- **A lab result you type in yourself takes the paper's date when you leave Collected empty,** so that it reaches its chart. The hint above the boxes says so.
 - **Home says what its count of new papers covers:** the papers that can be read now, for everybody, and beside it how many can't be read yet, with a link to why.
 - **New papers says that no new papers were found only right after a look in the folders.** Opened any other way, it says that nothing is waiting from the last look, or that the folders haven't been looked at yet, and names the Add new papers button.
 - **A reading that fails says whether papers went to Google.** The red box says that no paper was sent, so nothing was charged, or how many were sent or about to be sent and may have been charged, with a link to What was sent. When that list can't be read, it says that this isn't known.
