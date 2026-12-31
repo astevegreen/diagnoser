@@ -9,12 +9,13 @@ from pathlib import Path
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
+from markupsafe import Markup
 
 from diagnoser import backup, cli, date_settle, extract, gates, inventory, keystore, long_texts, review, sending, setup_page, transcribe
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.records import AUTHORS
-from diagnoser.serve import refill, tasks
+from diagnoser.serve import banner_links, refill, tasks
 
 _TASK_LABELS = {
     "inventory": ("file", "Scan record folders"),
@@ -98,6 +99,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         """`sent` is a refused form to show filled in again: its address, its section's anchor, and what it held."""
         if sent is not None:
             error_fixes = _beside_the_form(error_fixes or [], sent[1])
+            # A link in the reason itself would open Setup afresh too: it goes to the section on this page.
+            error = Markup(re.sub(rf'href="/setup(?:{sent[1]})?"', f'href="{sent[1]}"', banner_links.linked(error)))
         inferred_section = active_section or (setup_page.section_from_fixes(error_fixes) if error_fixes else None)
         model = setup_page.page_model(state, active_section=inferred_section)
         if typed is not None:

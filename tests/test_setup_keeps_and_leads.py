@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import keystore, setup_page
+from diagnoser.errors import UserError
 from diagnoser.serve.app import ServeState, create_app
 from diagnoser.serve.refill import HERE
 
@@ -119,6 +120,34 @@ def test_folder_label_names_the_folder_and_where_it_is(fx):
         disk / "Scans": f"Scans, in {disk}",
     }
     assert {p: setup_page.folder_label(fx.ctx, p) for p in said} == said
+
+
+def test_two_folders_that_read_the_same_are_numbered(fx):
+    cfg = fx.ctx.load()
+    shared = fx.ctx.home / "My Drive" / ".shortcut-targets-by-id"
+    cfg.raw_roots = {"r1": shared / "0abc" / "Papers", "r2": shared / "0def" / "Papers", "r3": fx.ctx.home / "Papers"}
+    said = "Papers (shared with you in Google Drive), folder "
+    assert setup_page.folder_labels(fx.ctx, cfg) == {"r1": said + "1", "r2": said + "2", "r3": "Papers, in your own user folder"}
+
+
+def test_the_last_scan_names_the_records_folders(fx, c, monkeypatch):
+    row = {"folder": "Letters", "total": 1, "pdf_image": 1, "other_image": 0, "text": 0, "tables": 0, "web_assets": 0}
+    monkeypatch.setattr(setup_page.inventory, "folder_summary", lambda *a: [row | {"root": "pa1"}, row | {"root": "r9"}])
+    page = c.get("/setup").text
+    table = page[page.index("Folders seen in last scan"):].split("</table>")[0]
+    assert f"<td>{escape(setup_page.folder_label(fx.ctx, fx.cfg.raw_roots['pa1']))}</td>" in table
+    assert "have</td>" in table and "r9" not in table and "<code>" not in table
+
+
+def test_a_backup_inside_a_records_folder_is_refused_without_its_code(fx):
+    with pytest.raises(UserError, match="inside one of your records folders"):
+        setup_page.backup_folder(fx.ctx, fx.cfg, str(fx.cfg.raw_roots["pa1"]))
+
+
+def test_a_link_in_the_reason_stays_on_the_page_that_holds_the_form(c):
+    r = c.post("/setup/run/backup", data={"backup_dest": TYPED}, headers=POST)  # no backup key yet: the reason says where to make one
+    reason = re.search(r'<p class="banner fail".*?</p>', r.text, re.S).group(0)
+    assert 'href="#backup"' in reason and 'href="/setup' not in reason
 
 
 def test_a_saved_key_leads_on_to_the_papers_once_somebody_is_added(fx, c, monkeypatch):
