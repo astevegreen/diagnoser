@@ -454,7 +454,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             plan = setup_page.extract_plan(cfg, doc_ids, text_as_note=chosen_note, model=transcribe.DEFAULT_MODEL)
             waits = None if preview.total_ready else setup_page.waits_on_inventory(preview)
             if not (preview.total_ready or authors["undecided"] or authors["to_check"] or waits):
-                nothing = setup_page.nothing_new(state.ctx, cfg, preview)
+                nothing = setup_page.nothing_waiting(state.ctx, cfg, preview)
             if preview.refused:
                 again_ids, send_again = setup_page.select_extract_candidates(cfg, file_type=setup_page.SEND_AGAIN)
                 again_plan = setup_page.extract_plan(cfg, again_ids, text_as_note=False, model=transcribe.DEFAULT_MODEL)

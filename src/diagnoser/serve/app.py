@@ -1319,7 +1319,8 @@ def create_app(state: ServeState) -> FastAPI:
         try:
             inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
             owners = inventory.root_owners(cfg.data_root)
-            if setup_page.unread_papers(cfg, inv, owners):
+            papers = setup_page.new_papers(cfg, inv, owners)
+            if papers.unread or papers.unmapped:
                 return "/setup/run/extract", "Next: go on to your new papers"
             if inventory.unowned_folders(inv, owners):
                 return "/inventory#whose-folder", "Next: say whose folder it is"

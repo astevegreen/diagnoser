@@ -221,7 +221,7 @@ class SetupSummary:
     done_count: int
     total_count: int
     next_step: SetupStep | None
-    unread: int = 0  # papers the last scan found that nobody has read yet
+    papers: NewPapers = field(default_factory=lambda: NewPapers())
 
     @property
     def incomplete(self) -> bool:
@@ -231,6 +231,11 @@ class SetupSummary:
     def essentials_done(self) -> bool:
         """Nothing is left but optional upkeep."""
         return self.next_step is None or self.next_step.optional
+
+    @property
+    def unread(self) -> int:
+        """Papers the last scan found that New papers can go on with."""
+        return self.papers.unread
 
     @property
     def papers_next(self) -> bool:
@@ -646,9 +651,9 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         extract_label = "Open review"
     if inv_err is None and (asked := waiting_for_owner(root, inv)):
         extract_status += f" {asked} file(s) wait for you on Read new papers: say who wrote them, or check what would be sent."
-    unread = 0
-    if inv_err is None and (unread := unread_papers(cfg, inv, owners, tables=unmatched_csv == 0)):
-        extract_status += f" {unread} new paper(s) found and not read yet."
+    papers = new_papers(cfg, inv, owners) if inv_err is None else NewPapers()
+    if papers.unread:
+        extract_status += f" {papers.unread} new paper(s) found and not read yet."
     steps.append(SetupStep(
         id="extract_review",
         number=7,
@@ -766,7 +771,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         done_count=done_count,
         total_count=len(steps),
         next_step=next_step,
-        unread=unread,
+        papers=papers,
     )
 
 
@@ -2150,27 +2155,68 @@ def unread_documents(root: Path, inv: inventory.Inventory, staged: bool = False)
     )
 
 
-def unread_papers(cfg: MachineConfig, inv: inventory.Inventory, owners: dict[str, list[str]], *, tables: bool = True) -> int:
-    """How many files of the last scan could be read now, or wait only for the owner to say who wrote them. Counted from
-    the inventory alone: Home shows it on every visit. One whose reply couldn't be used is counted, since New papers offers to
-    send it again. `tables`: count spreadsheets too (not while one has no mapping)."""
+@dataclass(frozen=True)
+class NewPapers:
+    """The files of the last scan that aren't read yet, for everybody. A file with copies counts once."""
+
+    now: int = 0  # New papers can read them now, or offers to send one again whose reply couldn't be used
+    later: int = 0  # can't be read yet; New papers says why (#waiting)
+    asked: int = 0  # of `later`: the owner has to say who wrote them, or look at what would be sent
+    unmapped: int = 0  # of `later`: spreadsheets without a column mapping
+
+    @property
+    def unread(self) -> int:
+        """What New papers can go on with: read them, or ask who wrote them."""
+        return self.now + self.asked
+
+    @property
+    def words(self) -> str:
+        """For Home, through `banner_links.linked`."""
+        out = f"New papers, for everybody: {self.now or 'none'} can be read now"
+        return out + (f", {self.later} can't be read yet (see why they wait)" if self.later else "")
+
+
+def new_papers(cfg: MachineConfig, inv: inventory.Inventory, owners: dict[str, list[str]]) -> NewPapers:
+    """Counted from the inventory, since Home shows it on every visit: of the files, only spreadsheets are opened, to match
+    their columns. So New papers may still find a file gone, or changed since the owner looked at it. It also lists files of
+    a kind that is never read, such as a video; those aren't papers, so they aren't counted here."""
     root = cfg.data_root
     assert root is not None
     verified = {p.stem for p in (root / "verified").glob("*/*.json")}
     kept = {p.stem for p in (root / "staging").glob("*/*.json")}
     ceiling = extract.page_ceiling(cfg)
-    found: set[str] = set()
+    try:
+        tables = [t for t in sources.load_all_tables(root) if t.layout == "labs"]
+    except (UserError, OSError):
+        tables = []
+    now: set[str] = set()
+    later: set[str] = set()
+    asked: set[str] = set()
+    unmapped: set[str] = set()
     for doc_id, e in inv.entries.items():
-        if doc_id in verified or e.missing or e.problem or not e.is_document or e.left_out:
+        if doc_id in verified or e.missing or e.left_out or (doc_id in kept and extract.is_staged(root, doc_id)):
             continue
-        if e.source_kind not in (*extract.EXTRACTABLE, pages.TEXT, *((pages.TABULAR,) if tables else ())):
+        sha = e.file_sha256
+        if e.undecided_picture:
+            later.add(sha)
             continue
-        if inventory.profile_of(e, owners) is None or extract.too_long(e, ceiling):
+        if not e.is_document:
+            if e.problem and e.kind != pages.IMAGE and not pages.is_web_asset(e.kind, e.format):
+                later.add(sha)
             continue
-        if doc_id in kept and extract.is_staged(root, doc_id):
-            continue
-        found.add(e.file_sha256)
-    return len(found)
+        whose = inventory.profile_of(e, owners)
+        if (e.problem or e.source_kind not in (*extract.EXTRACTABLE, pages.TEXT, pages.TABULAR) or whose is None
+                or extract.too_long(e, ceiling)):
+            later.add(sha)
+        elif e.source_kind == pages.TABULAR:
+            base = cfg.raw_roots.get(e.root)
+            path = extract.locate(base, e.path) if base else None
+            fits = path is not None and sum(1 for t in tables if t.profile == whose and sources.matches_file(path, t)) == 1
+            (now if fits else unmapped).add(sha)
+        else:
+            (asked if sending.undecided(e) in sending.WAITING else now).add(sha)
+    asked, unmapped = asked - now, unmapped - now
+    return NewPapers(len(now), len((later | asked | unmapped) - now), len(asked), len(unmapped))
 
 
 def folder_words(ctx: Context, path: Path) -> str:
@@ -2200,22 +2246,55 @@ def folder_labels(ctx: Context, cfg: MachineConfig) -> dict[str, str]:
 
 
 def nothing_new(ctx: Context, cfg: MachineConfig, preview: ExtractPreview) -> tuple[str, str]:
-    """(level, text) when a look in the papers folders found nothing to read: which folder, and what to do."""
-    there = [folder_words(ctx, p) for p in cfg.raw_roots.values() if p.is_dir()]
-    gone = [folder_words(ctx, p) for p in cfg.raw_roots.values() if not p.is_dir()]
+    """(level, text) right after a look in the papers folders that found nothing to read: which folder, and what to do."""
+    there, gone = _papers_folders(ctx, cfg)
     out = []
     if there:
-        out.append("No new papers were found. Put the new paper in " + (
-            f"this folder: {there[0]}." if len(there) == 1 else f"one of these folders: {'; '.join(there)}."))
+        out.append(f"No new papers were found. Put the new paper in {_one_of(there)}.")
     if gone:
-        out.append(f"{'This folder' if len(gone) == 1 else 'These folders'} couldn't be opened: {'; '.join(gone)}. "
-                   "If that is on another disk or in Google Drive, connect the disk or start Drive.")
+        out.append(_not_opened(gone))
     out.append("Then press Add new papers again.")
+    return "warn" if gone else "info", " ".join(out + _others(cfg, preview))
+
+
+def nothing_waiting(ctx: Context, cfg: MachineConfig, preview: ExtractPreview) -> tuple[str, str]:
+    """(level, text) for New papers when it has nothing to read. The page doesn't look in the folders, so it speaks of the last look."""
+    there, gone = _papers_folders(ctx, cfg)
+    if not (cfg.data_root / "private" / "inventory.json").is_file():
+        out = ["Your papers folders haven't been looked at yet. Press Add new papers to look."]
+    else:
+        out = [f"Nothing {'else ' if preview.refused else ''}is waiting to be read from the last look in your papers folders. Press Add new papers to look again."]
+    if there:
+        out.append(f"A new paper goes in {_one_of(there)}.")
+    if gone:
+        out.append(_not_opened(gone))
+    return "warn" if gone else "info", " ".join(out + _others(cfg, preview))
+
+
+def _papers_folders(ctx: Context, cfg: MachineConfig) -> tuple[list[str], list[str]]:
+    """The papers folders that are there, and the ones that aren't."""
+    there, gone = [], []
+    for path in cfg.raw_roots.values():
+        (there if path.is_dir() else gone).append(folder_words(ctx, path))
+    return there, gone
+
+
+def _one_of(folders: list[str]) -> str:
+    return f"this folder: {folders[0]}" if len(folders) == 1 else f"one of these folders: {'; '.join(folders)}"
+
+
+def _not_opened(gone: list[str]) -> str:
+    return (f"{'This folder' if len(gone) == 1 else 'These folders'} couldn't be opened: {'; '.join(gone)}. "
+            "If that is on another disk or in Google Drive, connect the disk or start Drive.")
+
+
+def _others(cfg: MachineConfig, preview: ExtractPreview) -> list[str]:
+    out = []
     if waiting := len(review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))):
         out.append(f"{waiting} paper(s) read earlier {'is' if waiting == 1 else 'are'} ready for your review.")
-    if held := sum(n for why, n in preview.skipped.items() if why not in _SETTLED and why != UNUSABLE):
+    if held := preview.unmapped_csv + sum(n for why, n in preview.skipped.items() if why not in _SETTLED and why != UNUSABLE):
         out.append(f"{held} other file(s) there can't be read as they are: see why they wait.")
-    return "warn" if gone else "info", " ".join(out)
+    return out
 
 
 def waits_on_inventory(preview: ExtractPreview) -> tuple[str, str, str] | None:
