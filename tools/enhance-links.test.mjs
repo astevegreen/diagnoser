@@ -59,7 +59,7 @@ test("a finished, cancelled or failed task's message links the phrases it was se
 });
 
 test("the live card on a form's own page passes the links too", () => {
-  assert.equal(SCRIPT.match(/makeBanner\("\w+", st\.(message|error) \|\| "[^"]+", st\.links\)/g).length, 6);
+  assert.equal(SCRIPT.match(/makeBanner\((?:st\.level \|\| )?"\w+", st\.(message|error) \|\| "[^"]+", st\.links\)/g).length, 6);
 });
 
 test("only an address on this site becomes a link", async () => {
