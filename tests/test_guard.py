@@ -217,6 +217,37 @@ def test_a_hook_that_cannot_run_or_never_denies_is_not_accepted(tmp_path):
     assert not rules.hook_answers(tmp_path / "no-python.exe", script)
 
 
+def test_a_hook_sharing_an_entry_with_ours_is_kept():
+    other = {"type": "command", "command": "other"}
+    ours = rules.claude_hook_entry(Path("py"), Path("/h/.config/diagnoser-guard/guard_hook.py"))
+    shared = {"matcher": "Bash", "hooks": [other, *ours["hooks"]]}
+    merged = rules.merge_claude_hook({"hooks": {"PreToolUse": [shared]}}, ours)
+    assert merged["hooks"]["PreToolUse"] == [{"matcher": "Bash", "hooks": [other]}, ours]
+
+
+def test_doctor_tells_a_missing_global_hook_from_a_broken_one(fx, run):
+    def status():
+        return {title: state for state, title, _ in rules.rule_file_status(fx.ctx, rules.generate(fx.ctx, fx.cfg))}
+
+    run(fx.ctx, "guard", "--apply")
+    assert status()["Claude Code global hook"] == "info" and "Global hook file" not in status()
+    run(fx.ctx, "guard", "--apply-global")
+    settings = fx.ctx.home / ".claude" / "settings.json"
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    data["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = str(fx.base / "gone" / "python.exe")
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    assert status()["Claude Code global hook"] == "fail"
+
+    # An apply doesn't replace a hook file with one that the installed Python didn't run.
+    script = fx.ctx.home / ".config" / "diagnoser-guard" / "guard_hook.py"
+    before = script.read_text(encoding="utf-8")
+    cfg = fx.ctx.load()
+    cfg.extra_denied = [fx.base / "extra"]
+    fx.ctx.save(cfg)
+    code, out, err = run(fx.ctx, "guard", "--apply")
+    assert code == 0 and "left as it was" in out and script.read_text(encoding="utf-8") == before
+
+
 def test_the_installed_hook_follows_the_denied_folders(fx, run):
     """It holds its own list, so an apply after a change in machine.toml writes it again, and never narrows it blindly."""
     script = fx.ctx.home / ".config" / "diagnoser-guard" / "guard_hook.py"
@@ -343,6 +374,7 @@ def test_antigravity_hook_denies_tools_on_denied_paths(fx, tool, args):
         ("call_mcp_tool", {"ToolName": "x", "Arguments": {"path": "notes.md", "content": "{text}"}}),
         ("call_mcp_tool", {"ToolName": "x", "Arguments": '{"path": "notes.md", "content": "see .local/ first"}'}),
         ("grep_search", {"SearchPath": "{repo}", "Query": "{text}"}),
+        ("x", {"file_content": "{text}", "SourceContent": "{text}", "files": [{"path": "a.md", "content": "{text}"}]}),
     ],
 )
 def test_antigravity_may_write_about_a_protected_folder(fx, tool, args):
@@ -366,6 +398,9 @@ def test_antigravity_may_write_about_a_protected_folder(fx, tool, args):
         {"Files": [{"path": ".local/x", "content": "hi"}]}, {"args": ["cat", ".local/x"]},
         {"Arguments": {"path": ".local/x"}}, {"Arguments": '{"path": ".local/x"}'}, {"Arguments": "cat .local/x"},
         "cat .local/x",
+        {"content_path": ".local/x"}, {"body_file": ".local/x"}, {"ContentFile": ".local/x"}, {"ReplacementFile": ".local/x"},
+        {"contents": [{"path": ".local/x"}]}, {"Replacements": [{"file": ".local/x"}]}, {"Arguments": {"content_path": ".local/x"}},
+        {"URLs": [".local/x"]}, {"Uris": [".local/x"]}, {"workdir": ".local"}, {"Target": ".local/x"}, {"db": ".local/x"},
     ],
 )
 def test_antigravity_paths_and_commands_are_still_checked(fx, args):

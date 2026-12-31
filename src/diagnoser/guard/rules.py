@@ -94,12 +94,24 @@ def claude_hook_entry(python: Path, script: Path | None = None) -> dict:
     }
 
 
+def _is_ours(h: dict) -> bool:
+    text = " ".join([str(h.get("command", "")), *map(str, h.get("args", []) or [])])
+    return HOOK_MODULE in text or HOOK_SCRIPT in text.replace("\\", "/")
+
+
 def _is_our_hook(entry: dict) -> bool:
-    for h in entry.get("hooks", []) if isinstance(entry, dict) else []:
-        text = " ".join([str(h.get("command", "")), *map(str, h.get("args", []) or [])])
-        if HOOK_MODULE in text or HOOK_SCRIPT in text.replace("\\", "/"):
-            return True
-    return False
+    return isinstance(entry, dict) and any(_is_ours(h) for h in entry.get("hooks", []))
+
+
+def _without_ours(entries: list) -> list:
+    """The entries less our hooks; another hook that shares an entry with ours stays."""
+    out = []
+    for e in entries:
+        if not _is_our_hook(e):
+            out.append(e)
+        elif others := [h for h in e["hooks"] if not _is_ours(h)]:
+            out.append({**e, "hooks": others})
+    return out
 
 
 def merge_claude_settings(existing: dict, rules: list[str], entry: dict, previous: list[str]) -> dict:
@@ -113,7 +125,7 @@ def merge_claude_settings(existing: dict, rules: list[str], entry: dict, previou
 def merge_claude_hook(existing: dict, entry: dict) -> dict:
     out = copy.deepcopy(existing)
     hooks = out.setdefault("hooks", {})
-    hooks["PreToolUse"] = [e for e in hooks.get("PreToolUse", []) if not _is_our_hook(e)] + [entry]
+    hooks["PreToolUse"] = _without_ours(hooks.get("PreToolUse", [])) + [entry]
     return out
 
 
@@ -324,6 +336,9 @@ def generate(ctx: Context, cfg: MachineConfig | None, python: Path | None = None
         notes.append("A denied path has [ ] * or ?; check the escaped Claude Code rule with /status.")
     if " " in str(python):
         notes.append("The venv's python path has a space; check that Antigravity runs the hook command.")
+    if any(" " in str(p) for p in (ctx.home, *system_pythons()[:1])):
+        notes.append("Your user folder's path or the system Python's has a space; after --apply-global, check that "
+                     "Antigravity runs the hook command.")
     return Generated(
         denied=denied,
         claude_rules=claude_rules(denied),
@@ -463,11 +478,27 @@ def apply_project(ctx: Context, gen: Generated) -> list[str]:
     else:
         done.append("pre-commit: not a git checkout, skipped")
     if t.hook_script.exists():  # it holds its own list of folders, so it follows every apply
-        text = hook_script(ctx, gen)
-        _backup(ctx, t.hook_script)
-        atomic_write_text(t.hook_script, text)
-        done.append("Every folder: ~/.config/diagnoser-guard/guard_hook.py (its folders brought up to date)")
+        text, trial = hook_script(ctx, gen), ctx.guard_dir / "guard_hook.py"
+        atomic_write_text(trial, text)
+        installed = _global_claude_hook(_read_json(t.claude_global))
+        python = Path(installed["command"]) if installed else next(iter(system_pythons()), None)
+        if python and hook_answers(python, trial):
+            _backup(ctx, t.hook_script)
+            atomic_write_text(t.hook_script, text)
+            done.append("Every folder: ~/.config/diagnoser-guard/guard_hook.py (its folders brought up to date)")
+        else:
+            done.append("Every folder: guard_hook.py was left as it was, because its Python didn't run the new one; "
+                        "run `uv run diagnoser guard --apply-global`")
     return done
+
+
+def _global_claude_hook(settings: dict) -> dict | None:
+    """The hook `--apply-global` puts in ~/.claude/settings.json, if it is there and blocks when it fails."""
+    for e in settings.get("hooks", {}).get("PreToolUse", []):
+        for h in e.get("hooks", []) if isinstance(e, dict) and e.get("matcher") == "Bash|PowerShell" else []:
+            if HOOK_SCRIPT in " ".join(map(str, h.get("args", []) or [])) and h.get("onFailure") == "block":
+                return h
+    return None
 
 
 def apply_global(ctx: Context, gen: Generated) -> list[str]:
@@ -528,29 +559,12 @@ def rule_file_status(ctx: Context, gen: Generated) -> list[tuple[str, str, str]]
     for path, title in ((t.agents_hooks, "Antigravity workspace hook"), (t.agy_global_hooks, "Antigravity global hook")):
         data, err = load(path)
         group = (data or {}).get(GROUP, {})
-        ok = (not err) and any(e.get("matcher") == "" for e in group.get("PreToolUse", []))
-        how = "--apply" if path == t.agents_hooks else "--apply-global"
+        everywhere = path == t.agy_global_hooks
+        ok = (not err) and any(
+            e.get("matcher") == "" and (not everywhere or HOOK_SCRIPT in json.dumps(e)) for e in group.get("PreToolUse", [])
+        )
+        how = "--apply-global" if everywhere else "--apply"
         out.append(("ok", title, "PreToolUse, matcher \"\"") if ok else ("fail", title, f"missing; run `uv run diagnoser guard {how}`"))
-
-    data, err = load(t.claude_global)
-    hooked = not err and any(_is_our_hook(e) for e in data.get("hooks", {}).get("PreToolUse", []))
-    out.append(
-        ("ok", "Claude Code global hook", "PreToolUse, matcher Bash|PowerShell")
-        if hooked
-        else ("fail", "Claude Code global hook", "missing, so sessions outside this repo have no hook; run `uv run diagnoser guard --apply-global`")
-    )
-    try:
-        current = t.hook_script.read_text(encoding="utf-8") == hook_script(ctx, gen)
-        wrong = None if current else "out of date"
-    except FileNotFoundError:
-        wrong = "missing"
-    except (ValueError, OSError):
-        wrong = "not readable as one Diagnoser wrote"
-    out.append(
-        ("ok", "Global hook file", "matches machine.toml")
-        if wrong is None
-        else ("fail", "Global hook file", f"{wrong}; run `uv run diagnoser guard --apply-global`")
-    )
 
     if t.agy_cli_settings.parent.is_dir():
         data, err = load(t.agy_cli_settings)
@@ -564,6 +578,35 @@ def rule_file_status(ctx: Context, gen: Generated) -> list[tuple[str, str, str]]
     else:
         out.append(("info", "Antigravity CLI rules", "the Antigravity CLI isn't set up on this machine"))
 
+    data, err = load(t.claude_global)
+    h = None if err else _global_claude_hook(data)
+    again = "; run `uv run diagnoser guard --apply-global`"
+    if h is None and not err and not t.hook_script.exists():
+        out.append(("info", "Claude Code global hook", "not installed, so Claude Code sessions in other folders have no guard" + again))
+        return out + _precommit_status(t)
+    if h is None:
+        out.append(("fail", "Claude Code global hook", ("settings.json doesn't parse" if err else "missing") + again))
+    elif not Path(h["command"]).is_file():
+        out.append(("fail", "Claude Code global hook", "its Python is gone, so Claude Code refuses every shell command" + again))
+    else:
+        out.append(("ok", "Claude Code global hook", "PreToolUse, matcher Bash|PowerShell"))
+    try:
+        current = t.hook_script.read_text(encoding="utf-8") == hook_script(ctx, gen)
+        wrong = None if current else "out of date"
+    except FileNotFoundError:
+        wrong = "missing"
+    except (ValueError, OSError):
+        wrong = "not readable as one Diagnoser wrote"
+    out.append(
+        ("ok", "Global hook file", "matches machine.toml")
+        if wrong is None
+        else ("fail", "Global hook file", wrong + again)
+    )
+    return out + _precommit_status(t)
+
+
+def _precommit_status(t: Targets) -> list[tuple[str, str, str]]:
+    out = []
     if t.precommit.parent.is_dir():
         text = t.precommit.read_text(encoding="utf-8", errors="replace") if t.precommit.exists() else ""
         out.append(

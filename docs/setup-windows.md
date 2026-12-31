@@ -174,7 +174,9 @@ It asks for the key at a hidden prompt and keeps it in Windows Credential Manage
    uv run diagnoser guard --apply-global
    ```
 
-   To undo it, put the two backed-up settings files back before you delete `.config\diagnoser-guard`: while the settings name a missing file, Claude Code refuses every shell command.
+   To undo it, put the two backed-up settings files back before you delete `.config\diagnoser-guard`: while the settings name a missing file, Claude Code refuses every shell command. It does the same when that Python is updated to another folder or removed: run the command above again in PowerShell.
+
+   The copy keeps its own list of your folders. After a change to them, on the page or in `machine.toml`, `uv run diagnoser guard --apply` brings it up to date, and `uv run diagnoser doctor` says when it is behind.
 
    If you use Antigravity, also set **Outside of folder file access policy** to **Always Deny**, and paste the rules from `.local\guard\antigravity-app-rules.txt` into the App.
 

@@ -181,15 +181,17 @@ def iter_strings(obj):
 
 # Its tools and MCP servers name their arguments freely (AbsolutePath, TargetFile, SearchPath, CommandLine,
 # file_path...), so an argument is known by the words in its name. The text a call writes or searches for is
-# never checked: it may mention a protected folder without opening it.
+# never checked: it may mention a protected folder without opening it. The last word says which a name is:
+# `file_content` is a text, `content_file` a path.
 _BODY_WORDS = frozenset("content contents replacement replacements body".split())
 _PATH_WORDS = frozenset(
-    "path paths filepath file files filename dir directory directories folder folders cwd root workspace "
-    "source src destination dest dst uri url glob pattern includes excludes "
-    "command commands commandline cmd input script code".split()
+    "path paths pathname filepath filepaths searchpath file files filename filenames targetfile infile outfile "
+    "dir directory directories workdir folder folders cwd root workspace repo repository database db notebook image "
+    "source src destination dest dst target location uri uris url urls glob pattern includes excludes "
+    "command commands commandline cmd input script code program shell exec run sql".split()
 )
 _ARGUMENT_WORDS = frozenset("args argv arguments".split())
-_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+_WORD = re.compile(r"[A-Z]+s?(?![a-z])|[A-Z]?[a-z]+")
 
 
 def path_and_command_strings(value, checked: bool = False):
@@ -202,13 +204,13 @@ def path_and_command_strings(value, checked: bool = False):
             yield from path_and_command_strings(v, checked)
     elif isinstance(value, dict):
         for key, v in value.items():
-            words = {w.lower() for w in _WORD.findall(str(key))}
-            if words & _BODY_WORDS:
-                continue
-            if words & _ARGUMENT_WORDS:
+            words = [w.lower() for w in _WORD.findall(str(key))]
+            if not _BODY_WORDS.isdisjoint(words) and words[-1] not in _PATH_WORDS:
+                yield from path_and_command_strings(v, False)  # a list of edits can still name its files
+            elif not _ARGUMENT_WORDS.isdisjoint(words):
                 yield from _argument_strings(v, checked)
             else:
-                yield from path_and_command_strings(v, checked or bool(words & _PATH_WORDS))
+                yield from path_and_command_strings(v, checked or not _PATH_WORDS.isdisjoint(words))
 
 
 def _argument_strings(value, checked: bool = False):
