@@ -2673,6 +2673,7 @@ def create_app(state: ServeState) -> FastAPI:
         if chosen:
             try:
                 model = medications.page_model(cfg.data_root, chosen, cache_db=state.ctx.cache_db)
+                model["papers_said"] = [] if model["papers"] else medications.papers_said(cfg, chosen, state.ctx.cache_db)
             except (UserError, OSError) as exc:
                 state.log(exc)
                 model = {"unread": True}

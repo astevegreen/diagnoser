@@ -909,6 +909,37 @@ def papers_unsure(root: Path, profile: str, cache_db: Path | None) -> str:
         return UNSURE
 
 
+def papers_said(cfg, profile: str, cache_db: Path | None) -> list[str]:
+    """What Medications says when no medicine line waits for an answer: what the papers were compared on, and how many papers
+    that doesn't cover. It lists the folders, so only that page asks for it."""
+    from diagnoser import paper_medicines, papers_left
+
+    root = cfg.data_root
+    some = any((root / "verified" / profile).glob("*.json"))
+    if not some:
+        out = ["None of your papers has been read and checked yet, so nothing could be compared with your list."]
+    elif unsure := papers_unsure(root, profile, cache_db):
+        out = ["Your papers couldn't all be compared with your list yet. "
+               + ("Press Update database on Setup first." if unsure == UNSURE else f"{unsure[0].upper()}{unsure[1:]}.")]
+    elif not paper_medicines.compared(cache_db, profile):
+        out = ["The papers read and checked so far name no medicine, so nothing could be compared with your list."]
+    else:
+        out = ["Nothing is waiting: every medicine line in the papers read and checked so far is the same as your list, or answered."]
+    left = papers_left.waiting(cfg, profile)
+    if not left["known"]:
+        return [*out, "Whether other papers still wait to be read isn't known here."]
+    def rest(n: int) -> str:
+        return f", so this doesn't cover {'it' if n == 1 else 'them'}." if some else "."
+
+    if n := left["unread"] + left["unchecked"]:
+        out.append(f"{n} {'other ' if some else ''}paper{' still waits' if n == 1 else 's still wait'} to be read and checked{rest(n)}")
+    if n := left["unsorted"] + left["new_files"]:
+        out.append(f"{n} file{'' if n == 1 else 's'} in your folders {'is' if n == 1 else 'are'} new, changed or waiting for an answer from you{rest(n)}")
+    if left["unreachable"]:
+        out.append("A papers folder, or part of it, couldn't be opened, so more papers may be waiting.")
+    return out
+
+
 def page_model(root: Path, profile: str, today: str | None = None, cache_db: Path | None = None) -> dict:
     from diagnoser import paper_medicines, reconcile
     from diagnoser.rxnorm import fold
@@ -986,6 +1017,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         # a question about a paper's medicine line is asked on that paper's page, but for the naming of units that only this page has
         "reconcile": [_row(r, items, log, today) for r in open_rows
                       if r["kind"] not in reconcile.MENTION_KINDS or r.get("units_iu")],
+        "compared": paper_medicines.compared(cache_db, profile),
         "papers": [p for p in named if p.to_answer], "papers_settled": [p for p in named if not p.waiting],
         "papers_not_started": [p for p in named if p.waiting and not p.to_answer],
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),
