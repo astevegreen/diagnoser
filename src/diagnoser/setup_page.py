@@ -1071,6 +1071,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
         "profiles": profile_rows,
         "profiles_error": profiles_err,
         "sexes": set_ranges.SEXES,
+        "folder_labels": folder_labels(state.ctx, cfg),
         "identities_forms": identities_forms,
         "identities_error": identities_err,
         "identity_fields": IDENTITY_FIELD_META,
@@ -2180,6 +2181,23 @@ def folder_words(ctx: Context, path: Path) -> str:
     return str(path)
 
 
+def folder_label(ctx: Context, path: Path) -> str:
+    """A papers folder by its name and its place, as "Papers, in Documents": never the code it has in the settings."""
+    words = folder_words(ctx, path)
+    if not path.name or words.startswith(f"{path.name} ("):  # a whole disk, or a shared folder that says so itself
+        return words
+    return f"{path.name}, in {'your own user folder' if words == path.name else Path(words).parent}"
+
+
+def folder_labels(ctx: Context, cfg: MachineConfig) -> dict[str, str]:
+    """Each papers folder's label. Two that would read the same, as two shared folders of one name can, are numbered."""
+    labels = {token: folder_label(ctx, path) for token, path in sorted(cfg.raw_roots.items())}
+    same: dict[str, list[str]] = {}
+    for token, label in labels.items():
+        same.setdefault(label, []).append(token)
+    return {t: f"{label}, folder {same[label].index(t) + 1}" if len(same[label]) > 1 else label for t, label in labels.items()}
+
+
 def nothing_new(ctx: Context, cfg: MachineConfig, preview: ExtractPreview) -> tuple[str, str]:
     """(level, text) when a look in the papers folders found nothing to read: which folder, and what to do."""
     there = [folder_words(ctx, p) for p in cfg.raw_roots.values() if p.is_dir()]
@@ -2345,7 +2363,7 @@ def backup_folder(ctx: Context, cfg: MachineConfig, raw_dest: str) -> Path:
         ("the data root", cfg.data_root),
         ("the repo", ctx.repo),
         ("the app-data folder", ctx.app_data),
-        *((f"raw root {t}", p) for t, p in cfg.raw_roots.items()),
+        *(("one of your records folders", p) for p in cfg.raw_roots.values()),
     ):
         if inside is not None and is_within(dest, inside):
             raise UserError(f"The destination can't be inside {label}.")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import time
 from html import unescape
@@ -121,7 +122,8 @@ def test_a_folder_a_backup_would_refuse_is_not_saved(keyed, tmp_path):
     for bad in (str(fx.data_root / "exports"), str(tmp_path / "NotThere"), "relative", ""):
         r = client.post("/setup/backup/folder", data={"backup_dest": bad}, headers=POST)
         assert r.status_code == 422 and fx.ctx.load().backup_destination is None
-        assert "NotThere" not in r.text and str(tmp_path) not in r.text
+        outside = re.sub(r'<input[^>]*id="backup-dest"[^>]*>', "", r.text)  # what was typed stays in its box, and nowhere else
+        assert "NotThere" not in outside and str(tmp_path) not in outside
     assert client.get("/setup/backup/folder").headers["location"] == "/setup#backup"
 
 

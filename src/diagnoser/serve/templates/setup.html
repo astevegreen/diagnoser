@@ -3,6 +3,7 @@
 {% block scripts %}
 {% if enhance_sri %}<script src="/static/enhance.js" integrity="{{ enhance_sri }}" defer></script>{% endif %}
 {% endblock %}
+{% from "_add_papers.html" import add_papers %}
 {% block body %}
 <header>
   <h1>Setup</h1>
@@ -19,6 +20,12 @@
   {% for fix in notice_fixes %}
   <a href="{{ fix.href }}" class="btn-link secondary">{{ fix.label }}</a>
   {% endfor %}
+</div>
+{% endif %}
+{% if papers_after_key %}
+<div id="papers-after-key">
+  {{ add_papers() }}
+  <p class="muted">It looks in your papers folders first. You see what was found, and what it costs to read, before anything is sent.</p>
 </div>
 {% endif %}
 {% endif %}
@@ -173,10 +180,10 @@
     <summary>Folders seen in last scan ({{ folder_summary | length }} folder(s)) &mdash; <a href="/inventory#folders">View full folder summary</a></summary>
     <div class="scroll">
     <table>
-      <tr><th>Root</th><th>Folder</th><th>Total</th><th>PDFs &amp; images</th><th>Other pictures</th><th>Text, Word, web</th><th>Tables</th><th>Web assets</th></tr>
+      <tr><th>Records folder</th><th>Folder in it</th><th>Total</th><th>PDFs &amp; images</th><th>Other pictures</th><th>Text, Word, web</th><th>Tables</th><th>Web assets</th></tr>
       {% for f in folder_summary %}
       <tr>
-        <td><code>{{ f.root }}</code></td>
+        <td>{{ folder_labels.get(f.root) or "A folder this computer doesn't have" }}</td>
         <td>{{ f.folder }}</td>
         <td>{{ f.total }}</td>
         <td>{{ f.pdf_image }}</td>
@@ -301,7 +308,7 @@
             {% for tok in cfg.raw_roots | sort %}
             <div class="form-group checkbox-row">
               <input type="checkbox" id="add-root-{{ tok }}" name="raw_roots" value="{{ tok }}">
-              <label for="add-root-{{ tok }}">Records folder <code>{{ tok }}</code></label>
+              <label for="add-root-{{ tok }}">{{ folder_labels[tok] }}</label>
             </div>
             {% endfor %}
           </fieldset>
@@ -419,7 +426,7 @@
       {% if exclude_subfolders %}
         {% for root_token, items in exclude_subfolders | groupby("root") %}
         <fieldset class="setup-fieldset exclude-group">
-          <legend>Record folder <code>{{ root_token }}</code></legend>
+          <legend>{{ folder_labels[root_token] }}</legend>
           <div class="exclude-tree">
           {% for item in items %}
             <label class="checkbox-row{% if item.depth == 2 %} exclude-depth-2{% endif %}" for="ex-{{ item.root }}-{{ loop.index }}">
