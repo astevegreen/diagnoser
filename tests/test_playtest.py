@@ -289,7 +289,7 @@ def test_the_app_marks_planted_mistakes_and_the_report_reads_its_marks(tmp_path,
     staged = _read_all(world)
     client = TestClient(create_app(ServeState(ctx=world.context(), port=8777, mode="fixtures")), base_url="http://127.0.0.1:8777")
     medicines, seen = ("strength", "time", "start", "extra dose"), []
-    kinds = {"swapped": "value_from_other_row", "unit": "unit_not_on_row", "range": "range_not_as_printed", "date": "collection_date_not_printed"}
+    kinds = {"swapped": "value_from_other_row", "unit": "unit_not_on_row", "range": "range_not_as_printed", "unit left blank": "unit_left_out", "date": "collection_date_not_printed"}
     for key, document in staged.items():
         paper, record, checks = PAPERS[key], document["record"], document.get("checks", [])
         lines = [(u["name"], u["value"]) for u in document.get("unread_lines", [])]
@@ -312,9 +312,6 @@ def test_the_app_marks_planted_mistakes_and_the_report_reads_its_marks(tmp_path,
                 assert what != "allergy" or test not in json.dumps(record["allergies"])
                 assert said and (of_medicines or document.get("unread_medicines")), (key, what, test, marks)
                 continue
-            if what == "unit left blank":  # a gap on purpose: nothing marks a unit left blank, so only the person can notice it
-                assert not said and not mine, (key, what, test, marks, found)
-                continue
             assert said, (key, what, test, marks)
             if what in kinds:
                 assert kinds[what] in mine, (key, what, found)
@@ -327,7 +324,7 @@ def test_the_app_marks_planted_mistakes_and_the_report_reads_its_marks(tmp_path,
         assert not [c for c in others if c not in of_medicines], (key, checks)
     for m in signals.misreads(world, len(PEOPLE[who].visits) - 1, tmp_path):
         assert (m["marked"] is not None) == ((m["paper"], m["what"], m["test"]) in seen) and bool(m["marked"]) == bool(m["said"]), m
-        assert m["marked"] is not False or m["what"] in (*medicines, "allergy", "unit left blank"), m
+        assert m["marked"] is not False or m["what"] in (*medicines, "allergy"), m
 
 
 def test_a_mark_counts_only_for_the_mistake_it_points_at():
