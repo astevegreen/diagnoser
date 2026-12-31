@@ -471,11 +471,11 @@
     </footer>
   </article>
 
-  <article class="dash-card{% if backup_due(dash.last_backup, dash.days_ago) %} status-warn{% endif %}" id="dash-backup">
+  <article class="dash-card{% if backup_due(dash.last_backup, dash.days_ago) or dash.last_backup.not_imported %} status-warn{% endif %}" id="dash-backup">
     <header class="dash-card-head">
       <h2>Backup status</h2>
       {% if dash.last_backup %}
-      <span class="badge {{ 'warn' if backup_due(dash.last_backup, dash.days_ago) else 'ok' }}">
+      <span class="badge {{ 'warn' if backup_due(dash.last_backup, dash.days_ago) or dash.last_backup.not_imported else 'ok' }}">
         {% if dash.days_ago == 0 %}Today{% elif dash.days_ago == 1 %}1 day ago{% elif dash.days_ago is not none %}{{ dash.days_ago }} days ago{% else %}Recorded{% endif %}
       </span>
       {% elif dash.backup_unconfirmed and not dash.backup_key_set %}
@@ -493,6 +493,9 @@
         {% if dash.days_ago == 0 %}today{% elif dash.days_ago == 1 %}1 day ago{% elif dash.days_ago is not none %}{{ dash.days_ago }} days ago{% endif %}{% if dash.last_backup.last_backup_date %} ({{ dash.last_backup.last_backup_date | day_words }}){% endif %}.
       </p>
       <p class="muted">{{ dash.last_backup.files }} file(s), {{ "%.1f"|format((dash.last_backup.size_bytes or 0) / 1000000) }} MB{% if dash.last_backup.machine %} from <code>{{ dash.last_backup.machine }}</code>{% endif %}.</p>
+      {% if dash.last_backup.not_imported %}
+      <p class="dash-note warn">Not everything was imported: {{ dash.last_backup.not_imported }} file(s) are in that backup as they were, but what they hold isn't in your records. <a href="/setup#backup">See which and why</a>.</p>
+      {% endif %}
       {% elif dash.backup_key_set %}
       <p class="muted">Backup key is set, but no backup has been recorded on this machine yet.</p>
       <p class="muted">Choose an external folder under <a href="/setup#backup">Setup, Backup</a> and run the first one there; after that it runs from here in one click.</p>

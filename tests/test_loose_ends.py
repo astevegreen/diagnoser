@@ -76,6 +76,12 @@ def test_nothing_left_says_what_was_checked_and_when(clean):
     assert "Couldn't check" not in text
 
 
+def test_a_backup_holding_a_file_that_wasnt_imported_is_a_loose_end(clean):
+    backup.record_backup_status(clean.ctx, clean.ctx.load(), 1, 1, left=[{"name": "Quillon.json", "why": "x"}])
+    block = _build(clean)
+    assert block.upkeep == [{"text": "The last backup holds a file that couldn't be imported", "href": "/setup#backup"}] and not block.clear
+
+
 @pytest.mark.parametrize("waiting, words", [(1, "1 new paper was found and not read yet"), (4, "4 new papers were found and not read yet")])
 def test_papers_not_read_yet_are_a_loose_end(clean, monkeypatch, waiting, words):
     monkeypatch.setattr(setup_page, "unread_papers", lambda *a, **k: waiting)

@@ -13,7 +13,7 @@ Rules that matter only when you work on that part. The rules for the whole app a
 - **Diagnoser's folder never sits inside a person's own folder,** or the inventory would read Diagnoser's files as papers.
 - **Paths are stored relative, with `/`, in one Unicode form (NFC).** Files from a Mac or an iPhone can spell the same name another way.
 - **`inbox/` is only a drop zone.** An import moves what it takes to `imports/`, and the same file or phone answer dropped twice adds nothing.
-- **A backup takes in the inbox first,** and refuses while something there can't be imported. It is encrypted. It leaves out the database and `refcache/`, which are made again, files the person excluded from the inventory, and this computer's own settings. Those last two aren't in it, so don't promise that it holds everything.
+- **A backup takes in the inbox first.** A file there that can't be imported goes in as it is, and that backup never looks like one where everything went in: Setup names the file and why, and Home and `doctor` warn ([decision 21](../decisions/README.md)). It refuses only when an import refuses as a whole, or a file can't be opened. It is encrypted. It leaves out the database and `refcache/`, which are made again, files the person excluded from the inventory, and this computer's own settings. Those last two aren't in it, so don't promise that it holds everything.
 
 ## Agents and the guard
 

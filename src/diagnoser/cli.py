@@ -407,11 +407,12 @@ def run_imports(ctx: Context, cfg, out) -> str | None:
     return run_imports_checked(ctx, cfg, out)[0]
 
 
-def run_imports_checked(ctx: Context, cfg, out) -> tuple[str | None, list[str]]:
+def run_imports_checked(ctx: Context, cfg, out, left: list[str] | None = None) -> tuple[str | None, list[str]]:
     """Prints counts only; the problems go to an import log, whose name is returned (None when there were none).
 
     One importer stopping does not stop the rest: it is printed and logged, and the second value lists the
-    exception classes that stopped (empty when none did).
+    exception classes that stopped (empty when none did). `left` gets the problems themselves, for the page: they
+    can name files, so they are never printed.
     """
     run = run_all_imports(cfg, cache_db=ctx.cache_db)
     if run.refused is not None:
@@ -427,6 +428,8 @@ def run_imports_checked(ctx: Context, cfg, out) -> tuple[str | None, list[str]]:
     notes = run.failure_notes()
     for note in notes:
         out(note, err=True)
+    if left is not None:
+        left += run.problems()
     problems = run.problems() + notes
     if problems:
         log = _write_log(ctx, "import", "\n".join(problems))

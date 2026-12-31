@@ -292,7 +292,7 @@
           }
           setFormButtonsDisabled(form, false);
           if (st.status === "completed") {
-            resultBox.replaceChildren(makeBanner("ok", st.message || "Done.", st.links));
+            resultBox.replaceChildren(makeBanner(st.level || "ok", st.message || "Done.", st.links));
             var next = nextButton(st);
             if (next) {
               resultBox.appendChild(next);
@@ -354,7 +354,7 @@
       }
       if (resultBox) {
         if (st.status === "completed") {
-          resultBox.replaceChildren(makeBanner("ok", st.message || "Done.", st.links));
+          resultBox.replaceChildren(makeBanner(st.level || "ok", st.message || "Done.", st.links));
         } else if (st.status === "cancelled") {
           resultBox.replaceChildren(makeBanner("warn", st.message || "Cancelled.", st.links));
         } else {

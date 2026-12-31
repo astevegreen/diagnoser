@@ -1056,6 +1056,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
         ),
         "backup": (
             _badge("warn", "Confirm a key") if backup_unconfirmed
+            else _badge("warn", "Not everything was imported") if backup_status and backup_status["not_imported"]
             else _badge("ok", f"Last backed up {day_words(backup_status['last_backup_date'])}") if backup_status
             else _badge("calm", "Ready (optional)") if backup.effective_recipients(cfg)
             else _badge("calm", "Optional — key not set yet")
@@ -2935,6 +2936,12 @@ def run_backup_action(
     summary = backup.run_backup(state.ctx, cfg, dest, **extra)
     remember_backup_dest(state.ctx, dest)
     return summary
+
+
+def backup_level(ctx: Context) -> str:
+    """How the message of a backup that just finished is shown: "ok" only when everything was imported."""
+    status = backup.last_status(ctx)
+    return "ok" if status is not None and not status["not_imported"] else "warn"
 
 
 def choose_backup_folder(state: Any, cfg: MachineConfig, raw_dest: str) -> tuple[str, str]:

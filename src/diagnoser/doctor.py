@@ -337,12 +337,14 @@ def _check_backup(ctx: Context, cfg: MachineConfig, checks: list[Check]) -> None
     where = "the shared record" if status["source"] == "shared" else "this machine's own record"
     machine = f"machine '{status['machine']}', " if status["machine"] else ""
     detail = f"last backup {days} day(s) ago ({machine}{status['files']} file(s), from {where}); {key_note}"
+    if status["not_imported"]:
+        detail += f"; {status['not_imported']} file(s) in it couldn't be imported (Setup, Encrypted backup, names them on the computer that made it)"
     if days > backup.STALE_DAYS:
         checks.append(Check("warn", title, redact(f"{detail}; older than {backup.STALE_DAYS} days, so back up again")))
     elif not keys:
         checks.append(Check("warn", title, redact(f"{detail}; no key in use here, so the next backup refuses until one is confirmed or added")))
     else:
-        checks.append(Check("ok", title, redact(detail)))
+        checks.append(Check("warn" if status["not_imported"] else "ok", title, redact(detail)))
 
 
 def _check_git(ctx: Context, checks: list[Check], details: list[str]) -> None:

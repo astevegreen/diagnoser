@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from diagnoser import backup
+from diagnoser import backup, garmin
 from diagnoser.backup import _members, decrypt_listing, fingerprint, new_key, run_backup
 from diagnoser.errors import UserError
 from diagnoser.fixtures import EMAIL
@@ -205,18 +205,6 @@ def test_backup_leaves_out_excluded_folders(keyed, tmp_path):
     assert not any(n.startswith(f"raw/{root_token}/{rel}/") for n in names)
 
 
-def test_backup_refuses_while_inbox_holds_files_the_import_couldnt_take(keyed, tmp_path):
-    fx, cfg, _ = keyed
-    stray = fx.data_root / "inbox" / "Garmin export.zip"
-    stray.write_bytes(b"PK")  # not a readable zip: the import leaves it
-    dest = tmp_path / "usb"
-    dest.mkdir()
-    with pytest.raises(UserError, match="left 1 file") as exc:
-        run_backup(fx.ctx, cfg, dest)
-    assert "Garmin export" not in str(exc.value)
-    assert not list(dest.iterdir()) and stray.exists()
-
-
 def _drop_phone(fx, rid, email=EMAIL):
     resp = {"version": 1, "response_id": rid, "submitted_at": "2026-11-20T14:30:00Z", "email": email,
             "section": "checkin", "profile": "pa", "answers": {"issue": "left knee", "severity": "4"}}
@@ -273,6 +261,66 @@ def test_a_quarantined_phone_response_does_not_block_the_backup(keyed, tmp_path)
     dest.mkdir()
     run_backup(fx.ctx, cfg, dest)
     assert "data/imports/phone/quarantine/r-b02.json" in decrypt_listing(next(dest.iterdir()), secret)
+
+
+def test_a_file_that_cant_be_imported_is_backed_up_and_never_looks_complete(keyed, tmp_path, run):
+    fx, _, secret = keyed
+    inbox = fx.data_root / "inbox"
+    (inbox / "Quillon letter.pdf").write_bytes(b"%PDF stray")
+    (inbox / "broken.json").write_text("{", encoding="utf-8")
+    (inbox / "Quillon export.zip").write_bytes(b"PK")  # not a readable zip
+    (inbox / "list.json").write_text('{"resourceType": "Patient"}', encoding="utf-8")
+    (inbox / "a folder").mkdir()
+    (inbox / "a folder" / "x.json").write_text("{}", encoding="utf-8")
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    code, out, err = run(fx.ctx, "backup", str(dest))
+    assert code == 0, err
+    assert "Not everything was imported: 5 file(s)" in out and "Wrote " in out
+    assert not any(n in out + err for n in ("Quillon", "broken", "a folder"))  # the terminal gets counts only
+    names = set(decrypt_listing(next(dest.iterdir()), secret))
+    assert {"data/inbox/Quillon letter.pdf", "data/inbox/broken.json", "data/inbox/a folder/x.json"} <= names
+    assert (inbox / "broken.json").exists()
+
+    status = backup.last_status(fx.ctx)
+    why = {f["name"]: f["why"] for f in status["not_imported_files"]}
+    assert status["not_imported"] == 5 and set(why) == {"Quillon export.zip", "list.json", "Quillon letter.pdf", "broken.json", "a folder/x.json"}
+    assert "damaged" in why["broken.json"] and "records folder" in why["Quillon letter.pdf"] and "inside a folder" in why["a folder/x.json"]
+    assert "Garmin export" in why["Quillon export.zip"] and "health-records export" in why["list.json"]
+    shared = (fx.data_root / "private" / "backup_state.json").read_text(encoding="utf-8")
+    assert json.loads(shared)["not_imported"] == 5 and "Quillon" not in shared and "broken" not in shared
+    backup.publish_shared(fx.ctx.load())  # a new key says nothing about backups, so the count stays
+    assert backup.read_shared(fx.ctx.load())["status"]["not_imported"] == 5
+
+    # Sorted out: the next backup is a complete one again.
+    for p in ("Quillon letter.pdf", "Quillon export.zip", "list.json", "broken.json", "a folder/x.json"):
+        (inbox / p).unlink()
+    (inbox / "a folder").rmdir()
+    code, out, err = run(fx.ctx, "backup", str(dest))
+    assert code == 0 and "Not everything" not in out
+    assert backup.last_status(fx.ctx)["not_imported"] == 0 and backup.last_status(fx.ctx)["not_imported_files"] == []
+
+
+def test_a_stuck_file_that_cant_be_opened_refuses_the_backup(keyed, tmp_path, monkeypatch):
+    fx, cfg, _ = keyed
+    (fx.data_root / "inbox" / "Quillon letter.pdf").write_bytes(b"x")
+    monkeypatch.setattr(backup, "_opens", lambda path: False)
+    assert "Quillon" not in _refused(fx, cfg, tmp_path, "1 file\\(s\\) in inbox/ can't be opened")
+
+
+def test_every_reason_an_importer_gives_has_plain_words():
+    said = ["not JSON", "the patient matches no profile, or more than one; assign it on the page", "a resource isn't shaped as FHIR R4 expects",
+            "an identifier survived scrubbing (name); nothing written", "a Garmin export, but no profile has garmin = true in profiles.toml; left in inbox/",
+            f"{garmin.NO_KEY}; left in inbox/", f"{garmin.OTHER_KEY}; left in inbox/", "matches no wearable mapping; left in inbox/ (see the Source map page)",
+            "matches more than one mapping and none is picked; left in inbox/", "imported, but could not be moved out of inbox/; left there for the next run",
+            "could not be removed from inbox/; left there for the next run", "not readable yet; left in inbox/ for the next run"]
+    for text in said:
+        (got,) = backup.not_imported(["inbox/x.y"], [f"x.y: {text}"], [])
+        assert got["why"] in {plain for _, plain in backup._WHY}, text
+    (got,) = backup.not_imported(["inbox/x.y"], ["x.y: something new"], [])
+    assert "import log" in got["why"]
+    (got,) = backup.not_imported(["inbox/x.y"], [], ["OSError"])
+    assert "stopped" in got["why"]
 
 
 def test_an_import_that_fails_hard_refuses_the_backup(keyed, tmp_path, run):
@@ -349,7 +397,7 @@ def test_a_folder_that_cant_be_read_refuses(keyed, tmp_path, monkeypatch, where)
         return real(path)
 
     monkeypatch.setattr(os, "scandir", scandir)
-    monkeypatch.setattr(backup, "import_inbox", lambda ctx, cfg, say, stopped=None: None)
+    monkeypatch.setattr(backup, "import_inbox", lambda ctx, cfg, say, stopped=None, left=None: None)
     # The allowed-names check would stop the data folder first; the walk itself must refuse too.
     monkeypatch.setattr(backup, "check_layout", lambda root: LayoutReport())
     message = _refused(fx, cfg, tmp_path, "raw root pa1 couldn't be read" if where == "raw" else "exports/ couldn't be read")

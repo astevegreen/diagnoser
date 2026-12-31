@@ -181,3 +181,14 @@ def test_doctor_warns_for_each_profile_without_a_birth_date(fx):
 def test_birth_date_warning_goes_through_redact(fx, monkeypatch):
     monkeypatch.setattr("diagnoser.errors.redact", lambda text, labels=None: "REDACTED")
     assert doctor._check_birth_dates(fx.data_root).detail == "REDACTED"
+
+
+def test_a_backup_holding_a_file_that_wasnt_imported_warns_with_a_count_only(fx):
+    from diagnoser import backup
+
+    cfg = fx.ctx.load()
+    backup.record_backup_status(fx.ctx, cfg, 5, 100)
+    assert "imported" not in _by_title(run_doctor(fx.ctx)[0])["Backup"].detail
+    backup.record_backup_status(fx.ctx, cfg, 5, 100, left=[{"name": "Quillon.json", "why": "x"}])
+    c = _by_title(run_doctor(fx.ctx)[0])["Backup"]
+    assert c.status == "warn" and "1 file(s) in it couldn't be imported" in c.detail and "Quillon" not in c.detail

@@ -164,7 +164,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             )
         finally:
             state.run_lock.release()
-        state.set_setup_notice("ok", setup_page.redact_message(state.ctx, cfg, summary, extra_labels=extra_labels))
+        level = setup_page.backup_level(state.ctx) if action == "backup" else "ok"
+        state.set_setup_notice(level, setup_page.redact_message(state.ctx, cfg, summary, extra_labels=extra_labels))
         return RedirectResponse("/setup", status_code=303)
 
     @router.get("/setup")
@@ -1074,7 +1075,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             else:
                 tasks.finish_task(state, task.task_id, status="completed", summary=redact(summary),
                                   next_step=_to_review(cfg) if action == "extract" else None,
-                                  papers=papers[-1] if papers else None)
+                                  papers=papers[-1] if papers else None,
+                                  level=setup_page.backup_level(state.ctx) if action == "backup" else "ok")
             finally:
                 state.run_lock.release()
 

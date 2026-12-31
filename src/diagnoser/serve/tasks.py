@@ -33,6 +33,7 @@ class TaskState:
     label: str = ""
     summary: str = ""
     error: str = ""
+    level: str = "ok"  # how a completed run's message is shown: "ok", or "warn" when it finished with something left to do
     next_href: str = ""  # where the task page sends the owner next, with its label (serve/results.py)
     next_label: str = ""
     ended: str = ""  # what the run came to, where "3 of 3 files done" would count files that were only tried
@@ -65,6 +66,7 @@ class TaskState:
             "next_label": self.next_label,
             "progress_text": _red(self.progress_text()),
             "message": _red(self.summary),
+            "level": self.level,
             "error": _red(self.error),
             "links": banner_links.find(_red(self.error or self.summary)),  # the pages the text names, for enhance.js
             "cancelling": self.status == "running" and self.cancel_event.is_set(),
@@ -110,7 +112,7 @@ def update_progress(state: Any, task_id: str, done: int, total: int) -> None:
 
 
 def finish_task(state: Any, task_id: str, *, status: str, summary: str = "", error: str = "", next_step: tuple[str, str] | None = None,
-                papers: tuple[int, int] | None = None) -> None:
+                papers: tuple[int, int] | None = None, level: str = "ok") -> None:
     """`next_step`: (address, label) of the page to go on to, when how it ended decides that. `papers`: how many were read, and
     of how many, for a run that reads them: the page then counts those, not the files it tried."""
     with state._lock:
@@ -119,6 +121,7 @@ def finish_task(state: Any, task_id: str, *, status: str, summary: str = "", err
             task.status = status
             task.summary = summary
             task.error = error
+            task.level = level
             if next_step is not None:
                 task.next_href, task.next_label = next_step
             if papers is not None and papers[1]:
