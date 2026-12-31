@@ -140,7 +140,8 @@ SECTIONS = ("questions", "issues", "labs", "medications", "allergies", "possibil
 # What the person's diaries counted (diaries.py). Not one of `SECTIONS`: agents see nothing of a diary, so it goes from the event files
 # straight into the page (`render_html`) and never into the brief `assemble` makes, which `brief.json` keeps and `brief show` prints.
 DIARIES = "diaries"
-# Printed only with something in them (owner, 26 Dec 2026). The others say in words what is missing.
+# Printed only with something in them (owner, 26 Dec 2026). The others say in words what is missing. The issues print too when only
+# `open_diagnoses` has something to say (owner, 30 Dec 2026).
 HIDDEN_WHEN_EMPTY = ("questions", "issues", "possibilities", "open_loops")
 TITLES = {
     "questions": "Questions",
@@ -327,9 +328,11 @@ def _history(conn: sqlite3.Connection | None, pid: int, issue_id: str, system: s
     }
 
 
-def _issues(conn: sqlite3.Connection, profile: str, limits: dict[str, int]) -> dict:
+def _issues(conn: sqlite3.Connection, profile: str, limits: dict[str, int], open_diagnoses: int = 0) -> dict:
+    """The issues on the person's list. `open_diagnoses` counts those a checked paper names and nobody has answered for: only
+    ever the number, as nobody confirmed them."""
     if not _has_table(conn, "issues"):
-        return _section([], limits["issues"], available=False)
+        return _section([], limits["issues"], available=False) | {"open_diagnoses": open_diagnoses}
     system = "i.body_system" if _has_column(conn, "issues", "body_system") else "NULL"  # a cache from before the history
     rows = _rows(
         conn,
@@ -353,7 +356,7 @@ def _issues(conn: sqlite3.Connection, profile: str, limits: dict[str, int]) -> d
             ).fetchall()
             got = sorted(((issues.day_of({"ts": ts, "local_date": day}), ts, n, severity) for n, ts, day, severity in got))
             r["severities"] = [severity for *_when, severity in got[-CHECKINS_SHOWN:]]
-    return _section(rows, limits["issues"])
+    return _section(rows, limits["issues"]) | {"open_diagnoses": open_diagnoses}
 
 
 def _flag_words(flag: str | None) -> str:
@@ -1116,14 +1119,14 @@ def hidden_sections(values) -> tuple[str, ...]:
 def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
              closed: set[tuple[str, int]] = frozenset(), questions: dict | None = None, limits: dict[str, int] | None = None,
              open_reconciliation: int | None = None, hidden: tuple[str, ...] = (), view: str = "printed",
-             agents: bool = False, allergies: allergy_log.Standing | None = None, papers: dict | None = None) -> dict:
+             agents: bool = False, allergies: allergy_log.Standing | None = None, papers: dict | None = None, open_diagnoses: int = 0) -> dict:
     """The brief's content for one profile, from the cache. `open_loops` is the hook for M5's scanner;
     `closed` names follow-ups closed in the event files since the last rebuild; `questions` is the latest draft;
     `limits` replaces some of `LIMITS`; `hidden` names sections the owner left out, which are neither printed nor cited;
     `view` is the range the labs are judged against (`check_view`), recorded as `range_view` with the set view's
     sources as `range_sources`; `agents` gives the set view the verdicts agents may see (`_labs`); `allergies`
     is what the person says of theirs (`allergy_log.standing`), without which the brief never says there are none.
-    `papers` counts the papers whose results can't be here yet (`papers_left.waiting`)."""
+    `papers` counts the papers whose results can't be here yet (`papers_left.waiting`). `open_diagnoses`: see `_issues`."""
     limits = LIMITS | (limits or {})
     view = check_view(view)
     require_profile(conn, profile)
@@ -1137,7 +1140,7 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
 
     sections = {
         "questions": _questions(questions),
-        "issues": _issues(conn, profile, limits),
+        "issues": _issues(conn, profile, limits, open_diagnoses),
         "labs": _labs(conn, profile, c("labs"), limits, view, agents),
         "medications": _medications(conn, profile, limits, open_reconciliation, today),
         "allergies": _allergies(conn, profile, c("allergies"), limits, allergies, agents),
@@ -1186,8 +1189,9 @@ def _emptied(section: dict) -> dict:
         out["skin_tests"] = []
     if "none_known" in out:  # leaving the allergies out never says there are none
         out["none_known"], out["instead"], out["unchecked"] = None, NOT_RECORDED, False
-    if "waiting" in out:
-        out["waiting"] = 0
+    for count in ("waiting", "open_diagnoses"):
+        if count in out:
+            out[count] = 0
     for said in ("nothing", "unjudged", "outside_set"):
         if said in out:
             out[said] = None
@@ -1257,7 +1261,8 @@ def render_html(brief: dict, who: dict[str, str] | None = None, size: float = FI
     made = brief.get("range_view", "printed")
     if view is not None and check_view(view) != made:
         raise ValueError(f"the brief was assembled in the {made} view, not the {view} view")
-    left_empty = [TITLES[n] for n in HIDDEN_WHEN_EMPTY if n not in brief.get("hidden", []) and not brief["sections"][n]["rows"]]
+    left_empty = [TITLES[n] for n in HIDDEN_WHEN_EMPTY if n not in brief.get("hidden", []) and not brief["sections"][n]["rows"]
+                  and not brief["sections"][n].get("open_diagnoses")]
     return _env().get_template("brief.html").render(
         brief=brief, s=brief["sections"], left_empty=left_empty, who=who or {}, size=size, hidden=[*brief.get("hidden", []), *([DIARIES] if kept is None else [])],
         kept=kept or {"rows": [], "unread": 0}, preview=preview,
@@ -1639,7 +1644,7 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
     `stale_ok` (the preview, which shows a banner instead and is told so by `range_stale`). `agents`: see `assemble`.
     `said` is where the allergies stand (`allergies_now`), when the caller knows it: working it out reads every document.
     `papers` is `papers_left.waiting`, which needs this computer's folders; without it the brief says it doesn't know."""
-    from diagnoser import brief_agent, evidence, followups, home_readings, panels, reconcile, set_ranges
+    from diagnoser import brief_agent, evidence, followups, home_readings, panels, paper_diagnoses, reconcile, set_ranges
     from diagnoser.trends import open_cache
 
     check_profile(profile)
@@ -1671,7 +1676,8 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
             return got
 
         made = assemble(conn, profile, today, loops, closed, brief_agent.latest(root, profile, today), limits,
-                        open_rec, hidden, view, agents, said, papers or dict(papers_left.UNKNOWN))
+                        open_rec, hidden, view, agents, said, papers or dict(papers_left.UNKNOWN),
+                        paper_diagnoses.open_count(root, profile))
         if stale_ok:  # the preview's banner; never saved, as only `render` writes `brief.json` and it never passes this
             made["range_stale"] = stale
             made["loops_at"] = [f"{r.get('doc_id')}-{r.get('row')}" for r in listed]  # each one's own form on Trends, in the section's order

@@ -284,6 +284,55 @@ def test_a_brief_says_the_same_of_it_as_of_a_typed_one(letter):
     assert lines["Type 2 diabetes"].replace("Type 2 diabetes", "Gout") == lines["Gout"] and PAPER not in page
 
 
+def test_the_brief_counts_the_diagnoses_nobody_has_answered_for_and_never_names_them(letter):
+    from diagnoser import brief
+
+    _write(letter, OTHER, DIAB | {"status": "stable"}, day="2026-03-20")  # the same diagnosis on a second paper is one diagnosis
+    _pdf(letter, OTHER, "Assessment: Type 2 diabetes, stable")
+    rebuild.run_rebuild(letter.ctx, letter.ctx.load())
+    c = _client(letter)
+
+    def made(**more):
+        return brief.current(letter.data_root, letter.ctx.cache_db, "pa", "2026-04-01", **more)
+
+    def printed(b, **more):
+        return _text(re.search(r'<section id="issues">.*?</section>|$', brief.render_html(b, **more), re.S).group())
+
+    now = made()
+    assert "2 diagnoses named in the patient's papers are not answered yet" in printed(now)
+    for b in (now, made(agents=True)):
+        assert b["sections"]["issues"]["open_diagnoses"] == 2 and not {"Type 2 diabetes", "Asthma"} & {r["title"] for r in b["sections"]["issues"]["rows"]}
+    assert "diabetes" not in printed(now) and "Asthma" not in printed(now) and "under Diagnoses your papers name" not in printed(now)
+
+    preview = html.unescape(c.get("/briefs/pa/preview").text)
+    assert "are not answered yet" in preview and 'href="/issues?profile=pa#paper-diagnoses"' in preview
+
+    def card():
+        return html.unescape(re.search(r'<section aria-labelledby="card-issues">.*?</section>', c.get("/card?profile=pa").text, re.S).group())
+
+    on_card = card()
+    assert "2 diagnoses named in the patient's papers are not answered yet" in on_card and 'href="/issues?profile=pa#paper-diagnoses"' in on_card
+    assert "diabetes" not in on_card and "Asthma" not in on_card
+
+    # With no issue listed the section still prints, and the preview doesn't say it is left out.
+    now["sections"]["issues"]["rows"], now["sections"]["issues"]["more"] = [], 0
+    assert "Active issues" in printed(now) and "are not answered yet" in printed(now) and "\u2014" not in printed(now)
+
+    hidden = made(hidden=("issues",))
+    assert hidden["sections"]["issues"]["open_diagnoses"] == 0 and "not answered yet" not in brief.render_html(hidden)
+
+    _post(c, _url(ASTH), do="leave")
+    assert "1 diagnosis named in the patient's papers is not answered yet" in printed(made())
+    assert "1 diagnosis named in the patient's papers is not answered yet" in card()
+    _post(c, _url(DIAB), do="leave")
+    _post(c, _url(DIAB | {"status": "stable"}, OTHER), do="leave")
+    done = made()
+    assert "not answered yet" not in brief.render_html(done)
+    assert "not answered yet" not in card()
+    done["sections"]["issues"]["rows"] = []
+    assert printed(done) == ""  # nothing listed and nothing to answer: left out, as before
+
+
 def test_picking_an_issue_changes_no_issue_and_undo_asks_again(letter):
     c = _client(letter)
     for title in ("Bad knee", "Diabetes (sugar)"):

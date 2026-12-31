@@ -83,6 +83,11 @@
     {% else %}
     <p>No active issues recorded for this profile.</p>
     {% endif %}
+    {% set open = s.issues.open_diagnoses %}
+    {% if open %}{# the number and never the diagnosis, in the brief's words (owner, 30 Dec 2026) #}
+    <p class="card-warn">{{ open }} diagnos{{ "is" if open == 1 else "es" }} named in the patient's papers {{ "is" if open == 1 else "are" }} not answered yet</p>
+    <p class="no-print">Answer {{ "it" if open == 1 else "them" }} on <a href="/issues?profile={{ profile }}#paper-diagnoses">Issues</a>, under Diagnoses your papers name, and this line goes.</p>
+    {% endif %}
   </section>
 
   {% set sec = s.allergies %}

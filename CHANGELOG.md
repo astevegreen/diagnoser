@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **The brief says how many diagnoses from your checked papers aren't answered yet,** under your issues, also when none is listed. It gives the number and never the diagnosis. The preview links to where you answer them. The large-print card says it too.
 - **Less to type for each medicine on a paper.** The form now also starts with the amount and how often when the paper says it another plain way, such as "once daily" for "once a day". A time of day, such as "in the morning", goes in the box for anything more. Check them against the paper before you save.
 - **The note on a medicine's directions compares, and no longer warns.** It shows what was read from the paper beside what your list will say, and isn't there when nothing is missing.
 - **Opening the other rows on Review keeps what you typed.** **Open them all** and **Show doubtful rows only** save a draft first. Before, a correction you had just typed was gone and the misread number was back.
