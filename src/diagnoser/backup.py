@@ -60,7 +60,7 @@ from pathlib import Path
 
 from diagnoser.config import MACHINE_ID_RE, ConfigError, Context, MachineConfig
 from diagnoser.errors import UserError
-from diagnoser.layout import BACKED_UP, OUR_TMP, check_layout, iter_files
+from diagnoser.layout import BACKED_UP, OUR_TMP, check_layout, iter_files, phone_id
 from diagnoser.paths import atomic_write_text, is_excluded_path, is_within, nfc, tmp_name
 from diagnoser.serve.tasks import TaskCancelled
 
@@ -344,6 +344,7 @@ _WHY = (
     ("would count twice", "Its activities would count twice, because the key they were stored with is missing or another one. A backup from before holds that key."),
     ("matches no wearable mapping", "Diagnoser doesn't know this table's columns yet. See the Source map page."),
     ("matches more than one mapping", "Its columns fit more than one source. Pick one on the Source map page."),
+    ("quarantined", "It is an answer from the phone that Diagnoser couldn't accept, so nothing was saved from it. The newest import log says why."),
     ("import folder isn't readable", "It was imported before, and the folder that holds that import couldn't be read. Diagnoser tries again at the next import."),
     ("readable yet", "It couldn't be read. It may still be copying, or be open in another program."),
 )
@@ -368,8 +369,11 @@ def not_imported(names: list[str], problems: list[str], stopped: list[str]) -> l
     out = []
     for name in names:
         low = name.lower()
-        said = next((p[len(name) + 2 :] for p in problems if p.startswith(f"{name}: ")), None)
-        if said is not None and any(words in said for words in _MOVED):
+        phone = low.startswith("phone/") and low.endswith(".json")
+        label = phone_id(name.removeprefix("phone/")) if phone else name  # the phone's importer names an answer by its ID
+        lines = [p[len(label) + 2 :] for p in problems if p.startswith(f"{label}: ")]
+        said = " ".join(lines) if lines else None
+        if said is not None and any(words in said for words in _MOVED) and "quarantined" not in said:
             continue
         if said is not None:
             why = next((plain for words, plain in _WHY if words in said), "Diagnoser couldn't use what is in it. The newest import log says more.")
@@ -377,8 +381,8 @@ def not_imported(names: list[str], problems: list[str], stopped: list[str]) -> l
             why = "It looks like a copy that didn't finish. Copy the file again, then delete this one."
         elif stopped:
             why = "A part of the import stopped before it finished, so this file may not have been tried."
-        elif low.startswith("phone/") and low.endswith(".json"):
-            why = "It is an answer sent from the phone, and it wasn't taken in yet. Diagnoser tries it again at the next import."
+        elif phone:
+            why = "It is an answer sent from the phone, and it is still in the inbox. Diagnoser tries it again at the next import."
         elif "/" in name:
             why = "It is inside a folder. Diagnoser looks only at files placed straight in the inbox."
         elif low.endswith((".csv", ".tsv")) and any(p.startswith(_TABLES_LEFT) for p in problems):

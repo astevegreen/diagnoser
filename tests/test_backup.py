@@ -352,7 +352,25 @@ def test_an_answer_from_the_phone_and_an_unfinished_copy_that_stay_are_counted(k
     (fx.data_root / "inbox" / "export.tmp").write_bytes(b"x")
     why = _left(fx, cfg, tmp_path / "usb")
     assert set(why) == {"phone/r-b99.json", "export.tmp"}
-    assert "from the phone" in why["phone/r-b99.json"] and "didn't finish" in why["export.tmp"]
+    assert "couldn't be read" in why["phone/r-b99.json"] and "didn't finish" in why["export.tmp"]
+
+
+def test_an_answer_from_the_phone_that_only_couldnt_be_moved_was_imported(keyed, tmp_path, monkeypatch):
+    from diagnoser import phone
+
+    fx, cfg, _ = keyed
+
+    def held(*a, **k):
+        raise OSError("held")
+
+    monkeypatch.setattr(phone, "_archive", held)
+    _drop_phone(fx, "r-b01")
+    _drop_phone(fx, "r-b02", email="nobody@example.com")  # not accepted, so nothing in it was saved
+    why = _left(fx, cfg, tmp_path / "usb")
+    assert list(why) == ["phone/r-b02.json"] and "couldn't accept" in why["phone/r-b02.json"]
+    # one answer can have several lines, and Drive's second copy has a name of its own
+    said = ["r-b03: a quick note, waiting on the Phone queue page", "r-b03: could not be moved out of inbox/phone/; left there for the next run"]
+    assert backup.not_imported(["phone/r-b03.json", "phone/r-b03 (1).json"], said, []) == []
 
 
 def test_a_table_left_because_a_mapping_cant_be_read_isnt_called_a_lab_table(keyed, tmp_path):
