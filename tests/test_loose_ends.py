@@ -62,7 +62,7 @@ def clean(demo, monkeypatch):
     backup.record_backup_status(demo.ctx, cfg, 1, 1)
     monkeypatch.setattr(upkeep, "reading", reading)
     monkeypatch.setattr(setup_page, "new_papers", lambda *a, **k: setup_page.NewPapers())
-    monkeypatch.setattr(medications, "page_model", lambda *a, **k: real_meds(*a, **k) | {"stale": False, "reconcile": []})
+    monkeypatch.setattr(medications, "page_model", lambda *a, **k: real_meds(*a, **k) | {"stale": False, "reconcile": [], "compared": True})
     monkeypatch.setattr(trends, "open_follow_ups",
                         lambda *a, **k: [f | {"due": "no_date"} for f in real_follow_ups(*a, **k)])
     return demo
@@ -214,6 +214,13 @@ def test_an_event_line_that_cannot_be_read_is_named(clean):
     text = _block(clean)
     assert "Saved entries: some lines in the event files can't be read" in text
     assert "Nothing waiting to be done today" not in text
+
+
+def test_differences_arent_said_to_be_checked_when_no_paper_was_compared(clean, monkeypatch):
+    real = medications.page_model
+    monkeypatch.setattr(medications, "page_model", lambda *a, **k: real(*a, **k) | {"compared": False})
+    text = _block(clean)
+    assert "medication list confirmation" in text and "medication differences" not in text
 
 
 def test_no_database_is_said_with_the_way_to_make_one(clean):

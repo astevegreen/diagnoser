@@ -10,7 +10,9 @@ record tables are loaded (`apply`). Each row has a stable `key`, so an answer
   drug make one question;
 - **`rx_without_record`** (`rx_without_record:<item_id>`): a prescription in
   the log that no record names. OTC drugs, vitamins and supplements are fine
-  without records;
+  without records. Asked only once one of the person's records names a
+  medication at all (an allergy isn't one): before that nothing was compared,
+  so nothing is missing;
 - **`dose_mismatch`** (`dose_mismatch:<doc_id>:<n>:<item_id>`, n the
   mention's place in its document): a record gives a dose on a date when the
   log's periods that may have been active all hold another amount (or unit).
@@ -256,6 +258,7 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
     rows: list[tuple] = []  # (kind, key, profile_id, mention_id, period_id)
     unlogged: dict[str, tuple] = {}
     named: set[str] = set()
+    compared: set[int] = set()  # the people with a record that names a medication
     mentions = conn.execute(
         """SELECT m.id, m.doc_id, m.doc_date, m.name_raw, m.rxcui, m.dose_raw, m.context, d.profile_id,
                   ROW_NUMBER() OVER (PARTITION BY m.doc_id ORDER BY m.id) - 1
@@ -265,6 +268,7 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
         log = logs.get(pid)
         if log is None or context == "allergy":
             continue
+        compared.add(pid)
         item_id = log.match(name, rxcui)
         if item_id is None:
             key = f"unlogged_mention:{log.token}:{fold(name)}"
@@ -277,6 +281,8 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
             rows.append((kind, f"{kind}:{doc_id}:{n}:{item_id}", pid, mid, period_id))
     rows += unlogged.values()
     for pid, log in logs.items():
+        if pid not in compared:
+            continue
         for item_id, it in log.items.items():
             if it["kind"] == "rx" and item_id not in named:
                 rows.append(("rx_without_record", f"rx_without_record:{item_id}", pid, None,

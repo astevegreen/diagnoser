@@ -121,6 +121,12 @@ def test_the_list_cannot_be_confirmed_until_every_file_opens(held):
 
 def test_a_question_about_the_records_waits_too(held):
     """Its answer, or the medicine it would add, may be in the file that can't be opened."""
+    held.open()
+    paper = {"doc_id": "a0000000000000f1", "source_kind": "digital", "doc_type": "visit_note", "doc_date": ago(3), "pages": 1,
+             "med_mentions": [{"page": 1, "name_raw": "Examplezole", "context": "med_list"}]}
+    (held.data_root / "verified" / "pa" / "a0000000000000f1.json").write_text(json.dumps(paper), encoding="utf-8")
+    rebuild(held)
+    held.shut()
     key = medications.page_model(held.data_root, "pa", cache_db=held.ctx.cache_db)["reconcile"][0]["key"]
     form = {"action": "reconcile_dismiss", "key": key, "reason": "Asked twice"}
     r = client(held).post("/medications/pa", data=form, headers=POST)

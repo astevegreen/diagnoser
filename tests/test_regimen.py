@@ -232,10 +232,9 @@ def test_list_confirmed_is_kept_per_profile():
     assert log.confirmed == {"pa": {"date": "2026-01-02", "items": [VITD], "ts": "t"}} and log.skipped == 2
 
 
-def test_the_fixture_prescriptions_without_records_are_queued(conn):
+def test_the_fixture_prescriptions_arent_missing_from_papers_that_name_none(conn):
     assert conn.execute("SELECT COUNT(*) FROM record_med_mentions").fetchone() == (0,)
-    kinds = {k for (k,) in conn.execute("SELECT DISTINCT kind FROM reconciliation_items")}
-    assert kinds == {"rx_without_record"}  # no record names them yet (reconcile.py)
+    assert conn.execute("SELECT COUNT(*) FROM reconciliation_items").fetchone() == (0,)  # nothing to compare with (reconcile.py)
 
 
 def test_the_cli_reports_the_counts_only(mfx, run):
