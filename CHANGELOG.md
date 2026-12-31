@@ -4,6 +4,8 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Less to type for each medicine on a paper.** The form now also starts with the amount and how often when the paper says it another plain way, such as "once daily" for "once a day". A time of day, such as "in the morning", goes in the box for anything more. Check them against the paper before you save.
+- **The note on a medicine's directions compares, and no longer warns.** It shows what was read from the paper beside what your list will say, and isn't there when nothing is missing.
 - **Opening the other rows on Review keeps what you typed.** **Open them all** and **Show doubtful rows only** save a draft first. Before, a correction you had just typed was gone and the misread number was back.
 - **Review marks a missing unit.** When the paper seems to print a unit beside a result and none was read, the row now needs a look. A result with no unit on its line, such as a ratio, stays as it was. If papers are read automatically for you, run the reading test again first: this check is new, so an earlier pass no longer counts.
 - **Delete a paper for good.** A paper you took out or dismissed is only hidden, so that you can put it back. Under Recently dismissed on Review it now also has **Delete for good**. That deletes everything that was read from the paper and every copy Diagnoser kept of it, and can't be undone. A page asks first, and lists what stays: your original file, saved briefs, recorded possibilities, imported health-record files, the log and your backups. Diagnoser doesn't offer the file again. **Update every computer first:** an older version still lists the deleted paper as dismissed, and its Restore would bring back an empty one.
