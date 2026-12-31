@@ -29,6 +29,7 @@ class TaskState:
     status: str = "running"  # "running" | "completed" | "cancelled" | "failed"
     done: int = 0
     total: int = 0
+    read: int = 0  # for a reading: how many of the `done` papers were read, where the others were only tried
     unit: str = "file"  # "file" | "step" | "report" | "percent"
     label: str = ""
     summary: str = ""
@@ -47,6 +48,8 @@ class TaskState:
             return f"{self.done}% done"
         if self.total == 0:  # nothing counted yet, or it ended before there was anything to count
             return {"running": "Starting\u2026", "completed": "Finished"}.get(self.status, "Stopped")
+        if self.kind == "extract":
+            return f"{self.done} of {self.total} paper{'' if self.total == 1 else 's'} tried, {self.read} read{' so far' if self.status == 'running' else ''}"
         unit_word = self.unit if self.total == 1 else f"{self.unit}s"
         return f"{self.done} of {self.total} {unit_word} done"
 
@@ -102,12 +105,13 @@ def get_task(state: Any, task_id: str) -> TaskState | None:
         return state.tasks.get(task_id)
 
 
-def update_progress(state: Any, task_id: str, done: int, total: int) -> None:
+def update_progress(state: Any, task_id: str, done: int, total: int, read: int = 0) -> None:
     with state._lock:
         task = state.tasks.get(task_id)
         if task is not None:
             task.done = max(0, int(done))
             task.total = max(0, int(total))
+            task.read = max(0, int(read))
     state.touch()
 
 

@@ -19,7 +19,7 @@ function node(tagName, more = {}) {
   };
 }
 
-function run({ ids = {}, card = null, status = null, hash = "" } = {}) {
+function run({ ids = {}, card = null, status = null, hash = "", ok = true } = {}) {
   const on = { document: {}, window: {} };
   const location = { hash, pathname: "/setup" };
   const document = {
@@ -36,8 +36,8 @@ function run({ ids = {}, card = null, status = null, hash = "" } = {}) {
     setTimeout: (fn) => fn(),
     addEventListener: (name, fn) => { on.window[name] = fn; },
   };
-  const fetch = async () => ({ ok: true, json: async () => status });
-  vm.runInNewContext(SCRIPT, { document, window, fetch });
+  const fetch = async () => ({ ok, json: async () => status });
+  vm.runInNewContext(SCRIPT, { document, window, fetch, FormData: class {}, URLSearchParams: class {} });
   return { on, location };
 }
 
@@ -67,6 +67,20 @@ test("only an address on this site becomes a link", async () => {
     const got = await resultBanner({ status: "completed", message: "Go on Setup.", links: [{ text: "on Setup", href }] });
     assert.deepEqual(got, ["Go on Setup."], href);
   }
+});
+
+test("a form refused before its task starts shows its buttons: to this site, or to a place on this page", async () => {
+  const region = node("DIV", { classList: { contains: () => true } });
+  const form = node("FORM", {
+    dataset: { asyncTaskAction: "/setup/tasks/backup" }, nextElementSibling: region,
+    closest: () => null, matches: (sel) => sel === "form[data-async-task-action]",
+  });
+  const hrefs = ["#backup", "/setup/backup/key", "#", "#a b", "//example.com", "/\\example.com", "https://example.com", "javascript:alert(1)"];
+  const fixes = hrefs.map((href) => ({ label: href, href, method: "get" }));
+  const { on } = run({ status: { error: "That folder isn't there.", fixes }, ok: false });
+  on.document.submit({ target: form, preventDefault() {} });
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(region.children.slice(1).map((a) => a.href), ["#backup", "/setup/backup/key"]);
 });
 
 async function nextButton(status, dataset = {}) {

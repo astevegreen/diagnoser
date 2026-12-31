@@ -20,6 +20,7 @@ from diagnoser import events, followups, inventory, issues, medications, paper_d
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE, iter_files
 from diagnoser.serve import dashboard, upkeep
+from diagnoser.serve.banner_links import linked
 
 FEW_RESULTS = 10  # below this many lab results read in for a person, the block says so
 
@@ -136,9 +137,10 @@ def build(state, cfg, profile: str, statuses: dict[str, upkeep.Status], blocked:
     else:
         _health(state, block, root, profile, events_ok)
 
-    if papers := _attempt(state, block, "New papers", lambda: setup_page.unread_papers(
-            cfg, inventory.Inventory.load_or_empty(root / "private" / "inventory.json"), inventory.root_owners(root), tables=False)):
-        block.upkeep.append({"text": f"{papers} new paper{' was' if papers == 1 else 's were'} found and not read yet", "href": "/setup/run/extract"})
+    papers = _attempt(state, block, "New papers", lambda: setup_page.new_papers(
+            cfg, inventory.Inventory.load_or_empty(root / "private" / "inventory.json"), inventory.root_owners(root)))
+    if papers and papers.unread:
+        block.upkeep.append({"text": linked(papers.words), "href": "/setup/run/extract"})
     if waiting := upkeep.summary(statuses)["waiting"]:  # one row: the list itself says what each needs
         pages = "1 page needs you" if waiting == 1 else f"{waiting} pages need you"
         block.upkeep.append({"text": f"{upkeep.LABEL}: {pages}", "href": upkeep.PATH})
@@ -215,7 +217,7 @@ def _health(state, block: Block, root: Path, profile: str, events_ok: bool) -> N
             block.unchecked.append("Medication list: some saved entries were skipped")
         elif events_ok:
             block.checked.append("medication list confirmation")
-            if block.database and not med["reconcile"]:
+            if block.database and med["compared"] and not med["reconcile"]:
                 block.checked.append("medication differences to sort out")
         if n := len(med["papers"]):
             block.later.append({"text": f"{'A paper names' if n == 1 else f'{n} papers name'} medicines you can compare with your list, when you like.",

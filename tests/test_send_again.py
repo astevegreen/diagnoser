@@ -79,7 +79,7 @@ def test_a_paper_whose_answer_couldnt_be_used_is_sent_again_by_its_button_alone(
     assert "Not read: the AI reader's answer couldn't be used" in unescape(page) and MONEY in unescape(page)
     assert "one.pdf" in page and "two.pdf" in page and ">Send these 2 papers again</button>" in page
     assert "extract &lt;" not in page and "Yes, read these papers" not in page and "Nothing new to read" not in page
-    assert "2 new papers were found and not read yet" in papers.client.get("/").text  # and Home leads to it
+    assert "New papers, for everybody: 2 can be read now" in papers.client.get("/").text  # and Home leads to it
     # Looking, and the ordinary button of a page that was open, send nothing.
     r = papers.client.post("/setup/run/extract", data=old_page, headers=POST)
     said = papers.words(r)

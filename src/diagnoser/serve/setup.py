@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import re
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
+from markupsafe import Markup
 
-from diagnoser import backup, cli, date_settle, extract, gates, inventory, keystore, long_texts, review, sending, setup_page, transcribe
+from diagnoser import backup, cli, date_settle, extract, gates, inventory, keystore, long_texts, review, sending, sent_papers, setup_page, transcribe
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.records import AUTHORS
-from diagnoser.serve import refill, tasks
+from diagnoser.serve import banner_links, refill, tasks
 
 _TASK_LABELS = {
     "inventory": ("file", "Scan record folders"),
@@ -52,6 +54,20 @@ def _logs_hint(state) -> str:
     return f"the demo log folder ({state.ctx.logs_dir})" if state.mode == "fixtures" else ("." + "local/logs")
 
 
+_KEY_SAVED = ("gemini_key_saved", "gemini_key_demo")
+
+
+def _beside_the_form(fixes: list[setup_page.FixAction], anchor: str, to: str = f"#{refill.HERE}") -> list[setup_page.FixAction]:
+    """The buttons beside a refusal that leaves its form filled in: the one to the form's section goes to the form on this
+    page, and none opens Setup afresh, which would empty it."""
+    return [replace(f, href=to) if f.href == f"/setup{anchor}" else f for f in fixes if f.href != "/setup"]
+
+
+def _typed_folder(backup_dest: str) -> tuple[str, str, dict] | None:
+    """The backup form as it was sent; None when its box was empty, as there is nothing to keep."""
+    return ("/setup/run/backup", "#backup", {"backup_dest": backup_dest}) if (backup_dest or "").strip() else None
+
+
 def _wants_json(request: Request) -> bool:
     return "application/json" in (request.headers.get("accept") or "").lower()
 
@@ -78,7 +94,13 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         active_section: str | None = None,
         typed: tuple[str, dict[str, str]] | None = None,
         emptying: tuple[str, dict[str, str], dict[str, int]] | None = None,
+        sent: tuple[str, str, dict] | None = None,
     ):
+        """`sent` is a refused form to show filled in again: its address, its section's anchor, and what it held."""
+        if sent is not None:
+            error_fixes = _beside_the_form(error_fixes or [], sent[1])
+            # A link in the reason itself would open Setup afresh too: it goes to the section on this page.
+            error = Markup(re.sub(rf'href="/setup(?:{sent[1]})?"', f'href="{sent[1]}"', banner_links.linked(error)))
         inferred_section = active_section or (setup_page.section_from_fixes(error_fixes) if error_fixes else None)
         model = setup_page.page_model(state, active_section=inferred_section)
         if typed is not None:
@@ -92,7 +114,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             else (setup_page.suggest_notice_fixes(notice[1]) if notice is not None else [])
         )
         headers, enhance_sri = _script_props(request, status)
-        return render(
+        resp = render(
             "setup.html",
             status,
             headers=headers,
@@ -101,9 +123,11 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             notice_fixes=computed_notice_fixes,
             error=error,
             error_fixes=error_fixes or [],
+            papers_after_key=msg in _KEY_SAVED and model["has_gemini_key"] and bool(model["profiles"]),
             nav=build_nav_context(state, request, model.get("cfg")),
             **model,
         )
+        return resp if sent is None else refill.answer(resp, sent[0], sent[2])
 
     def _run_action(
         request: Request,
@@ -112,6 +136,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         action: str = "",
         extra_labels: dict[str, str] | None = None,
         active_section: str | None = None,
+        sent: tuple[str, str, dict] | None = None,
     ):
         cfg = load(state)
         if cfg is None or cfg.data_root is None:
@@ -123,6 +148,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 error="Another setup task is already running. Wait a moment and try again.",
                 error_fixes=setup_page.suggest_fixes("already running", action=action, status_code=409),
                 active_section=active_section,
+                sent=sent,
             )
         try:
             summary = action_fn(state, cfg)
@@ -136,9 +162,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 status_code=403,
                 is_fixtures=(state.mode == "fixtures"),
             )
-            return _page(request, 403, error=plain, error_fixes=fixes, active_section=active_section)
+            return _page(request, 403, error=plain + sent_papers.after(exc), error_fixes=fixes, active_section=active_section, sent=sent)
         except setup_page.NotAllRead as exc:
-            return _page(request, 422, error=setup_page.redact_message(state.ctx, cfg, str(exc), extra_labels=extra_labels),
+            return _page(request, 422, error=setup_page.redact_message(state.ctx, cfg, str(exc), extra_labels=extra_labels) + sent_papers.after(exc),
                          error_fixes=[exc.fix], active_section=active_section)
         except UserError as exc:
             plain, fixes = setup_page.explain_error(
@@ -152,15 +178,16 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             )
             if isinstance(exc, setup_page.PagesOverCeiling):
                 fixes = [setup_page.FixAction("Check this batch's pages", exc.href), *fixes]
-            return _page(request, 422, error=plain, error_fixes=fixes, active_section=active_section)
+            return _page(request, 422, error=plain + sent_papers.after(exc), error_fixes=fixes, active_section=active_section, sent=sent)
         except Exception as exc:
             state.log(exc)
             return _page(
                 request,
                 500,
-                error=f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.",
+                error=f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.{sent_papers.after(exc)}",
                 error_fixes=[setup_page.FixAction("Back to Setup", "/setup")],
                 active_section=active_section,
+                sent=sent,
             )
         finally:
             state.run_lock.release()
@@ -284,7 +311,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 error_fixes=[setup_page.FixAction("Check AI reader key", "/setup#gemini-key")],
                 active_section="gemini_key",
             )
-        return RedirectResponse(f"/setup?msg={msg_code}#gemini-key", status_code=303)
+        return RedirectResponse(f"/setup?msg={msg_code}", status_code=303)  # its top: the message, and the way on
 
     @router.post("/setup/excludes")
     async def setup_excludes(request: Request):
@@ -302,7 +329,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             else:
                 reason = "Exclusions couldn't be saved; try again."
                 fixes = [setup_page.FixAction("Check Skip folders & patterns", "/setup#excludes")]
-            return _page(request, 422, error=reason, error_fixes=fixes, active_section="excludes")
+            return _page(request, 422, error=reason, error_fixes=fixes, active_section="excludes",
+                         sent=("/setup/excludes", "#excludes", {"exclude_folder": folder_values, "custom_excludes": custom_text}))
         return RedirectResponse("/setup?msg=excludes_saved#excludes", status_code=303)
 
     async def _refresh_database(cfg, saved: str) -> None:
@@ -426,7 +454,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             plan = setup_page.extract_plan(cfg, doc_ids, text_as_note=chosen_note, model=transcribe.DEFAULT_MODEL)
             waits = None if preview.total_ready else setup_page.waits_on_inventory(preview)
             if not (preview.total_ready or authors["undecided"] or authors["to_check"] or waits):
-                nothing = setup_page.nothing_new(state.ctx, cfg, preview)
+                nothing = setup_page.nothing_waiting(state.ctx, cfg, preview)
             if preview.refused:
                 again_ids, send_again = setup_page.select_extract_candidates(cfg, file_type=setup_page.SEND_AGAIN)
                 again_plan = setup_page.extract_plan(cfg, again_ids, text_as_note=False, model=transcribe.DEFAULT_MODEL)
@@ -517,6 +545,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             action="backup",
             extra_labels=extra_labels,
             active_section="backup",
+            sent=_typed_folder(backup_dest),
         )
 
     @router.post("/setup/backup/folder")
@@ -532,7 +561,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 state.ctx, cfg, str(exc),
                 extra_labels={cleaned: "backup destination"} if len(cleaned) >= 3 else None, action="backup",
             )
-            return _page(request, 422, error=reason, error_fixes=fixes, active_section="backup")
+            return _page(request, 422, error=reason, error_fixes=fixes, active_section="backup", sent=_typed_folder(backup_dest))
         return _page(request, 200, notice=notice, active_section="backup")
 
     @router.post("/setup/backup/confirm-key")
@@ -870,8 +899,12 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         extra_labels = {cleaned_dest: "backup destination"} if action == "backup" and len(cleaned_dest) >= 3 else None
         redact = lambda text: setup_page.redact_message(state.ctx, cfg, text, extra_labels=extra_labels)
 
+        sent = _typed_folder(backup_dest) if action == "backup" else None
+
         def _err(status_code: int, message: str, fixes: list[setup_page.FixAction] | None = None):
             if wants_json:
+                if sent is not None:  # the page the form is on stays, with the form as it is
+                    fixes = _beside_the_form(fixes or [], sent[1], sent[1])
                 payload: dict[str, object] = {"error": message}
                 if fixes:
                     payload["fixes"] = [{"label": f.label, "href": f.href, "method": f.method} for f in fixes]
@@ -882,6 +915,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 error=message,
                 error_fixes=fixes,
                 active_section={"backup": "backup", "reading-test": "auto_read"}.get(action),
+                sent=sent,
             )
 
         if not state.run_lock.acquire(blocking=False):
@@ -1002,8 +1036,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         def _worker() -> None:
             papers: list[tuple[int, int]] = []
 
-            def _on_progress(done: int, total: int) -> None:
-                tasks.update_progress(state, task.task_id, done, total)
+            def _on_progress(done: int, total: int, read: int = 0) -> None:
+                tasks.update_progress(state, task.task_id, done, total, read)
 
             try:
                 if action == "inventory":
@@ -1049,9 +1083,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                     status_code=403,
                     is_fixtures=(state.mode == "fixtures"),
                 )
-                tasks.finish_task(state, task.task_id, status="failed", error=plain)
+                tasks.finish_task(state, task.task_id, status="failed", error=plain + sent_papers.after(exc))
             except setup_page.NotAllRead as exc:
-                tasks.finish_task(state, task.task_id, status="failed", error=redact(str(exc)),
+                tasks.finish_task(state, task.task_id, status="failed", error=redact(str(exc)) + sent_papers.after(exc),
                                   next_step=(exc.fix.href, exc.fix.label), papers=(exc.read, exc.total))
             except UserError as exc:
                 plain, _fixes = setup_page.explain_error(
@@ -1063,14 +1097,14 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                     status_code=422,
                     is_fixtures=(state.mode == "fixtures"),
                 )
-                tasks.finish_task(state, task.task_id, status="failed", error=plain)
+                tasks.finish_task(state, task.task_id, status="failed", error=plain + sent_papers.after(exc))
             except Exception as exc:
                 state.log(exc)
                 tasks.finish_task(
                     state,
                     task.task_id,
                     status="failed",
-                    error=f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.",
+                    error=f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.{sent_papers.after(exc)}",
                 )
             else:
                 tasks.finish_task(state, task.task_id, status="completed", summary=redact(summary),
