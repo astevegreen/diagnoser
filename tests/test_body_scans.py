@@ -38,7 +38,7 @@ def scans(fx):
     """`scans(rows of one document, rows of another...)` -> the model for pa."""
 
     def make(*docs):
-        for doc_id, rows in zip((A, B), docs):
+        for doc_id, rows in zip((A, B), docs, strict=False):
             _save(fx, doc_id, *rows)
         run_rebuild(fx.ctx, fx.cfg)
         conn = trends.open_cache(fx.ctx.cache_db)

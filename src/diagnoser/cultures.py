@@ -73,7 +73,7 @@ class _Page:
         self.printed, self.words = printed, [[w.text for w in r] for r in printed]
         self.named: list[dict[tuple[str, str], list[float]]] = []  # per row, the organisms it names and where
         same = {key: sum(k[0] == key[0] for k in who) > 1 for key in who}  # two isolates of one organism: the number tells them apart
-        for row, words in zip(printed, self.words):
+        for row, words in zip(printed, self.words, strict=False):
             found = {}
             for key, name in who.items():
                 spans = _spans(words, name)

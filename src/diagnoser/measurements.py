@@ -227,7 +227,7 @@ def split_pressure(row: dict) -> list[dict]:
         rest["ref_text"] = "; ".join(t for t in (row.get("ref_text"), f"flag printed for the pair: {row['flag']}") if t)
     unit = row.get("unit_raw") or _PRESSURE.fullmatch(row["value_raw"]).group(3)
     return [rest | {"name": f"{row['name']}, {half}", "value_raw": v, "value_num": float(v)} | ({"unit_raw": unit} if unit else {})
-            for half, v in zip(HALVES, halves)]
+            for half, v in zip(HALVES, halves, strict=False)]
 
 
 def is_pressure_half(row: dict) -> bool:

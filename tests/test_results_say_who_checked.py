@@ -92,7 +92,7 @@ def _only(fx, *states: str) -> None:
         for table in ("set_range_verdicts", "lab_results", "measurements"):
             conn.execute(f"DELETE FROM {table}")
         conn.execute("DELETE FROM row_keys WHERE tbl IN ('lab_results', 'measurements')")
-        for doc, state in zip((DOC, OTHER), states):
+        for doc, state in zip((DOC, OTHER), states, strict=False):
             conn.execute("INSERT OR IGNORE INTO documents (doc_id, profile_id, source_kind, doc_type, doc_date, pages, authored_by, status, verified_at) "
                          "VALUES (?, ?, 'digital', 'lab_report', ?, 1, 'provider', 'verified', '2026-03-15T10:00:00Z')", (doc, pid, DAY))
             conn.execute("INSERT INTO lab_results (doc_id, page, collected_at, analyte_raw, loinc, value_raw, value_num, unit_raw, value_std, unit_std, "

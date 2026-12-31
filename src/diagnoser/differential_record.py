@@ -372,7 +372,7 @@ def check_exclusions(h: dict, stored: list[dict], rows: list[dict | None], bundl
         claimed[str(r.get("excl_id"))] = _text(r, "because", f"{at}, reopens {n}")
     if set(claimed) - {x["excl_id"] for x in exclusions}:
         raise _refuse(f"{at} reopens something that isn't ruled out")
-    drugs = [d for e, r in zip(stored, rows) if e["direction"] == "for" for d in cited_drugs(e["ref_table"], r, bundle)]
+    drugs = [d for e, r in zip(stored, rows, strict=False) if e["direction"] == "for" for d in cited_drugs(e["ref_table"], r, bundle)]
     reopened, may_match = [], []
     for x in exclusions:
         got = match(h, x, drugs)
@@ -380,7 +380,7 @@ def check_exclusions(h: dict, stored: list[dict], rows: list[dict | None], bundl
             continue
         ruled = dates.local_day(x["stated_at"])  # the event's UTC stamp, as the day it was on here
         newer = [
-            f"{e['ref_table']}/{e['ref_id']}" for e, r in zip(stored, rows)
+            f"{e['ref_table']}/{e['ref_id']}" for e, r in zip(stored, rows, strict=False)
             if e["direction"] == "for" and ruled < (evidence_date(e["ref_table"], r) or "") <= bundle["as_of"]
         ]
         shown = {"excl_id": x["excl_id"], "label": x["match_label"], "reason": x["reason"], "stated_at": x["stated_at"],

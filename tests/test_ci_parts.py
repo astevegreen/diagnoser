@@ -28,8 +28,8 @@ def test_the_option_trims_what_pytest_runs_to_its_part():
     ran = []
     for part in [(1, 3), (2, 3), (3, 3)]:
         left, mine = [], list(items)
-        hook = SimpleNamespace(pytest_deselected=lambda items: left.extend(items))
-        pytest_collection_modifyitems(SimpleNamespace(getoption=lambda name: part, hook=hook), mine)
+        hook = SimpleNamespace(pytest_deselected=lambda items: left.extend(items))  # noqa: B023 - called before the loop moves on
+        pytest_collection_modifyitems(SimpleNamespace(getoption=lambda name: part, hook=hook), mine)  # noqa: B023 - called before the loop moves on
         assert 6 <= len(mine) <= 7 and len(mine) + len(left) == 20
         ran += [item.nodeid for item in mine]
     assert sorted(ran) == sorted(item.nodeid for item in items)

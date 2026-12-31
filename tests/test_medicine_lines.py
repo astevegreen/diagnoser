@@ -28,7 +28,7 @@ def _page(*lines) -> dict[int, list[Word]]:
     """One page: a line is its text, or the texts of its columns. An empty one is a gap."""
     out = []
     for y, line in enumerate(lines):
-        for x, cell in zip(COLUMNS, [line] if isinstance(line, str) else line):
+        for x, cell in zip(COLUMNS, [line] if isinstance(line, str) else line, strict=False):
             for w in cell.split():
                 out.append(Word(w, 1.0, (x, y * 20, x + 5 * len(w), y * 20 + 12)))
                 x += 5 * len(w) + 3
@@ -480,7 +480,7 @@ def test_a_direction_goes_with_the_medicine_printed_under_it(n):
         assert _seen(lines, meds) == ([], [], []), lines
     lines = [x for pair in those for x in pair]
     if n > 1:  # each read one line off
-        shifted = [_med(name.removesuffix(" TAB"), how) for (_h, name), how in zip(those, [*(h for h, _n in those[1:]), None])]
+        shifted = [_med(name.removesuffix(" TAB"), how) for (_h, name), how in zip(those, [*(h for h, _n in those[1:]), None], strict=False)]
         assert _seen(lines, shifted) == ([], [], [1])  # it fits as well as a list with its directions under the names
 
 

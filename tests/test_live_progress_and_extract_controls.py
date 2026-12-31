@@ -14,7 +14,7 @@ import pytest
 from conftest import pressed
 from fastapi.testclient import TestClient
 
-from diagnoser import backup, cli, extract, fixtures, inventory, keystore, setup_page, sources
+from diagnoser import backup, cli, extract, inventory, keystore, setup_page, sources
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve.app import CSP, SCRIPT_CSP, ServeState, _enhance_integrity, create_app
 from diagnoser.serve.tasks import TASK_ID_RE, TaskCancelled

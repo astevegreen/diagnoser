@@ -561,7 +561,7 @@ def test_a_result_with_no_warning_is_one_line_that_says_all_its_boxes_hold(fx):
     said = _lines(page)
     words = {"bone_density": "Bone density", "home": "Home"}  # what the boxes say, not the stored code
     assert len(said) == 3 and "Glucose" in said[0] and "92.0" in said[0]
-    for row, line in zip([*model["labs"], *model["others"][0]["rows"]], said):
+    for row, line in zip([*model["labs"], *model["others"][0]["rows"]], said, strict=False):
         for f, v in row["values"].items():
             assert not v or (review.day_words(v) if f in ("collected_at", "measured_at") else words.get(v, v)) in line, (f, v, line)
     assert _Page(page).form["lab-0-value_raw"] == "92.0"  # its boxes are there, closed, and are posted

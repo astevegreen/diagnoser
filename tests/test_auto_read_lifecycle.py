@@ -22,7 +22,6 @@ from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
 from diagnoser.pdflib import pymupdf
 from diagnoser.scrub import Scrubber
-from diagnoser.transcribe import FakeTranscriber
 
 
 def _write_json(path: Path, data: dict) -> None:

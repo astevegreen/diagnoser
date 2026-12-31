@@ -49,7 +49,7 @@ import re
 import sqlite3
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date
 from pathlib import Path
 
 from diagnoser import allergy_words, docname, events, rowkey, sent_papers, set_ranges

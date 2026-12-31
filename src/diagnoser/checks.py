@@ -287,7 +287,7 @@ def _prints_unit(words: list[str]) -> bool:
     """Whether a unit is printed among `words`, those after a test's name. After the first result, any other word may start
     the name of another test on the same line, one the reading may have missed, so nothing past it is looked at."""
     result = False
-    for w, after in zip(words, [*words[1:], ""]):
+    for w, after in zip(words, [*words[1:], ""], strict=False):
         bare = re.sub(r"[()\[\]*:]", "", w)
         if bare not in _NO_UNIT and (_unit_spots([w])[0] or _norm(bare + after) == "mmhg"):
             return True

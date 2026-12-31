@@ -8,15 +8,13 @@ import re
 from html import unescape
 from pathlib import Path
 
-import pytest
 from conftest import confirm_settings
 from fastapi.responses import PlainTextResponse
 from fastapi.testclient import TestClient
 
-from diagnoser import events, issues, medications, rebuild, regimen
+from diagnoser import issues, medications, rebuild
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import scan, sha256_file, write as write_inventory
-from diagnoser.serve import app as app_module
 from diagnoser.serve.app import CSP, SCRIPT_CSP, ServeState, _enhance_integrity, create_app
 
 PORT = 8781

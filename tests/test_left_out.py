@@ -32,7 +32,7 @@ def _page(*lines) -> dict[int, list[Word]]:
     """One page: a line is its text, or the texts of its columns."""
     out = []
     for y, line in enumerate(lines):
-        for x, cell in zip(COLUMNS, [line] if isinstance(line, str) else line):
+        for x, cell in zip(COLUMNS, [line] if isinstance(line, str) else line, strict=False):
             for w in cell.split():
                 out.append(Word(w, 1.0, (x, y * 20, x + 5 * len(w), y * 20 + 12)))
                 x += 5 * len(w) + 3
@@ -243,7 +243,7 @@ class Report:
             page = doc.new_page(width=612, height=792)
             rows = [("Synth Lab",), ("Collected: 2025-03-14",), *printed, *((line,) for line in extra)]
             for y, row in enumerate(rows):
-                for x, text in zip(COLUMNS, row):
+                for x, text in zip(COLUMNS, row, strict=False):
                     page.insert_text((x, 60 + 22 * y), text, fontsize=10)
             doc.save(self.path)
         inventory.write(self.fx.cfg, inventory.scan(self.fx.cfg).inventory)

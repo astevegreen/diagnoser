@@ -16,7 +16,7 @@ from diagnoser.transcribe import FakeTranscriber
 from playtest import desk, doctors, needs, practice, regulars, run, signals, tester
 from playtest.people import PEOPLE, age, called, system_prompt, visit_prompt
 from playtest.marks import marks_on, pointing_at
-from playtest.records import PAPERS, printed_day, sheets
+from playtest.records import PAPERS, sheets
 from playtest.world import PRACTICE_KEY, World, arrive, build
 
 REPO = Path(__file__).resolve().parents[1]
@@ -304,7 +304,7 @@ def test_the_app_marks_planted_mistakes_and_the_report_reads_its_marks(tmp_path,
         with open(tmp_path / f"visit-{last}" / "marks.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"step": 1, "doc": doc, "marks": marks}) + "\n")
         of_medicines = [c for c in checks if c.get("table") == "med_mentions"]
-        for what, test, printed, read_as in signals._slips(paper, day):
+        for what, test, _printed, _read_as in signals._slips(paper, day):
             seen.append((paper.file_name, what, test))
             said = pointing_at(what, test, marks)
             mine = {kind for name, kind in found if what == "date" or name == test}
@@ -548,7 +548,7 @@ def test_a_medicine_read_wrongly_is_followed(tmp_path):
     folder.mkdir(parents=True)
 
     def outcome(*rows):
-        rows = [dict(zip(("name_raw", "sig_raw", "context"), r)) for r in rows]
+        rows = [dict(zip(("name_raw", "sig_raw", "context"), r, strict=False)) for r in rows]
         (folder / f"{world.notes()['papers']['ottoline_change']['sha'][:16]}.json").write_text(json.dumps({"med_mentions": rows}), encoding="utf-8")
         return {m["what"]: m["result"] for m in signals.misreads(world, 2) if m["paper"] == PAPERS["ottoline_change"].file_name}
 

@@ -16,7 +16,7 @@ def _num(name="FEV1", value="3.10", unit="L", day="2024-04-22", kind="lung_test"
 
 
 def _model(fx, *docs):
-    for doc_id, rows in zip((ONE, TWO, THREE), docs):
+    for doc_id, rows in zip((ONE, TWO, THREE), docs, strict=False):
         _save(fx, doc_id, doc_type="other", measurements=rows)
     run_rebuild(fx.ctx, fx.cfg)
     conn = trends.open_cache(fx.ctx.cache_db)

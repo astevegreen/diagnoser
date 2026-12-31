@@ -272,7 +272,7 @@ def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[d
     for ev in evs:
         ev.setdefault("save_id", save_id)
     batch = [*evs, *after]
-    for ev, ts in zip(batch, _stamps(root, profile, len(batch))):
+    for ev, ts in zip(batch, _stamps(root, profile, len(batch)), strict=False):
         ev["ts"] = ts
         if ev["kind"] in (regimen.CHANGED, regimen.STOPPED):
             ev["local_date"] = local_day(ts)  # so that every computer reads it as saved on the same day (`regimen.no_later`)

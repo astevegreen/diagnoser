@@ -66,7 +66,7 @@ from diagnoser.checks import (_DATE, EVENTS, Check, _bare, _has_phrase, _join_sp
                               check_event_rows, check_family_line, check_family_rows, check_flags,
                               check_homes, check_measurement_flags, check_skin_allergies, parse_range, same_result, signed_number, to_number)
 from diagnoser.errors import UserError
-from diagnoser.scrub import DETECTORS, MASK, _is_name, capitalised, cover, edges, fold, in_views, load_identities, mask_spans, masked_by, may_start, name_parts, one_of_terms
+from diagnoser.scrub import DETECTORS, _is_name, capitalised, cover, edges, fold, in_views, load_identities, mask_spans, masked_by, may_start, name_parts, one_of_terms
 from diagnoser.textfile import decode, normalize
 
 CONVERTER_VERSION = "text-1"  # of Markdown and plain text; doclines.VERSIONS has the others
@@ -376,7 +376,7 @@ class Masker:
         Nothing else is matched across lines: a run of values down a column could read as a listed number."""
         lines = [unicodedata.normalize("NFC", line) for line in lines]
         spans = [self._spans(line) for line in lines]
-        for n, (line, after) in enumerate(zip(lines, lines[1:])):
+        for n, (line, after) in enumerate(zip(lines, lines[1:], strict=False)):
             head, tail = line.rstrip(), after.lstrip()
             if not (_CUT_WORD.search(head) and tail[:1].isalpha()):
                 continue
@@ -397,7 +397,7 @@ class Masker:
                     first, last = max(start - starts[n], 0), min(end - starts[n], len(lines[n]))
                     if first < last:
                         spans[n].append((first, last))
-        return [cover(line, sorted(found)) for line, found in zip(lines, spans)]
+        return [cover(line, sorted(found)) for line, found in zip(lines, spans, strict=False)]
 
 
 def numbered(lines: list[str]) -> str:

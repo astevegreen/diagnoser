@@ -871,8 +871,10 @@ def _read_archive(archive: Path, identity, sink=None, tick=None) -> dict:
     """
     import pyrage
 
-    foreign = lambda text: ArchiveRefused(text, "foreign")
-    damaged = lambda text: ArchiveRefused(text, "damaged")
+    def foreign(text):
+        return ArchiveRefused(text, "foreign")
+    def damaged(text):
+        return ArchiveRefused(text, "damaged")
 
     try:
         src = open(archive, "rb")

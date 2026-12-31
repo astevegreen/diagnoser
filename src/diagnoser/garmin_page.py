@@ -166,7 +166,7 @@ def colours(rows: list[dict]) -> dict[str, str]:
     time: dict[str, float] = {}
     for w in rows:
         time[w["activity_type"]] = time.get(w["activity_type"], 0) + (w["duration_s"] or 0)
-    return dict(zip(sorted(time, key=lambda t: (-time[t], t)), _COLOURS))
+    return dict(zip(sorted(time, key=lambda t: (-time[t], t)), _COLOURS, strict=False))
 
 
 def _with_gaps(days: dict[str, float]) -> tuple[list[str], list[float | None]]:
@@ -200,7 +200,8 @@ def chart_html(conn: sqlite3.Connection, profile: str, theme: str = "", text: st
 
     rows, by_metric = weekly(conn, profile), daily(conn, profile)
     own = colours(rows)
-    chart_name = lambda key: trends.plain(type_name(key))  # Plotly reads a few tags in names and hover text
+    def chart_name(key):
+        return trends.plain(type_name(key))  # Plotly reads a few tags in names and hover text
     panels = []  # (title, traces)
 
     def mid(w: dict) -> str:

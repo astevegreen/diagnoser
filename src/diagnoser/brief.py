@@ -247,7 +247,7 @@ def _has_table(conn: sqlite3.Connection, name: str) -> bool:
 def _rows(conn: sqlite3.Connection, sql: str, args: tuple = ()) -> list[dict]:
     cur = conn.execute(sql, args)
     names = [d[0] for d in cur.description]
-    return [dict(zip(names, r)) for r in cur.fetchall()]
+    return [dict(zip(names, r, strict=False)) for r in cur.fetchall()]
 
 
 def _has_column(conn: sqlite3.Connection, table: str, name: str) -> bool:
@@ -1468,13 +1468,13 @@ def tabular_pages(label: str, doc_id: str, rows: list[dict], runs: list[list[int
     cited_rows = [r for r in rows if any(a <= (r.get("line") or 0) <= b for a, b in runs)]
     widths = (4, 20, 10, 8, 13, 4, 10)
     heads = ("Line", "Test", "Value", "Unit", "Range", "Flag", "Collected")
-    body: list[str] = ["  ".join(h.ljust(w) for h, w in zip(heads, widths)).rstrip()]
+    body: list[str] = ["  ".join(h.ljust(w) for h, w in zip(heads, widths, strict=False)).rstrip()]
     body.append("-" * len(body[0]))
     for r in cited_rows:
         cells = [str(r.get("line", "")).rjust(4), *(str(r.get(k) or "") for k in ("analyte_raw", "value_raw", "unit_raw", "ref_text", "flag")),
                  str(r.get("collected_at") or "")[:10]]
-        for parts in zip_longest(*(textwrap.wrap(c, w, drop_whitespace=i > 0) or [""] for i, (c, w) in enumerate(zip(cells, widths))), fillvalue=""):
-            body.append("  ".join(p.ljust(w) for p, w in zip(parts, widths)).rstrip())
+        for parts in zip_longest(*(textwrap.wrap(c, w, drop_whitespace=i > 0) or [""] for i, (c, w) in enumerate(zip(cells, widths, strict=False))), fillvalue=""):
+            body.append("  ".join(p.ljust(w) for p, w in zip(parts, widths, strict=False)).rstrip())
     stamp = f"{label}  {doc_id} lines {_runs_label(runs)}"
     per = _TEXT_LINES - 2
     return ["\n".join([stamp, "", *body[k:k + per]]) for k in range(0, max(len(body), 1), per)]

@@ -101,7 +101,7 @@ def test_the_copied_lines_of_a_lab_table_are_whole():
     assert all(len(x) <= brief._TEXT_WIDTH for x in lines)
     starts = [lines[2].index(h) for h in ("Test", "Value", "Unit", "Range", "Flag", "Collected")] + [None]
     first, last = 4, next(i for i, x in enumerate(lines) if x.startswith("  13"))
-    cells = ["".join(x[a:b] for x in lines[first:last]) for a, b in zip(starts, starts[1:])]
+    cells = ["".join(x[a:b] for x in lines[first:last]) for a, b in zip(starts, starts[1:], strict=False)]
     assert ["".join(x.split()) for x in cells] == ["".join(str(row[k]).split()) for k in ("analyte_raw", "value_raw", "unit_raw", "ref_text", "flag", "collected_at")]
     assert lines[last].split() == ["13", "Zindle", "7", "U/L", "<9", "2025-05-01"]
 

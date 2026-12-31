@@ -1,6 +1,5 @@
 """A refused form comes back with what was typed still in it, and a quick note's "saved" is where the eye is, on synthetic data only."""
 
-import re
 from datetime import date, timedelta
 from html import unescape
 from html.parser import HTMLParser

@@ -251,7 +251,7 @@ def _pair(entries: list[tuple[int, dict, list[dict]]], rows: list[dict], kept: l
         for hash_, found in want.items():
             if len(found) != len(free[hash_]):
                 continue  # nobody can say whose line it is
-            for (entry, row), p in zip(found, free[hash_]):
+            for (entry, row), p in zip(found, free[hash_], strict=False):
                 out.rows[entry], out.origin[entry] = start[p], row
                 del left[entry]
             free[hash_] = []
@@ -269,7 +269,7 @@ def _pair(entries: list[tuple[int, dict, list[dict]]], rows: list[dict], kept: l
         for name, lines in plain.items():
             found = [entry for entry in left if name in names[entry]]
             if len(found) == len(lines) and not any(len(names[entry] & plain.keys()) > 1 for entry in found):
-                same |= zip(found, lines)
+                same |= zip(found, lines, strict=False)
         order = [n for _entry, n in sorted((out.rows | same).items()) if n is not None]
         if order == sorted(order):  # an importer writes its lines in the file's order, and nothing moves them since
             out.rows |= same
@@ -523,7 +523,7 @@ def apply(conn: sqlite3.Connection, root: Path) -> None:
             now, more = imp.replaced()
             if len(ids) != len(now):  # a document another computer changed a moment ago: the next rebuild has it
                 continue
-            for row_id, n in zip(ids, sorted(now)):
+            for row_id, n in zip(ids, sorted(now), strict=False):
                 conn.execute("UPDATE allergies SET substance = ?, reaction = ?, severity = ?, certainty = ?, rxcui = ? WHERE id = ?",
                              (*(now[n].get(k) for k in _WORDS), row_id))
             conn.executemany("INSERT INTO allergies (profile_id, doc_id, substance, reaction, severity, certainty, rxcui, basis) VALUES (?, ?, ?, ?, ?, ?, ?, 'clinician')",

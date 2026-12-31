@@ -344,7 +344,7 @@ def test_a_text_comes_back_with_all_its_parts_or_not_at_all(two_parts):
 
 
 def _lines(*doses):
-    return [{"page": 1, "name_raw": name, "dose_raw": dose, "context": "med_list"} for name, dose in zip(("Metformin", "Lisinopril"), doses)]
+    return [{"page": 1, "name_raw": name, "dose_raw": dose, "context": "med_list"} for name, dose in zip(("Metformin", "Lisinopril"), doses, strict=False)]
 
 
 @pytest.fixture
@@ -405,7 +405,7 @@ def test_two_presses_at_once_go_one_after_the_other(paper, monkeypatch):
     root, doc = paper.data_root, paper.doc
     files, inside, most, said = _bytes(paper), [], [], []
     for name in ("_copies", "read"):
-        def slow(*a, _real=getattr(not_mine, name), **k):
+        def slow(*a, _real=getattr(not_mine, name), **k):  # noqa: B008 - keeps each real function as it was before the patch
             inside.append(threading.get_ident())
             most.append(len(set(inside)))
             time.sleep(0.01)

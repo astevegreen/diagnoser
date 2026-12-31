@@ -340,7 +340,7 @@ def _rows(conn: sqlite3.Connection, sql: str, args: tuple, table: str | None = N
     names = [d[0] for d in cur.description]
     out = []
     for r in cur.fetchall():
-        d = {k: v for k, v in zip(names, tuple(r)) if v is not None}
+        d = {k: v for k, v in zip(names, tuple(r), strict=False) if v is not None}
         if table:
             d = {"ref": f"{table}/{d.pop(key) if key == 'id' else d[key]}"} | d
         out.append(d)

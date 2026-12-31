@@ -111,7 +111,7 @@ def _replaces(gone: list[str], old: Entry, new: Entry, fresh: set[str]) -> dict[
 
     kept = {d for d, _, _ in old.parts} & {d for d, _, _ in new.parts}
     before, now = runs(old, set(gone), kept), runs(new, fresh, kept)
-    return {n: o for left, olds in before.items() for n, o in zip(now.get(left, []), olds)}
+    return {n: o for left, olds in before.items() for n, o in zip(now.get(left, []), olds, strict=False)}
 
 
 def settle(cfg, rep, entries: dict[str, Entry], old: Inventory, new_ids: set[str], excluded: Callable[[tuple[str, str]], bool],

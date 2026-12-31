@@ -36,7 +36,7 @@ def _shipped() -> set[str]:
     files = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z"], check=True, capture_output=True).stdout
     said = subprocess.run(["git", "-C", str(REPO), "check-attr", "-z", "--stdin", "export-ignore"], input=files, check=True, capture_output=True).stdout
     parts = said.decode("utf-8").split("\0")
-    held = {path for path, _attr, value in zip(parts[::3], parts[1::3], parts[2::3]) if value == "set"}
+    held = {path for path, _attr, value in zip(parts[::3], parts[1::3], parts[2::3], strict=False) if value == "set"}
     return {f for f in files.decode("utf-8").split("\0") if f and f not in held}
 
 

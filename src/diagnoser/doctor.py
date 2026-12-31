@@ -81,7 +81,8 @@ def _git_names(repo: Path) -> tuple[list[str], list[str]] | None:
         ).stdout
     except (OSError, subprocess.CalledProcessError):
         return None
-    split = lambda b: sorted({p for p in b.decode("utf-8", "replace").replace("\n", "\0").split("\0") if p})
+    def split(b):
+        return sorted({p for p in b.decode("utf-8", "replace").replace("\n", "\0").split("\0") if p})
     return split(tracked), split(hist)
 
 

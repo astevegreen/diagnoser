@@ -13,7 +13,7 @@ from markupsafe import escape
 from diagnoser import backup, events, inventory, issues, medications, rebuild, regimen, safety_rules
 from diagnoser.errors import UserError
 from diagnoser.fixtures import demo_fixtures, stage_review_demo, write_demo_history
-from diagnoser.fixtures_tracking import ISSUE as DEMO_ISSUE, write_demo_tracking
+from diagnoser.fixtures_tracking import ISSUE as DEMO_ISSUE
 from diagnoser.layout import check_layout
 from diagnoser.serve import dashboard
 from diagnoser.serve.app import CSP, ServeState, create_app
@@ -714,7 +714,7 @@ def test_an_empty_confirmation_is_refused_when_the_page_didnt_show_a_current_ite
     root = fx.data_root
     _, c = _client(fx)
     medications.act(root, "pa", {"action": "add", "name": "SynthVitamin", "item_kind": "vitamin", "date": "2026-01-10"}, "desktop")
-    item_id = next(iter(medications.load(root, "pa").items))
+    next(iter(medications.load(root, "pa").items))
     r = c.post("/medications/pa", data={"action": "confirm", "return_to": "home"}, headers=POST)
     assert r.status_code == 422 and "confirm it again" in r.text
     assert medications.load(root, "pa").confirmed.get("pa") is None

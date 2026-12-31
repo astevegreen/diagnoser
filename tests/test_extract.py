@@ -1215,7 +1215,7 @@ def test_a_stop_counts_only_the_documents_it_would_have_read(efx):
 def _us_panel(**labs_extra):
     rows = [
         {**r, "collected_at": when}
-        for r, when in zip(PANEL, ["03/14/2025", "3-14-2025 08:15", "03.14.2025 8:15 PM", "14/03/2025", "20250314"])
+        for r, when in zip(PANEL, ["03/14/2025", "3-14-2025 08:15", "03.14.2025 8:15 PM", "14/03/2025", "20250314"], strict=False)
     ]
     return _reply(rows, doc_date="03/14/2025", follow_ups=[{"page": 1, "text": "repeat", "due_by": "09/12/2025"}], **labs_extra)
 
@@ -1257,7 +1257,7 @@ def test_a_date_verify_would_refuse_is_marked_on_the_screen_until_it_is_fixed(ef
     _unverify(efx)
     doc = _doc_id(efx, "letterhead")
     reply = _reply(
-        [{**r, "collected_at": w} for r, w in zip(PANEL, ["03/14/25", "2025/03/14", "14/03/2025", "14/03/25", "2025-03-14T08:15"])],
+        [{**r, "collected_at": w} for r, w in zip(PANEL, ["03/14/25", "2025/03/14", "14/03/2025", "14/03/25", "2025-03-14T08:15"], strict=False)],
         doc_date="31.12.2024", follow_ups=[{"page": 1, "text": "repeat", "due_by": w} for w in ("09/12/27", "2027/09/12")],
     )
     extract.run_extract(efx.cfg, _fake(efx, {"letterhead": reply}), [doc])

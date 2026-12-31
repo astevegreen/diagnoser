@@ -48,7 +48,7 @@ def _written(module, tree: ast.AST) -> set[str]:
         if isinstance(node, ast.Call) and node.args and ast.unparse(node.func).endswith("events.new"):
             found.update(_strings_in(node.args[0], module))
         elif isinstance(node, ast.Dict):
-            fields = {k.value: v for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant)}
+            fields = {k.value: v for k, v in zip(node.keys, node.values, strict=False) if isinstance(k, ast.Constant)}
             if {"id", "ts", "kind"} <= set(fields):
                 found.update(_strings_in(fields["kind"], module))
     return found

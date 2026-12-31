@@ -86,7 +86,8 @@ def backup_router(state, render, load) -> APIRouter:
     def _said(cfg, exc: Exception) -> str:
         return setup_page.redact_message(state.ctx, cfg, page_restore.plain(exc) if isinstance(exc, UserError) else str(exc))
 
-    no_config = lambda: RedirectResponse("/setup?msg=noconfig", status_code=303)
+    def no_config():
+        return RedirectResponse("/setup?msg=noconfig", status_code=303)
 
     # ---- the backup key ---------------------------------------------------------------
 
@@ -228,7 +229,8 @@ def backup_router(state, render, load) -> APIRouter:
         form = await _form(request)
         folder, name = page_restore.typed_path(form.get("folder", "")), form.get("archive", "")
         archives = page_restore.find_archives(folder) if folder is not None else []
-        again = lambda status, error: _restore_page(request, cfg, status, where=form.get("folder", ""), archives=archives or None, error=error)
+        def again(status, error):
+            return _restore_page(request, cfg, status, where=form.get("folder", ""), archives=archives or None, error=error)
         archive = next((a for a in archives if a.name == name), None)
         if archive is None:
             return again(422, "Choose which backup to open.")
@@ -291,8 +293,9 @@ def backup_router(state, render, load) -> APIRouter:
             return _restore_page(request, cfg, 422, error="That backup isn't open any more, so nothing was changed. Open it again.")
         set_aside, papers = form.get("existing") == "aside", form.get("papers", "")
         typed = form.get("papers_folder", "")
-        again = lambda status, error: _review_page(
-            request, cfg, opened, status, error=error, set_aside=set_aside, take_papers=papers == "bring", papers_folder=typed)
+        def again(status, error):
+            return _review_page(
+                    request, cfg, opened, status, error=error, set_aside=set_aside, take_papers=papers == "bring", papers_folder=typed)
         raw_to = page_restore.typed_path(typed) if papers == "bring" else None
         try:
             has_records = bool(page_restore.records_in(cfg.data_root))

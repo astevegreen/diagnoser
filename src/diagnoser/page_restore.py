@@ -212,7 +212,7 @@ def holds_papers(folder: Path) -> bool:
         return True
 
 
-def _deny(ctx: Context, add: list[Path], drop: list[Path] = []) -> None:
+def _deny(ctx: Context, add: list[Path], drop: list[Path] | tuple[Path, ...] = ()) -> None:
     """Keep agents out of `add`, and forget those of `drop` that are gone. The deny rules in the agents' own settings are
     written again only where the owner has applied them (`diagnoser guard --apply`)."""
     from diagnoser.guard import rules

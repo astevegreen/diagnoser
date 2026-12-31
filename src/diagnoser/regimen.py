@@ -414,7 +414,7 @@ class Log:
         trial.items = {k: dict(v, renames=[dict(r) for r in v.get("renames", ())]) for k, v in self.items.items()}
         trial.name_fixes = dict(self.name_fixes)
         trial.periods = [dict(p) for p in self.periods]
-        same = {id(p): q for p, q in zip(self.periods, trial.periods)}
+        same = {id(p): q for p, q in zip(self.periods, trial.periods, strict=False)}
         trial.open = {k: same.get(id(v)) or dict(v) for k, v in self.open.items()}
         trial.confirmed, trial.entries = dict(self.confirmed), {k: list(v) for k, v in self.entries.items()}
         trial.withdrawn, trial.undone, trial.logged = set(self.withdrawn), set(self.undone), self.logged
@@ -448,7 +448,7 @@ class Log:
         courses: dict[object, list[dict]] = {}
         for p in self.periods:
             courses.setdefault(p.get("course"), []).append(p)
-        spans = {id(p): span for mine in courses.values() for p, span in zip(mine, _spans(mine, today, by_saved=by_saved))}
+        spans = {id(p): span for mine in courses.values() for p, span in zip(mine, _spans(mine, today, by_saved=by_saved), strict=False)}
         return [(p["n"], _cut(p, self.plans.get(p.get("course"), ()), spans[id(p)])) for p in self.periods]
 
     def last_taken(self, item_id: str, today: str, course: object) -> dict | None:
@@ -458,7 +458,7 @@ class Log:
         mine = [p for p in self.periods if p["item_id"] == item_id]
         while mine and mine[-1]["course"] != course:
             mine.pop()
-        for at, (p, (s_lo, _s_hi, _e_lo, e_hi)) in reversed(list(enumerate(zip(mine, _spans(mine, today))))):
+        for at, (p, (s_lo, _s_hi, _e_lo, e_hi)) in reversed(list(enumerate(zip(mine, _spans(mine, today), strict=False)))):
             ranges = [(a, next_day(b)) for a, b in self.plans.get(p["course"], ())] or [(_MIN, _MAX)]
             if any(max(s_lo, a) < min(e_hi, c, next_day(today)) for a, c in ranges):
                 return p
@@ -524,7 +524,7 @@ class Log:
         if plan and today >= next_day(plan[-1][1]):
             return ("ended", None) if period["stop_precision"] is None else (None, None)  # a stopped course's plan ended first
         course = _mark_later_changes([dict(p) for p in self.periods if p["item_id"] == item_id and p.get("course") == period.get("course")])
-        pieces = [x for p, span in zip(course, _spans(course)) for x in _cut(p, plan, span)] if plan else course
+        pieces = [x for p, span in zip(course, _spans(course), strict=False) for x in _cut(p, plan, span)] if plan else course
         now = [x for x in pieces if current(x, today)]
         for x in pieces:
             x.pop("from_its_day", None)  # only `current` needs it: hand back the period as logged
@@ -839,8 +839,8 @@ def _spans(mine: list[dict], today: str | None = None, *, by_saved: bool = True)
     dates = [bounds(p[f"{end}_date"], p[f"{end}_precision"]) if p[f"{end}_precision"] else (_MAX, _MAX) for p in mine for end in ("start", "stop")]
     if by_saved:
         latest = [by for p in mine for by in (None, p.get("stop_by"))]
-        if all(by is None or lo <= by for (lo, _hi), by in zip(dates, latest)):
-            dates = [(lo, min(hi, by or hi)) for (lo, hi), by in zip(dates, latest)]
+        if all(by is None or lo <= by for (lo, _hi), by in zip(dates, latest, strict=False)):
+            dates = [(lo, min(hi, by or hi)) for (lo, hi), by in zip(dates, latest, strict=False)]
     if today is not None:
         dates = [(lo, min(hi, today) if lo <= today else hi) for lo, hi in dates]
     lows, highs = [lo for lo, _hi in dates], [hi for _lo, hi in dates]
@@ -848,7 +848,7 @@ def _spans(mine: list[dict], today: str | None = None, *, by_saved: bool = True)
         lows[n] = max(lows[n], lows[n - 1])
     for n in reversed(range(len(dates) - 1)):
         highs[n] = min(highs[n], highs[n + 1])
-    if any(lo > hi for lo, hi in zip(lows, highs)):
+    if any(lo > hi for lo, hi in zip(lows, highs, strict=False)):
         lows, highs = [lo for lo, _hi in dates], [hi for _lo, hi in dates]
     return [(lows[n], highs[n], lows[n + 1], highs[n + 1]) for n in range(0, len(dates), 2)]
 

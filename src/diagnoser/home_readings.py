@@ -192,7 +192,7 @@ def rows(log: Log) -> list[dict]:
     """The readings as `measurements` rows for `vital_signs`, a blood pressure as its two halves, as a document's is."""
     out = []
     for r in log.readings.values():
-        for (label, _names), v in zip(r.sign.parts, r.values):
+        for (label, _names), v in zip(r.sign.parts, r.values, strict=False):
             out.append({
                 "id": None, "doc_id": "", "name": f"{r.sign.label}, {label.lower()}" if label else r.sign.label, "section": None, "site": r.site, "method": r.device,
                 "measured_at": r.taken_at, "comparator": None, "value_raw": v, "value_num": float(v), "value_text": None, "unit_raw": r.unit, "ref_low": None,

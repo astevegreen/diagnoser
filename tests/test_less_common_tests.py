@@ -29,7 +29,7 @@ def _read(name, value, unit=None, *, kind=SKIN, section=None, method=None, **mor
 
 
 def _model(fx, *docs):
-    for doc_id, rows in zip((ONE, TWO), docs):
+    for doc_id, rows in zip((ONE, TWO), docs, strict=False):
         _save(fx, doc_id, doc_type="other", measurements=rows)
     run_rebuild(fx.ctx, fx.cfg)
     conn = trends.open_cache(fx.ctx.cache_db)
@@ -99,7 +99,7 @@ def test_a_skin_size_and_a_blood_ige_of_one_allergen_are_two_results():
     (None, ("Allergy skin test, cat", "5", "mm"), "belongs_in_measurements"), (None, ("Scratch test cat", "2+", None), "belongs_in_measurements"), (None, ("PPD skin test", "0", "mm"), None),
 ])
 def test_a_result_in_the_wrong_list_is_marked(measured, lab, found):
-    labs = [dict(zip(("analyte", "value", "unit"), lab))] if lab else []
+    labs = [dict(zip(("analyte", "value", "unit"), lab, strict=False))] if lab else []
     assert [k for _t, _i, k in check_homes([measured] if measured else [], labs)] == ([found] if found else [])
 
 

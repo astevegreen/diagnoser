@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import brief, evidence, followups, normalize, possibilities, rebuild, rowkey, trends, trust
+from diagnoser import brief, evidence, followups, possibilities, rebuild, rowkey, trends, trust
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
 from diagnoser.serve.app import ServeState, create_app

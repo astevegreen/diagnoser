@@ -922,7 +922,7 @@ def reply(paper: Paper, person: Person, day: date) -> dict:
             if kind == "extra dose":
                 continue
             read = (instead if kind == "strength" else n, instead if kind == "time" else s, "started" if kind == "start" else c)
-            out["med_mentions"].append({"page": page_of(n)} | dict(zip(("name_raw", "sig_raw", "context"), read)) | _dose(read[0]))
+            out["med_mentions"].append({"page": page_of(n)} | dict(zip(("name_raw", "sig_raw", "context"), read, strict=False)) | _dose(read[0]))
     return out
 
 
@@ -945,7 +945,7 @@ def draw(path: Path, pages: list[list[str | tuple[str, ...]]], scan: bool, crook
             page.insert_text((60, 72), lines_, fontsize=12, lineheight=1.5)
             continue
         for n, x in enumerate(lines_):
-            for at, cell in zip(_COLUMNS, (x,) if isinstance(x, str) else x):
+            for at, cell in zip(_COLUMNS, (x,) if isinstance(x, str) else x, strict=False):
                 page.insert_text((at, 72 + 18 * n), cell, fontsize=12 if isinstance(x, str) else 10)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.suffix in (".jpg", ".heic"):

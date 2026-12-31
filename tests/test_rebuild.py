@@ -1,11 +1,14 @@
 """`diagnoser rebuild`: deterministic and offline (PLAN §4.4, §7 Rebuild)."""
 
+import json
 import socket
+import sqlite3
 
 import pytest
 
 from diagnoser.errors import UserError
 from diagnoser.rebuild import dump_hash, run_rebuild
+from diagnoser.records import RECORD_COLUMNS
 
 
 @pytest.fixture
@@ -68,11 +71,6 @@ def test_cli_rebuild_prints_counts(fx, run):
 
 
 # ---- the §5.1 record tables (records.py) -------------------------------------------
-
-import json
-import sqlite3
-
-from diagnoser.records import RECORD_COLUMNS
 
 
 def _rows(db, sql):

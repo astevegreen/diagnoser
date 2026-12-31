@@ -10,7 +10,7 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import dates, events, extract, inventory, issues, medications, rebuild, regimen, review, setup_page
+from diagnoser import dates, extract, inventory, issues, medications, rebuild, review
 from diagnoser.inventory import sha256_file
 from diagnoser.serve.app import ServeState, create_app
 from diagnoser.transcribe import FakeTranscriber
@@ -102,7 +102,8 @@ def test_detect_doc_date_skips_dob_and_scrubbed_and_invalid():
     assert dates.detect_doc_date("adobe_20250314.pdf", []) == "2025-03-14"
     assert dates.detect_doc_date("newborn_20250314.pdf", []) == "2025-03-14"
     # Scrubber prevents masked identifier/DOB from becoming doc_date
-    scrub = lambda s: s.replace("20250314", "[redacted]").replace("1985-07-04", "[redacted]")
+    def scrub(s):
+        return s.replace("20250314", "[redacted]").replace("1985-07-04", "[redacted]")
     assert dates.detect_doc_date("20250314_note.md", ["Header 1985-07-04"], scrub=scrub) is None
 
 

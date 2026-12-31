@@ -89,7 +89,7 @@ from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
 from diagnoser.inventory import PERSONAL, Inventory, is_marker, read_original
 from diagnoser.layout import DOC_ID, PROFILE, is_junk
-from diagnoser.pages import DIGITAL, IMAGE, LINE_KINDS, TABULAR, TEXT
+from diagnoser.pages import IMAGE, LINE_KINDS, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text
 from diagnoser.place import place
 from diagnoser.records import AUTHORED_KINDS, AUTHORS, HAPPENED, check_document
@@ -1395,7 +1395,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         return out
 
     labs = rows("lab_results", "lab", LAB_FIELDS)
-    for lab, staged in zip(labs, staging["record"].get("lab_results", [])):
+    for lab, staged in zip(labs, staging["record"].get("lab_results", []), strict=False):
         offered = rec["lab_results"][lab["i"]].get("collected_at")
         lab["date_from_doc"] = bool(offered) and not staged.get("collected_at") and lab["values"]["collected_at"] == offered
     others = [
@@ -1404,7 +1404,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     ]
     for group in others:
         if field := _DATED.get(group["table"]):
-            for row, staged in zip(group["rows"], staging["record"][group["table"]]):
+            for row, staged in zip(group["rows"], staging["record"][group["table"]], strict=False):
                 offered = rec[group["table"]][row["i"]].get(field)
                 row["date_from_doc"] = bool(offered) and not staged.get(field) and row["values"][field] == offered
     reading = open_reading(staging)
@@ -2896,7 +2896,7 @@ def silent_error_counts(before: dict, after: dict, checks: list[dict], skipped: 
         verified = list(after.get(table) or [])
 
         def _vec(r: dict) -> tuple[str, ...]:
-            return tuple(_norm_compare_val(r.get(f), is_date=(f == date_field)) for f in fields)
+            return tuple(_norm_compare_val(r.get(f), is_date=(f == date_field)) for f in fields)  # noqa: B023 - called before the loop moves on
 
         s_vecs = [_vec(r) for r in staged]
         v_vecs = [_vec(r) for r in verified]
@@ -2934,7 +2934,7 @@ def silent_error_counts(before: dict, after: dict, checks: list[dict], skipped: 
                     tier = 2
                 else:
                     continue
-                score = sum(1 for a, b in zip(s_vecs[i], v_vecs[j]) if a == b)
+                score = sum(1 for a, b in zip(s_vecs[i], v_vecs[j], strict=False) if a == b)
                 pairs.append((tier, -score, i, j))
         pairs.sort()
         matched_s: set[int] = set()
@@ -2971,7 +2971,7 @@ def _edits(before: dict, after: dict) -> int:
     for table, (_prefix, fields) in _tables().items():
         a, b = before.get(table, []), after.get(table, [])
         n += abs(len(a) - len(b))
-        for x, y in zip(a, b):
+        for x, y in zip(a, b, strict=False):
             n += sum(1 for f in fields if str(x.get(f) or "") != str(y.get(f) or ""))
     return n
 
@@ -3031,7 +3031,6 @@ def pages_shown(cfg, doc_id: str, wanted: Iterable[int]) -> set[int]:
     """Which of these pages `page_png` can show now: the file is the one the inventory saw, and each page was really drawn, very
     small. The file is read once, however many pages are asked about."""
     from diagnoser.extract import locate
-    from diagnoser.pdflib import pymupdf
 
     out: set[int] = set()
     try:

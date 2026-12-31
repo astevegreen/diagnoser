@@ -205,7 +205,7 @@ def _medicine_read(what: str, name: str, printed: str, read_as: str, rows: list[
     texts = [" ".join(str(r.get(f) or "") for f in ("name_raw", "dose_raw", "sig_raw")).lower() for r in rows]
     if what == "extra dose":
         return "caught" if any(re.search(r"\bhalf\b|\u00bd|0\.5 tab|1/2", t) for t in texts) else "accepted"
-    mine = [(r, t) for r, t in zip(rows, texts) if name.split()[0].lower() in t]
+    mine = [(r, t) for r, t in zip(rows, texts, strict=False) if name.split()[0].lower() in t]
     if not mine:
         return "left out"
     if what == "start":

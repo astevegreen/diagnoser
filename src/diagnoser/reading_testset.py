@@ -903,7 +903,7 @@ def _judge(
         misread: Counter = Counter()  # (page, name) of each wrong row, which stands in for the printed row it misread
         for i, row in enumerate(record.get(table) or []):
             sig, extras = _row_sig(row, compared, day_first), _row_sig(row, _OPTIONAL[table], day_first)
-            if missing[sig] and all(got in ("", fair) for got, fair in zip(extras, supported[sig])):
+            if missing[sig] and all(got in ("", fair) for got, fair in zip(extras, supported[sig], strict=False)):
                 missing[sig] -= 1
                 continue
             misread[sig[:2]] += 1
@@ -1001,7 +1001,7 @@ def qualify_transcriber(
             except GeminiError as exc:
                 exc.model = second_model if who else model  # a pair's failure has to say whose it was
                 raise
-            for total, new in zip(found, judged):
+            for total, new in zip(found, judged, strict=False):
                 total += [who + text for text in new]
         if second_transcriber is not None and one_model(
             (model, getattr(transcriber, "answered_by", "")), (second_model, getattr(second_transcriber, "answered_by", ""))

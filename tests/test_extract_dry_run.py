@@ -15,7 +15,6 @@ from test_setup_actions import POST, _make_client, fake_keyring  # noqa: F401  (
 
 from diagnoser import cli, extract, inventory, keystore, setup_page
 from diagnoser.config import EXTRACT_PAGE_CEILING, ConfigError, MachineConfig
-from diagnoser.errors import UserError
 from diagnoser.serve.app import ServeState
 
 

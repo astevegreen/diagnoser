@@ -58,7 +58,7 @@ def _entries(root: Path, machine: str, since: str) -> dict[str, str] | None:
     try:
         if not root.is_dir():  # Drive isn't running, say: an empty list would be a guess
             return None
-        for rel, path in iter_files(base, onerror=refuse) if base.exists() else ():
+        for _rel, path in iter_files(base, onerror=refuse) if base.exists() else ():
             name = path.name.removesuffix(".jsonl")
             if name == path.name or name[:-11] != machine or name[-10:] < since:
                 continue

@@ -13,7 +13,6 @@ An answer that isn't one of the choices is kept beside the entry in its own word
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from datetime import date, datetime, time, timezone
 from pathlib import Path

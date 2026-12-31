@@ -86,7 +86,7 @@ import tomllib
 import zipfile
 import zlib
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from pathlib import Path, PurePosixPath
 
 from diagnoser import extracts

@@ -226,7 +226,7 @@ def test_review_verify_with_busy_lock_preserves_warn_banner_across_redirect(fx):
         rfx.ctx.cache_db.unlink()
     state, c = _client(rfx)
     doc1 = _doc_id(rfx, "letterhead")
-    doc2 = _doc_id(rfx, "spouse")
+    _doc_id(rfx, "spouse")
     form = _review_form(review.screen(rfx.data_root, "pa", doc1))
 
     assert state.run_lock.acquire(blocking=False)
