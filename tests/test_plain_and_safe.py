@@ -400,6 +400,15 @@ def test_a_run_counts_the_papers_it_read_not_those_it_tried(fx, papers, said):
     assert sent["progress_text"] == said and sent["next_href"] == "/setup#gemini-key"
 
 
+def test_a_running_reading_shows_papers_tried_and_read_apart(fx):
+    state = ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")
+    task = tasks.create_task(state, "extract", total=2)
+    tasks.update_progress(state, task.task_id, 1, 2, 0)
+    assert task.progress_text() == "1 of 2 papers tried, 0 read so far"
+    tasks.finish_task(state, task.task_id, status="cancelled", summary="Cancelled.")
+    assert task.progress_text() == "1 of 2 papers tried, 0 read"
+
+
 def test_the_task_page_says_why_first_with_one_button(fx):
     state = ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")
     c = TestClient(create_app(state), base_url=ORIGIN)

@@ -234,10 +234,10 @@ def test_cancel_inventory_task_leaves_inventory_json_untouched(fx, fake_keyring,
 def test_cancel_extract_preserves_already_staged_files_and_marks_cancelled(fx, fake_keyring):
     cfg = _add_ready_notes_and_csv(fx, notes=4)
     ev = threading.Event()
-    seen_progress: list[tuple[int, int]] = []
+    seen_progress: list[tuple[int, int, int]] = []
 
-    def on_prog(done: int, total: int):
-        seen_progress.append((done, total))
+    def on_prog(done: int, total: int, read: int):
+        seen_progress.append((done, total, read))
         if done >= 2:
             ev.set()
 
@@ -251,7 +251,7 @@ def test_cancel_extract_preserves_already_staged_files_and_marks_cancelled(fx, f
     )
     assert rep.cancelled is True
     assert rep.staged == 2
-    assert seen_progress == [(0, 5), (1, 5), (2, 5)]  # four notes and the fixtures' Word file
+    assert seen_progress == [(0, 5, 0), (1, 5, 1), (2, 5, 2)]  # four notes and the fixtures' Word file
     staged_files = list((fx.data_root / "staging" / "pa").glob("*.json"))
     assert len(staged_files) == 2
 

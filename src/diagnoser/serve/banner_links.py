@@ -49,6 +49,7 @@ PHRASES = {
     "Safety rules": "/safety",
     "Issues page": "/issues",
     "Home page": "/",
+    "the page What was sent": "/sent",
     "Open Setup": "/setup",
     "on Setup": "/setup",
 }

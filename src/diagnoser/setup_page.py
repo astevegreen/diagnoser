@@ -45,6 +45,7 @@ from diagnoser import (
     review,
     scrub,
     sending,
+    sent_papers,
     set_ranges,
     skipped,
     sources,
@@ -2832,28 +2833,29 @@ def run_extract_action(
     doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
     if again:
         state.again_round = secrets.token_hex(8)  # from here on papers may go out, so no form made before now is good again
-    rep = extract.run_extract(
-        cfg,
-        tr,
-        doc_ids,
-        on_error=lambda exc: log_exception(state.ctx.logs_dir, exc),
-        **extra,
-    )
-    dates_note = hold_doubted_dates(state, cfg, doubted) if cfg.auto_read_digital_labs else ""
-    if rep.problems or rep.usage:
-        _write_action_log(state.ctx.logs_dir, "extract", "\n".join(rep.problems + rep.usage))
-
-    if getattr(rep, "cancelled", False):
-        raise TaskCancelled(
-            f"Extract cancelled after staging {rep.staged} file(s) ({rep.rows_read()}).{dates_note}"
+    with sent_papers.told(cfg.data_root, str(cfg.machine_id)):
+        rep = extract.run_extract(
+            cfg,
+            tr,
+            doc_ids,
+            on_error=lambda exc: log_exception(state.ctx.logs_dir, exc),
+            **extra,
         )
+        dates_note = hold_doubted_dates(state, cfg, doubted) if cfg.auto_read_digital_labs else ""
+        if rep.problems or rep.usage:
+            _write_action_log(state.ctx.logs_dir, "extract", "\n".join(rep.problems + rep.usage))
 
-    if preview.refused and extract.REJECTED_SKIP not in rep.skipped:  # a batch never held them, but no run says nothing of them
-        rep.skipped[extract.REJECTED_SKIP] = preview.refused
-    skipped_count = sum(rep.skipped.values()) - rep.elsewhere
-    said = f" {second}" if (second := extract.second_summary(rep)) else ""
-    if (unread := _not_all_read(rep, said + dates_note)) is not None:
-        raise unread
+        if getattr(rep, "cancelled", False):
+            raise TaskCancelled(
+                f"Extract cancelled after staging {rep.staged} file(s) ({rep.rows_read()}).{dates_note}"
+            )
+
+        if preview.refused and extract.REJECTED_SKIP not in rep.skipped:  # a batch never held them, but no run says nothing of them
+            rep.skipped[extract.REJECTED_SKIP] = preview.refused
+        skipped_count = sum(rep.skipped.values()) - rep.elsewhere
+        said = f" {second}" if (second := extract.second_summary(rep)) else ""
+        if (unread := _not_all_read(rep, said + dates_note)) is not None:
+            raise unread
     if counted is not None and (total := rep.to_read - rep.elsewhere):
         counted(min(rep.staged, total), total)
     msg = (f"Extracted {rep.staged} file(s) ({rep.rows_read()}) ready for your review." if rep.staged

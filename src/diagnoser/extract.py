@@ -1826,6 +1826,7 @@ def run_extract(
     `promised` holds the run to the documents a page named, each going as it said (Batch); `again` sends the ones among them
     whose earlier reply couldn't be used.
     `second_transcriber` is the owner's second model; it is used only once it and `transcriber` have passed the reading test.
+    `on_progress(tried, total, read)`: a paper that was tried isn't always one that was read.
     `decide_waiting`: first decide again on the reports that waited for a reason that may have gone (`date_settle.decide_again`),
     with no model asked; they count as read automatically.
     """
@@ -1856,7 +1857,7 @@ def run_extract(
 
     total = rep.to_read = len(to_read)
     if on_progress is not None:
-        on_progress(0, total)
+        on_progress(0, total, 0)
     if cancel is not None and hasattr(transcriber, "cancel"):
         transcriber.cancel = cancel  # Gemini checks it between attempts too
     second = None
@@ -1952,7 +1953,7 @@ def run_extract(
                         rep.stopped, rep.left = stop_message(None), waiting(idx)
                         break
         if on_progress is not None:
-            on_progress(idx + 1, total)
+            on_progress(idx + 1, total, rep.staged)
     return rep
 
 
