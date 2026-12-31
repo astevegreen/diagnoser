@@ -110,7 +110,7 @@ def cmd_guard(ctx: Context, args, out: _Out) -> int:
         out(f"Note: {note}")
     if not (args.apply or args.apply_global):
         out("Nothing else was changed. After reviewing them, run `uv run diagnoser guard --apply` (this repo) "
-            "and `uv run diagnoser guard --apply-global` (your Antigravity user config).")
+            "and `uv run diagnoser guard --apply-global` (your Claude Code and Antigravity user config, for every folder).")
         return EXIT_OK
     if args.apply:
         for line in rules.apply_project(ctx, gen):
@@ -826,7 +826,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("guard", cmd_guard)
     p.add_argument("--apply", action="store_true", help="write .claude/settings.local.json, .agents/hooks.json and the pre-commit hook")
-    p.add_argument("--apply-global", action="store_true", help="merge into the Antigravity user config, keeping other entries")
+    p.add_argument("--apply-global", action="store_true", help="install the hook for every folder in the Claude Code and Antigravity user config, keeping other entries")
 
     add("doctor", cmd_doctor)
     add("rebuild", cmd_rebuild)

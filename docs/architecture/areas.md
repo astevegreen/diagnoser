@@ -23,6 +23,8 @@ Rules that matter only when you work on that part. The rules for the whole app a
 - **A command an agent can run prints** profile tokens, `doc_id`s, counts and cleaned data. It never prints a name, a file name or a path, and there is no switch that shows them. Full errors go to `.local/logs/`.
 - **Before an agent reads health data on a computer,** the owner confirms on the page that training and telemetry are off for the agents' makers. Until then every such command refuses, the ones that only write included, since they read in order to check.
 - **The rules are generated from each computer's settings,** so no path is in the code.
+- **The hook for other folders stands alone.** `guard --apply-global` installs a copy of `guard/guard_hook.py` that holds the denied folders and runs under the system Python, so that file imports only the standard library. It is tried out before any setting names it, because a hook that can't run blocks every shell command.
+- **For Antigravity the guard checks where a call works and what it runs,** never the text it writes, which may mention a protected folder.
 - **Agents propose, and the owner confirms on the page.** This covers test codes, medicines, mapping files and questions.
 - **The text of a paper that an AI wrote is kept from agents,** and such a paper can't be evidence for a possibility. Its guesses and its facts aren't told apart there.
 

@@ -93,6 +93,8 @@ def test_applied_rules_pass(fx, run):
     assert c["Antigravity workspace hook"].status == "ok"
     assert c["Antigravity global hook"].status == "ok"
     assert c["Antigravity CLI rules"].status == "ok"
+    assert c["Claude Code global hook"].status == "ok"
+    assert c["Global hook file"].status == "ok"
 
 
 def test_online_only_files_are_counted(fx, monkeypatch):
