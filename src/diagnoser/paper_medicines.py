@@ -734,20 +734,49 @@ _STRENGTH = re.compile(r"/(?:m?l|cc|millilit\w*|tab(?:let)?s?|cap(?:sule)?s?)$",
 _COUNT = re.compile(r"\d|[¼-¾⅐-⅞]|\b(?:per|quarter|half|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand)\b", re.I)
 
 
+# The ways a paper says how often that are plainly one of the list's own, and no others: the app doesn't judge whether two
+# wordings mean the same (docs/decisions, 15). Bare "daily" and Latin ("bid") aren't here on purpose.
+_ALSO = {
+    "once daily": "once a day", "once every day": "once a day", "one time a day": "once a day", "one time daily": "once a day",
+    "twice daily": "twice a day", "two times a day": "twice a day", "two times daily": "twice a day", "2 times a day": "twice a day",
+    "2 times daily": "twice a day", "three times daily": "three times a day", "3 times a day": "three times a day",
+    "3 times daily": "three times a day", "four times daily": "four times a day", "4 times a day": "four times a day",
+    "4 times daily": "four times a day", "once weekly": "once a week", "every 2 weeks": "every two weeks",
+    "every 4 weeks": "every four weeks", "once monthly": "once a month",
+}
+_OFTEN = {k: k for k in regimen.FREQUENCIES} | _ALSO
+_TIME = r"(?:in the (?:morning|afternoon|evening)|at (?:noon|midday|night|bedtime))"
+_TIMED = re.compile(rf"(?P<often>.+?),? (?P<more>{_TIME}(?: and {_TIME})?)", re.I)
+
+
+def _read_often(sig: str | None) -> tuple[str, str]:
+    """The list's own choice for how often, and the time of day the paper adds to it, when the directions say that and no more;
+    else ("", ""). Bare "once" is one single dose, so "once in the morning" isn't read."""
+    said = " ".join((sig or "").split()).rstrip(" .")
+    if said.casefold() in _OFTEN:
+        return _OFTEN[said.casefold()], ""
+    m = _TIMED.fullmatch(said)
+    label = _OFTEN.get(m["often"].casefold(), "") if m else ""
+    if label in ("", "once") or (" and " in m["more"].casefold() and label != "twice a day"):
+        return "", ""
+    return label, m["more"]
+
+
 def first_fill(line: Line, do: str) -> dict:
     """What a form holds when it opens: what was read, where the record has each in a field of its own. A line with a mark
     leaves the dose to the person, and so does any doubt that the amount read is the amount taken each time: directions that say more
     than how often ("take 2 tablets twice a day" beside 500 mg), any number or "per" in the name but the dose itself said once, or a unit
     that says a strength."""
-    often, dose = "" if line.marks else _squash(line.sig), _squash(line.dose)
+    often, more = ("", "") if line.marks else _read_often(line.sig)
+    dose = _squash(line.dose)
     m = _ONE_DOSE.fullmatch((line.dose or "").strip())
     rest = re.sub(rf"(?<!\S){re.escape(dose)}(?!\S)", " ", _squash(line.name), count=1)
-    if line.marks or (often and often not in regimen.FREQUENCIES) or _COUNT.search(rest) or (m and _STRENGTH.search(m.group(2))):
+    if line.marks or (_squash(line.sig) and not often) or _COUNT.search(rest) or (m and _STRENGTH.search(m.group(2))):
         m = None
     return {
         "name": line.name if do == "now" else "",
         "dose_amount": m.group(1) if m else "", "dose_unit": m.group(2) if m else "",
-        "frequency": often if often in regimen.FREQUENCIES else "",
+        "frequency": often, "frequency_text": more,
     }
 
 
@@ -836,9 +865,30 @@ def _lost(old: dict, new: dict, line: Line) -> list[str]:
         out.append("You left the amount out, so your list won't have one.")
     if old.get("frequency") and not new["frequency"]:
         out.append("You left out how often you take it, so your list won't say.")
-    if line.sig and _squash(line.sig) not in _squash(medications._dose_text(new)):
-        out.append(f"The paper was also read as saying “{line.sig}”. Your list won't have those words.")
+    if line.sig and not _has_words(new, line.sig):
+        out.append(f"The paper was read as saying “{line.sig}”. Your list will say “{medications._dose_text(new)}”. Check that nothing is missing.")
     return out
+
+
+def _words(text: str | None) -> list[str]:
+    return [w for w in (t.strip(".,;:()") for t in _squash(text).split()) if w]
+
+
+def _has_words(new: dict, sig: str) -> bool:
+    """Whether the dose has all the directions' words, in their order. How often may be said another way only as `_ALSO` has it,
+    and only when the words before and after it are there too."""
+    have, want = _words(medications._dose_text(new)), _words(sig)
+
+    def there(part: list[str]) -> bool:
+        return any(have[i : i + len(part)] == part for i in range(len(have) - len(part) + 1))
+
+    label = medications._often(new["frequency"]) if new["frequency"] else ""
+    if want == ["once"]:  # one single dose; the word also stands in "once a day"
+        return label == "once"
+    if there(want):
+        return True
+    ways = [said.split() for said, means in _ALSO.items() if means == label]
+    return any(want[i : i + len(w)] == w and there(want[:i]) and there(want[i + len(w) :]) for w in ways for i in range(len(want)))
 
 
 def _seal(step: Step, line: Line, made: Plan) -> Plan:

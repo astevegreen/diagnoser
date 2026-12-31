@@ -283,7 +283,44 @@ def test_what_the_list_would_lose_is_said_before_saving(home):
     _item(home, MET, "Metformin", often="once a day")
     line = _one(home, sig_raw="with breakfast and dinner")
     page = _text(_check(_client(home), line, do="change", item_id=MET, dose_amount="1000", dose_unit="mg", frequency="not sure", day="today"))
-    assert "You left out how often you take it" in page and "also read as saying “with breakfast and dinner”" in page
+    assert "You left out how often you take it" in page and "read as saying “with breakfast and dinner”. Your list will say “1000 mg”. Check that nothing is missing." in page
+
+
+@pytest.mark.parametrize("sig, often, more, amount", [
+    ("once daily", "once a day", "", "1000"), ("Twice daily.", "twice a day", "", "1000"), ("3 times a day", "three times a day", "", "1000"),
+    ("once daily in the morning", "once a day", "in the morning", "1000"), ("Once a day, at Bedtime", "once a day", "at Bedtime", "1000"),
+    ("twice daily in the morning and in the evening", "twice a day", "in the morning and in the evening", "1000"),
+    ("once weekly", "once a week", "", "1000"), ("once", "once", "", "1000"),
+    # more than how often and a time of day, or a way that isn't on the short list: nothing is filled in
+    ("once in the morning", "", "", ""), ("once daily in the morning and at night", "", "", ""), ("2 tablets once daily", "", "", ""),
+    ("once daily with food", "", "", ""), ("not once daily", "", "", ""), ("daily", "", "", ""), ("bid", "", "", ""), ("in the morning", "", "", ""),
+])
+def test_how_often_is_filled_in_from_a_short_list_of_plain_ways_to_say_it(home, sig, often, more, amount):
+    line = _one(home, sig_raw=sig)
+    fill = paper_medicines.first_fill(line, "now")
+    assert (fill["frequency"], fill["frequency_text"], fill["dose_amount"]) == (often, more, amount)
+    page = _client(home).get(f"{_url(line)}?do=now").text
+    assert f'name="frequency_text" size="28" value="{more}"' in page and (f'value="{often}" selected' in page if often else "selected" not in page)
+
+
+def test_every_plain_way_to_say_how_often_is_one_of_the_lists_own():
+    assert set(paper_medicines._ALSO.values()) <= set(regimen.FREQUENCIES) and not set(paper_medicines._ALSO) & set(regimen.FREQUENCIES)
+
+
+@pytest.mark.parametrize("sig, often, more, quiet", [
+    ("once daily in the morning", "once a day", "in the morning", True), ("once daily", "once a day", "", True),
+    ("once daily", "once a day", "with food", True), ("once a day", "once a day", "", True), ("once daily, with food", "once a day", "with food", True),
+    ("once daily in the morning", "once a day", "", False), ("once daily", "twice a day", "", False), ("once", "once a day", "", False),
+    ("once daily, not with food", "once a day", "with food", False), ("one in the morning", "once a day", "in the morning", False),
+    ("2 tablets once daily", "once a day", "", False), ("daily", "once a day", "", False), ("once daily or twice daily", "once a day", "", False),
+])
+def test_the_papers_words_are_compared_and_never_judged(home, sig, often, more, quiet):
+    line = _one(home, sig_raw=sig)
+    page = _text(_check(_client(home), line, do="now", name="Metformin", item_kind="rx", dose_amount="1000", dose_unit="mg", frequency=often,
+                        frequency_text=more, day="unknown"))
+    will = f"1000 mg {often}, {more}" if more else f"1000 mg {often}"
+    note = f"The paper was read as saying “{sig}”. Your list will say “{will}”. Check that nothing is missing."
+    assert (note in page) is not quiet and ("Check that nothing is missing" in page) is not quiet and "won't have those words" not in page
 
 
 def test_a_stop_is_of_the_medicine_the_person_names(home):
