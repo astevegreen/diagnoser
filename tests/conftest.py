@@ -275,13 +275,35 @@ def fast_local_engine(monkeypatch):
     monkeypatch.setattr(extract, "make_engine", _NoWordsEngine)
 
 
+def _part(text: str) -> tuple[int, int]:
+    """`2/3` as (2, 3)."""
+    m = re.fullmatch(r"(\d+)/(\d+)", text)
+    if not m or not 1 <= int(m[1]) <= int(m[2]):
+        raise pytest.UsageError(f"--part takes K/N with K from 1 to N, not {text!r}")
+    return int(m[1]), int(m[2])
+
+
+def pytest_addoption(parser):
+    parser.addoption("--part", type=_part, metavar="K/N", help="run only the Kth of N equal parts of the tests (CI runs all N side by side)")
+
+
+def in_part(tests: list[tuple[str, bool]], k: int, n: int) -> set[str]:
+    """The ids that part `k` of `n` runs, from every test's (id, is it slow). Dealt out like cards, the slow ones on
+    their own, so each part gets its share of the real-Edge prints. Sorted by id first, so every machine deals alike."""
+    return {i for slow in (False, True) for i in sorted(i for i, s in tests if s is slow)[k - 1 :: n]}
+
+
 def pytest_collection_modifyitems(config, items):
-    """Under xdist, run the `slow` tests last.
+    """With `--part`, keep only that part. Under xdist, run the `slow` tests last.
 
     Each starts a real program (Edge, RapidOCR, a Python process) that slows down several times over while the
     other workers keep the machine busy: in file order, three real-Edge prints took three minutes on one worker and
     set the suite's wall time. Last, they run as the other workers finish. Every worker sorts the same way, as
     xdist requires; a run without `-n` keeps file order."""
+    if part := config.getoption("--part"):
+        mine = in_part([(item.nodeid, item.get_closest_marker("slow") is not None) for item in items], *part)
+        config.hook.pytest_deselected(items=[item for item in items if item.nodeid not in mine])
+        items[:] = [item for item in items if item.nodeid in mine]
     if int(os.environ.get("PYTEST_XDIST_WORKER_COUNT") or 1) < 2:
         return
     slow = [item for item in items if item.get_closest_marker("slow")]

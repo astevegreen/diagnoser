@@ -17,13 +17,19 @@ permissions:
   contents: read
 
 jobs:
-  # The "Protect main" ruleset requires this job by name: keep it `test`.
-  test:
+  # The suite in parts, side by side; the `test` job below is the one that decides.
+  part:
     # Windows, the only supported platform: the guard, winsys and keystore tests run only there
     # (`windows_only` in tests/conftest.py), and the guard matches Windows path forms.
     runs-on: windows-latest
-    # Runs took up to 20 minutes on 2 Dec 2026; the limit stops a hung run early instead of after six hours.
-    timeout-minutes: 30
+    # The limit stops a hung run early instead of after six hours. The whole suite in one job took up to 23 minutes.
+    timeout-minutes: 20
+    strategy:
+      # A failure in one part doesn't hide the other parts' failures.
+      fail-fast: false
+      matrix:
+        # Count up from 1. pytest splits by how many are listed here, so another part is one more number.
+        part: [1, 2, 3]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -66,10 +72,27 @@ jobs:
       - name: Run unit tests
         if: steps.changes.outputs.docs_only != 'true'
         # `-n auto` counts physical cores (psutil is installed), and the runner reports one; `logical` counts both vCPUs.
+        # `--part` (tests/conftest.py) takes this job's share of whatever is collected, so a new test file needs no listing.
         # The tests write thousands of small files, so they go to the runner's temp folder (D:), not the default on C:.
-        run: uv run --frozen --python 3.12 python -m pytest tests/ -v -n logical --durations=25 --basetemp "${{ runner.temp }}/pytest"
+        run: uv run --frozen --python 3.12 python -m pytest tests/ -v -n logical --part ${{ matrix.part }}/${{ strategy.job-total }} --durations=25 --basetemp "${{ runner.temp }}/pytest"
 
       - name: Run tool and hook tests
-        if: steps.changes.outputs.docs_only != 'true'
+        if: steps.changes.outputs.docs_only != 'true' && matrix.part == 1
         # Node 24 reads a bare folder as a module path, so name the test files; node expands the glob.
         run: node --test "tools/**/*.test.mjs"
+
+  # The "Protect main" ruleset requires this job by name: keep it `test`.
+  test:
+    needs: part
+    # Without always(), a failed part would skip this job, and GitHub counts a skipped required check as passed.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # `success` only when every part succeeded; a failed, cancelled or skipped part gives another word.
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.part.result }}
+        run: |
+          echo "parts: $RESULT"
+          test "$RESULT" = success
