@@ -563,4 +563,4 @@ Then the smaller ones:
 From the review of finding 17:
 
 - [ ] **Say when a checked paper couldn't be opened while counting diagnoses** (technical, low). `paper_diagnoses._records` skips a checked paper it can't open, for example while Drive holds it, so Home, the Issues page and the brief's line can count too few without saying so.
-- [ ] **Whether the large-print card says it too** (owner). With no issue listed, the card says "No active issues recorded for this profile." while the brief also says how many diagnoses aren't answered yet. 1. Print the brief's line on the card as well (recommended: the card is carried alone). 2. Leave the card as it is.
+- [x] **The large-print card says it too** (owner, 30 Dec 2026), in the brief's words, under the active issues, also when none is listed.

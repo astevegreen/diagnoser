@@ -307,6 +307,13 @@ def test_the_brief_counts_the_diagnoses_nobody_has_answered_for_and_never_names_
     preview = html.unescape(c.get("/briefs/pa/preview").text)
     assert "are not answered yet" in preview and 'href="/issues?profile=pa#paper-diagnoses"' in preview
 
+    def card():
+        return html.unescape(re.search(r'<section aria-labelledby="card-issues">.*?</section>', c.get("/card?profile=pa").text, re.S).group())
+
+    on_card = card()
+    assert "2 diagnoses named in the patient's papers are not answered yet" in on_card and 'href="/issues?profile=pa#paper-diagnoses"' in on_card
+    assert "diabetes" not in on_card and "Asthma" not in on_card
+
     # With no issue listed the section still prints, and the preview doesn't say it is left out.
     now["sections"]["issues"]["rows"], now["sections"]["issues"]["more"] = [], 0
     assert "Active issues" in printed(now) and "are not answered yet" in printed(now) and "\u2014" not in printed(now)
@@ -316,10 +323,12 @@ def test_the_brief_counts_the_diagnoses_nobody_has_answered_for_and_never_names_
 
     _post(c, _url(ASTH), do="leave")
     assert "1 diagnosis named in the patient's papers is not answered yet" in printed(made())
+    assert "1 diagnosis named in the patient's papers is not answered yet" in card()
     _post(c, _url(DIAB), do="leave")
     _post(c, _url(DIAB | {"status": "stable"}, OTHER), do="leave")
     done = made()
     assert "not answered yet" not in brief.render_html(done)
+    assert "not answered yet" not in card()
     done["sections"]["issues"]["rows"] = []
     assert printed(done) == ""  # nothing listed and nothing to answer: left out, as before
 
