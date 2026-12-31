@@ -362,7 +362,7 @@
       {% if lab_adds %}
       <details class="sub" id="add-lab_results"{% if lab_adds.typed %} open{% endif %}>
         <summary>Add a lab result the page prints</summary>
-        <p class="muted">For a lab result that wasn't read. Type each as the page prints it; empty rows are ignored, and Save draft gives you more of them.</p>
+        <p class="muted">For a lab result that wasn't read. Type each as the page prints it. An empty date in a row you type takes the document's date; one filled in from a line stays without a date until you give it one. Empty rows are ignored, and Save draft gives you more of them.</p>
         {% for row in lab_adds.rows %}
         {% set at = "labadd-" ~ loop.index0 ~ "-" %}
         <fieldset class="lab">

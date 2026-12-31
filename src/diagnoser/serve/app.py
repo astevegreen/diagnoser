@@ -71,6 +71,7 @@ from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
 from diagnoser.serve import banner_links, page_words, paper_meds
+from diagnoser.serve import chart_offer
 from diagnoser.serve import lab_marks as marks_page
 from diagnoser.serve import paper_diagnoses as dx_page
 from diagnoser.serve import tour as _tour
@@ -230,6 +231,7 @@ MESSAGES = {
     "mapped_all": ("ok", "The ticked codes are saved. You can change or take out each one under Codes you saved."),
     "charted_all": ("ok", "Saved. Each result of those tests that has a date and a unit Diagnoser knows is on a chart now. You can change this on the LOINC map page."),
     "charted_some": ("warn", "Saved, except for suggestions that had changed since the page was loaded. Look at the ones below again."),
+    "charted_rest": ("warn", "Saved, except for suggestions that had changed since the page was loaded. Trends still asks about those."),
     "mapped_some": ("warn", "Saved, except for suggestions that had changed since the page was loaded. Look at the ones below again."),
     "unmapped": ("ok", "The code is taken out. Press Update database on Setup to take the code off its results. If the test is one Diagnoser matches by itself, "
                  "that match comes back; press Not this test there to undo it."),
@@ -1508,7 +1510,7 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse(f"/inventory?msg={'missing_forgotten' if removed else 'unchanged'}#missing", status_code=303)
 
     @app.get("/review")
-    async def review_queue_page(request: Request, msg: str = "", undo: str = "", ruled: str = "", marks: str = ""):
+    async def review_queue_page(request: Request, msg: str = "", undo: str = "", ruled: str = "", marks: str = "", charts: str = ""):
         from diagnoser import note_reading, review
 
         cfg = _load(state)
@@ -1547,6 +1549,7 @@ def create_app(state: ServeState) -> FastAPI:
                 undo=_undo_doc(undo) if msg in _UNDOABLE else "",
                 ruled=_undo_doc(ruled),
                 marked=marks_page.after_verify(state, cfg, marks),
+                chart_offer=chart_offer.after_verify(state, cfg, charts),
             )
         return _render(
             "review_done.html",
@@ -1565,10 +1568,11 @@ def create_app(state: ServeState) -> FastAPI:
             undo=_undo_doc(undo) if msg in _UNDOABLE else "",
             ruled=_undo_doc(ruled),
             marked=marks_page.after_verify(state, cfg, marks),
+            chart_offer=chart_offer.after_verify(state, cfg, charts),
         )
 
     @app.get("/review/next")
-    async def review_next(msg: str = "", undo: str = "", ruled: str = "", marks: str = ""):
+    async def review_next(msg: str = "", undo: str = "", ruled: str = "", marks: str = "", charts: str = ""):
         from diagnoser import review
 
         cfg = _load(state)
@@ -1580,12 +1584,14 @@ def create_app(state: ServeState) -> FastAPI:
             suffix += f"&ruled={ruled}"
         if suffix and _undo_doc(marks):
             suffix += f"&marks={marks}"
+        if suffix and _undo_doc(charts):
+            suffix += f"&charts={charts}"
         if q:
             return RedirectResponse(f"/review/{q[0][0]}/{q[0][1]}{suffix}", status_code=303)
         return RedirectResponse(f"/review{suffix}", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}")
-    async def review_doc(request: Request, profile: str, doc_id: str, msg: str = "", undo: str = "", ruled: str = "", marks: str = "", view: str = ""):
+    async def review_doc(request: Request, profile: str, doc_id: str, msg: str = "", undo: str = "", ruled: str = "", marks: str = "", charts: str = "", view: str = ""):
         from diagnoser import review, setup_page
 
         cfg = _load(state)
@@ -1608,6 +1614,7 @@ def create_app(state: ServeState) -> FastAPI:
             undo=_undo_doc(undo) if msg in _UNDOABLE else "",
             ruled=_undo_doc(ruled),
             marked=marks_page.after_verify(state, cfg, marks),
+            chart_offer=chart_offer.after_verify(state, cfg, charts, f"/review/{profile}/{doc_id}"),
             show_all=view == "all",
             **model,
         )
@@ -1661,6 +1668,8 @@ def create_app(state: ServeState) -> FastAPI:
                     target += f"&ruled={profile}/{doc_id}"
                 if marks_page.after_verify(state, cfg, f"{profile}/{doc_id}"):
                     target += f"&marks={profile}/{doc_id}"
+                if chart_offer.after_verify(state, cfg, f"{profile}/{doc_id}"):
+                    target += f"&charts={profile}/{doc_id}"
                 return RedirectResponse(target, status_code=303)
             if action == "dismiss":
                 review.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""))
@@ -2626,6 +2635,9 @@ def create_app(state: ServeState) -> FastAPI:
                 picks = [v for v in form.getlist("pick") if isinstance(v, str)]
                 whole = mappings.accept_suggested(cfg.data_root, picks, _mappings_model(cfg))
                 _auto_rebuild(state, cfg)
+                if then := chart_offer.then(str(form.get("then") or "")):  # asked right after Verify
+                    said = "".join(f"&{k}={v}" for k in ("ruled", "marks") if (v := _undo_doc(str(form.get(k) or ""))))  # that page's other notes on the paper
+                    return RedirectResponse(f"{then}?msg={'charted_all' if whole else 'charted_rest'}{said}", status_code=303)
                 back = str(form.get("back") or "")  # pressed on Trends, for this person
                 if back in [t for t, _ in _profiles(cfg.data_root)]:
                     return RedirectResponse(f"/trends?profile={back}&msg={'charted_all' if whole else 'charted_some'}{_kept_view('/trends', str(form.get('view') or ''))}#tests", status_code=303)

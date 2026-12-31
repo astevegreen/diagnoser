@@ -15,7 +15,7 @@ from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from diagnoser import events, medications, paper_medicines
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE
-from diagnoser.serve import lab_marks
+from diagnoser.serve import chart_offer, lab_marks
 
 _DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
 _WRITE_FAILED = "the computer couldn't save this just now; try again"
@@ -115,8 +115,8 @@ def router(state, look_up_names) -> APIRouter:
         # An OSError's text can hold a path, so it gets a fixed message.
         return {"error": exc and (str(exc) if isinstance(exc, UserError) else _WRITE_FAILED), "error_prefix": exc and error_prefix(exc)}
 
-    def lines(request: Request, cfg, profile: str, step, status: int = 200, message=None, exc: Exception | None = None, ruled: str = "", marked=None):
-        return page(request, cfg, profile, step, "paper_medicines.html", status, message=message, undo="", ruled=ruled, marked=marked, **refusal(exc),
+    def lines(request: Request, cfg, profile: str, step, status: int = 200, message=None, exc: Exception | None = None, ruled: str = "", marked=None, **ctx):
+        return page(request, cfg, profile, step, "paper_medicines.html", status, message=message, undo="", ruled=ruled, marked=marked, **refusal(exc), **ctx,
                     rebuild_notice=state.pop_rebuild_notice())
 
     def form_page(request: Request, cfg, profile: str, step, line, do: str, typed: dict, status: int = 200, exc: Exception | None = None, made=None):
@@ -125,11 +125,12 @@ def router(state, look_up_names) -> APIRouter:
                     not_sure=paper_medicines.NOT_SURE, paper_day=paper_medicines.paper_day(line, step.today))
 
     @r.get("/review/{profile}/{doc_id}/medicines")
-    async def medicines_page(request: Request, profile: str, doc_id: str, msg: str = "", ruled: str = "", marks: str = ""):
+    async def medicines_page(request: Request, profile: str, doc_id: str, msg: str = "", ruled: str = "", marks: str = "", charts: str = ""):
         cfg, step = opened(profile, doc_id, msg)  # what a press saved is said wherever it lands
         if cfg is None:
             return step
-        return lines(request, cfg, profile, step, message=MESSAGES.get(msg), ruled=_undo_doc(ruled), marked=lab_marks.after_verify(state, cfg, marks))
+        return lines(request, cfg, profile, step, message=MESSAGES.get(msg), ruled=_undo_doc(ruled), marked=lab_marks.after_verify(state, cfg, marks),
+                     chart_offer=chart_offer.after_verify(state, cfg, charts, path(profile, doc_id)))
 
     @r.post("/review/{profile}/{doc_id}/medicines")
     async def medicines_leave(request: Request, profile: str, doc_id: str):

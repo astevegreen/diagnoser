@@ -14,7 +14,7 @@ from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from diagnoser import events, issues, medications, paper_diagnoses
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE
-from diagnoser.serve import lab_marks, paper_meds
+from diagnoser.serve import chart_offer, lab_marks, paper_meds
 
 _DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
 _WRITE_FAILED = "the computer couldn't save this just now; try again"
@@ -84,12 +84,13 @@ def router(state) -> APIRouter:
         return bool(it["pictures"] or it["text"])
 
     @r.get("/review/{profile}/{doc_id}/diagnoses")
-    async def diagnoses_page(request: Request, profile: str, doc_id: str, msg: str = "", ruled: str = "", marks: str = "", undo: str = ""):
+    async def diagnoses_page(request: Request, profile: str, doc_id: str, msg: str = "", ruled: str = "", marks: str = "", charts: str = "", undo: str = ""):
         cfg, step = opened(profile, doc_id, msg)
         if cfg is None:
             return step
         back = next((x for x in step.paper.lines if x.id == undo and x.state in (paper_diagnoses.LISTED, paper_diagnoses.LEAVE)), None)
         return lines(request, cfg, profile, step, message=MESSAGES.get(msg), ruled=_undo_doc(ruled), marked=lab_marks.after_verify(state, cfg, marks),
+                     chart_offer=chart_offer.after_verify(state, cfg, charts, path(profile, doc_id)),
                      take_back=back)
 
     @r.post("/review/{profile}/{doc_id}/diagnoses")

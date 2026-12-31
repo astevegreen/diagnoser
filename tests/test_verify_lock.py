@@ -121,6 +121,6 @@ def test_the_warning_never_blocks_a_verify(rfx):
         form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
     verifylock.hold(rfx.data_root, "laptop")  # the other machine touches it again
     r = c.post(f"/review/pa/{doc}", data=form | {"lab-0-value_raw": "31", "lab-1-value_raw": "44", "action": "verify"}, headers=POST)
-    assert r.status_code == 303 and r.headers["location"] == "/review/next?msg=verified"
+    assert r.status_code == 303 and r.headers["location"] == f"/review/next?msg=verified&charts=pa/{doc}"
     assert review.verified_path(rfx.data_root, "pa", doc).exists()
     assert json.loads(verifylock.lock_path(rfx.data_root).read_text(encoding="utf-8"))["machine"] == rfx.cfg.machine_id
