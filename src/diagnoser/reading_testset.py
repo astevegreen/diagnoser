@@ -258,9 +258,8 @@ CASES: tuple[TestCase, ...] = (
                 id="unit_left_out",
                 description="Glucose read without its printed unit",
                 rows=_but(_PANEL, 2, unit=""),
-                expected_caught=False,
-                expected_kind="unit_not_on_row",
-                note="The unit check compares a unit that was read; a blank one is taken as a page that prints none.",
+                expected_caught=True,
+                expected_kind="unit_left_out",
             ),
             PlantedError(
                 id="range_left_out",
@@ -696,7 +695,6 @@ CASES: tuple[TestCase, ...] = (
 
 KNOWN_GAPS: frozenset[tuple[str, str]] = frozenset({
     ("print_date_beside_collection", "print_date_used_as_collection"),
-    ("single_date_panel", "unit_left_out"),
     ("single_date_panel", "range_left_out"),
     ("single_date_panel", "collection_date_left_out"),
     ("multi_date_cumulative", "earlier_draw_left_out"),

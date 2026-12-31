@@ -228,6 +228,7 @@ CHECK_LABELS = {
     "value_not_first_on_row": "the value is on this test's row but isn't the first result after its name",
     "value_not_next_to_name": "the value isn't the first result after the test name",
     "unit_not_on_row": "the unit isn't on this test's row",
+    "unit_left_out": "the paper seems to print a unit here, but none was read",
     "unit_differs_from_range": "the unit differs from the range's printed unit, so the flag wasn't checked",
     medicine_lines.NUMBER: "Check this against the paper: a number, a strength or a time read here isn't printed beside this medicine",
     medicine_lines.NAME: "Check this against the paper: this medicine's name isn't printed there as it was read",

@@ -170,6 +170,47 @@ def test_the_page_says_what_folding_means_and_a_saved_draft_remembers_a_tick(fx)
     assert _Page(page).form["checked-lab_results"] == "on" and "checked-measurements" not in _Page(page).form
 
 
+def test_opening_and_folding_the_rows_keeps_what_was_typed(fx):
+    """Both were links that drew the page afresh, so a typed correction went back to the misread number without a word."""
+    root = fx.data_root
+    _three(root)
+    _state, c = _client(fx)
+    url = f"/review/pa/{DOC}"
+    page = c.get(url).text
+    assert 'value="draft_all"' in page and "?view=all" not in page
+    r = c.post(url, data=_Page(page).form | {"lab-1-value_raw": "162", "action": "draft_all"}, headers=POST)
+    assert r.status_code == 303 and r.headers["location"] == f"{url}?msg=draft&view=all#rows-shown"
+    page = c.get(r.headers["location"]).text
+    assert _Page(page).form["lab-1-value_raw"] == "162" and 'id="rows-shown"' in page
+    assert '<details class="unflagged-rows" id="other-lab_results" open>' in page
+    assert "checked-lab_results" not in _Page(page).form  # opening them isn't checking them
+    r = c.post(url, data=_Page(page).form | {"lab-0-value_raw": "93.5", "action": "draft_doubtful"}, headers=POST)
+    assert r.headers["location"] == f"{url}?msg=draft#rows-shown"
+    page = c.get(r.headers["location"]).text
+    form = _Page(page).form
+    assert (form["lab-0-value_raw"], form["lab-1-value_raw"]) == ("93.5", "162")
+    assert '<details class="unflagged-rows" id="other-lab_results">' in page
+    assert not review.verified_path(root, "pa", DOC).exists()
+
+
+def test_opening_the_rows_keeps_a_text_typed_to_mask_and_survives_a_failed_save(fx, monkeypatch):
+    root = fx.data_root
+    _three(root)
+    _state, c = _client(fx)
+    url = f"/review/pa/{DOC}"
+    form = _Page(c.get(url).text).form | {"lab-1-value_raw": "162", "action": "draft_all"}
+    opened = '<details class="unflagged-rows" id="other-lab_results" open>'
+    page = c.post(url, data=form | {"term": "Zindle Quorn"}, headers=POST).text
+    assert 'value="Zindle Quorn"' in page and "Nothing is masked yet" in page and opened in page
+
+    def full(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(review, "save_draft", full)
+    r = c.post(url, data=form | {"lab-1-value_raw": "163"}, headers=POST)
+    assert r.status_code == 422 and _Page(r.text).form["lab-1-value_raw"] == "163" and opened in r.text
+
+
 def test_a_row_of_words_is_never_folded(fx):
     root = fx.data_root
     _staged(root, lab_results=[_lab("Glucose", 92.0), _lab("Sodium", 140.0, loinc="2951-2")], checks=[("lab_results", 0, "out_of_range")],
