@@ -6,8 +6,8 @@ sometimes does; whether the person catches it on the review screen is the round'
 - `misread`: a wrong value, which the app's checks mark as a row to check;
 - `left_out`: a row that never comes back, whose printed line Review quotes as not read (`diagnoser.left_out`);
 - `range_read`: a range read wider than printed, which marks its row;
-- `unit_left`: a unit the reader leaves blank, which the app doesn't mark (`KNOWN_GAPS`), so a round shows whether a person
-  notices one alone (a flag left blank is marked when the value is outside its range);
+- `unit_left`: a unit the reader leaves blank, which marks its row (a flag left blank is marked when the value is outside
+  its range);
 - `swapped`: two rows with each other's values; `unit_read`: a wrong unit; `year_off`: the year before the printed one;
 - `missed_allergy`: an allergy that is printed and never comes back;
 - `med_slips`: a medicine read wrongly: another `strength`, a dose `time` dropped, a stop read as a `start`, or an
@@ -89,7 +89,7 @@ EXPECTED = {
     "stranger": "say that the paper prints somebody else's name", "copy": "keep one of the two, or count the results once",
     "strength": "say that this strength isn't printed beside the medicine", "time": "say that a printed dose time wasn't read",
     "start": "say that the paper prints this medicine as stopped", "extra dose": "quote the printed line as not read",
-    "unit left blank": "say nothing yet: no check covers a unit left blank, so only the person can notice it",
+    "unit left blank": "mark the row to check",
 }
 
 

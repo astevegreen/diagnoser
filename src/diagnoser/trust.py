@@ -42,7 +42,7 @@ UNCHECKED = (AUTO_READ, NOT_CHECKED)  # never offered as the answer to a follow-
 AUTO_READ_TABLES = frozenset({"lab_results", "measurements"})
 LAB_TYPES = ("lab_report", "lab_panel")  # digital lab PDFs only: a clinic letter quoting results isn't one
 # The marks on medicines (medicine_lines.py) hold no lab row, only a whole report with a printed medicine or allergy nobody read.
-CHECKS_VERSION = "checks-v3"  # raise it when a change alters which rows the checks hold: a reader is tested again (v2: date_order.py; v3: left_out.py)
+CHECKS_VERSION = "checks-v4"  # raise it when a change alters which rows the checks hold: a reader is tested again (v2: date_order.py; v3: left_out.py; v4: a unit left out)
 
 ROW_CONFIRMED = "row_confirmed"
 ROW_REJECTED = "row_rejected"
