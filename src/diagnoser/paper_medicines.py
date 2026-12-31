@@ -462,7 +462,7 @@ def compared(cache_db: Path | None, profile: str) -> bool:
     try:
         return conn.execute(
             "SELECT 1 FROM record_med_mentions m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id) "
-            "WHERE p.token = ? AND m.context <> 'allergy' LIMIT 1", (profile,)).fetchone() is not None
+            "WHERE p.token = ? AND m.context IS NOT 'allergy' LIMIT 1", (profile,)).fetchone() is not None
     except sqlite3.OperationalError:  # a database from before these tables
         return False
     finally:
