@@ -70,8 +70,21 @@ def test_a_matching_record_settles_the_prescription(fx):
 def test_a_prescription_no_record_names_is_queued(fx):
     _item(fx, "it-00000000000000a1", "Examplestatin")
     _item(fx, "it-00000000000000a2", "Pain reliever", kind="otc")
+    _item(fx, "it-00000000000000a3", "Examplezole")
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Examplezole", "context": "med_list"})
     _, _, rows = _queue(fx)
     assert [r[:2] for r in rows] == [("rx_without_record", "rx_without_record:it-00000000000000a1")]
+
+
+@pytest.mark.parametrize("mentions", [None, [], [{"name_raw": "Penicillin", "context": "allergy"}]])
+def test_no_prescription_is_missing_before_a_record_names_a_medicine(fx, mentions):
+    """No paper, a paper with none (a blood test), or only an allergy: nothing was compared. Another person's paper doesn't count."""
+    _item(fx, "it-00000000000000a1", "Examplestatin")
+    _doc(fx, "b000000000000001", "2026-02-01", {"name_raw": "Examplezole", "context": "med_list"}, profile="pb")
+    if mentions is not None:
+        _doc(fx, "a000000000000001", "2026-02-01", *mentions)
+    _, _, rows = _queue(fx)
+    assert [r[0] for r in rows] == ["unlogged_mention"] and rows[0][1].startswith("unlogged_mention:pb:")
 
 
 @pytest.mark.parametrize(

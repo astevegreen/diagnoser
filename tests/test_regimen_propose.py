@@ -309,6 +309,10 @@ def test_a_foreign_closed_or_unknown_proposal_is_refused(pfx, run):
 
 
 def test_only_a_proposal_can_be_confirmed(pfx, run):
+    path = pfx.data_root / "verified" / "pa" / f"{DOC}.json"
+    doc = json.loads(path.read_text(encoding="utf-8")) | {"med_mentions": [{"page": 1, "name_raw": "Examplezole", "context": "med_list"}]}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    run_rebuild(pfx.ctx, pfx.cfg)
     _propose(pfx, run, *VITD)
     ((key,),) = _rows(pfx, "SELECT key FROM reconciliation_items WHERE kind = 'rx_without_record'")
     r = _post(_client(pfx), ADD | {"key": key})

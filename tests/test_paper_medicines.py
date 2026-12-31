@@ -13,7 +13,7 @@ import pytest
 from conftest import confirm_settings
 from fastapi.testclient import TestClient
 
-from diagnoser import events, medications, paper_medicines, rebuild, reconcile, regimen
+from diagnoser import brief, events, medications, paper_medicines, papers_left, rebuild, reconcile, regimen
 from diagnoser.fixtures import OWNER
 from diagnoser.serve.app import ServeState, create_app
 
@@ -777,6 +777,75 @@ def test_every_event_is_one_an_older_version_reads(home):
     (own,) = [ev for ev in _events(home, reconcile.ANSWERED) if ev["key"].startswith("paper_line")]
     assert own["action"] in reconcile.ACTIONS and own["key"] == f"paper_line:{PAPER}:{own['key'].split(':')[2]}"
     assert reconcile._mention(own["key"]) is None and "etformin" not in json.dumps(own)
+
+
+CLAIM = "every medicine line in the papers read and checked so far is the same as your list, or answered"
+NOT_COMPARED = "Your list couldn’t be compared with your papers yet"
+
+
+def _left(monkeypatch, **counts):
+    monkeypatch.setattr(papers_left, "waiting", lambda cfg, profile: papers_left.UNKNOWN | {"known": True} | counts)
+
+
+def _clear(fx):
+    for p in (fx.data_root / "verified" / "pa").glob("*.json"):
+        p.unlink()
+
+
+def _differences(fx):
+    """What the brief counts beside the medicines."""
+    return brief.current(fx.data_root, fx.ctx.cache_db, "pa", "2026-06-01")["sections"]["medications"]["open_reconciliation"]
+
+
+def _medications(fx):
+    return html.unescape(re.sub(r"<[^>]+>", "", _client(fx).get("/medications?profile=pa").text))
+
+
+def test_medications_claims_a_match_only_for_papers_that_were_read(home, monkeypatch):
+    _item(home, MET, "Metformin")
+    _clear(home)
+    _left(monkeypatch, unread=2)
+    page = _medications(_build(home))
+    assert "None of your papers has been read and checked yet, so nothing could be compared" in page
+    assert "2 papers still wait to be read and checked." in page and NOT_COMPARED in page
+    assert CLAIM not in page and "No differences to sort out" not in page and "that no record names" not in page
+
+    _write(home, OTHER, {"name_raw": "Penicillin", "context": "allergy"})
+    page = _medications(_build(home))
+    assert "The papers read and checked so far name no medicine" in page and NOT_COMPARED in page
+    assert CLAIM not in page and "No differences to sort out" not in page and "that no record names" not in page
+    assert _differences(home) == 0
+
+    _write(home, PAPER, {"name_raw": "Metformin", "dose_raw": "500 mg", "context": "med_list"})
+    page = _medications(home)  # checked since the database was made
+    assert "Press Update database on Setup first" in page and CLAIM not in page
+    _left(monkeypatch, unread=1, unchecked=2, new_files=1)
+    page = _medications(_build(home))
+    assert CLAIM in page and "No differences to sort out" in page and NOT_COMPARED not in page
+    assert "3 other papers still wait to be read and checked, so this doesn't cover them." in page
+    assert "1 file in your folders is new, changed or waiting for an answer from you, so this doesn't cover it." in page
+
+
+def test_a_medicine_line_that_doesnt_say_how_it_was_taken_is_compared_too(home, monkeypatch):
+    _item(home, MET, "Metformin")
+    _item(home, LIS, "Lisinopril")
+    _clear(home)
+    _left(monkeypatch)
+    _write(home, PAPER, {"name_raw": "Metformin", "dose_raw": "500 mg"})
+    page = _medications(_build(home))
+    assert "that no record names: Lisinopril" in " ".join(page.split()) and _differences(home) >= 1
+    assert NOT_COMPARED not in page and "name no medicine" not in page
+
+
+def test_medications_says_when_the_unread_papers_arent_known(home, monkeypatch):
+    _write(home, PAPER, {"name_raw": "Penicillin", "context": "allergy"})
+    _left(monkeypatch, known=False)
+    assert "Whether other papers still wait to be read isn't known here." in _medications(_build(home))
+    _left(monkeypatch, unreachable=True)
+    assert "couldn't be opened, so more papers may be waiting" in _medications(home)
+    _left(monkeypatch)
+    page = _medications(home)
+    assert "to be read and checked" not in page and "in your folders" not in page
 
 
 def test_medications_leads_to_the_step_and_doesnt_ask_about_a_line_itself(home):

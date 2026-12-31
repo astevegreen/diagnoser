@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Your medicines are compared only with papers that were read.** A prescription on your list counts as missing from your papers only once a checked paper names a medicine: a blood test alone, or no paper at all, no longer raises that question on Medications or counts in the brief. Medications says when nothing could be compared yet, and how many papers still wait to be read and checked.
 - **Setup keeps what you typed when it refuses it.** A backup folder it can't use stays in its box, and a refused skip list keeps its ticks and patterns. The button beside the reason leads to that form instead of opening an empty one.
 - **Setup calls your records folders by name,** such as "Papers, in Documents", instead of "r1".
 - **After you save the AI reader key, Setup leads on to your papers:** an **Add new papers** button under the message, once a person is added. It looks in your folders first, as the one on Home does.
