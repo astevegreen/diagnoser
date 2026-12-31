@@ -517,7 +517,7 @@ def test_a_changed_sex_or_an_unreadable_profiles_file_is_stale(pb):
 
 
 def test_the_schema_versions_move_together():
-    assert evidence.SCHEMA_VERSION == rebuild.SCHEMA_VERSION == "m1.18-stop-saved-day"
+    assert evidence.SCHEMA_VERSION == rebuild.SCHEMA_VERSION == "m1.19-papers-compared"
 
 
 # ---- owner-only: no CLI path writes a decision ---------------------------------------------------------------

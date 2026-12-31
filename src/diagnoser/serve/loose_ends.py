@@ -215,7 +215,7 @@ def _health(state, block: Block, root: Path, profile: str, events_ok: bool) -> N
             block.unchecked.append("Medication list: some saved entries were skipped")
         elif events_ok:
             block.checked.append("medication list confirmation")
-            if block.database and not med["reconcile"]:
+            if block.database and med["compared"] and not med["reconcile"]:
                 block.checked.append("medication differences to sort out")
         if n := len(med["papers"]):
             block.later.append({"text": f"{'A paper names' if n == 1 else f'{n} papers name'} medicines you can compare with your list, when you like.",
