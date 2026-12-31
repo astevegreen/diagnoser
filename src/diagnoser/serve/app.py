@@ -1628,6 +1628,8 @@ def create_app(state: ServeState) -> FastAPI:
             )
 
         action = form.get("action")
+        # "Open them all" and "Show doubtful rows only": the draft is saved, and the page comes back with those rows open or folded.
+        show_all = action == "draft_all"
         if action != "dismiss":  # that names no row and saves nothing typed
             try:
                 review.check_page(cfg.data_root, profile, doc_id, form)
@@ -1681,10 +1683,10 @@ def create_app(state: ServeState) -> FastAPI:
                 review.apply_date_order(cfg.data_root, profile, doc_id, form, order)
                 return RedirectResponse(f"/review/{profile}/{doc_id}?msg=order_applied", status_code=303)
             review.save_draft(cfg.data_root, profile, doc_id, form)
-            if (term := form.get("term", "").strip()) and action == "draft":
+            if (term := form.get("term", "").strip()) and action in ("draft", "draft_all", "draft_doubtful"):
                 # Enter in "Text to mask" presses the review form's Save draft: keep the text there, and mask nothing yet.
                 return _render(
-                    "review.html", 200, mode=state.mode, lock=None, mask_term=term, mask_field=form.get("field", ""),
+                    "review.html", 200, mode=state.mode, lock=None, mask_term=term, mask_field=form.get("field", ""), show_all=show_all,
                     message=("ok", "Draft saved. Nothing is masked yet: press Mask this everywhere to add the text in its box to the privacy list."),
                     nav=build_nav_context(state, request, cfg, profile), **review.screen(cfg.data_root, profile, doc_id, cfg=cfg),
                 )
@@ -1713,9 +1715,12 @@ def create_app(state: ServeState) -> FastAPI:
                 message=None,
                 error=reason,
                 lock=None,
+                show_all=show_all,
                 nav=build_nav_context(state, request, cfg, profile),
                 **model,
             )
+        if action in ("draft_all", "draft_doubtful"):
+            return RedirectResponse(f"/review/{profile}/{doc_id}?msg=draft{'&view=all' if show_all else ''}#rows-shown", status_code=303)
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=draft", status_code=303)
 
     @app.post("/review/{profile}/{doc_id}/reextract")
