@@ -13,7 +13,7 @@ test("notes under docs/ and at the root are docs-only", () => {
 });
 
 test("rules, code, config and other folders keep the full run", () => {
-  for (const p of ["CLAUDE.md", "AGENTS.md", "ARCHITECTURE.md", "README.md", ".claude/agents/reviewer.md", ".claude/skills/x/SKILL.md",
+  for (const p of ["CLAUDE.md", "AGENTS.md", "GEMINI.md", "ARCHITECTURE.md", "README.md", ".claude/agents/reviewer.md", ".claude/skills/x/SKILL.md",
     ".github/workflows/ci.yml", "src/diagnoser/cli.py", "tools/ci-docs-only.mjs", "pyproject.toml",
     "docs/diagram.png", "requirements.txt", "phone/notes.md", "tests/notes.md", ".gitattributes"]) {
     assert.equal(docsOnly([p], TESTS), false, p);
