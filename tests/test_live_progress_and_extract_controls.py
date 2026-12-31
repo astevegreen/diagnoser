@@ -443,11 +443,11 @@ def test_task_and_backup_routes_enforce_host_origin_auth_and_redaction(fx, tmp_p
         assert unauth.post(path, headers={"Origin": "http://evil.example"}).status_code == 403
         assert unauth.post(path, headers={"Host": "evil.example", "Origin": ORIGIN}).status_code == 421
 
-    # backup_dest is redacted in errors on /setup/run/backup and /setup/tasks/backup
+    # backup_dest is redacted in errors on /setup/run/backup and /setup/tasks/backup; what was typed stays only in its own box
     secret_dest = str(tmp_path / "missing_secret_drive_folder")
     r_sync_err = unauth.post("/setup/run/backup", data={"backup_dest": secret_dest}, headers=POST)
     assert r_sync_err.status_code == 422
-    assert secret_dest not in r_sync_err.text
+    assert secret_dest not in re.sub(r'<input[^>]*id="backup-dest"[^>]*>', "", r_sync_err.text)
 
     r_async_err = unauth.post("/setup/tasks/backup", data={"backup_dest": secret_dest}, headers=JSON_POST)
     assert r_async_err.status_code == 422
