@@ -452,6 +452,23 @@ def papers(cache_db: Path | None, root: Path, profile: str, log: regimen.Log | N
         conn.close()
 
 
+def compared(cache_db: Path | None, profile: str) -> bool:
+    """Whether a checked paper in the database names a medicine at all, so that the list was compared with something. An allergy isn't one."""
+    from diagnoser.trends import open_cache
+
+    conn = open_cache(cache_db) if cache_db else None
+    if conn is None:
+        return False
+    try:
+        return conn.execute(
+            "SELECT 1 FROM record_med_mentions m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id) "
+            "WHERE p.token = ? AND m.context <> 'allergy' LIMIT 1", (profile,)).fetchone() is not None
+    except sqlite3.OperationalError:  # a database from before these tables
+        return False
+    finally:
+        conn.close()
+
+
 def waiting_mentions(conn: sqlite3.Connection, root: Path, profile: str) -> set[int]:
     """The cache ids of the mentions whose line waits for an answer, for the reconciliation queue. A line not started yet
     (`Line.later`) waits for none."""
