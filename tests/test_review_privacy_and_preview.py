@@ -170,7 +170,6 @@ def test_review_screen_highlights_redacted_pills_and_preserves_raw_padding(fx):
     assert f'form="review-form" formaction="/review/pa/{doc_id}/mask"' in after_main_form
     assert 'name="term" form="review-form" autocomplete="off" spellcheck="false" writingsuggestions="false"' in after_main_form
     # The privacy attributes stay off the free-text notes beside it.
-    r.text.split("</form>", 1)[0]
     notes = re.findall(r"<textarea[^>]*>", r.text)
     assert notes, "the note textareas are on the page"
     for tag in notes:

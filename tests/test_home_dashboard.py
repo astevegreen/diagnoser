@@ -714,7 +714,6 @@ def test_an_empty_confirmation_is_refused_when_the_page_didnt_show_a_current_ite
     root = fx.data_root
     _, c = _client(fx)
     medications.act(root, "pa", {"action": "add", "name": "SynthVitamin", "item_kind": "vitamin", "date": "2026-01-10"}, "desktop")
-    next(iter(medications.load(root, "pa").items))
     r = c.post("/medications/pa", data={"action": "confirm", "return_to": "home"}, headers=POST)
     assert r.status_code == 422 and "confirm it again" in r.text
     assert medications.load(root, "pa").confirmed.get("pa") is None

@@ -62,3 +62,43 @@ filterwarnings = [
     # Starlette's TestClient still works with httpx; the notice is upstream's.
     "ignore:Using `httpx` with `starlette.testclient` is deprecated",
 ]
+
+# The lint: undefined names, unused imports and likely bugs. `tests/test_lint.py` runs it with the suite and CI's `part`
+# job runs it too. No formatter and no type checker.
+[tool.ruff]
+# The code is written wide. This stops a line nobody can read without re-wrapping the ones there are.
+line-length = 240
+
+[tool.ruff.lint]
+select = ["E", "F", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# These imports have to come after the patch above them (see `_append_known`).
+"tests/conftest.py" = ["E402"]
+# Fixtures imported from another test file: a test's parameter of the same name looks like a second definition.
+"tests/test_auto_read_waits.py" = ["F811"]
+"tests/test_extract_dry_run.py" = ["F811"]
+"tests/test_extract_probe.py" = ["F811"]
+"tests/test_keep_here.py" = ["F811"]
+"tests/test_new_copy_warning.py" = ["F811"]
+"tests/test_range_condition_states.py" = ["F811"]
+"tests/test_scan.py" = ["F811"]
+"tests/test_sent_papers.py" = ["F811"]
+"tests/test_skin_tests.py" = ["F811"]
+# Lines past 240 from before the lint, 30 in all. Take a file off this list when you shorten its lines.
+"playtest/run.py" = ["E501"]
+"src/diagnoser/cli.py" = ["E501"]
+"src/diagnoser/evidence.py" = ["E501"]
+"src/diagnoser/fhir.py" = ["E501"]
+"src/diagnoser/issue_timeline.py" = ["E501"]
+"src/diagnoser/medicine_lines.py" = ["E501"]
+"src/diagnoser/safety_drafts.py" = ["E501"]
+"src/diagnoser/serve/app.py" = ["E501"]
+"tests/test_brief_every_medicine.py" = ["E501"]
+"tests/test_family_history.py" = ["E501"]
+"tests/test_gates.py" = ["E501"]
+"tests/test_less_common_tests.py" = ["E501"]
+"tests/test_medicine_lines_random.py" = ["E501"]
+"tests/test_review.py" = ["E501"]
+"tests/test_search.py" = ["E501"]
+"tests/test_test_numbers.py" = ["E501"]

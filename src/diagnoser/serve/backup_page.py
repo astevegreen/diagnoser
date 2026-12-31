@@ -295,7 +295,7 @@ def backup_router(state, render, load) -> APIRouter:
         typed = form.get("papers_folder", "")
         def again(status, error):
             return _review_page(
-                    request, cfg, opened, status, error=error, set_aside=set_aside, take_papers=papers == "bring", papers_folder=typed)
+                request, cfg, opened, status, error=error, set_aside=set_aside, take_papers=papers == "bring", papers_folder=typed)
         raw_to = page_restore.typed_path(typed) if papers == "bring" else None
         try:
             has_records = bool(page_restore.records_in(cfg.data_root))
