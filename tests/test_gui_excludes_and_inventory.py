@@ -10,7 +10,7 @@ import types
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import backup, doctor, formats, inventory, keystore, layout, pages, setup_page
+from diagnoser import backup, doctor, formats, inventory, keystore, layout, setup_page
 from diagnoser.config import ConfigError, MachineConfig
 from diagnoser.fixtures import SPOUSE_FIRST, demo_fixtures
 from diagnoser.serve.app import CSP, SCRIPT_CSP, ServeState, _enhance_integrity, create_app

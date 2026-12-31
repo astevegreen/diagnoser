@@ -11,9 +11,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import drawn
-from diagnoser import events, extract, fixtures, inventory, rebuild, review, rowdrop, rowkey
+from diagnoser import events, extract, inventory, rebuild, review, rowdrop, rowkey
 from diagnoser.errors import UserError
-from diagnoser.fixtures import OWNER, SPOUSE, demo_fixtures, stage_review_demo
+from diagnoser.fixtures import OWNER, demo_fixtures, stage_review_demo
 from diagnoser.inventory import sha256_file
 from diagnoser.markdown_view import highlight_redacted_text, render_markdown
 from diagnoser.serve.app import CSP, ServeState, create_app
@@ -158,10 +158,10 @@ def test_review_screen_highlights_redacted_pills_and_preserves_raw_padding(fx):
     assert "<script" not in r.text
     pill = '<mark class="redacted-pill">[redacted]</mark>'
     assert f"<p>Patient {pill} doing well.</p>" in r.text
-    assert f"   1  # Visit Summary" in r.text
+    assert "   1  # Visit Summary" in r.text
     assert f"   3  Patient {pill} doing well." in r.text
     assert f'<span class="nl">   3  Patient {pill} doing well.</span>' in r.text  # a wrapped line goes on beside its number
-    assert f"   5  Hemoglobin A1c 5.4 %" in r.text
+    assert "   5  Hemoglobin A1c 5.4 %" in r.text
     assert "personal detail(s) masked" in r.text
     # Mask box sits after the main form but posts with it (so typing in the rows is kept), and has autocomplete="off"
     assert "</form>" in r.text
@@ -170,7 +170,6 @@ def test_review_screen_highlights_redacted_pills_and_preserves_raw_padding(fx):
     assert f'form="review-form" formaction="/review/pa/{doc_id}/mask"' in after_main_form
     assert 'name="term" form="review-form" autocomplete="off" spellcheck="false" writingsuggestions="false"' in after_main_form
     # The privacy attributes stay off the free-text notes beside it.
-    main_form = r.text.split("</form>", 1)[0]
     notes = re.findall(r"<textarea[^>]*>", r.text)
     assert notes, "the note textareas are on the page"
     for tag in notes:

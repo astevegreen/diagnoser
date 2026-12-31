@@ -1281,10 +1281,10 @@ def test_flagged_rows_only_review_with_crops(fx):
     imgs = re.findall(r"<img [^>]*>", r.text)
     sizes = [re.search(r'width="(\d+)" height="(\d+)"', i) for i in imgs]
     assert len(imgs) == 2 and all(sizes), imgs
-    by_src = {re.search(r'src="([^"]+)"', i)[1]: (int(s[1]), int(s[2])) for i, s in zip(imgs, sizes)}
+    by_src = {re.search(r'src="([^"]+)"', i)[1]: (int(s[1]), int(s[2])) for i, s in zip(imgs, sizes, strict=False)}
     for png, url in ((full_png, f"/review/pa/{doc_id}/page/1.png"), (crop_png, f"/review/pa/{doc_id}/crop/lab_results/1.png")):
         pix = pymupdf.Pixmap(png.content)
-        assert all(abs(a - b) <= 2 for a, b in zip(by_src[url], (pix.width, pix.height))), url
+        assert all(abs(a - b) <= 2 for a, b in zip(by_src[url], (pix.width, pix.height), strict=False)), url
 
     # Invalid index returns 404
     assert c.get(f"/review/pa/{doc_id}/crop/lab_results/99.png").status_code == 404

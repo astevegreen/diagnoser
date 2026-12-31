@@ -233,7 +233,7 @@ def test_a_part_already_read_stays_and_the_one_in_its_place_says_so(home):
     text[old[1].part.line] = "question edited"
     save(home, text)
     now = parts(home)
-    assert [e.doc_id == o.doc_id for e, o in zip(now, old)] == [True, False, True, True]
+    assert [e.doc_id == o.doc_id for e, o in zip(now, old, strict=False)] == [True, False, True, True]
     assert now[1].new_copy_of == old[1].doc_id and now[1].author is None  # a clinic's word isn't carried to new lines
     assert [e.doc_id for e in parts(home, missing=True)] == [old[1].doc_id]
 
@@ -422,7 +422,8 @@ def test_the_parts_page_is_about_the_text_that_was_opened(home):
 
 def test_the_scan_says_that_a_long_text_was_split(home):
     state = type("S", (), {"ctx": home.fx.ctx})()
-    files = lambda text: int(re.match(r"Scanned (\d+) file", text).group(1))
+    def files(text):
+        return int(re.match(r"Scanned (\d+) file", text).group(1))
     before = setup_page.run_inventory_action(state, home.fx.cfg)
     assert "split" not in before
     save(home, chat(35), scan=False)
@@ -486,7 +487,8 @@ def test_a_changed_list_file_part_or_author_is_noticed_at_once(home, masked):
     assert set(states(home).values()) == {"send"}
 
     entry, file, masker = home.entry(ids[1]), home.file(ids[1]), setup_page.personal_masker(home.root)
-    blocked = lambda e: sending.blocked(e, file, masker)
+    def blocked(e):
+        return sending.blocked(e, file, masker)
     assert blocked(entry) is None
     masked.clear()
     assert blocked(dataclasses.replace(entry, author="self")) == sending.CHANGED

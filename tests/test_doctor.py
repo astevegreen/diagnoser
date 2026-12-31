@@ -73,7 +73,8 @@ def test_bad_names_fail_with_counts_only(fx):
 
 def test_data_in_git_is_reported(fx):
     repo = fx.ctx.repo
-    git = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
+    def git(*a):
+        return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
     git("init", "-q")
     (repo / "labs.pdf").write_bytes(b"%PDF")
     git("add", "labs.pdf")

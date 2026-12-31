@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 
-import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser.fixtures import demo_fixtures, stage_review_demo, write_demo_brief, write_demo_history

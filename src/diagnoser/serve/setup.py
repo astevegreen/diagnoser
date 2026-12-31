@@ -897,7 +897,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
 
         cleaned_dest = backup_dest.strip()
         extra_labels = {cleaned_dest: "backup destination"} if action == "backup" and len(cleaned_dest) >= 3 else None
-        redact = lambda text: setup_page.redact_message(state.ctx, cfg, text, extra_labels=extra_labels)
+        def redact(text):
+            return setup_page.redact_message(state.ctx, cfg, text, extra_labels=extra_labels)
 
         sent = _typed_folder(backup_dest) if action == "backup" else None
 
@@ -1138,7 +1139,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
     @router.get("/setup/tasks/{task_id}")
     async def setup_task_page(request: Request, task_id: str):
         cfg = load(state)
-        redact = lambda text: setup_page.redact_message(state.ctx, cfg, text)
+        def redact(text):
+            return setup_page.redact_message(state.ctx, cfg, text)
         snap = tasks.snapshot_task(state, task_id, redact)
         if snap is None:
             return render(
@@ -1162,7 +1164,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
     @router.get("/setup/tasks/{task_id}/status")
     async def setup_task_status(task_id: str):
         cfg = load(state)
-        redact = lambda text: setup_page.redact_message(state.ctx, cfg, text)
+        def redact(text):
+            return setup_page.redact_message(state.ctx, cfg, text)
         snap = tasks.snapshot_task(state, task_id, redact)
         if snap is None:
             return JSONResponse({"error": "Task not found."}, status_code=404)

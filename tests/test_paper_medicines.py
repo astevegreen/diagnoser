@@ -651,7 +651,7 @@ def _mark(fx, kind, *rows, index=0):
 def test_a_mark_that_says_tick_drop_leads_to_review_as_this_page_has_no_drop_box(home):
     row = {"page": 1, "name_raw": "Metformin", "dose_raw": "1000 mg", "sig_raw": "twice a day", "context": "med_list"}
     _mark(home, "says_nothing", row)
-    line, c = _one(home), _client(home)
+    _line, c = _one(home), _client(home)
     page = _text(c.get(f"/review/pa/{PAPER}/medicines").text)
     assert "open the paper on Review and tick its Drop box there" in page and "or tick Drop" not in page
 
@@ -687,7 +687,7 @@ def test_a_marked_line_the_same_as_the_list_waits_so_the_mark_is_seen(home):
 def test_one_letter_that_changes_five_medicines(home):
     """Two stopped, one halved, one more often, one for when the pharmacy has it: each answer is kept, and the page says what changed."""
     ids = [f"it-00000000000000b{n}" for n in range(1, 5)]
-    for item_id, name in zip(ids, ("Aaa", "Bbb", "Ccc", "Ddd")):
+    for item_id, name in zip(ids, ("Aaa", "Bbb", "Ccc", "Ddd"), strict=False):
         _item(home, item_id, name, dose=100, often="three times a day")
     _write(home, PAPER, *({"name_raw": n, "sig_raw": s, "context": x} for n, s, x in (
         ("Aaa", "stop", "stopped"), ("Bbb", "stop", "stopped"), ("Ccc", "half", "med_list"), ("Ddd", "one more", "med_list"), ("Eee", "when in stock", "started"))))
@@ -1147,7 +1147,7 @@ def test_correcting_a_paper_keeps_the_marks_on_the_lines_nobody_touched(home):
 
     row = {"page": 1, "name_raw": "Metformin", "dose_raw": "1000 mg", "sig_raw": "twice a day", "context": "med_list"}
     _mark(home, "name_not_on_page", {"name_raw": "Dropped"}, row, index=1)
-    line, c = _one(home), _client(home)
+    _line, c = _one(home), _client(home)
     review.reopen(home.data_root, "pa", PAPER, "desktop")
     for _ in range(2):  # and after a second correction
         assert "the name isn't on the page" in _text(_page(c))

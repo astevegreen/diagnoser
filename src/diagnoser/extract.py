@@ -1933,7 +1933,7 @@ def run_extract(
                 except Exception as exc:  # a PDF or other failure skips this document, not the run
                     log = f", traceback in {on_error(exc)}" if on_error else ""
                     rep.skip(doc_id, f"failed ({type(exc).__name__}{log}); run it again by doc_id")
-                _log_usage(rep, doc_id, [u for r, n in zip(readers, paid) for u in (getattr(r, "usage", None) or [])[n:]])
+                _log_usage(rep, doc_id, [u for r, n in zip(readers, paid, strict=False) for u in (getattr(r, "usage", None) or [])[n:]])
                 if rep.cancelled:
                     break
                 if failed is None:

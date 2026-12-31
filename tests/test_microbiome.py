@@ -41,7 +41,7 @@ def model(fx):
     """`model((rows, lab), (rows, lab)...)` -> the page's model for pa, each pair a report a year after the one before."""
 
     def make(*docs):
-        for doc_id, (rows, lab) in zip((A, B, C), docs):
+        for doc_id, (rows, lab) in zip((A, B, C), docs, strict=False):
             _save(fx, doc_id, rows, lab=lab)
         run_rebuild(fx.ctx, fx.cfg)
         conn = trends.open_cache(fx.ctx.cache_db)

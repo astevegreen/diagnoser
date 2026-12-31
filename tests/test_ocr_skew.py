@@ -18,7 +18,7 @@ NAMES = ["Sodium", "Potassium", "Chloride", "Calcium", "Glucose", "Albumin"]
 VALUES = ["139", "4.1", "101", "9.4", "91", "4.2"]
 UNITS = ["mmol/L", "mmol/L", "mmol/L", "mg/dL", "mg/dL", "g/dL"]
 RANGES = ["136-145", "3.5-5.1", "98-107", "8.6-10.2", "70-99", "3.5-5.2"]
-TABLE = [[n, v, u, r, "LabA"] for n, v, u, r in zip(NAMES, VALUES, UNITS, RANGES)]
+TABLE = [[n, v, u, r, "LabA"] for n, v, u, r in zip(NAMES, VALUES, UNITS, RANGES, strict=False)]
 FOOTER = "Reported by Example Laboratory"  # a line the engine gives no word boxes for
 
 GAP, WORD_W, H, PITCH, TOP, LEFT = 420.0, 160.0, 35.0, 60.0, 300.0, 150.0
@@ -45,7 +45,7 @@ def page(deg, line_deg=None, extra_lines=()):
         boxes.append(_turn(line, tilt))
         txts.append(" ".join(tokens))
         scores.append(0.95)
-        per_line.append(tuple((t, 0.95, _turn(q, deg)) for t, q in zip(tokens, quads)))
+        per_line.append(tuple((t, 0.95, _turn(q, deg)) for t, q in zip(tokens, quads, strict=False)))
     y = TOP + PITCH * (len(TABLE) + 1)
     boxes.append(_turn(_rect(LEFT, y, LEFT + 1400, y + H), deg))
     txts.append(FOOTER)
@@ -90,7 +90,7 @@ def test_a_level_page_groups_exactly_as_without_angles():
 
 def test_a_swap_between_rows_is_caught_at_two_degrees():
     words = {1: ocr.rapid_words(page(2.0))}
-    right = [{"page": 1, "analyte": n, "value": v, "unit": u} for n, v, u in zip(NAMES, VALUES, UNITS)]
+    right = [{"page": 1, "analyte": n, "value": v, "unit": u} for n, v, u in zip(NAMES, VALUES, UNITS, strict=False)]
     assert check_lab_rows(right, words) == []
     swapped = [dict(r) for r in right]
     swapped[1]["value"], swapped[5]["value"] = VALUES[5], VALUES[1]  # Potassium and Albumin, both in range

@@ -260,14 +260,14 @@ def evidence(lines: Iterable[str], stored: Iterable[tuple[str, str]] = (), *, on
     if len(set(alone)) == 1 and len(alone) > 1:
         proof.add(alone[0])
     if birth is not None:
-        proof |= {only(lambda o: p.day(o, on) == birth) for label, p in numbers if label == "born" and p.either}
+        proof |= {only(lambda o: p.day(o, on) == birth) for label, p in numbers if label == "born" and p.either}  # noqa: B023 - called before the loop moves on
 
     def possible(p: Printed, order: str) -> bool:
         got = p.day(order, on)
         return got is not None and (birth is None or got >= birth) and got <= on + timedelta(days=1)  # a day's grace: another time zone
 
     for table, p in stored:
-        if table != _AHEAD and p.either and (fits := only(lambda o: possible(p, o))):
+        if table != _AHEAD and p.either and (fits := only(lambda o: possible(p, o))):  # noqa: B023 - called before the loop moves on
             ruled_out.add(OTHER[fits])
 
     reports = [d for label, d in plain if label == "reported"], [p for label, p in numbers if label == "reported"]

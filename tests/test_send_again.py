@@ -219,7 +219,8 @@ def _task(papers, form) -> dict:
 def test_one_form_sends_at_most_once(papers):
     papers.read()
     form = papers.form()
-    post = lambda: papers.client.post("/setup/run/extract", data=form, headers=POST)
+    def post():
+        return papers.client.post("/setup/run/extract", data=form, headers=POST)
     post()
     assert papers.sent == 4  # the same unusable answers came back
     for _ in range(3):

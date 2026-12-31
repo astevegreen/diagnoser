@@ -152,7 +152,7 @@ def _kinds(items, page, labs=()):
 
 def test_a_table_with_measures_across_the_top_passes():
     items = [_read(n, v, site=s, kind="bone_density") for s, row in (("L1-L4", ("1.142", "-0.4", "0.1")), ("Neck", ("0.981", "-1.3", "-0.6")))
-             for n, v in zip(("BMD", "T-score", "Z-score"), row)]
+             for n, v in zip(("BMD", "T-score", "Z-score"), row, strict=False)]
     assert _kinds(items, BONE) == []
 
 

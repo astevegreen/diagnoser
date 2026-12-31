@@ -68,33 +68,33 @@ def _list(rng: random.Random, layout: str):
         rng.choice(meds).update(count=None, often=None)
     how = [" ".join(m[k][0] for k in ("count", "often") if m[k]) for m in meds]
     if layout == "odd directions above":
-        for m, h in zip(meds, how):
+        for m, h in zip(meds, how, strict=False):
             lines += [rng.choice(LEAD_INS).format(h) if h else rng.choice(NO_TIME), f"{m['name'][0]} {m['strength'][0]} tab"]
     elif layout == "labels":
         above, title, label = rng.random() < 0.5, rng.choice(("Medicine", "Name", "Drug name")), rng.choice(("How to take", "Directions", "Dose", "Instructions"))
-        for m, h in zip(meds, how):
+        for m, h in zip(meds, how, strict=False):
             pair = [f"{title}: {m['name'][0]} {m['strength'][0]}", f"{label}: {h}"]
             lines += pair[::-1] if above else pair
     elif layout == "table":
-        lines += [("Medication", "Strength", "How to take it")] + [(m["name"][0], m["strength"][0], h) for m, h in zip(meds, how)]
+        lines += [("Medication", "Strength", "How to take it")] + [(m["name"][0], m["strength"][0], h) for m, h in zip(meds, how, strict=False)]
     elif layout == "split lines":
         lines += ["Current medications"]
-        for m, h in zip(meds, how):
+        for m, h in zip(meds, how, strict=False):
             lines += [f"{m['name'][0]} {m['strength'][0]}", f"Take {h}"]
     elif layout == "directions above":
         extra = rng.choice(((), ("Qty: 60  Refills: 2",), ("Qty: 30", ""), ("",)))
         lines += rng.choice(([], ["Medications"]))
-        for m, h in zip(meds, how):
+        for m, h in zip(meds, how, strict=False):
             lines += [f"Take {h}", f"{m['name'][0]} {m['strength'][0]} tab", *extra]
     elif layout == "two on a line":
-        parts = [f"{m['name'][0]} {m['strength'][0]} {h}" for m, h in zip(meds, how)]
+        parts = [f"{m['name'][0]} {m['strength'][0]} {h}" for m, h in zip(meds, how, strict=False)]
         lines += ["Medications"] if rng.random() < 0.7 else []
-        for a, b in zip(parts[::2], parts[1::2]):
+        for a, b in zip(parts[::2], parts[1::2], strict=False):
             lines.append(rng.choice((f"{a}, {b}", f"{a} and {b}", f"{a} / {b}", f"{a}; {b}", f"{a} + {b}", (a, "", "", b))))
     elif layout == "sentences":
-        lines += [f"{rng.choice(('He takes', 'She is on', 'Please continue'))} {m['name'][0]} {m['strength'][0]} {h}." for m, h in zip(meds, how)]
+        lines += [f"{rng.choice(('He takes', 'She is on', 'Please continue'))} {m['name'][0]} {m['strength'][0]} {h}." for m, h in zip(meds, how, strict=False)]
     else:
-        lines += [rng.choice(("Medications", "Current medications:", "MEDICATION LIST"))] + [f"{m['name'][0]} {m['strength'][0]} {h}" for m, h in zip(meds, how)]
+        lines += [rng.choice(("Medications", "Current medications:", "MEDICATION LIST"))] + [f"{m['name'][0]} {m['strength'][0]} {h}" for m, h in zip(meds, how, strict=False)]
     return lines, meds
 
 
@@ -114,12 +114,12 @@ def _misread(rng: random.Random, meds: list[dict], layout: str = "") -> str | No
         hows = [(m["count"], m["often"]) for m in meds]
         if len(set(hows)) < len(hows):
             return None
-        for m, (count, often) in zip(meds, [*hows[1:], (None, None)]):
+        for m, (count, often) in zip(meds, [*hows[1:], (None, None)], strict=False):
             m["count"], m["often"] = count, often
         done = "one line off"
     else:
         done = _one_wrong(rng, meds)
-    for m, was in zip([m for was in before for m in meds if m["name"] == was["name"]], [was for was in before if any(m["name"] == was["name"] for m in meds)]):
+    for m, was in zip([m for was in before for m in meds if m["name"] == was["name"]], [was for was in before if any(m["name"] == was["name"] for m in meds)], strict=False):
         m["wrong"] = m != was
     return done
 

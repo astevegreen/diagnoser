@@ -82,7 +82,7 @@ def in_doubt(label: str | None, lines: list[str], cited: bool = False) -> bool:
     `cited`, the lines are a row's own, and all of them count when none names it."""
     plain = [_MARKUP.sub(" ", line) for line in lines]
     near = [line for line in plain if _names(line, label or "")]
-    near = near or [pair for a, b in zip(plain, plain[1:]) if _names(pair := f"{a} {b}", label or "")]
+    near = near or [pair for a, b in zip(plain, plain[1:], strict=False) if _names(pair := f"{a} {b}", label or "")]
     return any(_DOUBT.search(line) for line in near or (plain if cited else []))
 
 

@@ -160,7 +160,7 @@ class _Finder:
         if not any(hit):
             return False
         around = _fold(context.replace(_FIELD_END, " "))
-        return all(h or p.search(around) for h, p in zip(hit, self.pats))
+        return all(h or p.search(around) for h, p in zip(hit, self.pats, strict=False))
 
     def add(self, kind: str, title: str, fields: Iterable[tuple[str, object]] = (), *, date="", detail="", href="", source="",
             context: str = "", heading: str = "") -> bool:

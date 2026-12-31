@@ -299,7 +299,7 @@ class _Page:
         named: list[tuple[int, _Stretch]] = []
         valued: list[_Stretch] = []
         with_value: list[tuple[int, _Stretch]] = []
-        for row, stretches in zip(self.rows, self.by_row):
+        for row, stretches in zip(self.rows, self.by_row, strict=False):
             if not stretches:
                 continue
             spans = row.spans(name, squeezed)
@@ -427,7 +427,7 @@ def _masked_rows(printed: list[_Row], scrub: Scrubber) -> set[int]:
     for term in map(_Term, scrub.terms):
         printed_words = [term.reads(w) for w in rows_words]
         words, cut = [set(w) for w in printed_words], [set(term.reads(w)) for w in rows_cut]
-        for have, points in zip(words, rows_points) if term.is_id else ():
+        for have, points in zip(words, rows_points, strict=False) if term.is_id else ():
             have |= {p for p in points if len(p) >= _CUT_PHONE and p in term.whole}
         used = term.made_of(set().union(*words), set().union(*cut))
         if not used:

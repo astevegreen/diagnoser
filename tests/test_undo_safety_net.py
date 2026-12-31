@@ -194,7 +194,7 @@ def test_a_checkin_can_be_dated_to_an_earlier_day(fx):
     r = c.post("/issues/pa", data={"action": "checkin", "issue_id": iid, "severity": "2", "checkin_date": day}, headers=POST)
     assert "msg=checkin_logged" in r.headers["location"]
     assert issues.load(fx.data_root, "pa").checkins[0]["local_date"] == day
-    page = c.get(f"/issues?profile=pa").text
+    page = c.get("/issues?profile=pa").text
     assert 'name="checkin_date"' in page and f'max="{date.today().isoformat()}"' in page
 
 

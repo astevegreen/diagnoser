@@ -149,7 +149,8 @@ def _all_bytes(*roots):
 
 def test_second_launch_reopens_without_a_second_server(fx, monkeypatch):
     urls = []
-    factory = lambda ctx, fixtures: urls.append
+    def factory(ctx, fixtures):
+        return urls.append
     done = threading.Event()
 
     def first():

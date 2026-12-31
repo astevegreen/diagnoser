@@ -856,7 +856,7 @@ def test_the_papers_are_read_once_for_a_page(page, monkeypatch, url):
     run_rebuild(fx.ctx, fx.cfg)
     calls = []
     for owner, name in ((allergy_log, "_Papers"), (allergy_words, "parts")):
-        monkeypatch.setattr(owner, name, lambda *a, _real=getattr(owner, name), _name=name, **k: (calls.append(_name), _real(*a, **k))[1])
+        monkeypatch.setattr(owner, name, lambda *a, _real=getattr(owner, name), _name=name, **k: (calls.append(_name), _real(*a, **k))[1])  # noqa: B008 - keeps each real function as it was before the patch
     assert client.get(url).status_code == 200
     assert sorted(calls) == ["_Papers", "parts"]
 

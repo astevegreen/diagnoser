@@ -4,7 +4,7 @@ by the tests of ideas and symptoms (ideas.py). One further document is a FHIR bu
 import dataclasses
 import json
 
-from diagnoser import extract, fixtures, inventory, rebuild, review, sending, setup_page, textdoc, transcribe
+from diagnoser import extract, fixtures, inventory, rebuild, review, sending, setup_page, transcribe
 from diagnoser.fixtures import fhir_bundle
 from diagnoser.inventory import sha256_file
 from diagnoser.pdflib import pymupdf

@@ -100,7 +100,7 @@ def rapid_words(res) -> list[Word]:
         value = getattr(res, name, None)
         return [] if value is None else list(value)
 
-    lines = list(zip(seq("boxes"), seq("txts"), seq("scores")))
+    lines = list(zip(seq("boxes"), seq("txts"), seq("scores"), strict=False))
     per_line = seq("word_results")
     words: list[Word] = []
     for i in range(max(len(lines), len(per_line))):

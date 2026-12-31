@@ -96,7 +96,7 @@ def limit(spec: Mapping[str, Any], scores: list[float]) -> float:
     """Check 1's limit over a baseline of at least two scores, in day order."""
     mid = middle(spec, scores)
     if spec["method"] == CHART:
-        spread = fmean(abs(b - a) for a, b in zip(scores, scores[1:])) / _MR_TO_SD
+        spread = fmean(abs(b - a) for a, b in zip(scores, scores[1:], strict=False)) / _MR_TO_SD
     else:
         spread = median(abs(s - mid) for s in scores) / _MAD_TO_SD
     return mid + max(spec["cut"] * spread, spec["floor"])

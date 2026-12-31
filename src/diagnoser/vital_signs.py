@@ -181,7 +181,7 @@ class Chart:
     def readings(self, s: Series) -> str:
         """How many: one number, or each part's own when a systolic or a diastolic value isn't tied to its other half."""
         counts, tied = [len(ps) for ps in s.points], [Counter(p.reading for p in ps) for ps in s.points]
-        return str(counts[0]) if len(counts) == 1 or (tied[0] == tied[1] and None not in tied[0]) else ", ".join(f"{n} {label.lower()}" for n, (label, _names) in zip(counts, self.sign.parts))
+        return str(counts[0]) if len(counts) == 1 or (tied[0] == tied[1] and None not in tied[0]) else ", ".join(f"{n} {label.lower()}" for n, (label, _names) in zip(counts, self.sign.parts, strict=False))
 
     def first(self, s: Series) -> str:
         return min(p.day for ps in s.points for p in ps)[:10]
@@ -196,7 +196,7 @@ class Chart:
             a, b = newest
             if a and b and a.reading is not None and a.reading == b.reading:
                 return f"{_number(a)}/{_number(b)} {self.sign.unit}"
-            return ", ".join(f"{label.lower()} {shown(p, self.sign)}" for (label, _names), p in zip(self.sign.parts, newest) if p)
+            return ", ".join(f"{label.lower()} {shown(p, self.sign)}" for (label, _names), p in zip(self.sign.parts, newest, strict=False) if p)
         p = newest[0]
         return shown(p, self.sign) + (f" ({p.printed})" if p.unit and p.unit != unit_key(self.sign.unit) else "")
 
@@ -223,7 +223,7 @@ def _stored(conn: sqlite3.Connection | None, profile: str) -> list[dict]:
     new = ", ".join(f"m.{c}" if c in held else f"NULL AS {c}" for c in ("setting", "position", "trust"))
     cur = conn.execute(_ROWS.format(new=new), (profile, VITAL))
     names = [c[0] for c in cur.description]
-    return [dict(zip(names, r)) for r in cur]
+    return [dict(zip(names, r, strict=False)) for r in cur]
 
 
 def _tied(rows: list[dict]) -> dict[int, object]:
@@ -303,14 +303,14 @@ def _join_typed(found: dict[tuple, list[list[Point]]]) -> None:
     for (typed, of, _), mine in list(readings.items()):
         if not typed:
             continue
-        same = [(sum(a != b for a, b in zip(of, theirs)), n) for n, (theirs, ps) in enumerate(documents)
-                if ps.keys() == mine.keys() and all(a == b or not a or not b for a, b in zip(of, theirs))
+        same = [(sum(a != b for a, b in zip(of, theirs, strict=False)), n) for n, (theirs, ps) in enumerate(documents)
+                if ps.keys() == mine.keys() and all(a == b or not a or not b for a, b in zip(of, theirs, strict=False))
                 and all(len(p.day) > 10 and p.day == mine[k].day and p.comparator is None and math.isclose(p.value, mine[k].value) for k, p in ps.items())]
         if not same:
             continue
         theirs, ps = documents.pop(min(same)[1])
         to, other = (of, theirs) if sum(map(bool, of)) >= sum(map(bool, theirs)) else (theirs, of)
-        lost = ", ".join(b for a, b in zip(to, other) if b and not a)
+        lost = ", ".join(b for a, b in zip(to, other, strict=False) if b and not a)
         for part, p in ps.items():
             own = mine[part]
             p.note = f"also typed on the page as {own.printed}" + (f"; also stated: {lost}" if lost else "")
@@ -355,7 +355,7 @@ def vital_signs(conn: sqlite3.Connection | None, profile: str, typed: Iterable[d
                     first.also_in.append(r["doc_id"])
                 first.mark = surer(first.mark, point.mark)
                 continue
-        for k, key in zip(APART, of):
+        for k, key in zip(APART, of, strict=False):
             if key:
                 printed.setdefault((k, key), Counter())[r[k]] += 1
         groups.setdefault((sign.key, setting), {}).setdefault(of, [[] for _ in sign.parts])[part].append(point)
@@ -364,7 +364,7 @@ def vital_signs(conn: sqlite3.Connection | None, profile: str, typed: Iterable[d
         for setting in (*SETTINGS, None):
             found = groups.get((sign.key, setting), {})
             _join_typed(found)
-            series = [Series(", ".join(printed[k, key].most_common(1)[0][0] for k, key in zip(APART, of) if key),
+            series = [Series(", ".join(printed[k, key].most_common(1)[0][0] for k, key in zip(APART, of, strict=False) if key),
                              [sorted(ps, key=lambda p: p.day) for ps in parts])
                       for of, parts in sorted(found.items(), key=lambda kv: (not any(kv[0]), kv[0]))]
             if series:
@@ -390,5 +390,5 @@ def figure(chart: Chart):
     for s in chart.series:
         details = s.details or ((NO_CONTEXT if chart.sign.contexts else NO_DETAILS) if len(chart.series) > 1 else "")
         lines += [Line(" · ".join(x for x in (label, details) if x) or chart.sign.label, points, chart.setting is not None)
-                  for (label, _names), points in zip(chart.sign.parts, s.points) if points]
+                  for (label, _names), points in zip(chart.sign.parts, s.points, strict=False) if points]
     return draw(lines, title=chart.title, unit=chart.sign.unit, axis=chart.sign.label, day_title="when it was taken", shown=lambda p: shown(p, chart.sign))

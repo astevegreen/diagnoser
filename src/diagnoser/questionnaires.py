@@ -120,7 +120,7 @@ def doubts(row: dict, lines: list[str], near: list[str] | None = None) -> list[s
     if over_maximum(cols):
         out.append("score_over_max")
     if row.get("severity"):
-        said = [line for line, words in zip(lines, split) if _spans(words, row["severity"])]
+        said = [line for line, words in zip(lines, split, strict=False) if _spans(words, row["severity"])]
         if not said:
             out.append("severity_not_printed")
         elif all(_BAND.search(" ".join(w for w in line.split() if not _DATE.fullmatch(w.strip("()[],;:")))) for line in said):

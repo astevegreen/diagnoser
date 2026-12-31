@@ -458,7 +458,7 @@ def figure(loinc: str, rows: list, periods: list[dict] = (), view: str = "printe
     line = {}
     if set_view:  # the printed view keeps Plotly's own colours, as it always has
         marker["color"], line = _VALUES, {"line": {"color": _VALUES}}
-        text = [f"{t}<br>{_set_note(r)}" for t, r in zip(text, rows)]
+        text = [f"{t}<br>{_set_note(r)}" for t, r in zip(text, rows, strict=False)]
     fig.add_trace(go.Scatter(
         x=days, y=[r["value_std"] for r in rows], name=shown, mode="lines+markers",
         marker=marker,
@@ -491,9 +491,9 @@ def _add_set_bounds(fig, rows: list, days: list[str], on_chart: dict) -> None:
     judged = [r["set_status"] in _JUDGED for r in rows]
     for label, key, rule, sign in (("My set range, low", "set_low", "set_low_inclusive", (">", "≥")),
                                    ("My set range, high", "set_high", "set_high_inclusive", ("<", "≤"))):
-        ys = [r[key] if j else None for r, j in zip(rows, judged)]
+        ys = [r[key] if j else None for r, j in zip(rows, judged, strict=False)]
         if any(y is not None for y in ys):
-            text = [f"{label}: {sign[bool(r[rule])]} {_limit(y)} · {_cite(r)}" if y is not None else "" for r, y in zip(rows, ys)]
+            text = [f"{label}: {sign[bool(r[rule])]} {_limit(y)} · {_cite(r)}" if y is not None else "" for r, y in zip(rows, ys, strict=False)]
             fig.add_trace(go.Scatter(
                 x=days, y=ys, name=label, mode="lines+markers", connectgaps=False, text=text,
                 line={"width": 1.5, "shape": "hv", "color": _SET_LINE},
@@ -502,7 +502,7 @@ def _add_set_bounds(fig, rows: list, days: list[str], on_chart: dict) -> None:
             ), **on_chart)
     fallback = [r["set_status"] == "printed" for r in rows]
     for label, key in (("lab's printed range, low", "ref_low_std"), ("lab's printed range, high", "ref_high_std")):
-        ys = [r[key] if f else None for r, f in zip(rows, fallback)]
+        ys = [r[key] if f else None for r, f in zip(rows, fallback, strict=False)]
         if any(y is not None for y in ys):
             fig.add_trace(go.Scatter(
                 x=days, y=ys, name=label, mode="lines+markers", connectgaps=False, hoverinfo="skip",

@@ -202,7 +202,7 @@ def _paragraphs(text: str) -> str:
     position still counts its lines."""
     lines = text.split("\n")
     out = lines[0]
-    for before, now in zip(lines, lines[1:]):
+    for before, now in zip(lines, lines[1:], strict=False):
         wraps = before.strip() and now.strip() and not _MARKS.match(now) and not before.lstrip().startswith(("#", "|")) \
             and before.rstrip()[-1] not in ".:;!?" and not (_heading(before) and not now.lstrip()[0].islower()) and not re.match(r"\s*[A-Z][A-Za-z /&-]{2,45}:", now)
         out += (" " if wraps else "\n") + now

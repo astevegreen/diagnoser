@@ -106,7 +106,7 @@ def test_every_medicine_is_there_once_with_the_medications_pages_dose(afx, seed)
                 _ev(afx, regimen.STARTED, f"2026-01-06T{n:02}:11:00Z", item_id=item, date=day(10, 12), precision="day", **_mg(1000 + n))
         if rnd.random() < 0.6:
             days = sorted({day() for _ in range(rnd.choice([2, 4]))})
-            _plan(afx, n, item, *zip(days[::2], days[1::2]))
+            _plan(afx, n, item, *zip(days[::2], days[1::2], strict=False))
     _plan(afx, 21, _add(afx, 21, "Gapmed", "2026-11-01", **_mg(21)), ("2026-11-01", "2026-11-20"), ("2026-12-05", "2026-12-25"))
     run_rebuild(afx.ctx, afx.cfg)
     model = medications.page_model(afx.data_root, "pa", DAY)

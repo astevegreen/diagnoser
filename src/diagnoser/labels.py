@@ -172,7 +172,7 @@ def paragraphs(texts: list[str]) -> list[str]:
     for text in texts:
         for line in re.split(r"\n\s*\n|\n", text):
             cuts = [0, *_heading_starts(line), len(line)]
-            for a, b in zip(cuts, cuts[1:]):
+            for a, b in zip(cuts, cuts[1:], strict=False):
                 part = " ".join(line[a:b].split())
                 if part:
                     out.append(part)

@@ -12,14 +12,14 @@ BANNER = ([], [], [1])
 QUIET = ([], [], [])
 NAMES = ["METFORMIN 500 MG", "SIMVASTATIN 20 MG", "LISINOPRIL 10 MG"]
 HOW = ["TAKE 1 TABLET TWICE DAILY", "TAKE 2 TABLETS AT BEDTIME", "TAKE 3 TABLETS EVERY MORNING"]
-RIGHT = [_med(n, h) for n, h in zip(NAMES, HOW)]
-UP = [_med(n, h) for n, h in zip(NAMES, [*HOW[1:], None])]  # each read with the next one's direction
-DOWN = [_med(n, h) for n, h in zip(NAMES, [None, *HOW[:-1]])]  # with the one before
+RIGHT = [_med(n, h) for n, h in zip(NAMES, HOW, strict=False)]
+UP = [_med(n, h) for n, h in zip(NAMES, [*HOW[1:], None], strict=False)]  # each read with the next one's direction
+DOWN = [_med(n, h) for n, h in zip(NAMES, [None, *HOW[:-1]], strict=False)]  # with the one before
 
 
 def _each(*parts):
     """`parts` for each medicine; "%n" is its name and "%h" its direction."""
-    return [part.replace("%n", f"{n} TAB").replace("%h", h) for n, h in zip(NAMES, HOW) for part in parts]
+    return [part.replace("%n", f"{n} TAB").replace("%h", h) for n, h in zip(NAMES, HOW, strict=False) for part in parts]
 
 
 @pytest.mark.parametrize("lines", [
@@ -45,7 +45,7 @@ def test_directions_under_their_medicines(lines):
 
 
 def test_a_direction_in_the_same_row_is_marked():
-    for lines in ([(h, "", "", f"{n} TAB") for n, h in zip(NAMES, HOW)], [(f"{n} TAB", "", "", h) for n, h in zip(NAMES, HOW)]):
+    for lines in ([(h, "", "", f"{n} TAB") for n, h in zip(NAMES, HOW, strict=False)], [(f"{n} TAB", "", "", h) for n, h in zip(NAMES, HOW, strict=False)]):
         assert _seen(lines, RIGHT) == QUIET
         assert [k for _i, k in _seen(lines, UP)[0]] == [NUMBER, NUMBER]
         assert [k for _i, k in _seen(lines, DOWN)[0]] == [NUMBER, NUMBER]
@@ -60,9 +60,9 @@ def test_a_direction_in_the_same_row_is_marked():
 def test_a_direction_in_other_words_counts_as_one(odd, place):
     how = HOW[1:]
     how.insert(place, odd)
-    lines = [x for n, h in zip(NAMES, how) for x in (h, f"{n} TAB")]
-    assert _seen(lines, [_med(n, h) for n, h in zip(NAMES, how)]) == QUIET
-    assert _seen(lines, [_med(n, h) for n, h in zip(NAMES, [*how[1:], None])]) == BANNER
+    lines = [x for n, h in zip(NAMES, how, strict=False) for x in (h, f"{n} TAB")]
+    assert _seen(lines, [_med(n, h) for n, h in zip(NAMES, how, strict=False)]) == QUIET
+    assert _seen(lines, [_med(n, h) for n, h in zip(NAMES, [*how[1:], None], strict=False)]) == BANNER
 
 
 @pytest.mark.parametrize("lines", [
@@ -102,11 +102,11 @@ def test_a_time_over_a_group_goes_with_each_medicine_under_it(first, second):
     one, two = (h.strip(":").replace("Take ", "").replace(" medicines", "").lower() for h in (first, second))
     lines = [first, *names[:2], second, *names[2:]]
     for before in ([], ["Medications"], ["Example Clinic", ""]):
-        assert _seen([*before, *lines], [_med(n, h) for n, h in zip(names, (one, one, two, two))]) == QUIET
-        marks, quoted, unchecked = _seen([*before, *lines], [_med(n, h) for n, h in zip(names, (two, two, one, one))])
+        assert _seen([*before, *lines], [_med(n, h) for n, h in zip(names, (one, one, two, two), strict=False)]) == QUIET
+        marks, quoted, unchecked = _seen([*before, *lines], [_med(n, h) for n, h in zip(names, (two, two, one, one), strict=False)])
         assert {i for i, _k in marks} >= {2, 3} and len(marks) + len(quoted) == 4 and not unchecked
-        assert _seen([*before, *lines], [_med(n, h) for n, h in zip(names, (one, one, two, one))]) != QUIET
-    assert medicine_lines.check_text({"med_mentions": [_med(n, h) for n, h in zip(names, (one, one, two, two))]}, lines).checks == []
+        assert _seen([*before, *lines], [_med(n, h) for n, h in zip(names, (one, one, two, one), strict=False)]) != QUIET
+    assert medicine_lines.check_text({"med_mentions": [_med(n, h) for n, h in zip(names, (one, one, two, two), strict=False)]}, lines).checks == []
 
 
 @pytest.mark.parametrize(("lines", "meds"), [
@@ -124,7 +124,7 @@ def test_a_time_over_a_group_goes_with_each_medicine_under_it(first, second):
     (["Morning", "Ramipril 5 mg", "Take 2 tablets", "Evening", "Aspirin 81 mg", "Take 1 tablet"], ["2 tablets in the morning", "1 tablet in the evening"]),
 ])
 def test_an_ordinary_list_read_right_is_checked_and_has_no_mark(lines, meds):
-    assert _seen(lines, [_med(n, h) for n, h in zip(("Ramipril 5 mg", "Aspirin 81 mg"), meds)]) == QUIET
+    assert _seen(lines, [_med(n, h) for n, h in zip(("Ramipril 5 mg", "Aspirin 81 mg"), meds, strict=False)]) == QUIET
 
 
 @pytest.mark.parametrize("said", [

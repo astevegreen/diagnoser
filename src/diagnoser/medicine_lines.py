@@ -200,7 +200,7 @@ def facts(text: str | None) -> list[Fact]:
 
     def clocks(m: re.Match) -> list[Fact]:
         found = [clock(h, None, m.group(2)) for h in re.findall(r"\d+", m.group(1))]
-        return [Fact(f.kind, f.value, f.unit, h) for f, h in zip(found, re.findall(r"\d+", m.group(1))) if f]
+        return [Fact(f.kind, f.value, f.unit, h) for f, h in zip(found, re.findall(r"\d+", m.group(1)), strict=False) if f]
 
     def one_clock(m: re.Match) -> list[Fact] | None:
         found = clock(m.group(1), m.group(2), m.group(3)) if m.group(1) else clock(m.group(4), m.group(5), None)
@@ -612,7 +612,7 @@ def _after_answers(text: str) -> tuple[list[int], bool]:
         if not found or re.search(r"\w", re.sub(r"[\[(]\s*x?\s*[\])]", "", text[found[-1].end():m.start(1)], flags=re.I)):
             found.append(m)
     cuts = []
-    for a, b in zip(found, found[1:]):
+    for a, b in zip(found, found[1:], strict=False):
         between = text[a.end():b.start(1)]
         starts = [[m.end() for m in re.finditer(sign, between) if re.search(r"\w", between[m.end():])] for sign in (r" {2,}|[.;]\s", r",\s")]
         if any(starts) or a[1].lower() not in ("yes", "ja", "y") or re.match(r"\s*\w", between):  # not in "Yes: latex  Smoker? No" of one gap
@@ -1084,7 +1084,7 @@ class Page:
             self._by_turns(self._first_that_counts(parts))
         time = (over.text.rstrip(": "), tuple(facts(over.text)))
         steps: list[float] = []
-        for p, following in zip(parts, [*parts[1:], None]):
+        for p, following in zip(parts, [*parts[1:], None], strict=False):
             if p.kind != "name":
                 continue
             step = p.lines[0].step
@@ -1103,15 +1103,15 @@ class Page:
         said = [p for p in parts if p.kind != "name"]
         if not said or len(said) == len(parts):
             return
-        below = [(p, before) for before, p in zip([None, *parts], parts) if p.kind != "name"]  # each direction with the name over it
-        above = [(p, after) for p, after in zip(parts, [*parts[1:], None]) if p.kind != "name"]
+        below = [(p, before) for before, p in zip([None, *parts], parts, strict=False) if p.kind != "name"]  # each direction with the name over it
+        above = [(p, after) for p, after in zip(parts, [*parts[1:], None], strict=False) if p.kind != "name"]
         beside = [name is not None and name.kind == "name" for _p, name in below]
         fits_below = all(beside)
         fits_above = all(name is not None and name.kind == "name" and name.bare for _p, name in above)
         if fits_below and fits_above:
             fits_below, fits_above = self._by_the_gaps(parts)
         elif fits_above:  # "Take one daily", then two names
-            fits_above = all(p.kind != after.kind for p, after in zip(parts, parts[1:]))
+            fits_above = all(p.kind != after.kind for p, after in zip(parts, parts[1:], strict=False))
         elif not fits_below and all(beside[1:]) and self._by_the_gaps(parts)[0]:  # a line for all of them over names and directions
             parts, below, fits_below = parts[1:], below[1:], True
         runs = [(p, x) for p, name in below if name for x in _run_up_to(parts, name)]  # "Take both once daily", under two names
@@ -1132,8 +1132,8 @@ class Page:
 
     def _by_the_gaps(self, parts: list[_Part]) -> tuple[bool, bool]:
         """(each direction stands nearer to the name over it, nearer to the one under it)"""
-        over = [b.top - a.bottom for a, b in zip(parts, parts[1:]) if a.kind == "name" and b.kind != "name"]
-        under = [b.top - a.bottom for a, b in zip(parts, parts[1:]) if a.kind != "name" and b.kind == "name"]
+        over = [b.top - a.bottom for a, b in zip(parts, parts[1:], strict=False) if a.kind == "name" and b.kind != "name"]
+        under = [b.top - a.bottom for a, b in zip(parts, parts[1:], strict=False) if a.kind != "name" and b.kind == "name"]
         if not over or not under:
             return False, False
         return min(under) > 1.3 * max(over), min(over) > 1.3 * max(under)
@@ -1215,7 +1215,7 @@ class Page:
         cuts = [0, *(m.end() for m in re.finditer(r"(?:(?<=[^\W\d_]{3})|(?<=[\d)%])|(?<=\bmg)|(?<=\bml))[.;!?]\s+(?=[A-ZÄÖÜ(])", text) if not one), len(text)]
         after, answers = _after_answers(text) if not one and (kind == ALLERGY or "?" in text or re.search(r"allerg|intoler|hypersens|reaction", _plain(text))) else ([], False)
         cuts = sorted({*cuts, *after})
-        pieces = [(a, b) for a, b in zip(cuts, cuts[1:]) if text[a:b].strip()]
+        pieces = [(a, b) for a, b in zip(cuts, cuts[1:], strict=False) if text[a:b].strip()]
         joined: list[tuple[int, int]] = []
         for a, b in pieces:
             asked = joined and text[joined[-1][0]:joined[-1][1]].rstrip().endswith("?") and re.match(r"(?:yes|no|none|not|ja|nein)\b", _plain(text[a:b]))
@@ -1291,7 +1291,7 @@ class Page:
         lead = s.plain[:spots[0][0]]
         leads = kinds(lead)
         starts, own_often = [spots[0][0]], False
-        for (_a, end, one), (start, _b, other) in zip(spots, spots[1:]):
+        for (_a, end, one), (start, _b, other) in zip(spots, spots[1:], strict=False):
             if one == other:
                 starts.append(-1)
                 continue
@@ -1314,7 +1314,7 @@ class Page:
         shared = [*([] if own_often else said), *facts(s.heading), *s.by_column()]
         if re.search(r"\bboth\b|\b(?:all|each) (?:at|in|of|with|taken|to be|once|twice|daily|three)\b|\b(?:beide|jeweils)\b", s.plain):
             shared += [f for f in s.facts if _group(f) == "often"]
-        return [(g, fs) for g, fs, ts in zip(groups, found, texts) if ts], shared
+        return [(g, fs) for g, fs, ts in zip(groups, found, texts, strict=False) if ts], shared
 
     def said_of(self, s: Segment, name: list[str]) -> set[str]:
         """What a segment, or the heading over it, says happens with the medicine: the words that go with this one."""
@@ -1472,9 +1472,9 @@ def lines_not_read(page: Page, read: Read, marked: list[tuple[int, str, list[Seg
             ends = [at.end(), *(m.end() for m in _ALLERGIC_TO.finditer(rest.plain, at.end()))]
             starts = [m.start() for m in _ALLERGIC_TO.finditer(rest.plain)]
             each = [] if _ANYONE.search(s.plain) or _asks_only(rest.plain) and not page.some_yes else [
-                _allergic_to(rest.plain[a:b], listed, read, loose, _NO_WORD.search(rest.plain[:start]) is not None) for start, a, b in zip(starts, ends, [*starts[1:], None])]
+                _allergic_to(rest.plain[a:b], listed, read, loose, _NO_WORD.search(rest.plain[:start]) is not None) for start, a, b in zip(starts, ends, [*starts[1:], None], strict=False)]
             missing = True if each and all(m is True for m in each) else ", ".join(
-                [*(_CLAUSE.split(rest.plain[a:])[0].strip(" ,;") if m is True else m for a, m in zip(ends, each) if m), *named])
+                [*(_CLAUSE.split(rest.plain[a:])[0].strip(" ,;") if m is True else m for a, m in zip(ends, each, strict=False) if m), *named])
             if missing:
                 out.append((s, ALLERGY, "" if missing is True else missing))
             if missing or not _strength(s.facts, False):  # "allergic to latex and takes ramipril 5 mg" is asked for both
@@ -1548,7 +1548,7 @@ def _unknown_in_list(s: Segment, known: set[str], loose: bool) -> list[str]:
     listed = s.kind == MEDICINE and not s.text.rstrip().endswith(".")
     # Not within brackets: "lisinopril (PRINIVIL,ZESTRIL) 10 MG" is one medicine.
     pieces = re.split(rf"([,;](?!\d)(?![^()]*\))|\s(?:and|und|[/+&])\s| {{2,}}|\s(?:with|plus|mit|-)\s(?=[^\W\d_]{{4,}}(?:\s[^\W\d_]+)?\s+{_NUM}\s*(?:mg|mcg|µg|units|IU)\b))", s.text)
-    parts = list(zip(pieces[::2], ["", *(x.strip() or "gap" for x in pieces[1::2])]))
+    parts = list(zip(pieces[::2], ["", *(x.strip() or "gap" for x in pieces[1::2])], strict=False))
     bare = s.shown != s.text or all(len(_tokens(p)) == 1 for p in re.split(r"[,;](?!\d)", s.text))
     dosed = {n for n, (p, _sep) in enumerate(parts) if _strength(facts(p), True)}
     beside = {n for n in dosed if any(_has(known, w, loose) for w in _tokens(parts[n][0]) if len(w) > 3)}  # with a medicine that was read
@@ -1736,7 +1736,7 @@ def _time_in(text: str) -> tuple[Fact, ...]:
 def _cells(row: list[Word]) -> list[Cell]:
     """The cells of a printed row, by the wide gaps between its words. Times or numbers alone stand each in its own."""
     cells: list[list[Word]] = [[row[0]]]
-    for a, b in zip(row, row[1:]):
+    for a, b in zip(row, row[1:], strict=False):
         wide = b.box[0] - a.box[2] > 0.8 * (b.box[3] - b.box[1])
         cells.append([b]) if wide else cells[-1].append(b)
     out: list[Cell] = []
@@ -1748,7 +1748,7 @@ def _cells(row: list[Word]) -> list[Cell]:
         texts = [" ".join(w.text for w in p) for p in parts]
         if len(parts) < 2 or not (all(map(_time_in, texts)) or all(re.fullmatch(r"\d", t) for t in texts)):
             parts, texts = [cell], [" ".join(w.text for w in cell)]
-        out += [(t, p[0].box[0], p[-1].box[2]) for t, p in zip(texts, parts)]
+        out += [(t, p[0].box[0], p[-1].box[2]) for t, p in zip(texts, parts, strict=False)]
     return out
 
 
@@ -1816,7 +1816,7 @@ _BESIDE_A_LIST = frozenset(("problems", "problem list", "active problems", "cond
 def _side_by_side(texts: list[str]) -> bool:
     """Whether a row is the headings of lists that stand side by side: "Medications" and "Allergies", "Stopped" and "New"."""
     heads = [_heading(t, "") for t in texts]
-    if len(texts) < 2 or not any(heads) or any(h[2].strip() for h in heads if h) or any(not h and " ".join(_tokens(t)) not in _BESIDE_A_LIST for h, t in zip(heads, texts)):
+    if len(texts) < 2 or not any(heads) or any(h[2].strip() for h in heads if h) or any(not h and " ".join(_tokens(t)) not in _BESIDE_A_LIST for h, t in zip(heads, texts, strict=False)):
         return False
     return len({h and h[0] for h in heads}) > 1 or (all(h[1] for h in heads) and len({h[1] for h in heads}) > 1)
 
@@ -1834,7 +1834,7 @@ def _printed(words: list[Word]) -> list[Line]:
     medicine and its strength, are taken one after the other. A table's columns of times go with its rows."""
     found = rows(words)
     tops = [min(w.box[1] for w in r) for r in found]
-    apart = [b - a for a, b in zip(tops, tops[1:]) if b > a]
+    apart = [b - a for a, b in zip(tops, tops[1:], strict=False) if b > a]
     usual = statistics.median(apart) if apart else 1.0
     all_cells = [_cells(row) for row in found]
     tables = _time_tables(all_cells)
@@ -1907,7 +1907,7 @@ def check_pages(ex: dict, words_by_page: dict[int, list[Word]], *, scans: Iterab
     lines: list[dict] = []
     pages: dict[int, tuple[Read, Page]] = {}
     for n in sorted(words_by_page):
-        read = _read(ex, lambda r: r.get("page") == n)
+        read = _read(ex, lambda r: r.get("page") == n)  # noqa: B023 - called before the loop moves on
         if words_by_page[n] and n not in hardly_read:
             pages[n] = read, Page(_printed(words_by_page[n]), read, loose=n in scans, report=headings_only)
         if n - 1 in pages and n in pages and (pages[n - 1][1].ends, pages[n][1].starts) in (("name", "direction"), ("direction", "name")):
@@ -1927,7 +1927,7 @@ def check_pages(ex: dict, words_by_page: dict[int, list[Word]], *, scans: Iterab
             continue
         found = check_rows(page, read.meds)
         out.checks += [Check("med_mentions", i, n, kind) for i, kind, _places in found]
-        near = _no_near(page, ex, lambda r: r.get("page") == n)
+        near = _no_near(page, ex, lambda r: r.get("page") == n)  # noqa: B023 - called before the loop moves on
         out.checks += [Check(table, i, n, NO_NEAR) for table, i, _word, _s in near]
         left = lines_not_read(page, read, found, headings_only=headings_only)
         hidden = left_out._masked_rows([left_out._Row(r) for r in rows(words)], scrub) if scrub is not None and (left or near) else set()

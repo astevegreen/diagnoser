@@ -68,7 +68,7 @@ def charts(fx):
     """`charts(rows of one document, rows of another...)` -> the model for pa."""
 
     def make(*docs):
-        for doc_id, rows in zip((A, B), docs):
+        for doc_id, rows in zip((A, B), docs, strict=False):
             _save(fx, doc_id, *rows)
         run_rebuild(fx.ctx, fx.cfg)
         return _model(fx)
@@ -850,7 +850,7 @@ def test_the_same_value_in_another_unit_is_one_point(fx):
 ])
 def test_a_reading_that_may_be_another_is_kept(fx, value, day, more):
     chart = _both(fx, BP | {"site": "Left arm"}, *_bp(value, day=day, **more))["blood-pressure-home"]
-    assert [sum(n) for n in zip(*(c for _d, c in _points(chart)))] == [2, 2]
+    assert [sum(n) for n in zip(*(c for _d, c in _points(chart)), strict=False)] == [2, 2]
 
 
 def test_a_clinic_reading_is_never_joined_to_a_typed_one(fx):

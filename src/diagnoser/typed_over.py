@@ -14,7 +14,6 @@ in the form. The answer names the typed value, so a value changed after it is as
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 from diagnoser import inventory, pages
 from diagnoser.checks import comparator, is_number, printed_lines, to_number

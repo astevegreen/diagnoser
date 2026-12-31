@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import cli, extract, fhir, garmin, inventory, issues, keystore, medications, phone, rebuild, setup_page
-from diagnoser.errors import GateRefused, UserError
+from diagnoser.errors import GateRefused
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve.app import SCRIPT_CSP, ServeState, _enhance_integrity, create_app
 

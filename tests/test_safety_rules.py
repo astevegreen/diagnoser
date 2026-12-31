@@ -401,7 +401,7 @@ def test_a_course_saved_with_its_end_is_never_read_as_still_being_taken(how, las
     after = checkin("2026-02-20", "fever") | {"ts": "2026-02-20T12:01:01Z"}
     assert fired(run(*evs, saved[:2], between, saved[2], after)) == want
     theirs = [("pb", issue(OTHER, "Vorple") | {"ts": e["ts"]}) for e in saved] + [("pb", e) for e in cipro_saved(how, "2026-02-10", **save)]
-    both = [("pa", e) for e in evs] + [x for pair in zip([("pa", e) for e in saved], theirs) for x in pair] + theirs[3:]
+    both = [("pa", e) for e in evs] + [x for pair in zip([("pa", e) for e in saved], theirs, strict=False) for x in pair] + theirs[3:]
     book = issues.replay(sorted(both, key=lambda x: x[1]["ts"]))
     assert fired(book) == want and fired(book, "pb") == []
 

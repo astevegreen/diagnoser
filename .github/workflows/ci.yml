@@ -69,6 +69,12 @@ jobs:
         shell: bash
         run: git diff --name-only -z --diff-filter=ACMRT HEAD^1 HEAD | uv run --frozen --python 3.12 python -m diagnoser.guard.precommit --paths
 
+      # Undefined names, unused imports and likely bugs (`[tool.ruff]` in pyproject.toml). One part is enough, and it runs
+      # before the tests, so a slip shows in seconds.
+      - name: Lint
+        if: matrix.part == 1
+        run: uv run --frozen --python 3.12 ruff check --output-format github .
+
       - name: Run unit tests
         if: steps.changes.outputs.docs_only != 'true'
         # `-n auto` counts physical cores (psutil is installed), and the runner reports one; `logical` counts both vCPUs.

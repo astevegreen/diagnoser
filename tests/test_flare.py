@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from diagnoser import cli, events, evidence, flare, issues, query, safety_drafts
 from diagnoser import safety_rules as sf
 from diagnoser.errors import UserError
-from diagnoser.flare import CANT, CHANGE, CHART, FEW, MEDIAN, MET, NOT_MET, UNUSUAL
+from diagnoser.flare import CANT, CHANGE, FEW, MET, NOT_MET, UNUSUAL
 from diagnoser.rebuild import build
 from diagnoser.safety_drafts import DRAFTS, draft_hash, resolve
 from diagnoser.serve import app as serve_app

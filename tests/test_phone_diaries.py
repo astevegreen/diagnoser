@@ -49,7 +49,7 @@ def test_the_forms_questions_come_from_the_definitions_and_no_title_is_shared():
     titles = [q["title"] for d in sent for q in d["questions"]]
     assert len(set(titles)) == len(titles) and [d["choice"] for d in sent] == ["Bowel diary", "Headache diary"]
     assert not {d["choice"] for d in sent} & set(phone.SECTIONS)
-    for diary, made in zip(diaries.DIARIES, sent):
+    for diary, made in zip(diaries.DIARIES, sent, strict=False):
         asked = {q["title"]: q for q in made["questions"]}
         for f in diary.fields:
             q = asked[f"{diary.label}: {f.label}"]
