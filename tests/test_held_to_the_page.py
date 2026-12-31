@@ -316,7 +316,7 @@ def test_a_file_left_out_doesnt_ask_whose_it_is(fx, nobodys):
     sending.decide(fx.data_root, doc, inventory.LEAVE_OUT)
     _, c = _client(fx)
     page = c.get("/setup/run/extract").text
-    assert _big(page) == [] and "No new papers were found" in page and "nobody has said whose" not in page
+    assert _big(page) == [] and "Nothing is waiting to be read from the last look" in page and "nobody has said whose" not in page
     assert not c.post("/home/scan-papers", headers=PAPERS).headers["location"].startswith("/inventory")
     inv = inventory.Inventory.load(fx.data_root / "private" / "inventory.json")
     assert inventory.needs_profile(inv, inventory.root_owners(fx.data_root)) == []

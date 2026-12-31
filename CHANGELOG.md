@@ -4,6 +4,8 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Home says what its count of new papers covers:** the papers that can be read now, for everybody, and beside it how many can't be read yet, with a link to why.
+- **New papers says that no new papers were found only right after a look in the folders.** Opened any other way, it says that nothing is waiting from the last look, or that the folders haven't been looked at yet, and names the Add new papers button.
 - **A reading that fails says whether papers went to Google.** The red box says that no paper was sent, so nothing was charged, or how many were sent or about to be sent and may have been charged, with a link to What was sent. When that list can't be read, it says that this isn't known.
 - **While papers are read, New papers counts the ones tried and the ones read apart,** such as "1 of 2 papers tried, 0 read so far".
 - **Your medicines are compared only with papers that were read.** A prescription on your list counts as missing from your papers only once a checked paper names a medicine: a blood test alone, or no paper at all, no longer raises that question on Medications or counts in the brief. Medications says when nothing could be compared yet, and how many papers still wait to be read and checked.

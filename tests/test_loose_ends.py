@@ -61,7 +61,7 @@ def clean(demo, monkeypatch):
     demo.ctx.save(cfg)
     backup.record_backup_status(demo.ctx, cfg, 1, 1)
     monkeypatch.setattr(upkeep, "reading", reading)
-    monkeypatch.setattr(setup_page, "unread_papers", lambda *a, **k: 0)
+    monkeypatch.setattr(setup_page, "new_papers", lambda *a, **k: setup_page.NewPapers())
     monkeypatch.setattr(medications, "page_model", lambda *a, **k: real_meds(*a, **k) | {"stale": False, "reconcile": [], "compared": True})
     monkeypatch.setattr(trends, "open_follow_ups",
                         lambda *a, **k: [f | {"due": "no_date"} for f in real_follow_ups(*a, **k)])
@@ -82,11 +82,22 @@ def test_a_backup_holding_a_file_that_wasnt_imported_is_a_loose_end(clean):
     assert block.upkeep == [{"text": "The last backup holds a file that couldn't be imported", "href": "/setup#backup"}] and not block.clear
 
 
-@pytest.mark.parametrize("waiting, words", [(1, "1 new paper was found and not read yet"), (4, "4 new papers were found and not read yet")])
-def test_papers_not_read_yet_are_a_loose_end(clean, monkeypatch, waiting, words):
-    monkeypatch.setattr(setup_page, "unread_papers", lambda *a, **k: waiting)
+@pytest.mark.parametrize("papers, words", [
+    ({"now": 4}, "New papers, for everybody: 4 can be read now"),
+    ({"now": 1, "later": 2}, "New papers, for everybody: 1 can be read now, 2 can't be read yet (see why they wait)"),
+    ({"later": 3, "asked": 1}, "New papers, for everybody: none can be read now, 3 can't be read yet (see why they wait)"),
+])
+def test_papers_not_read_yet_are_a_loose_end(clean, monkeypatch, papers, words):
+    monkeypatch.setattr(setup_page, "new_papers", lambda *a, **k: setup_page.NewPapers(**papers))
     block = _build(clean)
-    assert block.upkeep == [{"text": words, "href": "/setup/run/extract"}] and not block.clear
+    text = unescape(re.sub(r"<[^>]+>", "", str(block.upkeep[0]["text"])))
+    assert (len(block.upkeep), text, block.upkeep[0]["href"], block.clear) == (1, words, "/setup/run/extract", False)
+    assert ('href="/setup/run/extract#waiting"' in block.upkeep[0]["text"]) == ("later" in papers)
+
+
+def test_files_that_only_cant_be_read_are_no_loose_end(clean, monkeypatch):
+    monkeypatch.setattr(setup_page, "new_papers", lambda *a, **k: setup_page.NewPapers(later=2))
+    assert _build(clean).upkeep == []
 
 
 def test_no_red_flag_rules_is_said_and_red_flags_are_not_counted_as_checked(clean):
