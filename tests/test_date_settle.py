@@ -98,6 +98,10 @@ def _new_checks(r):
     _rewrite(r, r.doc, checks_version="checks-v1")
 
 
+def _before_the_unit_check(r):
+    _rewrite(r, r.doc, checks_version="checks-v3")
+
+
 def _old_prompt(r):
     _rewrite(r, r.doc, record=r.staged(r.doc)["record"] | {"extractor_version": "older+fake"})
 
@@ -198,7 +202,7 @@ def _never_said(r):
     review.staging_path(r.root, "pa", r.doc).write_text(json.dumps(staging), encoding="utf-8")
 
 
-@pytest.mark.parametrize("gate", [_name_never_compared, _moved_here_by_hand, _checked_for_another, _off, _draft, _unqualified, _new_checks, _old_prompt, _checked_row, _unread, _wrong, _several_dates,
+@pytest.mark.parametrize("gate", [_name_never_compared, _moved_here_by_hand, _checked_for_another, _off, _draft, _unqualified, _new_checks, _before_the_unit_check, _old_prompt, _checked_row, _unread, _wrong, _several_dates,
                                   _read_from_a_note, _a_verified_file_held, _a_waiting_file_held, _an_event_file_held, _another_author, _dismissed, _new_lab, _no_range])
 def test_every_other_gate_still_holds_it(held, gate):
     gate(held)

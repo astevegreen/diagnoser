@@ -74,7 +74,7 @@ _DATE = re.compile(
 _TIMES = r"(?:[x×]\s*)?10(?:\^|\*|e)\d+"
 _OF = (rf"(?:{_TIMES}|(?:mc|[munpfdkµμ])?(?:g|mol|iu|u|eq|osm|l)|k|m|thou(?:s(?:and)?)?|mill(?:ion)?|cells|"
        r"(?:log\s+)?copies|cfu|mm|units?|eu|kua|[wr]bc)")
-_PER = r"(?:[dcmunfµμ]?l|mm3|cumm|hpf|lpf|hr?|24\s*h(?:rs?)?|min|sec|d(?:ay)?|[mk]?g|m?mol|1\.73(?:\s*(?:m(?:\^?2|²)|sq\.?\s*m))?)"
+_PER = r"(?:(?:mc|[dcmunfµμ])?l|mm3|cumm|hpf|lpf|hr?|24\s*h(?:rs?)?|min|sec|d(?:ay)?|[mk]?g|m?mol|1\.73(?:\s*(?:m(?:\^?2|²)|sq\.?\s*m))?)"
 _UNIT = (rf"(?:%(?:\s*(?:of\s+)?(?:total\s+)?(?:hgb|hb|hemoglobin))?|fl|pg|sec(?:onds?)?|mm\s?hg|ratio|index|units?|u|ai|[gma]pl|s/co|{_TIMES}|"
          rf"{_OF}?(?:/{_PER})+(?:\s+(?:creat(?:inine)?|cr|feu|ddu))?)")
 _WHOLE = rf"((?:{_BODY})(?![.,]?\d))"
@@ -277,8 +277,9 @@ def _unit_on_row(unit: str, spots: set[str]) -> bool:
     return any(same_unit(unit, s) or (counted_in_u and _unit_canon(s) == "u") for s in spots)
 
 
-# What may stand between a result and its unit without being the next test's name: a flag, or a range's own words.
-_BESIDE_RESULT = {"h", "l", "hh", "ll", "a", "aa", "n", "high", "low", "critical", "abnormal", "normal", "or", "equal", "to", "calc", "calculated"}
+# What may stand between a result and its unit without being the next test's name: a flag, a status, or a range's own words.
+_BESIDE_RESULT = {"h", "l", "hh", "ll", "a", "aa", "n", "high", "low", "critical", "abnormal", "normal", "or", "equal", "to", "calc", "calculated",
+                  "final", "ref", "reference", "range", "m", "f", "x"}
 _NO_UNIT = {"ratio", "index"}  # words `_UNIT` takes that say a result has no unit
 
 
@@ -286,11 +287,11 @@ def _prints_unit(words: list[str]) -> bool:
     """Whether a unit is printed among `words`, those after a test's name. After the first result, any other word may start
     the name of another test on the same line, one the reading may have missed, so nothing past it is looked at."""
     result = False
-    for w in words:
-        bare = re.sub(r"[()\[\]]", "", w)
-        if bare not in _NO_UNIT and _unit_spots([w])[0]:
+    for w, after in zip(words, [*words[1:], ""]):
+        bare = re.sub(r"[()\[\]*:]", "", w)
+        if bare not in _NO_UNIT and (_unit_spots([w])[0] or _norm(bare + after) == "mmhg"):
             return True
-        if result and bare[:1].isalpha() and bare not in _BESIDE_RESULT:
+        if result and re.search(r"[^\W\d_]", bare) and bare not in _BESIDE_RESULT:  # "ALT", "17-OHP"
             return False
         result = result or (bool(_RESULT.match(bare)) and not _DATE.fullmatch(bare))
     return False

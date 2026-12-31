@@ -936,12 +936,25 @@ def test_a_printed_unit_that_was_not_read_is_marked(printed):
         assert _kinds([{"page": 1, "analyte": "Zindle", "value": "5.0", "unit": unit}], {1: _row("Zindle", *printed)}) == [(0, "unit_left_out")]
 
 
+@pytest.mark.parametrize("printed", ["5.0 K/mcL", "5.0 cells/mcL", "5.0 mm Hg", "5.0 M 1-9 g/dL", "5.0 Final mg/dL", "5.0 Ref: 1-9 mg/dL",
+                                     "5.0 H* mg/dL", "5.0 x 10^3/uL"])
+def test_a_unit_printed_another_common_way_is_marked_too(printed):
+    words = {1: _row("Zindle", *printed.split())}
+    assert _kinds([{"page": 1, "analyte": "Zindle", "value": "5.0", "unit": None}], words) == [(0, "unit_left_out")]
+
+
+def test_mcl_and_ul_are_one_unit():
+    for printed, read in (("K/mcL", "K/uL"), ("K/uL", "K/mcL"), ("K/mcL", "K/mcL")):
+        assert _kinds([{"page": 1, "analyte": "Zindle", "value": "5.0", "unit": read}], {1: _row("Zindle", "5.0", printed)}) == [], printed
+
+
 @pytest.mark.parametrize(
     "printed",
     [
         ("5.0", "ratio", "1.0-9.0"),
         ("5.0", "index"),
         ("5.0", "4.8", "1.0-9.0"),
+        ("5.0", "17-OHP", "50", "ng/dL"),
         ("5.0", "ALT", "35", "U/L"),  # the next test on the line, though it wasn't read
         ("5.0", "1.0-9.0", "Quorn", "%", "20", "%"),
     ],

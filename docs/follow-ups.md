@@ -360,7 +360,8 @@ From the first combined batch (25 Dec 2026):
 
 From the second combined batch (25 Dec 2026):
 
-- [ ] **Run the reading test again** (owner, a paid Gemini run). The date rules and the left-out lines changed the checks (now `checks-v3`) and the test set, so no earlier pass counts and nothing is read automatically until a model passes.
+- [ ] **Run the reading test again** (owner, a paid Gemini run). The date rules, the left-out lines and the check for a unit left out changed the checks (now `checks-v4`) and the test set, so no earlier pass counts and nothing is read automatically until a model passes.
+- [ ] **An older Review tab doesn't write over a newer draft** (technical, low; from the review of findings 1 and 6). `review.drawn_from` covers the record and its maskings, not the draft. So a tab opened earlier, or on the other computer, that saves a draft replaces what was typed since. Save draft always could; "Open them all" and "Show doubtful rows only" save one too since 30 Dec 2026.
 - [ ] **A report read automatically before its date order was recorded, whose staging file is gone, is never listed for a date check** (technical, low). Its verified file says neither the order nor how the dates were printed.
 - [ ] **For such old reports, today's date is part of the evidence** (technical, low). The day they were first read wasn't kept, so which order is ruled out, and with it the held rows, can differ between two days' rebuilds of the same files (PLAN §4.4).
 - [ ] **Labs verified before the date-order change need one more checked report** before their order is known (technical, low).
