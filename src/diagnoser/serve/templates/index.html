@@ -53,7 +53,7 @@
   <div>
     <h2 id="add-papers-title">Got a new paper?</h2>
     {% if setup and setup.unread %}
-    <p><strong>{{ setup.unread }} new paper{{ ' was' if setup.unread == 1 else 's were' }} found and not read yet.</strong> Press the button to go on.</p>
+    <p><strong>{{ setup.papers.words | linked }}.</strong> Press the button to go on.</p>
     {% else %}
     <p>Save it in your papers folder, then press the button. Diagnoser shows you what it found.</p>
     {% endif %}

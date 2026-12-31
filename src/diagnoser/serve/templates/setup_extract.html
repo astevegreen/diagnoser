@@ -252,7 +252,7 @@
 {% if preview %}
 <section aria-labelledby="extract-preview-heading">
   {% set listed = preview.by_file %}
-  <h2 id="extract-preview-heading">{% if listed %}{{ listed | length }} file{{ '' if listed | length == 1 else 's' }} {{ 'found' if need_key else 'ready to read' }}{% elif authors_first or waits %}Nothing is ready to read yet{% elif send_again %}Nothing else to read{% else %}Nothing new to read{% endif %}</h2>
+  <h2 id="extract-preview-heading">{% if listed %}{{ listed | length }} file{{ '' if listed | length == 1 else 's' }} {{ 'found' if need_key else 'ready to read' }}{% elif authors_first or waits %}Nothing is ready to read yet{% elif send_again %}Nothing else to read{% else %}Nothing is ready to read{% endif %}</h2>
   {% if listed %}
   {{ file_table(listed[:12]) }}
   {% if preview.uses_gemini_count %}<p class="muted">Is there one you don't want to send? Press "Keep on this computer" beside it. {{ what_is_lost }}</p>{% endif %}
