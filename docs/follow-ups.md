@@ -128,7 +128,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - It uses `.gitignore` syntax and copies only files that are both listed and gitignored. A `WorktreeCreate` hook replaces the default worktree logic and skips `.worktreeinclude`, so a hook added later must copy the two guard files itself.
 - A desktop-app worktree session reads settings, hooks and agents from the **main checkout's** root; `CLAUDE.md` loads from the worktree. So `.claude/settings.json` and the agents take effect in desktop worktree sessions only once this branch is in the main checkout, and the guard there comes from the main checkout's `settings.local.json`.
 
-- **The git hooks are guarded at user level** (owner, 31 Dec 2026): `~/.claude/hooks/git-hooks-guard.mjs` replaces this repo's `hookspath-ask.mjs`. It refuses `--no-verify`, `git commit -n`, a `core.hooksPath` change and shell commands or edits that name `.git/hooks`. It fired live beside the data guard on 31 Dec. It is set up per machine, so a new clone doesn't bring it.
+- **The git hooks are guarded at user level** (owner, 31 Dec 2026): `~/.claude/hooks/git-hooks-guard.mjs` replaces this repo's `hookspath-ask.mjs`. It refuses `--no-verify`, `git commit -n`, a command that names `core.hooksPath` (a plain read passes), and shell commands or edits that name `.git/hooks`. It fired live beside the data guard on 31 Dec. It is plain patterns by choice, so it misses what the old hook caught in a split spelling, a config include or a git config file edited directly. It is set up per machine, so a new clone doesn't bring it.
 
 ### Left out, and why
 - **No Antigravity second look** (owner, 29 Nov): `agy.mjs`, `gemini-audit.mjs`, `second-look*`, `rails.mjs` and `.agents/rules` stay out. The plan was agreed with Antigravity over agent-bridge. `GEMINI.md` came in on 31 Dec (owner) as a short pointer to AGENTS.md: Antigravity may author pull requests here, still with no second look.
@@ -136,7 +136,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - **`env-check.mjs`**: `uv run diagnoser doctor` covers the machine checks.
 - **A Stop gate:** flashcards has none. Root's decision on one verify command was due 5 Dec and that date has passed; only the `handoff-nudge` Stop hook exists (`.claude/settings.json`). Revisit if the other repos adopt a verify gate.
 - **`worktree-guard.mjs`**: not part of this port; revisit if parallel sessions start editing the main checkout by mistake.
-- **A `.githooks` pre-push:** setting `core.hooksPath` would stop `.git/hooks/pre-commit` (the data guard) from running, and CI runs the same tests on every PR. The user-level `git-hooks-guard.mjs` refuses any `core.hooksPath` change.
+- **A `.githooks` pre-push:** setting `core.hooksPath` would stop `.git/hooks/pre-commit` (the data guard) from running, and CI runs the same tests on every PR. The user-level `git-hooks-guard.mjs` refuses a command that names it.
 
 ## From M2a RxNav (30 Nov 2026)
 
