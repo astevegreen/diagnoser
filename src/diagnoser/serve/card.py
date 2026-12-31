@@ -6,8 +6,8 @@ It takes its content from the brief (`brief.current`), so the two can't disagree
 or not on file, and its positive skin tests apart from the allergies (`skin_tests.py`). Unlike the brief it lists every open issue.
 
 Of those three sections it leaves out what the brief prints: the stopped medicines, the test-confirmed negatives,
-each medicine's kind, and each issue's history and severities (and the cited page of an allergy, as the card has no
-pages after it). It writes nothing. Its Print button is the brief
+each medicine's kind, each issue's history and severities, and how many diagnoses from papers aren't answered yet (and
+the cited page of an allergy, as the card has no pages after it). It writes nothing. Its Print button is the brief
 preview's script (`brief-preview.js`), so the page asks for `SCRIPT_CSP`.
 """
 

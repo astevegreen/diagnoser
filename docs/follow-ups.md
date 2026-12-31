@@ -559,3 +559,8 @@ Then the smaller ones:
 - [ ] **A printed brief says where its cited pages are** (finding 15, Briefs, on the screen in 2 visits): in the saved PDF, not with this printout. The line that they "follow" stays in the PDF, where they do (`templates/brief.html`).
 - [ ] **Set ranges puts the tests to decide first** (finding 16, Set ranges, on the screen in 1 visit), under a heading with their number: those in the person's records with no decision yet, or with a draft that changed since it was accepted. `serve/upkeep.py` picks them by the same rule and counts only the changed ones (finding 12). Then come the tests decided already, and the ones without results folded away. Build it with finding 12, which marks them as optional.
 - [ ] **A paper moved to another person leaves a receipt** (finding 22, an idea from 1 visit): both people, what moved, and whether it counts yet.
+
+From the review of finding 17:
+
+- [ ] **Say when a checked paper couldn't be opened while counting diagnoses** (technical, low). `paper_diagnoses._records` skips a checked paper it can't open, for example while Drive holds it, so Home, the Issues page and the brief's line can count too few without saying so.
+- [ ] **Whether the large-print card says it too** (owner). With no issue listed, the card says "No active issues recorded for this profile." while the brief also says how many diagnoses aren't answered yet. 1. Print the brief's line on the card as well (recommended: the card is carried alone). 2. Leave the card as it is.
