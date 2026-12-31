@@ -60,7 +60,7 @@ from pathlib import Path
 
 from diagnoser.config import MACHINE_ID_RE, ConfigError, Context, MachineConfig
 from diagnoser.errors import UserError
-from diagnoser.layout import BACKED_UP, check_layout, iter_files
+from diagnoser.layout import BACKED_UP, OUR_TMP, check_layout, iter_files
 from diagnoser.paths import atomic_write_text, is_excluded_path, is_within, nfc, tmp_name
 from diagnoser.serve.tasks import TaskCancelled
 
@@ -70,11 +70,12 @@ STALE_DAYS = 30  # a last backup older than this warns (the page's Backup card, 
 
 
 def record_backup_status(
-    ctx: Context, cfg: MachineConfig, files_count: int, size_bytes: int, manifest_sha256: str = "", left: list[dict] | None = None
+    ctx: Context, cfg: MachineConfig, files_count: int, size_bytes: int, manifest_sha256: str = "", left: list[dict] | None = None,
+    stopped: int = 0,
 ) -> dict:
     """Record the latest backup summary under `.local/` (never inside `data_root`, never any destination path).
 
-    `left`: the files in it that couldn't be imported (`not_imported`)."""
+    `left`: the files in it that couldn't be imported (`not_imported`). `stopped`: how many parts of the import stopped."""
     now = datetime.now(timezone.utc).replace(microsecond=0)
     status = {
         "last_backup_at": now.isoformat().replace("+00:00", "Z"),
@@ -87,6 +88,8 @@ def record_backup_status(
         status["manifest_sha256"] = manifest_sha256
     if left:
         status |= {"not_imported": len(left), "not_imported_files": left}
+    if stopped:
+        status["import_stopped"] = stopped
     ctx.local.mkdir(parents=True, exist_ok=True)
     atomic_write_text(ctx.local / STATUS_FILE, json.dumps(status, indent=2) + "\n")
     return status
@@ -126,8 +129,8 @@ def _non_neg_int(value: object, default: int = 0) -> int | None:
     return value
 
 
-def _parse_status(data: object) -> dict | None:
-    """A status record (either file's) made safe, or None when it is malformed."""
+def _parse_status(data: object, own: bool = False) -> dict | None:
+    """A status record (either file's) made safe, or None when it is malformed. File names are taken from this machine's `own` only."""
     if not isinstance(data, dict):
         return None
     parsed = _parse_backup_date(data.get("last_backup_date"), data.get("last_backup_at"))
@@ -142,7 +145,7 @@ def _parse_status(data: object) -> dict | None:
     if not (isinstance(machine, str) and MACHINE_ID_RE.match(machine)):
         machine = ""  # free text from a file Drive shares never reaches a message or the page
     date_str, at_str = parsed
-    named = data.get("not_imported_files")
+    named = data.get("not_imported_files") if own else None
     named = [f for f in named if isinstance(f, dict) and all(isinstance(f.get(k), str) for k in ("name", "why"))] if isinstance(named, list) else []
     return {
         **data,
@@ -262,6 +265,11 @@ def publish_shared(cfg: MachineConfig, status: dict | None = None) -> bool:
     return True
 
 
+def own_status(ctx: Context) -> dict | None:
+    """This machine's own record: the backup it made last."""
+    return _parse_status(_read_json(ctx.local / STATUS_FILE), own=True)
+
+
 def last_status(ctx: Context) -> dict | None:
     """The latest backup's record, or None when neither source holds a usable one.
 
@@ -270,7 +278,7 @@ def last_status(ctx: Context) -> dict | None:
     from before the shared file existed still counts, and a failed shared write hides nothing.
     """
     found: list[dict] = []
-    own = _parse_status(_read_json(ctx.local / STATUS_FILE))
+    own = own_status(ctx)
     if own is not None:
         found.append({**own, "source": "machine"})
     try:
@@ -328,36 +336,58 @@ def import_inbox(ctx: Context, cfg: MachineConfig, say=_quiet, stopped: list[str
 # An importer's reason, by words it holds, as Setup says it. The importers write theirs for the log.
 _WHY = (
     ("not JSON", "It is damaged, or it isn't a health-records file."),
-    ("matches no profile", "Diagnoser can't tell whose records it holds. Choose the person on the Inventory page."),
+    ("matches no profile", "Diagnoser can't tell whose records it holds: the name and numbers in it fit nobody in the Privacy list on Setup, or more than one "
+                           "person. Add them there as the file has them, then import again."),
     ("isn't shaped as FHIR", "Its records aren't laid out in a way that Diagnoser can read."),
     ("survived scrubbing", "A name or number that must stay hidden was still in its text, so nothing was saved from it."),
     ("a Garmin export, but", "It is a Garmin export, and Diagnoser doesn't know whose. Choose the Garmin owner on Setup, under About each person."),
     ("would count twice", "Its activities would count twice, because the key they were stored with is missing or another one. A backup from before holds that key."),
     ("matches no wearable mapping", "Diagnoser doesn't know this table's columns yet. See the Source map page."),
     ("matches more than one mapping", "Its columns fit more than one source. Pick one on the Source map page."),
-    ("could not be moved out", "What it holds was imported, but the file couldn't be moved out of the inbox."),
-    ("could not be removed", "What it holds was imported before, but the file couldn't be removed from the inbox."),
+    ("import folder isn't readable", "It was imported before, and the folder that holds that import couldn't be read. Diagnoser tries again at the next import."),
     ("readable yet", "It couldn't be read. It may still be copying, or be open in another program."),
 )
 
 
-def not_imported(candidates: list[str], problems: list[str], stopped: list[str]) -> list[dict]:
-    """Each file the import left in inbox/, as {"name", "why"}, in words for the page. `candidates` are `check_layout`'s."""
+_MOVED = ("could not be moved out", "could not be removed")  # everything in the file was imported; only the file stayed behind
+_TABLES_LEFT = "wearable files left in inbox/"  # wearables.run_import, when a mapping file can't be read: it names no file
+
+
+def _in_inbox(root: Path, candidates: list[str]) -> list[tuple[str, Path]]:
+    """What the import left in inbox/, as (name in one Unicode form, path as the disk spells it): `check_layout`'s `candidates`, the
+    phone's answers that still wait, and unfinished copies."""
+    def left(name: str) -> bool:
+        low = name.lower()
+        return f"inbox/{name}" in candidates or (low.startswith("phone/") and low.endswith(".json")) or (low.endswith(".tmp") and not OUR_TMP.fullmatch(name))
+
+    return [(name, path) for rel, path in iter_files(root / "inbox") if left(name := nfc(rel))]
+
+
+def not_imported(names: list[str], problems: list[str], stopped: list[str]) -> list[dict]:
+    """The files the import left in inbox/ and took nothing from, as {"name", "why"}, in words for the page."""
     out = []
-    for rel in candidates:
-        name = nfc(rel.removeprefix("inbox/"))
+    for name in names:
+        low = name.lower()
         said = next((p[len(name) + 2 :] for p in problems if p.startswith(f"{name}: ")), None)
+        if said is not None and any(words in said for words in _MOVED):
+            continue
         if said is not None:
             why = next((plain for words, plain in _WHY if words in said), "Diagnoser couldn't use what is in it. The newest import log says more.")
+        elif low.endswith(".tmp"):
+            why = "It looks like a copy that didn't finish. Copy the file again, then delete this one."
         elif stopped:
             why = "A part of the import stopped before it finished, so this file may not have been tried."
+        elif low.startswith("phone/") and low.endswith(".json"):
+            why = "It is an answer sent from the phone, and it wasn't taken in yet. Diagnoser tries it again at the next import."
         elif "/" in name:
             why = "It is inside a folder. Diagnoser looks only at files placed straight in the inbox."
-        elif name.lower().endswith((".csv", ".tsv")):
+        elif low.endswith((".csv", ".tsv")) and any(p.startswith(_TABLES_LEFT) for p in problems):
+            why = "The files that say how to read tables can't be read, so no table was tried. See the Source map page."
+        elif low.endswith((".csv", ".tsv")):
             why = "It looks like a table of lab results. Move it to a records folder, and Diagnoser reads it from there."
-        elif name.lower().endswith(".zip"):
+        elif low.endswith(".zip"):
             why = "It isn't a Garmin export, or it is damaged. Unpack any other zip file into a records folder."
-        elif name.lower().endswith(".json"):
+        elif low.endswith(".json"):
             why = "It isn't a health-records export that Diagnoser knows."
         else:
             why = "It isn't a kind of file that Diagnoser imports from the inbox. A paper or a photo goes in a records folder."
@@ -601,12 +631,13 @@ def run_backup(
     if not rep.ok:
         raise UserError(f"backup refused: the data root fails the allowed-names check ({rep.summary()}). Run `uv run diagnoser doctor`.")
 
-    if shut := sum(not _opens(cfg.data_root / rel) for rel in rep.import_candidates):
+    waits = _in_inbox(cfg.data_root, rep.import_candidates)
+    if shut := sum(not _opens(path) for _, path in waits):
         raise UserError(
             f"backup refused: {shut} file(s) in inbox/ can't be opened, so a backup can't hold them. Nothing was archived. "
             "They may still be copying, or be open in another program: wait or close it, then back up."
         )
-    left = not_imported(rep.import_candidates, problems, stopped)
+    left = not_imported([name for name, _ in waits], problems, stopped)
 
     members = _members(cfg)
     if cancel is not None and cancel.is_set():
@@ -626,7 +657,7 @@ def run_backup(
         recipients,
         cfg.machine_id,
     )
-    status = record_backup_status(ctx, cfg, len(members), size, (manifest_hash or [""])[0] or "", left)
+    status = record_backup_status(ctx, cfg, len(members), size, (manifest_hash or [""])[0] or "", left, len(stopped))
     shared_ok = publish_shared(cfg, status)
     waiting = unconfirmed_recipients(cfg)
     partly = (

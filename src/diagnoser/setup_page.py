@@ -2939,9 +2939,9 @@ def run_backup_action(
 
 
 def backup_level(ctx: Context) -> str:
-    """How the message of a backup that just finished is shown: "ok" only when everything was imported."""
-    status = backup.last_status(ctx)
-    return "ok" if status is not None and not status["not_imported"] else "warn"
+    """How the message of a backup this computer just finished is shown: "ok" only when everything was imported."""
+    status = backup.own_status(ctx)
+    return "ok" if status is not None and not status["not_imported"] and not status.get("import_stopped") else "warn"
 
 
 def choose_backup_folder(state: Any, cfg: MachineConfig, raw_dest: str) -> tuple[str, str]:

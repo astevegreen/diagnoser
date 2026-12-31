@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import sys
+import unicodedata
 
 import pytest
 
@@ -312,15 +313,79 @@ def test_every_reason_an_importer_gives_has_plain_words():
     said = ["not JSON", "the patient matches no profile, or more than one; assign it on the page", "a resource isn't shaped as FHIR R4 expects",
             "an identifier survived scrubbing (name); nothing written", "a Garmin export, but no profile has garmin = true in profiles.toml; left in inbox/",
             f"{garmin.NO_KEY}; left in inbox/", f"{garmin.OTHER_KEY}; left in inbox/", "matches no wearable mapping; left in inbox/ (see the Source map page)",
-            "matches more than one mapping and none is picked; left in inbox/", "imported, but could not be moved out of inbox/; left there for the next run",
-            "could not be removed from inbox/; left there for the next run", "not readable yet; left in inbox/ for the next run"]
+            "matches more than one mapping and none is picked; left in inbox/", "its import folder isn't readable yet; left in inbox/ for the next run",
+            "not readable yet; left in inbox/ for the next run"]
     for text in said:
-        (got,) = backup.not_imported(["inbox/x.y"], [f"x.y: {text}"], [])
+        (got,) = backup.not_imported(["x.y"], [f"x.y: {text}"], [])
         assert got["why"] in {plain for _, plain in backup._WHY}, text
-    (got,) = backup.not_imported(["inbox/x.y"], ["x.y: something new"], [])
+    (got,) = backup.not_imported(["x.y"], ["x.y: something new"], [])
     assert "import log" in got["why"]
-    (got,) = backup.not_imported(["inbox/x.y"], [], ["OSError"])
+    (got,) = backup.not_imported(["x.y"], [], ["OSError"])
     assert "stopped" in got["why"]
+
+
+def test_a_file_that_only_couldnt_be_moved_was_imported():
+    for text in ("imported, but could not be moved out of inbox/; left there for the next run", "could not be removed from inbox/; left there for the next run"):
+        assert backup.not_imported(["x.y"], [f"x.y: {text}"], []) == []
+
+
+def _left(fx, cfg, dest):
+    dest.mkdir(exist_ok=True)
+    said = run_backup(fx.ctx, fx.ctx.load(), dest)
+    status = backup.last_status(fx.ctx)
+    assert ("Not everything was imported" in said) is bool(status["not_imported"])
+    return {f["name"]: f["why"] for f in status["not_imported_files"]}
+
+
+def test_a_stuck_file_with_a_name_from_a_mac_is_backed_up(keyed, tmp_path):
+    fx, cfg, secret = keyed
+    name = "re" + chr(0x301) + "sume" + chr(0x301) + ".pdf"  # the accents apart, as a Mac writes them
+    (fx.data_root / "inbox" / name).write_bytes(b"x")
+    dest = tmp_path / "usb"
+    assert list(_left(fx, cfg, dest)) == [unicodedata.normalize("NFC", name)]
+    assert any(n.startswith("data/inbox/r") for n in decrypt_listing(next(dest.iterdir()), secret))
+
+
+def test_an_answer_from_the_phone_and_an_unfinished_copy_that_stay_are_counted(keyed, tmp_path):
+    fx, cfg, _ = keyed
+    (fx.data_root / "inbox" / "phone" / "r-b99.json").write_text("{", encoding="utf-8")
+    (fx.data_root / "inbox" / "export.tmp").write_bytes(b"x")
+    why = _left(fx, cfg, tmp_path / "usb")
+    assert set(why) == {"phone/r-b99.json", "export.tmp"}
+    assert "from the phone" in why["phone/r-b99.json"] and "didn't finish" in why["export.tmp"]
+
+
+def test_a_table_left_because_a_mapping_cant_be_read_isnt_called_a_lab_table(keyed, tmp_path):
+    fx, cfg, _ = keyed
+    (fx.data_root / "inbox" / "watch.csv").write_text("day,steps\n2026-01-01,10\n", encoding="utf-8")
+    broken = fx.data_root / "mappings" / "sources" / "pa" / "watch.toml"
+    broken.parent.mkdir(parents=True, exist_ok=True)
+    broken.write_text("[[[", encoding="utf-8")
+    assert "can't be read, so no table was tried" in _left(fx, cfg, tmp_path / "usb")["watch.csv"]
+
+
+def test_a_part_of_the_import_that_stopped_is_never_a_complete_backup(keyed, tmp_path, monkeypatch):
+    from diagnoser import phone, setup_page
+
+    fx, cfg, _ = keyed
+    assert _left(fx, cfg, tmp_path / "usb") == {} and setup_page.backup_level(fx.ctx) == "ok"
+
+    def boom(*a, **k):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(phone, "run_import", boom)
+    assert _left(fx, cfg, tmp_path / "usb") == {} and setup_page.backup_level(fx.ctx) == "warn"
+    _drop_phone(fx, "r-b01")
+    assert "stopped" in _left(fx, cfg, tmp_path / "usb")["phone/r-b01.json"]
+
+
+def test_file_names_in_the_shared_record_never_reach_the_page(keyed):
+    fx, cfg, _ = keyed
+    status = backup.record_backup_status(fx.ctx, cfg, 1, 1, left=[{"name": "Quillon.json", "why": "x"}])
+    (fx.ctx.local / "backup_status.json").unlink()
+    (fx.data_root / "private" / "backup_state.json").write_text(json.dumps(status), encoding="utf-8")
+    got = backup.last_status(fx.ctx)
+    assert got["not_imported"] == 1 and got["not_imported_files"] == []
 
 
 def test_an_import_that_fails_hard_refuses_the_backup(keyed, tmp_path, run):
