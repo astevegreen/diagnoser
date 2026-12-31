@@ -11,7 +11,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from markupsafe import Markup
 
-from diagnoser import backup, cli, date_settle, extract, gates, inventory, keystore, long_texts, review, sending, setup_page, transcribe
+from diagnoser import backup, cli, date_settle, extract, gates, inventory, keystore, long_texts, review, sending, sent_papers, setup_page, transcribe
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.records import AUTHORS
@@ -164,7 +164,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             )
             return _page(request, 403, error=plain, error_fixes=fixes, active_section=active_section, sent=sent)
         except setup_page.NotAllRead as exc:
-            return _page(request, 422, error=setup_page.redact_message(state.ctx, cfg, str(exc), extra_labels=extra_labels),
+            return _page(request, 422, error=setup_page.redact_message(state.ctx, cfg, str(exc), extra_labels=extra_labels) + sent_papers.after(exc),
                          error_fixes=[exc.fix], active_section=active_section)
         except UserError as exc:
             plain, fixes = setup_page.explain_error(
@@ -178,13 +178,13 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             )
             if isinstance(exc, setup_page.PagesOverCeiling):
                 fixes = [setup_page.FixAction("Check this batch's pages", exc.href), *fixes]
-            return _page(request, 422, error=plain, error_fixes=fixes, active_section=active_section, sent=sent)
+            return _page(request, 422, error=plain + sent_papers.after(exc), error_fixes=fixes, active_section=active_section, sent=sent)
         except Exception as exc:
             state.log(exc)
             return _page(
                 request,
                 500,
-                error=f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.",
+                error=f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.{sent_papers.after(exc)}",
                 error_fixes=[setup_page.FixAction("Back to Setup", "/setup")],
                 active_section=active_section,
                 sent=sent,
@@ -1036,8 +1036,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         def _worker() -> None:
             papers: list[tuple[int, int]] = []
 
-            def _on_progress(done: int, total: int) -> None:
-                tasks.update_progress(state, task.task_id, done, total)
+            def _on_progress(done: int, total: int, read: int = 0) -> None:
+                tasks.update_progress(state, task.task_id, done, total, read)
 
             try:
                 if action == "inventory":
@@ -1083,9 +1083,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                     status_code=403,
                     is_fixtures=(state.mode == "fixtures"),
                 )
-                tasks.finish_task(state, task.task_id, status="failed", error=plain)
+                tasks.finish_task(state, task.task_id, status="failed", error=plain + sent_papers.after(exc))
             except setup_page.NotAllRead as exc:
-                tasks.finish_task(state, task.task_id, status="failed", error=redact(str(exc)),
+                tasks.finish_task(state, task.task_id, status="failed", error=redact(str(exc)) + sent_papers.after(exc),
                                   next_step=(exc.fix.href, exc.fix.label), papers=(exc.read, exc.total))
             except UserError as exc:
                 plain, _fixes = setup_page.explain_error(
@@ -1097,14 +1097,14 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                     status_code=422,
                     is_fixtures=(state.mode == "fixtures"),
                 )
-                tasks.finish_task(state, task.task_id, status="failed", error=plain)
+                tasks.finish_task(state, task.task_id, status="failed", error=plain + sent_papers.after(exc))
             except Exception as exc:
                 state.log(exc)
                 tasks.finish_task(
                     state,
                     task.task_id,
                     status="failed",
-                    error=f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.",
+                    error=f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.{sent_papers.after(exc)}",
                 )
             else:
                 tasks.finish_task(state, task.task_id, status="completed", summary=redact(summary),

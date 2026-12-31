@@ -1486,15 +1486,15 @@ def test_run_extract_progress_excludes_already_verified_docs(efx):
         json.dumps({"doc_type": "lab_report", "doc_date": "2026-01-01", "source_kind": "digital", "pages": 1, "revision": 1}),
         encoding="utf-8",
     )
-    ticks: list[tuple[int, int]] = []
+    ticks: list[tuple[int, int, int]] = []
     extract.run_extract(
         efx.cfg,
         _fake(efx, {"scan": _reply([])}),
         [doc_done, doc_new],
         engine=_NoWordsEngine(),
-        on_progress=lambda d, t: ticks.append((d, t)),
+        on_progress=lambda *t: ticks.append(t),
     )
-    assert ticks == [(0, 1), (1, 1)]
+    assert ticks == [(0, 1, 0), (1, 1, 1)]
 
 
 

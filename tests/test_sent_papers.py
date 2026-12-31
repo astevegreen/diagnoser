@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from diagnoser import allergy_log, brief, events, extract, inventory, not_mine, sending, sent_papers, transcribe
+from diagnoser import allergy_log, brief, events, extract, inventory, not_mine, sending, sent_papers, setup_page, transcribe
 from diagnoser.errors import UserError
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve import sent
@@ -261,3 +261,103 @@ def test_nothing_else_in_the_app_sends_a_paper():
         ("reading_testset.py", "reply = reader.transcribe(request)"),
         ("transcribe.py", "reply = transcriber.transcribe(request)"),
     ]
+
+
+# ---- what a run that failed says of it ----------------------------------------------------------------------------
+
+NOTHING = "No paper was sent this time, so nothing was charged."
+
+
+def ends(home):
+    """The red box of a reading started on New papers, as text and as HTML."""
+    c = home.client()
+    page_now = unescape(c.get("/setup/run/extract").text)
+    data = {name: re.search(rf'name="{name}" value="([^"]*)"', page_now).group(1) for name in ("shown_pages", "shown_files", "shown_second_model")
+            if re.search(rf'name="{name}" value="([^"]*)"', page_now)}
+    r = c.post("/setup/run/extract", data=data, headers={"Origin": "http://127.0.0.1:" + str(c.base_url.port)})
+    box = re.search(r'<p class="banner fail" role="alert">(.*?)</p>', r.text, re.S).group(1)
+    return unescape(re.sub(r"<[^>]+>", "", box)), box
+
+
+def stopped(root, during):
+    with pytest.raises(UserError) as exc, sent_papers.told(root, "desktop"):
+        during()
+        raise UserError("It stopped.")
+    return sent_papers.after(exc.value)
+
+
+def test_a_failed_run_counts_its_own_papers_once_each(home):
+    today = events.now()[:10]
+    add(home.root, "a" * 16, day=today)  # sent before this run
+    assert stopped(home.root, lambda: None) == " " + NOTHING
+    said = stopped(home.root, lambda: add(home.root, "a" * 16, day=today))  # the same paper again
+    assert said == " 1 paper was sent or about to be sent, and may have been charged. See the page What was sent."
+
+    def three():
+        for doc in ("b", "b", "c"):
+            add(home.root, doc * 16, day=today)
+        add(home.root, "d" * 16, day=today, machine="laptop")  # another computer's
+    assert stopped(home.root, three).startswith(" 2 papers were sent or about to be sent, and may have been charged.")
+
+
+def test_a_failed_run_says_when_the_list_cant_be_read(home, monkeypatch):
+    def spoil():
+        add(home.root, "a" * 16, day=events.now()[:10])
+        path, = (home.root / "events" / "pa").rglob(f"desktop-{events.now()[:10]}.jsonl")
+        path.write_bytes(path.read_bytes() + b"not json\n")
+    assert "isn't known" in stopped(home.root, spoil)
+    assert "isn't known" in stopped(home.root, lambda: None)  # unreadable from the start
+
+    def closed(*a, **k):
+        raise OSError("held by Drive")
+    monkeypatch.setattr(sent_papers, "iter_files", closed)
+    assert "isn't known" in stopped(home.root, lambda: None)
+
+
+def test_an_old_unreadable_line_doesnt_hide_what_this_run_sent(home):
+    add(home.root, "a" * 16, day="2026-01-02")
+    path, = (home.root / "events" / "pa").rglob("desktop-2026-01-02.jsonl")
+    path.write_bytes(path.read_bytes() + b"not json\n")
+    assert stopped(home.root, lambda: None) == " " + NOTHING
+
+
+def test_a_paper_that_was_tried_and_not_read_isnt_counted_as_read(home):
+    def refused(request):
+        raise UserError("no usable reply")
+    sending.set_authors(home.root, {home.note: "provider"})
+    home.fake.transcribe = refused
+    ticks = []
+    assert home.run(on_progress=lambda *t: ticks.append(t)).staged == 0
+    assert ticks == [(0, 1, 0), (1, 1, 0)]
+
+
+def test_a_failure_from_before_a_run_says_nothing_of_it():
+    assert sent_papers.after(UserError("refused")) == ""
+
+
+@pytest.mark.parametrize("goes", [True, False])
+def test_the_red_box_says_whether_papers_went_with_a_link(home, monkeypatch, goes):
+    def failing(cfg, tr, *a, **k):
+        if goes:
+            add(home.root, home.note, day=events.now()[:10])
+        return extract.ExtractReport(to_read=1, unanswered={"network": 1})
+    sending.set_authors(home.root, {home.note: "provider"})
+    monkeypatch.setattr(setup_page.cli, "make_transcriber", lambda *a, **k: home.fake)
+    monkeypatch.setattr(extract, "run_extract", failing)
+    text, box = ends(home)
+    assert "The paper wasn't read." in text
+    if goes:
+        assert "1 paper was sent or about to be sent, and may have been charged." in text and '<a href="/sent">the page What was sent</a>' in box
+    else:
+        assert text.endswith(NOTHING)
+
+
+def test_a_reading_that_breaks_says_it_too(home, monkeypatch):
+    def broken(*a, **k):
+        add(home.root, home.note, day=events.now()[:10])
+        raise RuntimeError("a fault")
+    sending.set_authors(home.root, {home.note: "provider"})
+    monkeypatch.setattr(setup_page.cli, "make_transcriber", lambda *a, **k: home.fake)
+    monkeypatch.setattr(extract, "run_extract", broken)
+    text, _ = ends(home)
+    assert "couldn't finish" in text and "1 paper was sent or about to be sent" in text

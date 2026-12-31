@@ -21,7 +21,7 @@ from pathlib import Path
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import cli, extract, gates, inventory, keystore, long_texts, note_reading, review, sending, setup_page, transcribe, verifylock
+from diagnoser import cli, extract, gates, inventory, keystore, long_texts, note_reading, review, sending, sent_papers, setup_page, transcribe, verifylock
 from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE
 from diagnoser.pages import SCAN, SCAN_TEXT, TEXT
@@ -36,6 +36,11 @@ NO_KEY = "no Gemini API key is stored; add one under AI reader key on Setup"
 
 def read_note(state, cfg, note: note_reading.Held, transcriber, *, on_progress=None, cancel=None) -> str:
     """Read one local note for results and stage them for review. Returns plain-English counts; raises with the note untouched."""
+    with sent_papers.told(cfg.data_root, str(cfg.machine_id)):
+        return _read_note(state, cfg, note, transcriber, on_progress=on_progress, cancel=cancel)
+
+
+def _read_note(state, cfg, note: note_reading.Held, transcriber, *, on_progress, cancel) -> str:
     reading = note_reading.Reading(cfg, note, still_wanted=lambda: cancel is None or not cancel.is_set())
     doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
     rep = extract.run_extract(
@@ -204,18 +209,18 @@ def router(state) -> APIRouter:
             try:
                 summary = read_note(
                     state, cfg, note, transcriber, cancel=task.cancel_event,
-                    on_progress=lambda done, total: tasks.update_progress(state, task.task_id, done, total),
+                    on_progress=lambda done, total, read: tasks.update_progress(state, task.task_id, done, total, read),
                 )
             except tasks.TaskCancelled as exc:
                 tasks.finish_task(state, task.task_id, status="cancelled", summary=str(exc))
             except setup_page.NotAllRead as exc:
-                tasks.finish_task(state, task.task_id, status="failed", error=str(exc), next_step=(exc.fix.href, exc.fix.label), papers=(0, 1))
+                tasks.finish_task(state, task.task_id, status="failed", error=str(exc) + sent_papers.after(exc), next_step=(exc.fix.href, exc.fix.label), papers=(0, 1))
             except UserError as exc:
-                tasks.finish_task(state, task.task_id, status="failed", error=plain(exc, 422)[0])
+                tasks.finish_task(state, task.task_id, status="failed", error=plain(exc, 422)[0] + sent_papers.after(exc))
             except Exception as exc:
                 state.log(exc)
                 tasks.finish_task(state, task.task_id, status="failed",
-                                  error="The reading couldn't finish; look for the newest error file in the logs folder. The note is as it was.")
+                                  error="The reading couldn't finish; look for the newest error file in the logs folder. The note is as it was." + sent_papers.after(exc))
             else:
                 tasks.finish_task(state, task.task_id, status="completed", summary=summary)
             finally:
