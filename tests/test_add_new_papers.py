@@ -242,19 +242,42 @@ def test_the_count_on_home_agrees_with_what_new_papers_shows(fx):
     _photo(folder / "photo.jpg", "Lab slip\nTSH 1.8 mIU/L")
     (folder / "broken.pdf").write_bytes(b"%PDF-1.4 not a real one")
     (folder / "table.csv").write_text("Quux,Corge\n1,2\n", encoding="utf-8")
+    (folder / "mapped.csv").write_text("Day,Test,Result\n2026-03-01,TSH,2.0\n", encoding="utf-8")
+    mapping = setup_page.sources.mapping_path(fx.data_root, "pa", "synth-labs")
+    mapping.parent.mkdir(parents=True, exist_ok=True)
+    mapping.write_text('source = "synth-labs"\n\n[tables.main]\nlayout = "labs"\ntest = "Test"\nvalue = "Result"\n'
+                       'collected_at = "Day"\ndate_format = "%Y-%m-%d"\n', encoding="utf-8")
     _scan(cfg)
     path = fx.data_root / "private" / "inventory.json"
     of = {e.path: d for d, e in inventory.Inventory.load(path).entries.items() if not e.missing}
     sending.set_authors(fx.data_root, {of["A_letter.md"]: "provider", of["C_letter.md"]: "self", of["Whose_letter.md"]: "provider"})
     papers = setup_page.new_papers(cfg, inventory.Inventory.load(path), inventory.root_owners(fx.data_root))
-    assert papers == setup_page.NewPapers(now=1, later=6, asked=2, unmapped=1)
+    assert papers == setup_page.NewPapers(now=2, later=6, asked=2, unmapped=1)
     preview = setup_page.preview_extract(cfg)
     waits = {why: n for why, n in preview.skipped.items() if why not in setup_page._SETTLED}
     assert (preview.total_ready, sum(waits.values()) + preview.unmapped_csv) == (papers.now, papers.later)
     _, c = _client(fx)
     home = c.get("/")
-    assert _text(home).count("New papers, for everybody: 1 can be read now, 6 can't be read yet ( see why they wait )") == 2
+    assert _text(home).count("New papers, for everybody: 2 can be read now, 6 can't be read yet ( see why they wait )") == 2
     assert 'href="/setup/run/extract#waiting"' in home.text and 'id="waiting"' in c.get("/setup/run/extract").text
+
+
+def test_home_says_that_files_cant_be_read_even_when_none_can(fx):
+    cfg = _only(fx, Whose_letter="hh1")
+    _scan(cfg)
+    _, c = _client(fx)
+    page = c.get("/")
+    box = page.text[page.text.index('id="add-papers"'):page.text.index("Nothing is sent anywhere until")]
+    assert "New papers, for everybody: none can be read now, 1 can't be read yet" in html_lib.unescape(box)
+    assert 'href="/setup/run/extract#waiting"' in box and "Save it in your papers folder" in box
+
+
+def test_a_spreadsheet_without_a_mapping_isnt_passed_over(fx):
+    cfg = _only(fx)
+    (cfg.raw_roots["pa1"] / "table.csv").write_text("Quux,Corge\n1,2\n", encoding="utf-8")
+    _scan(cfg)
+    _, c = _client(fx)
+    assert "1 other file(s) there can't be read as they are: see why they wait" in _text(c.get("/setup/run/extract"))
 
 
 # ---- what New papers says when nothing waits ------------------------------------------

@@ -55,6 +55,7 @@
     {% if setup and setup.unread %}
     <p><strong>{{ setup.papers.words | linked }}.</strong> Press the button to go on.</p>
     {% else %}
+    {% if setup and setup.papers.later %}<p>{{ setup.papers.words | linked }}.</p>{% endif %}
     <p>Save it in your papers folder, then press the button. Diagnoser shows you what it found.</p>
     {% endif %}
     <p class="muted">Nothing is sent anywhere until you say so on the next page.</p>

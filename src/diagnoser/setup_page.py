@@ -2178,7 +2178,8 @@ class NewPapers:
 
 def new_papers(cfg: MachineConfig, inv: inventory.Inventory, owners: dict[str, list[str]]) -> NewPapers:
     """Counted from the inventory, since Home shows it on every visit: of the files, only spreadsheets are opened, to match
-    their columns. So New papers may still find a file gone, or changed since the owner looked at it."""
+    their columns. So New papers may still find a file gone, or changed since the owner looked at it. It also lists files of
+    a kind that is never read, such as a video; those aren't papers, so they aren't counted here."""
     root = cfg.data_root
     assert root is not None
     verified = {p.stem for p in (root / "verified").glob("*/*.json")}
@@ -2291,7 +2292,7 @@ def _others(cfg: MachineConfig, preview: ExtractPreview) -> list[str]:
     out = []
     if waiting := len(review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))):
         out.append(f"{waiting} paper(s) read earlier {'is' if waiting == 1 else 'are'} ready for your review.")
-    if held := sum(n for why, n in preview.skipped.items() if why not in _SETTLED and why != UNUSABLE):
+    if held := preview.unmapped_csv + sum(n for why, n in preview.skipped.items() if why not in _SETTLED and why != UNUSABLE):
         out.append(f"{held} other file(s) there can't be read as they are: see why they wait.")
     return out
 
