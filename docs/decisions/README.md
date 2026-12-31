@@ -150,3 +150,12 @@ One button saves a page that any browser opens without the internet, plus spread
 - **Why:** it meets "readable without the app" (16) with the fewest choices.
 - **Turned down for 1.0:** a cleaned copy for sharing, because a missed name can't be taken back. Its defaults stay in `PLAN.md` §6.2. Also spreadsheets alone, which are hard for an older person to read.
 - **Not built yet.**
+
+## 21. A file that can't be imported doesn't stop a backup (30 Dec 2026)
+
+The backup is made with that file in it, as it is. This changes decision 12a, which refused the backup until every file in the inbox was sorted out.
+
+- The backup never looks like one where everything went in. Its message, Setup, Home and `doctor` say how many files couldn't be imported, and Setup names each one and says why.
+- The names stay on the computer that made the backup. The record the computers share, and the terminal, get only the count.
+- It still refuses when an import refuses as a whole, such as with a damaged import key, or when a file can't be opened.
+- **Why:** one stray file left a person with no backup at all, which is the greater loss.

@@ -65,6 +65,7 @@ def _backup_summary(ctx, cfg: MachineConfig | None) -> dict[str, Any]:
                 "machine": machine_val if isinstance(machine_val, str) else "",
                 "files": _safe_non_neg_int(raw.get("files")),
                 "size_bytes": _safe_non_neg_int(raw.get("size_bytes")),
+                "not_imported": _safe_non_neg_int(raw.get("not_imported")),
             }
     return {
         "backup_key_set": bool(backup.effective_recipients(cfg)),

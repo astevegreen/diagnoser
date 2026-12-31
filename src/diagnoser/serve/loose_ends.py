@@ -161,6 +161,10 @@ def _backup(state, cfg, block: Block) -> None:
     if got is None:
         return
     if not dashboard.backup_due(got["last_backup"], got["days_ago"]):
+        if n := got["last_backup"]["not_imported"]:
+            what = "a file that" if n == 1 else f"{n} files that"
+            block.upkeep.append({"text": f"The last backup holds {what} couldn't be imported", "href": "/setup#backup"})
+            return
         block.checked.append("backup")
         return
     text = f"Backup is overdue: the last one was {got['days_ago']} days ago" if got["last_backup"] else "No backup is recorded yet"
