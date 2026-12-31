@@ -10,17 +10,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
-
 from diagnoser.config import Context, MachineConfig
-
-
-@dataclass(frozen=True)
-class Denied:
-    label: str  # printed instead of the path: "data root", "raw root r1", ...
-    path: Path
-    is_local: bool = False  # the repo's .local/
+from diagnoser.guard.guard_hook import Denied
 
 
 def denied_set(ctx: Context, cfg: MachineConfig | None) -> list[Denied]:

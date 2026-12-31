@@ -1,7 +1,9 @@
 """`diagnoser guard`: rules from config, hooks that deny, merges that keep other entries (PLAN §4.5, §7)."""
 
+import ast
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path, PureWindowsPath
@@ -9,9 +11,9 @@ from pathlib import Path, PureWindowsPath
 import pytest
 
 from diagnoser.config import Context, MachineConfig
-from diagnoser.guard import hook, rules
+from diagnoser.guard import guard_hook, hook, rules
 from diagnoser.guard.denyset import Denied, denied_set
-from diagnoser.guard.match import Matcher
+from diagnoser.guard.guard_hook import Matcher
 
 # A fixture config with Windows paths, built without touching the disk.
 WIN = dict(
@@ -139,6 +141,108 @@ def test_guard_apply_global_merges_existing_hooks(fx, run):
     assert settings["hooks"]["PreToolUse"][-1]["matcher"] == "Bash|PowerShell"
 
 
+def _run_installed(script, kind, payload):
+    """As the settings name it: a Python outside the .venv, from another folder, with nothing of this repo to import."""
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV")}
+    return subprocess.run([str(rules.system_pythons()[0]), "-I", str(script), kind], input=json.dumps(payload).encode(),
+                          capture_output=True, timeout=60, env=env, cwd=script.parent)
+
+
+def test_apply_global_installs_a_hook_that_stands_alone(fx, run):
+    home = fx.ctx.home
+    claude, agy = home / ".claude" / "settings.json", home / ".gemini" / "config" / "hooks.json"
+    kept = {"model": "x", "permissions": {"allow": ["Bash(cat *)"]},
+            "hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "other"}]}]}}
+    before = {claude: json.dumps(kept), agy: json.dumps({"other-tool": {"Stop": []}})}
+    for path, text in before.items():
+        path.parent.mkdir(parents=True)
+        path.write_text(text, encoding="utf-8")
+    code, out, err = run(fx.ctx, "guard", "--apply-global")
+    assert code == 0, err
+    assert "My Drive" not in out and str(fx.base) not in out
+
+    backups = {p.name.rsplit(".", 1)[0]: p.read_text(encoding="utf-8") for p in (fx.ctx.guard_dir / "backup").iterdir()}
+    assert backups == {".claude-settings.json": before[claude], "config-hooks.json": before[agy]}
+
+    script = home / ".config" / "diagnoser-guard" / "guard_hook.py"
+    settings = json.loads(claude.read_text(encoding="utf-8"))
+    assert settings["model"] == "x" and settings["permissions"] == kept["permissions"]
+    other, ours = settings["hooks"]["PreToolUse"]
+    assert other == kept["hooks"]["PreToolUse"][0] and ours["matcher"] == "Bash|PowerShell"
+    h = ours["hooks"][0]
+    assert h["args"] == ["-I", script.as_posix(), "claude"] and h["onFailure"] == "block"
+    assert ".venv" not in h["command"]
+    hooks = json.loads(agy.read_text(encoding="utf-8"))
+    command = hooks[rules.GROUP]["PreToolUse"][0]["hooks"][0]["command"]
+    assert "other-tool" in hooks and script.as_posix() in command and ".venv" not in command and " -m " not in command
+
+    secret = f'cat "{fx.data_root}/private/identities.json"'
+    said = _run_installed(script, "claude", {"tool_input": {"command": secret}, "cwd": str(fx.base)})
+    assert said.returncode == 2 and b"data root" in said.stderr and b"My Drive" not in said.stderr
+    assert _run_installed(script, "claude", {"tool_input": {"command": "git status"}, "cwd": str(fx.base)}).returncode == 0
+    for args, want in (({"CommandLine": secret}, "deny"), ({"TargetFile": "C:/x/a.md", "CodeContent": secret}, "allow")):
+        said = _run_installed(script, "antigravity", {"toolCall": {"name": "t", "args": args}})
+        assert json.loads(said.stdout)["decision"] == want
+
+    # Running it again replaces our entries and keeps the first backups.
+    assert run(fx.ctx, "guard", "--apply-global")[0] == 0
+    assert json.loads(claude.read_text(encoding="utf-8")) == settings and json.loads(agy.read_text(encoding="utf-8")) == hooks
+    texts = [p.read_text(encoding="utf-8") for p in (fx.ctx.guard_dir / "backup").iterdir()]
+    assert before[claude] in texts and before[agy] in texts
+
+
+def test_the_installed_hook_imports_only_the_standard_library():
+    tree = ast.parse(Path(guard_hook.__file__).read_text(encoding="utf-8"), feature_version=(3, 8))
+    names = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    names |= {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert names and {n.split(".")[0] for n in names} <= sys.stdlib_module_names
+
+
+def test_apply_global_changes_nothing_when_no_python_runs_the_hook(fx, run, monkeypatch):
+    settings = fx.ctx.home / ".claude" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(rules, "hook_answers", lambda python, script: False)
+    code, out, err = run(fx.ctx, "guard", "--apply-global")
+    assert code != 0 and "nothing was changed" in err
+    assert settings.read_text(encoding="utf-8") == "{}"
+    assert not (fx.ctx.home / ".config").exists() and not (fx.ctx.home / ".gemini").exists()
+
+
+def test_a_hook_that_cannot_run_or_never_denies_is_not_accepted(tmp_path):
+    script = tmp_path / "guard_hook.py"
+    script.write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+    assert not rules.hook_answers(Path(sys.executable), script)
+    assert not rules.hook_answers(Path(sys.executable), tmp_path / "missing.py")
+    assert not rules.hook_answers(tmp_path / "no-python.exe", script)
+
+
+def test_the_installed_hook_follows_the_denied_folders(fx, run):
+    """It holds its own list, so an apply after a change in machine.toml writes it again, and never narrows it blindly."""
+    script = fx.ctx.home / ".config" / "diagnoser-guard" / "guard_hook.py"
+    assert run(fx.ctx, "guard", "--apply")[0] == 0
+    assert not script.exists()  # only --apply-global installs it
+    assert run(fx.ctx, "guard", "--apply-global")[0] == 0
+    first = rules.installed_denied(script)
+    assert first == denied_set(fx.ctx, fx.cfg)
+
+    def status():
+        return {title: state for state, title, _ in rules.rule_file_status(fx.ctx, rules.generate(fx.ctx, fx.ctx.load()))}
+
+    assert status()["Global hook file"] == status()["Claude Code global hook"] == "ok"
+    cfg = fx.ctx.load()
+    cfg.extra_denied = [fx.base / "O'Extra \"papers\""]
+    fx.ctx.save(cfg)
+    assert status()["Global hook file"] == "fail"
+    assert run(fx.ctx, "guard", "--apply")[0] == 0
+    now = rules.installed_denied(script)
+    assert cfg.extra_denied[0] in [d.path for d in now] and status()["Global hook file"] == "ok"
+
+    fx.ctx.machine_toml.unlink()
+    assert run(fx.ctx, "guard", "--apply-global")[0] == 0
+    assert {d.path for d in rules.installed_denied(script)} == {d.path for d in now}
+
+
 def test_guard_apply_without_config_keeps_earlier_deny_rules(fx, run):
     """A missing machine.toml says nothing about which folders to deny, so an apply never narrows the rules."""
     settings_path = fx.ctx.repo / ".claude" / "settings.local.json"
@@ -194,21 +298,21 @@ def test_claude_hook_denies_commands_naming_denied_paths(fx):
     ]
     for cmd in cases:
         payload = {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(fx.ctx.repo)}
-        assert hook.decide_claude(payload, m), cmd
+        assert guard_hook.decide_claude(payload, m), cmd
 
 
 def test_claude_hook_resolves_relative_walks(fx):
     m = _matcher(fx)
     cwd = fx.ctx.home / "My Drive" / "Elsewhere"
     payload = {"tool_name": "Bash", "tool_input": {"command": "cat ../Diagnoser/private/identities.json"}, "cwd": str(cwd)}
-    assert hook.decide_claude(payload, m) == ["data root"]
+    assert guard_hook.decide_claude(payload, m) == ["data root"]
 
 
 def test_claude_hook_allows_ordinary_commands(fx):
     m = _matcher(fx)
     for cmd in ("git status", "uv run pytest", "ls src/diagnoser", "cat README.md", "echo local"):
         payload = {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(fx.ctx.repo)}
-        assert hook.decide_claude(payload, m) == [], cmd
+        assert guard_hook.decide_claude(payload, m) == [], cmd
 
 
 @pytest.mark.parametrize(
@@ -226,15 +330,55 @@ def test_antigravity_hook_denies_tools_on_denied_paths(fx, tool, args):
     fill = {"root": str(fx.data_root), "repo": str(fx.ctx.repo), "raw": str(fx.cfg.raw_roots["pa1"])}
     args = {k: v.format(**fill) for k, v in args.items()}
     payload = {"toolCall": {"name": tool, "args": args}, "workspacePaths": [str(fx.ctx.repo)]}
-    assert hook.decide_antigravity(payload, m)
+    assert guard_hook.decide_antigravity(payload, m)
+
+
+@pytest.mark.parametrize(
+    "tool,args",
+    [
+        ("write_to_file", {"TargetFile": "{repo}/notes.md", "CodeContent": "{text}", "Description": "{text}"}),
+        ("replace_file_content", {"TargetFile": "{repo}/notes.md", "TargetContent": "{text}", "ReplacementContent": "{text}"}),
+        ("multi_replace_file_content", {"TargetFile": "{repo}/notes.md", "ReplacementChunks": [{"TargetContent": "{text}"}]}),
+        ("write_file", {"Path": "{repo}/notes.md", "Content": "{text}", "Replacement": "{text}"}),
+        ("call_mcp_tool", {"ToolName": "x", "Arguments": {"path": "notes.md", "content": "{text}"}}),
+        ("call_mcp_tool", {"ToolName": "x", "Arguments": '{"path": "notes.md", "content": "see .local/ first"}'}),
+        ("grep_search", {"SearchPath": "{repo}", "Query": "{text}"}),
+    ],
+)
+def test_antigravity_may_write_about_a_protected_folder(fx, tool, args):
+    text = f"Never open {fx.data_root} or .local/machine.toml."
+
+    def fill(v):
+        if isinstance(v, str):
+            return v.replace("{repo}", str(fx.ctx.repo)).replace("{text}", text)
+        return [fill(x) for x in v] if isinstance(v, list) else {k: fill(x) for k, x in v.items()}
+
+    payload = {"toolCall": {"name": tool, "args": fill(args)}, "workspacePaths": [str(fx.ctx.repo)]}
+    assert guard_hook.decide_antigravity(payload, _matcher(fx)) == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"Path": ".local/x"}, {"TargetFile": ".local/x"}, {"Directory": ".local"}, {"SearchPath": ".local"},
+        {"CommandLine": "cat .local/x"}, {"Cwd": ".local"}, {"SearchDirectory": ".local"}, {"file_path": ".local/x"},
+        {"Input": "cat .local/x"}, {"Url": "file:///c/x/ .local/x"}, {"TargetFile": ".local/x", "CodeContent": "hi"},
+        {"Files": [{"path": ".local/x", "content": "hi"}]}, {"args": ["cat", ".local/x"]},
+        {"Arguments": {"path": ".local/x"}}, {"Arguments": '{"path": ".local/x"}'}, {"Arguments": "cat .local/x"},
+        "cat .local/x",
+    ],
+)
+def test_antigravity_paths_and_commands_are_still_checked(fx, args):
+    payload = {"toolCall": {"name": "any", "args": args}, "workspacePaths": [str(fx.ctx.repo)]}
+    assert ".local" in guard_hook.decide_antigravity(payload, _matcher(fx))
 
 
 def test_antigravity_hook_resolves_against_the_workspace(fx):
     m = _matcher(fx)
     payload = {"toolCall": {"name": "view_file", "args": {"AbsolutePath": ".local/machine.toml"}}, "workspacePaths": [str(fx.ctx.repo)]}
-    assert ".local" in hook.decide_antigravity(payload, m)
+    assert ".local" in guard_hook.decide_antigravity(payload, m)
     ok = {"toolCall": {"name": "view_file", "args": {"AbsolutePath": "src/diagnoser/cli.py"}}, "workspacePaths": [str(fx.ctx.repo)]}
-    assert hook.decide_antigravity(ok, m) == []
+    assert guard_hook.decide_antigravity(ok, m) == []
 
 
 class _Stdin:

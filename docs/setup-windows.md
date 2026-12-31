@@ -168,7 +168,15 @@ It asks for the key at a hidden prompt and keeps it in Windows Credential Manage
    uv run diagnoser guard --apply
    ```
 
-   If you use Antigravity, also run `uv run diagnoser guard --apply-global`, set **Outside of folder file access policy** to **Always Deny**, and paste the rules from `.local\guard\antigravity-app-rules.txt` into the App.
+   If you use Claude Code or Antigravity in other folders too, also run this. It puts a copy of the guard in `.config\diagnoser-guard` in your user folder, run by the Python installed on Windows, and adds it to both tools' own settings, which it backs up to `.local\guard\backup` first:
+
+   ```powershell
+   uv run diagnoser guard --apply-global
+   ```
+
+   To undo it, put the two backed-up settings files back before you delete `.config\diagnoser-guard`: while the settings name a missing file, Claude Code refuses every shell command.
+
+   If you use Antigravity, also set **Outside of folder file access policy** to **Always Deny**, and paste the rules from `.local\guard\antigravity-app-rules.txt` into the App.
 
 2. If you use an agent, turn off its use of your data: Claude's model training (claude.ai, Settings, Data privacy controls) and Antigravity's **Enable Telemetry** (Settings, Account).
 3. Confirm the settings on the page (`uv run diagnoser serve`, **AI tools and your records**; these are the **Agent data settings**). Until you do, the commands that agents read with refuse to run, and so does `brief` (step 7). If you use neither tool, tick both: there is nothing to turn off.
