@@ -154,7 +154,7 @@ def _follow(c, url):
 
 def test_after_verify_the_next_page_says_what_the_lab_marked(rfx):  # noqa: F811
     doc, c, to = _checked(rfx, "H", "L", "HH", "A")
-    assert to == f"/review/next?msg=verified&marks=pa/{doc}"
+    assert to == f"/review/next?msg=verified&marks=pa/{doc}&charts=pa/{doc}"
     page = _follow(c, to)
     said = _block(page)
     assert f"{SAID.format(3)} {OTHER_ONE}" in said and said.startswith("The paper you just checked: Lab panel of ")  # the page shows the next paper
@@ -164,12 +164,12 @@ def test_after_verify_the_next_page_says_what_the_lab_marked(rfx):  # noqa: F811
 def test_after_verify_a_paper_with_only_other_marks_gets_their_sentence_alone(rfx):  # noqa: F811
     doc, c, to = _checked(rfx, "", "A", "*")
     said = _block(_follow(c, to))
-    assert to.endswith(f"&marks=pa/{doc}") and OTHER.format(2) in said and "high or low" not in said
+    assert f"&marks=pa/{doc}" in to and OTHER.format(2) in said and "high or low" not in said
 
 
 def test_after_verify_nothing_is_said_when_the_lab_marked_nothing(rfx):  # noqa: F811
-    _doc, c, to = _checked(rfx, "", "N", "Normal")
-    assert to == "/review/next?msg=verified" and _block(_follow(c, to)) == ""
+    doc, c, to = _checked(rfx, "", "N", "Normal")
+    assert to == f"/review/next?msg=verified&charts=pa/{doc}" and _block(_follow(c, to)) == ""
 
 
 def test_the_mark_a_person_corrected_is_the_one_that_counts(rfx):  # noqa: F811

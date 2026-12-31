@@ -32,7 +32,8 @@ the browser's own means: Tab between fields, `accesskey` on the buttons.
   value or a result. A maximum or a severity is never filled in.
 - **Collection date:** a lab row, a measurement, a questionnaire, a culture or an antibiotic whose report prints no date of its own opens
   with the document's date, marked as such, for the owner to change or clear
-  (owner, 3 Dec 2026). Only what the form sends is saved. A correction isn't
+  (owner, 3 Dec 2026). Only what the form sends is saved, but a row
+  typed in by hand with no date takes the document's date, as its form says. A correction isn't
   prefilled: an empty date there is what the owner verified.
 - **Highlighted:** rows with a check from extract (the same-row check, the
   two engines or two passes disagreeing, a flag against the range) are
@@ -1738,6 +1739,8 @@ def _added(record: dict, form: dict[str, str], table: str = "measurements") -> l
         if to_fill:
             raise UserError(f"{where}: the {' and the '.join(_FROM_LINE[f] for f in to_fill)} may have held part of a text you asked to hide, so it was emptied. "
                             "Fill it in from the paper, or tick that the paper prints none")
+        if table == "lab_results" and not item.get("collected_at") and record.get("doc_date"):
+            item["collected_at"] = record["doc_date"]  # so that it reaches its chart; the form says so
         if table == "measurements" and not item.get("measured_at") and item.get("setting") != "home" and record.get("doc_date"):
             item["measured_at"] = record["doc_date"]  # as the rows that were read are offered; the form says so
         if table in _SCORED and not item.get(_DATED[table]) and record.get("doc_date"):

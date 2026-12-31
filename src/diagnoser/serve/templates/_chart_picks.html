@@ -1,0 +1,7 @@
+{# The ticked tests that a press puts on charts: on Trends (_not_charted.html) and right after Verify (_undo.html). #}
+{% macro chart_picks(offers) %}
+      {% for s in offers %}
+      <label class="checkbox-row"><input type="checkbox" name="pick" value="{{ s.loinc }} {{ s.key }}" checked> <span><strong>{{ s.name }}</strong>{% if s.label %}, specimen: {{ s.label }}{% endif %} is {{ s.long_name }} <span class="muted">({{ s.loinc }}).{% if s.note %} {{ s.note }}{% endif %}</span>{% if s.mix %} <span class="tag">One code for different specimens: {{ s.mix | join(", ") }}</span>{% endif %}</span></label>
+      {% endfor %}
+      <button type="submit" name="action" value="confirm_suggested">Yes, put the ticked tests on charts</button>
+{% endmacro %}

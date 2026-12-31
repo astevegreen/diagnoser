@@ -1,5 +1,6 @@
 {# The lab results the Tests table leaves out, and why (`trends.not_charted`). `off` has a number; `in_words` doesn't, and lists each result by date. #}
 {% from "_doc.html" import doc_ref %}
+{% from "_chart_picks.html" import chart_picks %}
 {% set reasons = {
   "confirm": "Diagnoser thinks it knows which test this is, and waits for your yes.",
   "saved": "Which test this is has been saved, but your records haven't been refreshed since.",
@@ -33,10 +34,7 @@
     <form method="post" action="/mappings" id="not-charted-confirm">
       <input type="hidden" name="back" value="{{ profile }}"><input type="hidden" name="view" value="{{ view }}">
       <p><strong>Are these the right tests?</strong> Untick any that isn't, then save. It counts for everyone whose papers are here, and you can <a href="/mappings">change it later</a>.</p>
-      {% for s in offers %}
-      <label class="checkbox-row"><input type="checkbox" name="pick" value="{{ s.loinc }} {{ s.key }}" checked> <span><strong>{{ s.name }}</strong>{% if s.label %}, specimen: {{ s.label }}{% endif %} is {{ s.long_name }} <span class="muted">({{ s.loinc }}).{% if s.note %} {{ s.note }}{% endif %}</span>{% if s.mix %} <span class="tag">One code for different specimens: {{ s.mix | join(", ") }}</span>{% endif %}</span></label>
-      {% endfor %}
-      <button type="submit" name="action" value="confirm_suggested">Yes, put the ticked tests on charts</button>
+      {{ chart_picks(offers) }}
     </form>
     {% endif %}
     {% if in_words %}
