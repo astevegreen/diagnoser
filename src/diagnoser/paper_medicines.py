@@ -873,8 +873,8 @@ def _lost(old: dict, new: dict, line: Line) -> list[str]:
 
 
 def _words(text: str | None) -> list[str]:
-    """The words without the punctuation around them; ".5" is 0.5, never 5."""
-    bare = (re.sub(r"^[,;:(]*\.(?=\d)", "0.", t).strip(".,;:()") for t in _squash(text).split())
+    """The words without the punctuation around them; ".5", ",5" and ". 5" are 0.5, never 5."""
+    bare = (t.strip(".,;:()") for t in re.sub(r"(?<!\S)[.,;:(]*[.,] ?(?=\d)", "0.", _squash(text)).split())
     return [w for w in bare if w]
 
 
