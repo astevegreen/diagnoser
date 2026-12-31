@@ -72,7 +72,7 @@ jobs:
       # Undefined names, unused imports and likely bugs (`[tool.ruff]` in pyproject.toml). One part is enough, and it runs
       # before the tests, so a slip shows in seconds.
       - name: Lint
-        if: steps.changes.outputs.docs_only != 'true' && matrix.part == 1
+        if: matrix.part == 1
         run: uv run --frozen --python 3.12 ruff check --output-format github .
 
       - name: Run unit tests
