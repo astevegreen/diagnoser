@@ -132,7 +132,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
   - A session whose project folder is a worktree cut before this branch has no `tools/hooks/*.mjs`. There `node` exits 1, which Claude Code treats as a non-blocking error, so `hookspath-ask` is silently off. The `core.hooksPath` ask rules in `.claude/settings.json` still apply.
 
 ### Left out, and why
-- **No Antigravity second look** (owner, 29 Nov): `agy.mjs`, `gemini-audit.mjs`, `second-look*`, `rails.mjs`, `GEMINI.md` and `.agents/rules` stay out. The plan was agreed with Antigravity over agent-bridge.
+- **No Antigravity second look** (owner, 29 Nov): `agy.mjs`, `gemini-audit.mjs`, `second-look*`, `rails.mjs` and `.agents/rules` stay out. The plan was agreed with Antigravity over agent-bridge. `GEMINI.md` came in on 31 Dec (owner) as a short pointer to AGENTS.md: Antigravity may author pull requests here, still with no second look.
 - **`quick-check.mjs`** (JS lint on edit): Diagnoser's code is Python, and the `tools/` copies are tracked byte-for-byte from the other repos.
 - **`env-check.mjs`**: `uv run diagnoser doctor` covers the machine checks.
 - **A Stop gate:** flashcards has none. Root's decision on one verify command was due 5 Dec and that date has passed; only the `handoff-nudge` Stop hook exists (`.claude/settings.json`). Revisit if the other repos adopt a verify gate.
