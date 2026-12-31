@@ -190,7 +190,7 @@ def test_progress_is_the_real_count_or_starting(fx, monkeypatch):
     task = TaskState(task_id="t", kind="extract")
     assert task.progress_text() == "Starting\u2026"
     task.total = 3
-    assert task.progress_text().startswith("0 of 3 files")
+    assert task.progress_text().startswith("0 of 3 papers tried, 0 read")
 
     _only(fx, A_letter="pa1", B_letter="pa1", C_letter="pa1")
     _, c = _client(fx)
@@ -199,7 +199,7 @@ def test_progress_is_the_real_count_or_starting(fx, monkeypatch):
     monkeypatch.setattr(extract, "run_extract", lambda *a, **k: (hold.wait(5), real(*a, **k))[1])
     r = c.post("/setup/tasks/extract", data=_shown(c.get("/setup/run/extract").text) | {"text_as_note": "1"}, headers=JSON_POST)
     try:
-        assert r.status_code == 202 and r.json()["progress_text"].startswith("0 of 3 files")
+        assert r.status_code == 202 and r.json()["progress_text"].startswith("0 of 3 papers tried, 0 read")
     finally:
         hold.set()
     end = time.monotonic() + 10

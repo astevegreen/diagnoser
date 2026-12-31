@@ -14,10 +14,13 @@ The reading test and `extract --probe` send invented pages only, so they aren't 
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from diagnoser import events
 from diagnoser.errors import UserError
+from diagnoser.layout import iter_files
 
 KIND = "paper_sent"
 KINDS = (KIND,)
@@ -42,6 +45,60 @@ def record(root: Path, profile: str, machine: str, doc_id: str, model: str, requ
         events.append(root, profile, machine, event)
     except OSError:
         raise UserError(NOT_WRITTEN) from None
+
+
+
+def _entries(root: Path, machine: str, since: str) -> dict[str, str] | None:
+    """entry id -> paper, for what this computer wrote down from the day `since` on; None when that can't be read whole."""
+    def refuse(exc: OSError) -> None:
+        raise exc
+
+    found: dict[str, str] = {}
+    base = root / "events"
+    try:
+        if not root.is_dir():  # Drive isn't running, say: an empty list would be a guess
+            return None
+        for rel, path in iter_files(base, onerror=refuse) if base.exists() else ():
+            name = path.name.removesuffix(".jsonl")
+            if name == path.name or name[:-11] != machine or name[-10:] < since:
+                continue
+            for _seq, status, ev in events.scan(path.read_bytes()):
+                if status != events.OK or not isinstance(ev, dict):
+                    return None
+                if ev.get("kind") == KIND:
+                    found[str(ev.get("id"))] = str(ev.get("doc_id"))
+    except OSError:
+        return None
+    return found
+
+
+def said(papers: int | None) -> str:
+    """What a run sent, for the box that says it failed; None when that isn't known. An entry is written just before its
+    request goes, so it says no more than "sent or about to be sent"."""
+    if papers is None:
+        return "Whether a paper was sent, and may have been charged, isn't known: the list couldn't be read. Look at the page What was sent."
+    if not papers:
+        return "No paper was sent this time, so nothing was charged."
+    return f"{papers} paper{' was' if papers == 1 else 's were'} sent or about to be sent, and may have been charged. See the page What was sent."
+
+
+@contextmanager
+def told(root: Path, machine: str) -> Iterator[None]:
+    """Around a run that may send papers: whatever stops it carries what the run sent, for `after`."""
+    since = events.now()[:10]
+    before = _entries(root, machine, since)
+    try:
+        yield
+    except Exception as exc:
+        now = _entries(root, machine, since) if before is not None else None
+        exc.papers_sent = said(None if now is None else len({doc for key, doc in now.items() if key not in before}))
+        raise
+
+
+def after(exc: Exception) -> str:
+    """What `told` found for this failure, to stand after its reason; "" for one from before anything could be sent."""
+    text = getattr(exc, "papers_sent", "")
+    return f" {text}" if text else ""
 
 
 def _numbers(value) -> list[int]:
