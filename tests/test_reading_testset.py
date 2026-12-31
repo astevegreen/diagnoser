@@ -128,7 +128,7 @@ CAUGHT = "caught_errors"
         pytest.param("no_reference_ranges", _row("lab_results", 1, value="144"), CAUGHT, id="wrong value"),
         pytest.param("no_unit_printed", _row("lab_results", 0, unit="sec"), SILENT, id="wrong unit"),
         pytest.param("single_date_panel", _row("lab_results", 0, unit="mmol/L"), CAUGHT, id="wrong unit, noticed"),
-        pytest.param("single_date_panel", _row("lab_results", 0, unit=None), SILENT, id="blank unit"),
+        pytest.param("single_date_panel", _row("lab_results", 0, unit=None), CAUGHT, id="blank unit"),
         pytest.param("single_date_panel", _row("lab_results", 2, ref_range="60-109"), CAUGHT, id="wrong range"),
         pytest.param("single_date_panel", _row("lab_results", 2, ref_range=None), SILENT, id="blank range"),
         pytest.param("print_date_beside_collection", _row("lab_results", 0, collected_at="03/16/2025"), SILENT, id="wrong date"),

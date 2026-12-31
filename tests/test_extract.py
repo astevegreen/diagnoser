@@ -913,8 +913,63 @@ def test_a_row_that_prints_no_unit_raises_nothing():
     # A unit-like word in the test's own name isn't the row's unit.
     words = {1: _row("Zindle/Creatinine", "Ratio", "15", "6-22")}
     assert check_lab_rows([{"page": 1, "analyte": "Zindle/Creatinine Ratio", "value": "15", "unit": "mg/dL"}], words) == []
-    # No transcribed unit: nothing to check.
-    assert check_lab_rows([{"page": 1, "analyte": "CRP", "value": "1.2", "unit": None}], {1: _row("CRP", "1.2", "mg/L")}) == []
+    # None printed and none read.
+    assert check_lab_rows([{"page": 1, "analyte": "Zindle", "value": "5.0", "unit": None}], {1: _row("Zindle", "5.0", "1.0-9.0", "H")}) == []
+
+
+@pytest.mark.parametrize(
+    "printed",
+    [
+        ("5.0", "mg/L", "1.0-9.0"),
+        ("5.0", "1.0-9.0", "mg/L"),
+        ("5.0", "H", "(1.0", "-", "4.0", "mg/L)"),
+        ("mg/L", "5.0", "1.0-9.0"),
+        ("5.0mg/L",),
+        ("5.0", "x10^3", "/uL"),
+        ("5.0", "10", "3/uL"),
+        ("12/01/2026", "5.0", "%"),
+        (",", "Serum", "5.0", "mIU/L"),
+    ],
+)
+def test_a_printed_unit_that_was_not_read_is_marked(printed):
+    for unit in (None, "", " "):
+        assert _kinds([{"page": 1, "analyte": "Zindle", "value": "5.0", "unit": unit}], {1: _row("Zindle", *printed)}) == [(0, "unit_left_out")]
+
+
+@pytest.mark.parametrize("printed", ["5.0 K/mcL", "5.0 cells/mcL", "5.0 mm Hg", "5.0 M 1-9 g/dL", "5.0 Final mg/dL", "5.0 Ref: 1-9 mg/dL",
+                                     "5.0 H* mg/dL", "5.0 x 10^3/uL"])
+def test_a_unit_printed_another_common_way_is_marked_too(printed):
+    words = {1: _row("Zindle", *printed.split())}
+    assert _kinds([{"page": 1, "analyte": "Zindle", "value": "5.0", "unit": None}], words) == [(0, "unit_left_out")]
+
+
+def test_mcl_and_ul_are_one_unit():
+    for printed, read in (("K/mcL", "K/uL"), ("K/uL", "K/mcL"), ("K/mcL", "K/mcL")):
+        assert _kinds([{"page": 1, "analyte": "Zindle", "value": "5.0", "unit": read}], {1: _row("Zindle", "5.0", printed)}) == [], printed
+
+
+@pytest.mark.parametrize(
+    "printed",
+    [
+        ("5.0", "ratio", "1.0-9.0"),
+        ("5.0", "index"),
+        ("5.0", "4.8", "1.0-9.0"),
+        ("5.0", "17-OHP", "50", "ng/dL"),
+        ("5.0", "ALT", "35", "U/L"),  # the next test on the line, though it wasn't read
+        ("5.0", "1.0-9.0", "Quorn", "%", "20", "%"),
+    ],
+)
+def test_a_missing_unit_stays_quiet_when_none_is_printed_for_that_test(printed):
+    assert _kinds([{"page": 1, "analyte": "Zindle", "value": "5.0", "unit": None}], {1: _row("Zindle", *printed)}) == []
+
+
+def test_another_tests_unit_does_not_mark_a_result_without_one():
+    # "% Quorn" starts with what looks like a unit, so only its name, which was read, says that it isn't Zindle's.
+    words = {1: _row("Zindle", "5.0", "%", "Quorn", "20", "%")}
+    labs = [{"page": 1, "analyte": "Zindle", "value": "5.0", "unit": None}, {"page": 1, "analyte": "% Quorn", "value": "20", "unit": "%"}]
+    assert _kinds(labs, words) == []
+    # A result in words has no use for a unit.
+    assert _kinds([{"page": 1, "analyte": "Zindle", "value": "Negative", "unit": None}], {1: _row("Zindle", "Negative", "mg/dL")}) == []
 
 
 def test_another_tests_unit_on_a_two_column_line_is_on_the_row():
@@ -930,7 +985,7 @@ def test_a_range_in_a_synonym_of_the_unit_is_still_compared():
 
 
 def test_a_unit_check_is_a_highlight_not_a_second_pass():
-    assert not {"unit_not_on_row", "unit_differs_from_range"} & extract.DOUBT
+    assert not {"unit_not_on_row", "unit_left_out", "unit_differs_from_range"} & extract.DOUBT
 
 
 # ---- Gemini's failures stop the run: a rejected key, a used-up quota, or three errors in a row ----

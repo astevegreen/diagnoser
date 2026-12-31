@@ -333,7 +333,9 @@
       {% for name, value in kept_fields or [] %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
       <h2>Lab results</h2>
       {% if focused_review %}
-      <p class="banner warn">{{ flagged }} row(s) need a look: they come first, with page crops where found. {{ folded_total }} other result(s) raised no warning{% if show_all %} and are shown too{% else %} and are folded away{% endif %}. If you check them, tick the box under them. Without the tick they are saved marked <strong>Not checked</strong>. {% if show_all %}<a href="/review/{{ profile }}/{{ doc_id }}">Show doubtful rows only</a>{% else %}<a href="/review/{{ profile }}/{{ doc_id }}?view=all">Open them all</a>{% endif %}.</p>
+      <p class="banner warn">{{ flagged }} row(s) need a look: they come first, with page crops where found. {{ folded_total }} other result(s) raised no warning{% if show_all %} and are shown too{% else %} and are folded away{% endif %}. If you check them, tick the box under them. Without the tick they are saved marked <strong>Not checked</strong>.</p>
+      {# Buttons of this form, not links: a page drawn afresh would lose what was typed, so it goes in the draft first. #}
+      {% if not stale %}<p id="rows-shown">{% if show_all %}<button type="submit" name="action" value="draft_doubtful" class="secondary" formnovalidate>Show doubtful rows only</button>{% else %}<button type="submit" name="action" value="draft_all" class="secondary" formnovalidate>Open them all</button>{% endif %} <span class="muted">This saves a draft, so what you typed is kept.</span></p>{% endif %}
       {% elif flagged %}
       <p class="banner warn">{{ flagged }} row(s) need a look: they are marked, and the first has the cursor.</p>
       {% endif %}
