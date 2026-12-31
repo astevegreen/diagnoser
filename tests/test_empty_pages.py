@@ -6,6 +6,7 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
+from diagnoser import datainit, inventory
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve import people, upkeep
 from diagnoser.serve.app import ServeState, create_app
@@ -49,9 +50,13 @@ def test_nobody_added_and_a_list_that_cant_be_read_are_told_apart(fx, text, stat
     assert people.state(fx.data_root) == state
 
 
-def test_a_missing_list_is_nobody_and_a_missing_records_folder_is_unread(fx):
+def test_a_missing_list_is_nobody_only_where_there_are_no_records(fx):
     _list(fx).unlink()
+    _nothing_added(fx)
     assert people.state(fx.data_root) == people.NOBODY
+    (fx.data_root / "verified" / "pa").mkdir()
+    (fx.data_root / "verified" / "pa" / "a100000000000001.json").write_text("{}", encoding="utf-8")
+    assert people.state(fx.data_root) == people.UNREAD
     assert people.state(fx.data_root / "gone") == people.UNREAD
 
 
@@ -60,7 +65,7 @@ def test_a_page_asks_for_a_person_before_a_database(fx, path):
     assert not fx.ctx.cache_db.exists()
     page = _main(_page(fx, path))
     assert DATABASE in page and "Add the first person" not in page
-    _list(fx).unlink()
+    _list(fx).write_text("", encoding="utf-8")
     page = _main(_page(fx, path))
     assert "No person has been added yet." in page and '<a href="/setup#add-person" class="btn-link big">Add the first person</a>' in page
     assert DATABASE not in page
@@ -78,7 +83,7 @@ def test_a_database_made_before_anybody_was_added_changes_nothing(fx, path):
 
 
 def test_records_and_setup_says_add_a_person_first(fx):
-    _list(fx).unlink()
+    _list(fx).write_text("", encoding="utf-8")
     _nothing_added(fx)
     got = upkeep.read(_state(fx), fx.ctx.load())
     for path in (*NEED_A_PERSON, "/mappings"):
@@ -130,9 +135,15 @@ def test_an_empty_inventory_says_what_is_so(fx, monkeypatch):
     monkeypatch.setattr(app_module, "_load", lambda state: cfg)
     scan = '<a href="/setup#step-inventory">Scan record folders on Setup</a>'
 
-    page = _main(_page(fx, "/inventory"))
-    assert "haven't been scanned yet" in page and scan in page and "whoever helps" not in page
-    listed.write_text('{"version": 1, "documents": {}}', encoding="utf-8")
+    for fresh in (None, datainit.SKELETONS["private", "inventory.json"]):  # `init` writes an empty list before any scan
+        if fresh:
+            listed.write_text(fresh, encoding="utf-8")
+        page = _main(_page(fx, "/inventory"))
+        assert "haven't been scanned yet" in page and scan in page and "whoever helps" not in page
+    empty = fx.data_root.parent / "empty-papers"
+    empty.mkdir()
+    cfg.raw_roots = {t: empty for t in cfg.raw_roots}
+    inventory.write(cfg, inventory.scan(cfg).inventory)
     page = _main(_page(fx, "/inventory"))
     assert "The last scan listed no files" in page and scan in page and "whoever helps" not in page
     folders = cfg.raw_roots
@@ -143,3 +154,15 @@ def test_an_empty_inventory_says_what_is_so(fx, monkeypatch):
     page = _main(_page(fx, "/inventory"))
     assert "No folder with papers is connected on this computer yet." in page and "whoever helps you with this computer" in page
     assert "person who set this up" not in page
+    cfg.data_root = cfg.data_root / "gone"
+    page = _main(_page(fx, "/inventory"))
+    assert "The folder with your records can't be opened right now" in page and "scanned" not in page
+
+
+def test_an_event_file_that_cant_be_read_is_not_an_update_away(fx, monkeypatch):
+    monkeypatch.setattr(upkeep, "_unreadable_events", lambda root: True)
+    paper = fx.data_root / "verified" / "pa" / "a100000000000001.json"
+    paper.parent.mkdir(parents=True, exist_ok=True)
+    paper.write_text("{}", encoding="utf-8")
+    got = upkeep.read(_state(fx), fx.ctx.load())
+    assert got["/ranges"].level == got["/sources"].level == upkeep.UNKNOWN

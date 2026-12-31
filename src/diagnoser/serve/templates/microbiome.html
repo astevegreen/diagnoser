@@ -24,7 +24,7 @@
   {% endif %}
 </header>
 
-{% if not cache or (not profile and nav.people != "some") %}
+{% if not cache or (not profile and nav.people in ("nobody", "unread")) %}
 <section>{% include "_no_database.html" %}</section>
 {% elif not reports %}
 <section><p class="muted">No gut microbiome values yet. They appear once a report is verified on <a href="/review">Review</a> and the database is updated.</p></section>

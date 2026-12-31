@@ -22,7 +22,9 @@
   <h2>Totals</h2>
   {% if not inv.count %}
   {% set scan %}<a href="/setup#step-inventory">Scan record folders on Setup</a>{% endset %}
-  {% if inv.empty == "no_folder" %}
+  {% if inv.empty == "records_gone" %}
+  <p class="banner warn">The folder with your records can't be opened right now, so the list of your files isn't here. Check that Google Drive is running or its drive is connected, then reload this page.</p>
+  {% elif inv.empty == "no_folder" %}
   <p class="banner warn">No folder with papers is connected on this computer yet. Folders are added in this computer's settings file, as the setup guide describes. Add them there, or ask whoever helps you with this computer, then press {{ scan }}.</p>
   {% elif inv.empty == "folder_gone" %}
   <p class="banner warn">A folder your papers are in can't be opened right now, so nothing is listed here. Check that its drive is connected, then press {{ scan }}.</p>

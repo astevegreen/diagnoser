@@ -20,6 +20,7 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 
 from diagnoser.errors import UserError
+from diagnoser.serve.people import any_records
 
 PATH = "/records"
 LABEL = "Records & setup"
@@ -56,19 +57,8 @@ def _no_people(root: Path) -> Status | None:
     return {people.NOBODY: _NOBODY, people.UNREAD: _PEOPLE_UNREAD}.get(people.state(root))
 
 
-def _any_records(root: Path) -> bool:
-    """Whether something was added or checked that a database would hold."""
-    from diagnoser.layout import iter_files
-
-    def refuse(exc: OSError) -> None:
-        raise exc
-
-    return any((root / top).exists() and next(iter(iter_files(root / top, onerror=refuse)), None) is not None
-               for top in ("verified", "staging", "imports", "events"))
-
-
 def _no_database(root: Path) -> Status:
-    return _no_people(root) or (_UPDATE_FIRST if _any_records(root) else _NOTHING_YET)
+    return _no_people(root) or (_UPDATE_FIRST if any_records(root) else _NOTHING_YET)
 
 
 def _unreadable_staging(root: Path) -> bool:
@@ -245,7 +235,7 @@ def _sources(state, cfg) -> Status:
     proposals = len(sources.pending_proposals(root))
     files = sum(1 for f in wearables.inbox_status(root) if len(f["matches"]) != 1 and not f.get("picked"))
     conn = trends.open_cache(state.ctx.cache_db)
-    unpicked = conn is None and _any_records(root)  # what could need a preferred source is only in the database
+    unpicked = conn is None and any_records(root)  # what could need a preferred source is only in the database
     try:
         picks = sum(1 for token in (trends.profiles(conn) if conn is not None else [])
                     for m in biometrics.sources_by_metric(conn, token) if not m["pick"])
@@ -351,9 +341,9 @@ def read(state, cfg) -> dict[str, Status]:
             if not isinstance(exc, (UserError, OSError)):
                 state.log(exc)
             out[path] = _UNREAD
-    if any(s.level == CLEAR for s in out.values()):
+    if any(s.level == CLEAR or s == _UPDATE_FIRST for s in out.values()):
         for path in _doubted(root):
-            if path in out and out[path].level == CLEAR:
+            if path in out and (out[path].level == CLEAR or out[path] == _UPDATE_FIRST):
                 out[path] = _UNREAD
     return out
 

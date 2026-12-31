@@ -799,6 +799,14 @@ def _apply_folder_author(e: Entry, folder_authors: dict[tuple[str, str], str]) -
     return True
 
 
+def ever_scanned(path: Path) -> bool:
+    """Whether a scan wrote this list. `init` puts an empty one there first, in version 1, which no scan writes any more."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8")).get("version") != 1
+    except FileNotFoundError:
+        return False
+
+
 def write(cfg: MachineConfig, inv: Inventory) -> None:
     """Write atomically, keeping any profile the page assigned, or choice about a picture, an author or a new copy it saved, while the scan ran."""
     path = _require_data_root(cfg) / "private" / "inventory.json"

@@ -15,7 +15,7 @@
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
 
-{% if not cache or (not profile and nav.people != "some") %}
+{% if not cache or (not profile and nav.people in ("nobody", "unread")) %}
 <section>{% include "_no_database.html" %}</section>
 {% else %}
 <section id="groups">

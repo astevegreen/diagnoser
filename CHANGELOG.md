@@ -5,7 +5,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 ## [Unreleased]
 
 - **Empty pages say what comes first.** With nobody added, Trends, LOINC map, Duplicates, Garmin, Genome and Gut microbiome offer "Add the first person" instead of asking for a database. Records & setup says "Add a person first", "Nothing to check yet" or "Press Update database first", and keeps "Couldn't check" for something that is there and can't be read.
-- **An empty Inventory says why it is empty:** no folder is connected, a folder can't be opened, nothing was scanned yet, or the last scan listed no files.
+- **An empty Inventory says why it is empty:** the records folder or a papers folder can't be opened, no folder is connected, nothing was scanned yet, or the last scan listed no files.
 - **One file that can't be imported no longer stops a backup.** The backup is made with the file in it. Setup, under Encrypted backup, names the file and says why it couldn't be imported, and Home shows that not everything went in. **Update every computer first:** an older version shows such a backup as a complete one.
 - **The brief says how many diagnoses from your checked papers aren't answered yet,** under your issues, also when none is listed. It gives the number and never the diagnosis. The preview links to where you answer them. The large-print card says it too.
 - **Less to type for each medicine on a paper.** The form now also starts with the amount and how often when the paper says it another plain way, such as "once daily" for "once a day". A time of day, such as "in the morning", goes in the box for anything more. Check them against the paper before you save.

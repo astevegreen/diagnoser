@@ -853,14 +853,19 @@ def page_model(state: ServeState) -> dict:
 
 
 def _why_empty(cfg, inv) -> str:
-    """Why the inventory lists nothing: what comes first of a folder to connect, one to open, and a scan. "" when it lists something."""
+    """Why the inventory lists nothing, the first cause that holds: the list itself is out of reach, no folder is connected,
+    one can't be opened, or there was no scan. "" when it lists something."""
+    from diagnoser import inventory
+
     if inv.entries:
         return ""
+    if not cfg.data_root.is_dir():
+        return "records_gone"
     if not cfg.raw_roots:
         return "no_folder"
     if not all(p.is_dir() for p in cfg.raw_roots.values()):
         return "folder_gone"
-    return "none_found" if (cfg.data_root / "private" / "inventory.json").exists() else "not_scanned"
+    return "none_found" if inventory.ever_scanned(cfg.data_root / "private" / "inventory.json") else "not_scanned"
 
 
 def inventory_model(cfg, *, listings: bool = True) -> dict:
