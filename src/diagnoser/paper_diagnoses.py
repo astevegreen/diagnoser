@@ -323,6 +323,11 @@ def papers(root: Path, profile: str) -> list[Paper]:
     return [p for p in _load(root, profile)[0] if p.waiting]
 
 
+def open_count(root: Path, profile: str) -> int:
+    """How many diagnoses wait for an answer, for the brief. One that two papers name is one diagnosis."""
+    return len({_squash(x.label) for p in _load(root, profile)[0] for x in p.waiting})
+
+
 def step(root: Path, profile: str, doc_id: str) -> Step | None:
     """One paper's diagnoses beside the person's issues; None when it names none, or isn't a checked paper of theirs."""
     every, listed, skipped = _load(root, profile)

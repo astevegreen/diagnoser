@@ -147,7 +147,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   {% endif %}
 {% endif %}
 
-{% if "issues" not in hidden and s.issues.rows %}
+{% if "issues" not in hidden and (s.issues.rows or s.issues.open_diagnoses) %}
 {% set sec = s.issues %}
 <section id="issues">
   <h2>{{ brief.titles.issues }}</h2>
@@ -167,8 +167,10 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
     {% endif %}
     {% endfor %}
   </table>
-  {% endif %}
   {{ tail(sec) }}
+  {% endif %}
+  {% if sec.open_diagnoses %}<div class="more">{{ sec.open_diagnoses }} diagnos{{ "is" if sec.open_diagnoses == 1 else "es" }} named in the patient's papers {{ "is" if sec.open_diagnoses == 1 else "are" }} not answered yet</div>
+  {% if preview %}<p class="empty no-print">Answer {{ "it" if sec.open_diagnoses == 1 else "them" }} on <a href="/issues?profile={{ brief.profile }}#paper-diagnoses">Issues</a>, under Diagnoses your papers name, and this line goes.</p>{% endif %}{% endif %}
 </section>
 {% endif %}
 
