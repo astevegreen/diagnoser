@@ -825,6 +825,8 @@ def _dose(form: dict) -> dict:
     often = " ".join(str(form.get("frequency") or "").split())
     if not often:
         raise UserError(f"say how often you take it, or pick “{NOT_SURE.capitalize()}”")
+    if often == NOT_SURE and str(form.get("frequency_text") or "").strip():  # the form may have filled that box itself
+        raise UserError(f"you picked “{NOT_SURE.capitalize()}” for how often; empty “Anything more for your list” too, or pick how often")
     dose = medications._dose(form | {"frequency": "" if often == NOT_SURE else often})
     if dose["dose_unit"] and dose["dose_amount"] is None:
         raise UserError("you gave a unit but no amount; type the amount, or empty the unit")
@@ -871,20 +873,25 @@ def _lost(old: dict, new: dict, line: Line) -> list[str]:
 
 
 def _words(text: str | None) -> list[str]:
-    return [w for w in (t.strip(".,;:()") for t in _squash(text).split()) if w]
+    """The words without the punctuation around them; ".5" is 0.5, never 5."""
+    bare = (re.sub(r"^[,;:(]*\.(?=\d)", "0.", t).strip(".,;:()") for t in _squash(text).split())
+    return [w for w in bare if w]
 
 
 def _has_words(new: dict, sig: str) -> bool:
     """Whether the dose has all the directions' words, in their order. How often may be said another way only as `_ALSO` has it,
-    and only when the words before and after it are there too."""
+    and only when the words before and after it are there too. Words found in only a part of how often don't count: "once" is one
+    single dose, and also stands in "once a day"."""
     have, want = _words(medications._dose_text(new)), _words(sig)
+    label = medications._often(new["frequency"]) if new["frequency"] else ""
+    often = label.split()
+    a = next((i for i in range(len(have)) if often and have[i : i + len(often)] == often), len(have))
+    b = a + len(often)
 
     def there(part: list[str]) -> bool:
-        return any(have[i : i + len(part)] == part for i in range(len(have) - len(part) + 1))
+        return any(have[i : i + len(part)] == part and (i + len(part) <= a or i >= b or (i <= a and i + len(part) >= b))
+                   for i in range(len(have) - len(part) + 1))
 
-    label = medications._often(new["frequency"]) if new["frequency"] else ""
-    if want == ["once"]:  # one single dose; the word also stands in "once a day"
-        return label == "once"
     if there(want):
         return True
     ways = [said.split() for said, means in _ALSO.items() if means == label]

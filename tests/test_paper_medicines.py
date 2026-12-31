@@ -323,6 +323,28 @@ def test_the_papers_words_are_compared_and_never_judged(home, sig, often, more, 
     assert (note in page) is not quiet and ("Check that nothing is missing" in page) is not quiet and "won't have those words" not in page
 
 
+@pytest.mark.parametrize("sig, amount, unit, often, more, quiet", [
+    (".5 mg once a day", "5", "mg", "once a day", "", False), (".5 mg once a day", "0.5", "mg", "once a day", "", True),
+    (".5 tablet once daily", "5", "tablet", "once a day", "", False), (".5 tablet once daily", "0.5", "tablet", "once a day", "", True),
+    ("(.5 tablet) once daily", "5", "tablet", "once a day", "", False),
+    ("1 tablet once", "1", "tablet", "once a day", "", False), ("1 tablet once.", "1", "tablet", "once a week", "", False),
+    ("1 tablet once", "1", "tablet", "once", "", True), ("once daily once", "1", "tablet", "once a day", "", False),
+    ("1 tablet twice", "1", "tablet", "twice a day", "", False), ("1 tablet once a day with food", "1", "tablet", "once a day", "with food", True),
+    ("1 tablet", "1", "tablet", "once a day", "", True),
+])
+def test_a_tenfold_amount_or_a_single_dose_is_never_taken_for_the_papers(sig, amount, unit, often, more, quiet):
+    new = medications._dose({"dose_amount": amount, "dose_unit": unit, "frequency": often, "frequency_text": more})
+    assert paper_medicines._has_words(new, sig) is quiet
+
+
+def test_not_sure_beside_words_the_form_filled_in_says_which_box_to_empty(home):
+    line = _one(home, sig_raw="once daily in the morning")
+    r = _post(_client(home), _url(line), step="check", seen=line.seen, do="now", name="Metformin", item_kind="rx", dose_amount="1000", dose_unit="mg",
+              frequency="not sure", frequency_text="in the morning", day="unknown")
+    page = html.unescape(r.text)
+    assert r.status_code == 422 and "empty “Anything more for your list” too, or pick how often" in page
+
+
 def test_a_stop_is_of_the_medicine_the_person_names(home):
     _item(home, LIS, "Lisinopril", dose=10)
     _item(home, ATO, "Atorvastatin", dose=20)
