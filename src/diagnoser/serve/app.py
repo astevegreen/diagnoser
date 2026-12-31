@@ -2635,7 +2635,8 @@ def create_app(state: ServeState) -> FastAPI:
                 whole = mappings.accept_suggested(cfg.data_root, picks, _mappings_model(cfg))
                 _auto_rebuild(state, cfg)
                 if then := chart_offer.then(str(form.get("then") or "")):  # asked right after Verify
-                    return RedirectResponse(f"{then}?msg={'charted_all' if whole else 'charted_rest'}", status_code=303)
+                    said = "".join(f"&{k}={v}" for k in ("ruled", "marks") if (v := _undo_doc(str(form.get(k) or ""))))  # that page's other notes on the paper
+                    return RedirectResponse(f"{then}?msg={'charted_all' if whole else 'charted_rest'}{said}", status_code=303)
                 back = str(form.get("back") or "")  # pressed on Trends, for this person
                 if back in [t for t, _ in _profiles(cfg.data_root)]:
                     return RedirectResponse(f"/trends?profile={back}&msg={'charted_all' if whole else 'charted_some'}{_kept_view('/trends', str(form.get('view') or ''))}#tests", status_code=303)

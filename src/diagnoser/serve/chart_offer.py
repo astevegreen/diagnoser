@@ -13,7 +13,7 @@ _THEN = re.compile(rf"/review(?:/{PROFILE}/{DOC_ID}(?:/medicines|/diagnoses)?)?"
 
 
 def after_verify(state, cfg, raw: str, here: str = "/review") -> dict | None:
-    """{"profile", "offers", "then"} for the paper just checked, `profile/doc_id`: its tests that wait for a yes. None when none
+    """{"profile", "paper", "offers", "then"} for the paper just checked, `profile/doc_id`: its tests that wait for a yes. None when none
     does. `here` is the page that asks. The paper is saved by then and Trends asks too, so this never raises."""
     from diagnoser import mappings, normalize, trends
 
@@ -34,7 +34,7 @@ def after_verify(state, cfg, raw: str, here: str = "/review") -> dict | None:
         return None
     used = {r["suggestion"]["key"] for r in rows if r["suggestion"]}
     offers = [s for s in suggested if s["key"] in used]
-    return {"profile": m.group(1), "offers": offers, "then": here} if offers else None
+    return {"profile": m.group(1), "paper": raw, "offers": offers, "then": here} if offers else None
 
 
 def then(raw: str) -> str:

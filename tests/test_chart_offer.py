@@ -113,7 +113,7 @@ def test_an_address_made_up_by_hand_asks_nothing(rfx, url, which):  # noqa: F811
 def test_a_typed_lab_result_with_no_date_takes_the_papers(rfx):  # noqa: F811
     doc = _staged(rfx, CREATININE)
     page = " ".join(_client(rfx).get(f"/review/pa/{doc}").text.split())
-    assert "Type each as the page prints it. An empty date takes the document's date; empty rows are ignored" in page
+    assert "Type each as the page prints it. An empty date in a row you type takes the document's date;" in page
     typed = {"labadd-0-at": "1", "labadd-0-analyte_raw": "Sodium", "labadd-0-value_raw": "140", "labadd-0-unit_raw": "mmol/L",
              "labadd-1-at": "1", "labadd-1-analyte_raw": "Potassium", "labadd-1-value_raw": "4.1", "labadd-1-collected_at": "2026-01-30"}
     _verify(rfx, doc, **typed)
@@ -127,3 +127,35 @@ def test_a_typed_lab_result_stays_undated_on_a_paper_without_a_date(rfx):  # noq
     _verify(rfx, doc, **{"doc_date": "", "labadd-0-at": "1", "labadd-0-analyte_raw": "Sodium", "labadd-0-value_raw": "140"})
     rec = json.loads((rfx.data_root / "verified" / "pa" / f"{doc}.json").read_text(encoding="utf-8"))
     assert not rec["lab_results"][-1].get("collected_at")
+
+
+def test_a_result_filled_in_from_a_line_stays_undated(rfx):  # noqa: F811
+    """`add_line` leaves the date out where the page's results have several, so the paper's date could be the wrong one."""
+    doc = _staged(rfx, CREATININE)
+    _verify(rfx, doc, **{"labadd-0-at": "1", "labadd-0-analyte_raw": "Sodium", "labadd-0-value_raw": "140", "labadd-0-from_line": "0123456789ab"})
+    rec = json.loads((rfx.data_root / "verified" / "pa" / f"{doc}.json").read_text(encoding="utf-8"))
+    assert rec["lab_results"][-1]["analyte_raw"] == "Sodium" and not rec["lab_results"][-1].get("collected_at")
+
+
+def test_review_itself_asks_too_with_papers_waiting_and_with_none(rfx):  # noqa: F811
+    doc = _staged(rfx, CREATININE)
+    c, _to = _verify(rfx, doc)
+    url = f"/review?msg=verified&charts=pa/{doc}"
+    listed = unescape(c.get(url).text)
+    assert 'name="then" value="/review"' in _offer(listed) and "before you type" not in listed
+    for path in (rfx.data_root / "staging").glob("*/*.json"):
+        path.unlink()
+    done = unescape(c.get(url).text)
+    assert 'name="then" value="/review"' in _offer(done) and done != listed
+
+
+def test_the_other_notes_on_the_paper_stay_after_the_press(rfx):  # noqa: F811
+    doc = _staged(rfx, CREATININE | {"flag": "H"})
+    c, to = _verify(rfx, doc)
+    form = _offer(_follow(c, to))
+    assert f'name="marks" value="pa/{doc}"' in form and "do it before you type anything below" in form
+    [pick] = re.findall(r'name="pick" value="([^"]+)" checked', form)
+    sent = {"action": "confirm_suggested", "pick": pick, "then": "/review", "marks": f"pa/{doc}", "ruled": "//example.com"}
+    r = c.post("/mappings", data=sent, headers=POST)
+    assert r.headers["location"] == f"/review?msg=charted_all&marks=pa/{doc}"
+    assert "The paper you just checked" in c.get(r.headers["location"]).text
