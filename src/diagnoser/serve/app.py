@@ -72,6 +72,7 @@ from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
 from diagnoser.serve import banner_links, page_words, paper_meds
 from diagnoser.serve import lab_marks as marks_page
+from diagnoser.serve import people as people_list
 from diagnoser.serve import paper_diagnoses as dx_page
 from diagnoser.serve import tour as _tour
 from diagnoser.serve import upkeep
@@ -736,6 +737,7 @@ def build_nav_context(
     return {
         "current_path": current_path,
         "profiles_meta": profiles_meta,
+        "people": people_list.state(cfg.data_root) if cfg is not None and cfg.data_root else "",
         "active_profile": active_obj,
         "nav_groups": nav_groups,
         "upkeep_back": on_upkeep_page,
@@ -850,6 +852,17 @@ def page_model(state: ServeState) -> dict:
     return model
 
 
+def _why_empty(cfg, inv) -> str:
+    """Why the inventory lists nothing: what comes first of a folder to connect, one to open, and a scan. "" when it lists something."""
+    if inv.entries:
+        return ""
+    if not cfg.raw_roots:
+        return "no_folder"
+    if not all(p.is_dir() for p in cfg.raw_roots.values()):
+        return "folder_gone"
+    return "none_found" if (cfg.data_root / "private" / "inventory.json").exists() else "not_scanned"
+
+
 def inventory_model(cfg, *, listings: bool = True) -> dict:
     """The inventory as the page shows it: totals, the documents needing a profile, every file."""
     from diagnoser import formats, inventory, long_texts, pages
@@ -898,6 +911,7 @@ def inventory_model(cfg, *, listings: bool = True) -> dict:
     model = {
         "error": None,
         "count": len(inv.entries),
+        "empty": _why_empty(cfg, inv),
         "classified": sum(1 for e in inv.entries.values() if e.classifier),
         "totals": inventory.totals(inv, owners),
         "kind_labels": inventory.KIND_LABELS,

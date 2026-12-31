@@ -21,7 +21,7 @@
         <a href="{{ row.href }}">{{ row.label }}</a>
         {% if row.status.level == "waiting" %}<span class="badge warn">{{ row.status.text }}</span>
         {% elif row.status.level == "unknown" %}<span class="badge info">{{ row.status.text }}</span>
-        {% elif row.status.text %}<span class="upkeep-idle">{{ row.status.text }}</span>{% endif %}
+        {% elif row.status.text %}<span class="upkeep-idle">{% if row.status.link %}<a href="{{ row.status.link }}">{{ row.status.text }}</a>{% else %}{{ row.status.text }}{% endif %}</span>{% endif %}
       </div>
       {% if row.line %}<p>{{ row.line }}</p>{% endif %}
     </li>

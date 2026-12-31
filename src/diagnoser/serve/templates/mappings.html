@@ -53,8 +53,8 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
 
 <section id="waiting">
   <h2>Test names without a code</h2>
-  {% if not model.cache %}
-  <p class="banner warn">There is no records database yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page.</p>
+  {% if not model.cache or (nav.people == "nobody" and not model.waiting) %}
+  {% include "_no_database.html" %}
   {% elif model.waiting %}
   {% if model.suggested %}
   <form method="post" action="/mappings" id="suggested">

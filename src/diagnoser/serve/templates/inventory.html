@@ -21,7 +21,16 @@
 <section id="totals">
   <h2>Totals</h2>
   {% if not inv.count %}
-  <p class="banner warn">Nothing inventoried yet. Ask the person who set this up to add the folders your papers are in, then press <a href="/setup#step-inventory">Scan record folders on Setup</a>.</p>
+  {% set scan %}<a href="/setup#step-inventory">Scan record folders on Setup</a>{% endset %}
+  {% if inv.empty == "no_folder" %}
+  <p class="banner warn">No folder with papers is connected on this computer yet. Folders are added in this computer's settings file, as the setup guide describes. Add them there, or ask whoever helps you with this computer, then press {{ scan }}.</p>
+  {% elif inv.empty == "folder_gone" %}
+  <p class="banner warn">A folder your papers are in can't be opened right now, so nothing is listed here. Check that its drive is connected, then press {{ scan }}.</p>
+  {% elif inv.empty == "not_scanned" %}
+  <p class="banner warn">The folders your papers are in haven't been scanned yet. Press {{ scan }}.</p>
+  {% else %}
+  <p class="banner warn">The last scan listed no files from the folders your papers are in. Put your papers there, then press {{ scan }}.</p>
+  {% endif %}
   {% else %}
   {% if inv.classified < inv.count %}
   <p class="banner warn">{{ inv.count - inv.classified }} of {{ inv.count }} entries aren't classified yet: press <a href="/setup#step-inventory">Scan record folders on Setup</a>.</p>

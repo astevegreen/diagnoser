@@ -34,6 +34,7 @@ class Status:
     level: str
     text: str = ""
     profile: str = ""  # whose page the link opens, when what waits there is one person's
+    link: str = ""  # where the text leads, when the first thing to do is on another page
 
 
 def _count(n: int, one: str, many: str) -> Status:
@@ -41,8 +42,33 @@ def _count(n: int, one: str, many: str) -> Status:
 
 
 _UNREAD = Status(UNKNOWN, "Couldn't check; open the page to see why")
-_NO_DATABASE = Status(UNKNOWN, "Couldn't check: there is no database yet")
-_NO_PEOPLE = Status(UNKNOWN, "Couldn't check: no profiles could be read")
+_PEOPLE_UNREAD = Status(UNKNOWN, "Couldn't check: the list of people can't be read")
+# What to do first, or nothing yet. These don't count as pages that need somebody: Setup lists the step, and counts it once.
+_NOBODY = Status(NO_QUEUE, "Add a person first", link="/setup#add-person")
+_NOTHING_YET = Status(NO_QUEUE, "Nothing to check yet")
+_UPDATE_FIRST = Status(NO_QUEUE, "Press Update database first", link="/setup#update-database")
+
+
+def _no_people(root: Path) -> Status | None:
+    """What a page that needs a person says without one."""
+    from diagnoser.serve import people
+
+    return {people.NOBODY: _NOBODY, people.UNREAD: _PEOPLE_UNREAD}.get(people.state(root))
+
+
+def _any_records(root: Path) -> bool:
+    """Whether something was added or checked that a database would hold."""
+    from diagnoser.layout import iter_files
+
+    def refuse(exc: OSError) -> None:
+        raise exc
+
+    return any((root / top).exists() and next(iter(iter_files(root / top, onerror=refuse)), None) is not None
+               for top in ("verified", "staging", "imports", "events"))
+
+
+def _no_database(root: Path) -> Status:
+    return _no_people(root) or (_UPDATE_FIRST if _any_records(root) else _NOTHING_YET)
 
 
 def _unreadable_staging(root: Path) -> bool:
@@ -113,7 +139,7 @@ def _mappings(state, cfg) -> Status:
 
     conn = trends.open_cache(state.ctx.cache_db)
     if conn is None:
-        return _NO_DATABASE
+        return _no_database(cfg.data_root)
     try:
         conn.row_factory = None
         n = len(mappings.waiting_names(conn, normalize.load_map(cfg.data_root)))
@@ -137,14 +163,14 @@ def _ranges(state, cfg) -> Status:
 
     root = cfg.data_root
     people = _people(root)
-    if not people:
-        return _NO_PEOPLE
+    if missing := _no_people(root):
+        return missing
     drafts = {d.draft_id: d for d in range_drafts.DRAFTS}
     open_tests: set[tuple[str, str]] = set()
     unmarked = skipped = 0
     conn = trends.open_cache(state.ctx.cache_db)
     if conn is None:
-        return _NO_DATABASE
+        return _no_database(root)
     try:
         results = {(token, loinc) for token, loinc in conn.execute(
             "SELECT p.token, l.loinc FROM lab_results l JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)")}
@@ -178,9 +204,9 @@ def _ranges(state, cfg) -> Status:
 def _panels(state, cfg) -> Status:
     from diagnoser import panel_drafts, panels
 
+    if missing := _no_people(cfg.data_root):
+        return missing
     tokens = _tokens(cfg.data_root)
-    if not tokens:
-        return _NO_PEOPLE
     decided = panels.decisions_now(cfg.data_root, tokens)
     n = 0
     for draft in panel_drafts.DRAFTS:
@@ -197,9 +223,9 @@ def _safety(state, cfg) -> Status:
     one leaves it unanswered there too, until it is declined."""
     from diagnoser import safety_drafts, safety_rules
 
+    if missing := _no_people(cfg.data_root):
+        return missing
     tokens = _tokens(cfg.data_root)
-    if not tokens:
-        return _NO_PEOPLE
     decided = [safety_rules.decisions_now(cfg.data_root, token) for token in tokens]
     n = 0
     for draft in safety_drafts.DRAFTS:
@@ -218,7 +244,8 @@ def _sources(state, cfg) -> Status:
     root = cfg.data_root
     proposals = len(sources.pending_proposals(root))
     files = sum(1 for f in wearables.inbox_status(root) if len(f["matches"]) != 1 and not f.get("picked"))
-    conn = trends.open_cache(state.ctx.cache_db)  # with no database yet there is nothing to pick between
+    conn = trends.open_cache(state.ctx.cache_db)
+    unpicked = conn is None and _any_records(root)  # what could need a preferred source is only in the database
     try:
         picks = sum(1 for token in (trends.profiles(conn) if conn is not None else [])
                     for m in biometrics.sources_by_metric(conn, token) if not m["pick"])
@@ -232,16 +259,18 @@ def _sources(state, cfg) -> Status:
         parts.append(_count(files, "inbox file without one mapping", "inbox files without one mapping").text)
     if picks:
         parts.append(_count(picks, "measurement needs a preferred source", "measurements need a preferred source").text)
-    return Status(WAITING, ", ".join(parts)) if parts else Status(CLEAR, "Nothing waiting")
+    if parts:
+        return Status(WAITING, ", ".join(parts))
+    return (_no_people(root) or _UPDATE_FIRST) if unpicked else Status(CLEAR, "Nothing waiting")
 
 
 def _phone(state, cfg) -> Status:
     from diagnoser import phone_queue
     from diagnoser.serve.app import _profiles
 
+    if missing := _no_people(cfg.data_root):
+        return missing
     people = _profiles(cfg.data_root)
-    if not people:
-        return _NO_PEOPLE
     waiting = []
     for token, name in people:
         model = phone_queue.page_model(cfg.data_root, token)

@@ -15,8 +15,8 @@
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
 
-{% if not cache %}
-<section><p class="banner warn">There is no records database yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page.</p></section>
+{% if not cache or (not profile and nav.people != "some") %}
+<section>{% include "_no_database.html" %}</section>
 {% else %}
 <section id="groups">
   <h2>Counted once</h2>
