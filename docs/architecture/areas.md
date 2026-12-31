@@ -104,7 +104,7 @@ Rules that matter only when you work on that part. The rules for the whole app a
 `brief.py`, `brief_agent.py`. Tests: `test_brief.py`, `test_brief_nothing_cut.py`, `test_brief_agent.py`.
 
 - **It aims at one page.** Current medicines and allergies always print in full, even when that takes another page.
-- **Labs, medicines and allergies always have a section.** When one is empty, it says in words what is missing. Other empty sections are left out.
+- **Labs, medicines and allergies always have a section.** When one is empty, it says in words what is missing. Other empty sections are left out. The issues are the exception: with none listed, the section still prints while a checked paper names a diagnosis nobody has answered for, with the number of those and never what they are.
 - **It is prepared by the patient,** says so, and says that it isn't medical advice.
 
 ## The phone Form
