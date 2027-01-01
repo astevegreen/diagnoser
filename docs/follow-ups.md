@@ -566,3 +566,7 @@ From the review of finding 17:
 
 - [ ] **Say when a checked paper couldn't be opened while counting diagnoses** (technical, low). `paper_diagnoses._records` skips a checked paper it can't open, for example while Drive holds it, so Home, the Issues page and the brief's line can count too few without saying so.
 - [x] **The large-print card says it too** (owner, 30 Dec 2026), in the brief's words, under the active issues, also when none is listed.
+
+## From the architecture rollout (31 Dec 2026)
+
+- [ ] **A setup-page test failed once and nobody knows why** (technical, small; #403): `test_setup_page.py::test_save_profiles_validates_birth_date_garmin_uniqueness_and_preserves_keys`, in one full `uv run pytest -n auto` run with the tool tests running beside it. It passed three times alone and in every full run since. The error text was not kept. If it fails again, save the output before rerunning.
