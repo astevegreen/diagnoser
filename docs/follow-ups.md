@@ -467,14 +467,18 @@ Wanted by several testers, for the owner to pick from (scope):
 - [x] **Delete a paper and everything made from it.** Built: Delete for good, under Recently dismissed on Review ([decisions 17 and 18](decisions/README.md)).
   - [ ] **A way back for a file deleted by mistake:** let the app read it again from the original. Today it is never offered again.
 - [ ] **A diary by the clock** (a later step of the shared diaries, below), with meals, sleep, fever and how the tablets are working; clock times and half tablets that are more than typed words.
-- [ ] **Reminders** on the right day, and a due date worked out from "in six months".
+- [ ] **Reminders** on the right day, and a due date worked out from "in six months". Decided 1 Jan 2027, the owner (idea 21 of the playtest of that day, a new feature): build it as one button that makes a calendar file with the pill times and the dates when tests are due, for the calendar the person already uses. Needs a design pick:
+  - **What an event is called.** 1. "Pills" or "Test due", with the names of medicines and tests only when the person ticks that (recommended: many calendars are kept online and show on a locked phone); 2. always the names.
+  - Either way, the page says before the file is made that a calendar may be online and that the file isn't locked (ARCHITECTURE 5.1).
+  - The list holds how often a medicine is taken, not a clock time, so the person gives the times. A due date comes from a checked paper or from the person. The app never works out by itself that a test is due, because that is medical.
+  - The file is a copy of that day, and the page says to make a new one when the list changes.
 - [ ] **What a test means**, in plain words (medical).
 - [ ] **Before and after:** one page of every result of two papers side by side, normal ones too; history by date.
 - [ ] **For some people only:** a weekly pill list and who gave today's; daily weight with a warning (medical); an own target for a marker; many supplements at once, and cycles; waist, lifts and body scans in one view; week of pregnancy and pregnancy ranges (medical); the page in another language; PDFs with a password; when a pack runs out.
 
 Technical, no owner decision needed:
 
-- [ ] **A drafted panel or safety rule counts as "needs you" until it is accepted or declined** (technical). That is as designed, and may be why counts were still there months later. Check in the next round which counts stay, and whether people understand that declining clears them.
+- [ ] **A drafted panel or safety rule counts as "needs you" until it is accepted or declined** (technical). That is as designed, and may be why counts were still there months later. Check in the next round which counts stay, and whether people understand that declining clears them. Since 1 Jan 2027 a draft nobody answered is to be optional and not counted (finding 12 of the second playtest of 30 Dec 2026, below).
 
 ## From wrong papers and mistakes (`fix/wrong-person-and-undo`, 26 Dec 2026)
 
@@ -529,7 +533,7 @@ Findings 9 to 22 of the report wait for the next playtest (owner, 30 Dec 2026). 
 - [ ] **Some messages on Setup still say "raw root r1"** (found while building finding 10 of the second playtest): `path_labels` in `config.py` puts it where a message held the folder's path, and `backup.py`'s refusals name the folder that way. The command line and the logs keep the code; only the page should say the name.
 - [x] **Home says what its count of new papers covers** (finding 6, Home and Briefs, 3 testers): the papers that can be read now, for everybody, and beside it how many can't be read yet, with a link to why. The brief's count stays as it is, because it says what is missing for one person (`setup_page.unread_papers`, `papers_left.py`).
 - [x] **A lab result typed in by hand with an empty Collected box takes the paper's date** (finding 7, Review, 1 tester), as typed-in measurements, scores and cultures do (`review._added`), so that it reaches its chart. The hint above the boxes says so, as theirs does. The empty rows aren't filled in beforehand: a row with only a date in it would count as typed.
-- [x] **New papers says that nothing was found only right after a look in the folder** (finding 8, New papers, 1 tester). Opened any other way, it says that nothing is waiting from the last look, or that the folder hasn't been looked at yet, and names the Add new papers button. The page needs no scan of its own. Today `setup_extract_preview` shows `setup_page.nothing_new`, which is meant for after a look, each time.
+- [x] **New papers says that nothing was found only right after a look in the folder** (finding 8, New papers, 1 tester). Opened any other way, it says that nothing is waiting from the last look, or that the folder hasn't been looked at yet, and names the Add new papers button. The page needs no scan of its own. Today `setup_extract_preview` shows `setup_page.nothing_new`, which is meant for after a look, each time. Before the first look it still doesn't hold: see finding 23 of the playtest of 1 Jan 2027, below.
 
 ## From the second playtest of 30 Dec 2026 (`docs/playtest-findings-1230-evening`)
 
@@ -556,7 +560,8 @@ Next, what stops people while they set up, or hides common results:
 Then the smaller ones:
 
 - [ ] **Share check says that it checks the program's code** (finding 4, Records & setup, 2 testers), and isn't listed where the program isn't a git copy, as with the one-file setup. There it can only fail.
-- [ ] **Drafts of panel names and set ranges that nobody answered are optional** (finding 12, Records & setup, 6 testers): marked so, and not counted as pages that need the person. Drafted safety rules stay counted (owner, 30 Dec 2026), because no red flag is raised until they are answered. Still counted: a draft that changed since it was accepted, and blood draws that need a fasting mark (`serve/upkeep.py`).
+- [ ] **Drafts of panel names, set ranges and safety rules that nobody answered are optional** (finding 12, Records & setup, 6 testers; finding 13 of the playtest of 1 Jan 2027, Records & setup and Home, 4 testers): marked so, with what stays off while they are unanswered, and not counted as pages that need the person. Still counted: a draft that changed since it was accepted, and blood draws that need a fasting mark (`serve/upkeep.py`). Ready to build.
+  - **Safety rules too** (owner, 1 Jan 2027). This replaces the choice of 30 Dec 2026 to keep them counted, which was made because no red flag is raised until they are answered. So that a missing number never looks like an all-clear, Records & setup and Safety rules always show in plain words what is off, such as "Off: no red flags are checked", and for whom when people differ. Nothing applies until the person accepts it, as before ([decision 10](decisions/README.md)). The page suggests going through the rules with a clinician.
 - [ ] **Only Setup's checklist is numbered** (finding 14, Setup, on the screen in 3 visits). The five headings below lose their numbers, and "in step 1 above" names the section instead.
 - [ ] **A printed brief says where its cited pages are** (finding 15, Briefs, on the screen in 2 visits): in the saved PDF, not with this printout. The line that they "follow" stays in the PDF, where they do (`templates/brief.html`).
 - [ ] **Set ranges puts the tests to decide first** (finding 16, Set ranges, on the screen in 1 visit), under a heading with their number: those in the person's records with no decision yet, or with a draft that changed since it was accepted. `serve/upkeep.py` picks them by the same rule and counts only the changed ones (finding 12). Then come the tests decided already, and the ones without results folded away. Build it with finding 12, which marks them as optional.
@@ -566,6 +571,47 @@ From the review of finding 17:
 
 - [ ] **Say when a checked paper couldn't be opened while counting diagnoses** (technical, low). `paper_diagnoses._records` skips a checked paper it can't open, for example while Drive holds it, so Home, the Issues page and the brief's line can count too few without saying so.
 - [x] **The large-print card says it too** (owner, 30 Dec 2026), in the brief's words, under the active issues, also when none is listed.
+
+## From the playtest of 1 Jan 2027 (`docs/playtest-findings-0101`)
+
+Sixteen AI testers played invented people on a practice PC, on main at 28c309c, with a stand-in for the service that reads papers, and ten visits checked earlier findings. The run ended early at its limit. Decided 1 Jan 2027, the owner: yes to the fourteen below; the numbers are the report's. Two of them extend entries above: finding 13 (drafts that nobody answered are optional, under the second playtest of 30 Dec 2026) and idea 21 (a calendar file, under Reminders in the overnight rounds). The code named here was looked up on main at 28c309c. The words in quotes are proposals.
+
+Findings 1, 2, 3, 4, 6, 7, 9 and 14 came up for the first time, and the owner left them out for now: neither a yes nor a no. 18 was left out because the playtest kit's own date boxes may have caused it.
+
+Still happens after an earlier fix:
+
+- [ ] **Before the first look, New papers says that the folders haven't been looked at yet** (finding 23, New papers, 1 visit; finding 8 of the first playtest of 30 Dec 2026, above, was built for this). `setup_page.nothing_waiting` goes by whether the list file exists, and setting up puts an empty one there. `inventory.ever_scanned` tells the two apart. The heading doesn't say that nothing is ready to read before a look was made. Ready to build.
+
+What the record and the brief say:
+
+- [ ] **A medicine's strength shows once** (finding 5, Review and Medicines on this paper, 4 testers). The record keeps the name as the paper prints it. When the name ends in exactly the strength in the Dose box, the form for the list starts with the name alone, and the quoted line and "Is this right?" show the strength once. When the two differ, also after only one was corrected, nothing is taken out: the row is marked, and the page asks which is right ([decision 15](decisions/README.md)). See `paper_medicines.first_fill`; `contract.py` asks the reader for the name with its strength. Ready to build.
+- [ ] **The brief says which results it leaves out** (finding 8, Briefs, 2 testers). Which normal results print stays as it is (`lab_partners.py`).
+  - On the preview: while tests wait for the question about charts, it names them, says that related normal results may be missing until that is answered, and links to it.
+  - On the sheet: one line under the lab table with the number of other checked results within the lab's printed range. Those with no range, or that the app can't judge, have their own lines there already and stay out of this number (`brief._unjudged`).
+  - Ready to build once the owner agrees the words on the sheet (medical wording). Proposed: "Not listed: 6 other checked results within the lab's range."
+- [ ] **The brief prints the latest check-in under each issue** (finding 11, Briefs, 1 tester): its day, its description and the warning signs that were ticked, also without a 0-10 rating. An older check-in with a ticked sign is printed with its day too. A box that wasn't ticked is never printed as a "no" ([decision 11](decisions/README.md)). It stays short, since the brief aims at one page, and says so when something is left out. Today `brief._issues` takes only the ratings. Needs a design pick: the words and how many older check-ins print are the owner's (medical, so no recommendation). Options for the older ones: 1. only the newest with a ticked sign; 2. every one with a ticked sign from the last months, a number the owner sets.
+
+Questions people can answer:
+
+- [ ] **The question about charts is asked in everyday words** (finding 12, Review and Trends, 4 testers), such as "Creatinine: was this a blood test?", with yes, no and not sure, and nothing chosen beforehand. When the paper doesn't say what was sampled, the question says so. The code, the long name and the method go behind "More detail". It follows finding 13 of the second playtest of 30 Dec 2026, which put the question right after Verify (`_chart_picks.html`, `lab_names.py`). Needs a design pick, what "not sure" does: 1. the test stays off the charts, and Trends says so and keeps the question (recommended: the app doesn't answer for the person); 2. it goes on the charts with a mark.
+- [ ] **On the pages of somebody the person looks after, questions use that person's name** (idea 20), as in "Does Alex take this now?" instead of "I take this now". Needs a design pick, how the app knows whose pages they are: 1. Setup asks once for each person "Are these your own records?", and until that is answered the words stay as they are (recommended: it also fits a carer who added only one person); 2. names for everybody as soon as there are two people.
+
+Setup and New papers:
+
+- [ ] **Making a backup key checks that it was kept** (finding 10, Backup key, 1 tester), in two steps: the page shows the key, then hides it once the person says that it is saved, and asks for it back from that place. Until it is confirmed, "Show the key again" is there, and a wrong entry can be tried again without making a new key. The page says to paste it from the password manager or type it from the paper (`backup_key.html`, `serve/backup_page.py`). Ready to build.
+- [ ] **The "before you send it" warning covers only papers that would be sent** (finding 15, New papers, on the screen in 1 visit). A paper kept on this computer keeps its "Look first" note, and the page says apart from the warning that it isn't sent, that it may still be somebody else's, and that its text becomes a note in this person's records unless the file is taken out of the folder (`setup_page.whose_doubts`, `setup_extract.html`). Ready to build.
+- [ ] **New papers names the button that sends** (finding 16, New papers, on the screen in 2 visits): "Nothing is sent until you press Yes, read these papers". When that button isn't there, it says "Nothing is sent from this page yet"; when only "Send this paper again" is, it names that one (`setup_extract.html`). Ready to build.
+- [ ] **With nobody added, Review says "Add a person first"** (finding 17, Review, on the screen in 1 visit), with a link to that place on Setup, instead of naming the Add new papers button. It then says only that nothing is waiting, not that every document is verified (`review_done.html`). Ready to build.
+
+New, or taken away:
+
+- [ ] **A one-page sheet for the family** (idea 19, a new feature): each checked result with its everyday name, the lab's range, the lab's own high or low mark, and questions for the doctor. It adds no judgement of its own. Needs a design pick:
+  - **Which results:** 1. those of the papers the person picks (recommended: people wanted to hand over what one visit said); 2. the newest of every test.
+  - **Where the questions come from** (medical, so no recommendation): 1. only what the person types; 2. also fixed questions, in words the owner agrees.
+- [ ] **Everything saved counts at once, without "Update database"** (idea 22). Ready to build.
+  - **It replaces an earlier decision.** [Decision 1](decisions/README.md) makes the files the record and the database a copy built from them, which is why the person is asked to update it. The owner's yes of 1 Jan 2027 replaces that decision as far as the updating is left to the person. The build adds an entry to `docs/decisions/` that says so, and takes the step out of ARCHITECTURE 1.2.
+  - **What has to stay:** the files are still the record and the database can still be thrown away (ARCHITECTURE 4.1 and 4.2). The brief and the evidence for an AI still refuse when the database is behind (4.4), and an unexpected file or the encryption check can still stop an update (4.7, `gates.check_encryption`). The page then says what is wrong and what to do, and that the save itself is safe.
+  - **What is left to do:** many saves update it already (`_auto_rebuild` in `serve/app.py`). Others still ask for the button, such as test codes, duplicates, dropped rows and a changed birth date, and so do imports and changes that another computer made. A way to try again stays for when an update failed, out of the ordinary path.
 
 ## From the architecture rollout (31 Dec 2026)
 
