@@ -36,7 +36,7 @@ def _reply(labs, **extra):
     return {"doc_type": "lab_report", "doc_date": "2025-03-14", "lab_results": labs, **extra}
 
 
-# fixture key -> a correct transcription of that PDF
+# fixture key -> a correct transcription of that PDF's results (a follow-up it also prints is left out)
 RECORDINGS = {
     "digital": _reply(LABS),
     "nfd": _reply(LABS),
