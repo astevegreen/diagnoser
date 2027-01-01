@@ -94,9 +94,10 @@ PLANTED = [
 
 LAB_LINES = [
     "Hemoglobin A1c 5.4 % (4.0-5.6)",
-    "LDL cholesterol 112 mg/dL (<100)",
+    "LDL cholesterol 112 mg/dL (<100) H",
     "TSH 2.1 mIU/L (0.4-4.0)",
 ]
+LAB_FOLLOW_UP = "Repeat lipid panel in 3 months"  # only the owner's 14 March 2025 report prints it
 
 # A longer report, for the letterhead case: enough visible text on top of a
 # full-page image to count as digital.
@@ -665,7 +666,7 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
         "scan": raw_pa / "Scanned referral.pdf",
         "scan_text_layer": raw_pa / "Scanned labs with OCR.pdf",
     }
-    _digital_pdf(files["digital"], owner_text)
+    _digital_pdf(files["digital"], f"{owner_text}\n\n{LAB_FOLLOW_UP}")
     _scan_pdf(files["scan"], f"Referral for {OWNER}\n{ADDRESS}", invisible_layer=False)
     _scan_pdf(files["scan_text_layer"], owner_text, invisible_layer=True)
 
@@ -792,7 +793,7 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
             {"page": 1, "collected_at": "2025-03-14", "analyte_raw": "TSH", "value_raw": "2.1", "value_num": 2.1,
              "unit_raw": "mIU/L", "ref_low": 0.4, "ref_high": 4.0, "ref_text": "0.4-4.0"},
         ],
-        "follow_ups": [{"page": 1, "text": "Repeat lipid panel in 3 months", "due_by": "2025-06-14"}],
+        "follow_ups": [{"page": 1, "text": LAB_FOLLOW_UP, "due_by": "2025-06-14"}],
     }
     (data_root / "verified" / "pa" / f"{doc}.json").write_text(json.dumps(verified, indent=2) + "\n", encoding="utf-8")
     (data_root / "staging" / "pa").mkdir()
@@ -979,14 +980,15 @@ def write_demo_microbiome(fx: Fixture) -> list[str]:
     from diagnoser.checks import measured_fields
 
     for doc_id, day, lab, method, groups in _DEMO_MICROBIOME:
-        tests = [("Calprotectin", "22", "ug/g", "<50"), ("Stool pH", "6.7", None, "6.0-7.2")] if doc_id.endswith("c") else []
+        tests = [("Calprotectin", "22", "ug/g", "<50", None, 50.0), ("Stool pH", "6.7", None, "6.0-7.2", 6.0, 7.2)] if doc_id.endswith("c") else []
         _write_measured(fx, doc_id, "microbiome_report", day, [
             {"page": 1, "kind": "microbiome", "name": name, "section": heading, "unit_raw": unit, "measured_at": day, "method": method}
             | measured_fields(value, more[0] if more else None)
             for heading, rows in groups.items() for name, value, unit, *more in rows
         ], facility=lab, lab_results=[
             {"page": 1, "analyte_raw": name, "value_raw": value, "value_num": float(value), "ref_text": ref, "collected_at": day, "specimen": "Stool"}
-            | ({"unit_raw": unit} if unit else {}) for name, value, unit, ref in tests])
+            | ({"unit_raw": unit} if unit else {}) | ({"ref_low": lo} if lo is not None else {}) | {"ref_high": hi}
+            for name, value, unit, ref, lo, hi in tests])
     return [d for d, *_ in _DEMO_MICROBIOME]
 
 
