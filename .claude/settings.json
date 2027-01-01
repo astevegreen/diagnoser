@@ -61,36 +61,5 @@
       "PowerShell(gh repo edit *)",
       "PowerShell(gh repo delete *)"
     ]
-  },
-  "hooks": {
-    "SessionStart": [
-      {
-        "matcher": "startup|clear",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PROJECT_DIR}/tools/hooks/handoff-nudge.mjs"
-            ],
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PROJECT_DIR}/tools/hooks/handoff-nudge.mjs"
-            ],
-            "timeout": 15
-          }
-        ]
-      }
-    ]
   }
 }

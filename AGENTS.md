@@ -6,8 +6,8 @@ Diagnoser turns a person's medical records, and those of a household member such
 - Run Python only through `uv run` (`uv run pytest`, `uv run diagnoser --help`). The system Python on PATH is a different version.
 - The full suite is `uv run pytest -n auto` (parallel, several times faster); a few test files run quicker without `-n`.
 - A fresh worktree makes its own `.venv` on the first `uv run`.
-- Tool and hook tests: `node --test tools/` (Windows `node`).
-- Handoff notes: `node tools/handoff-notes.mjs`.
+- Tool tests: `node --test tools/` (Windows `node`).
+- Handoff notes: `/handoff`, or `node "$HOME/.claude/hooks/handoff-notes.mjs"` (set up per machine, not in this repo). They outlive the session, so they follow Privacy below like a commit: also no genotypes, variants, findings, or sample names or labels.
 - The guided tour follows the page: after changing a template or the sidebar, run `uv run pytest tests/test_tour.py`; `docs/tour.md` says how to fix what it names.
 - AI playtests: `uv run --group playtest python -m playtest.run` lets AI testers play invented people through a sealed practice copy (`docs/playtests/README.md`). It uses the owner's Claude subscription, so play a round only when asked.
 
