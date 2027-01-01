@@ -51,14 +51,15 @@ export function check(base = "HEAD^1", cwd = process.cwd()) {
     .filter(Boolean);
 }
 
-// GitHub shows `::error file=…::` lines on the pull request; these characters would end or split one.
-const escape = (s) => s.replace(/[%\r\n:,]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
+// GitHub shows `::error file=…::` lines on the pull request. It decodes `%`, CR and LF everywhere, but `:` and `,` only in
+// the file name, so the message keeps those two as they are.
+const encode = (s, chars) => s.replace(chars, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
+const annotation = ({ level, file, text }) => `::${level} file=${encode(file, /[%\r\n:,]/g)}::${encode(text, /[%\r\n]/g)}`;
 
 if (import.meta.main) {
   try {
     const found = check(process.argv[2]);
-    for (const { level, file, text } of found)
-      console.log(process.env.GITHUB_ACTIONS ? `::${level} file=${escape(file)}::${escape(text)}` : `${level}: ${text}`);
+    for (const f of found) console.log(process.env.GITHUB_ACTIONS ? annotation(f) : `${f.level}: ${f.text}`);
     if (!found.length) console.log(`no new source file is over ${MAX_LINES} lines`);
     process.exitCode = found.some((f) => f.level === "error") ? 1 : 0;
   } catch (err) {

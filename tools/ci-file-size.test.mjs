@@ -69,6 +69,12 @@ test("on GitHub the message is an annotation on the file", () => {
   assert.match(r.stdout, /^::error file=src\/big\.py::src\/big\.py is new and has 601 lines/);
 });
 
+test("on GitHub a warning reads as written, commas included", () => {
+  const r = run({ "src/old.py": body(700) }, { "src/old.py": body(703) }, { github: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^::warning file=src\/old\.py::src\/old\.py grew from 700 to 703 lines, over the 600 /);
+});
+
 test("a base git doesn't know is an error, never a pass", () => {
   const r = spawnSync(process.execPath, [SCRIPT, "no-such-base"], { cwd: import.meta.dirname, encoding: "utf8" });
   assert.equal(r.status, 2);
