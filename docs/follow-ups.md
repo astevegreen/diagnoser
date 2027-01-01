@@ -132,7 +132,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 ### Left out, and why
 - **No Antigravity second look** (owner, 29 Nov): `agy.mjs`, `gemini-audit.mjs`, `second-look*`, `rails.mjs` and `.agents/rules` stay out. The plan was agreed with Antigravity over agent-bridge. `GEMINI.md` came in on 31 Dec (owner) as a short pointer to AGENTS.md: Antigravity may author pull requests here, still with no second look.
-- **`quick-check.mjs`** (JS lint on edit): Diagnoser's code is Python, and the `tools/` copies are tracked byte-for-byte from the other repos.
+- **`quick-check.mjs`** (JS lint on edit): Diagnoser's code is Python.
 - **`env-check.mjs`**: `uv run diagnoser doctor` covers the machine checks.
 - **A Stop gate:** flashcards has none. Root's decision on one verify command was due 5 Dec and that date has passed; this repo has no Stop hook of its own (the handoff reminder is set up at user level since 31 Dec 2026). Revisit if the other repos adopt a verify gate.
 - **`worktree-guard.mjs`**: not part of this port; revisit if parallel sessions start editing the main checkout by mistake.
