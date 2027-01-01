@@ -467,8 +467,8 @@ Wanted by several testers, for the owner to pick from (scope):
 - [x] **Delete a paper and everything made from it.** Built: Delete for good, under Recently dismissed on Review ([decisions 17 and 18](decisions/README.md)).
   - [ ] **A way back for a file deleted by mistake:** let the app read it again from the original. Today it is never offered again.
 - [ ] **A diary by the clock** (a later step of the shared diaries, below), with meals, sleep, fever and how the tablets are working; clock times and half tablets that are more than typed words.
-- [ ] **Reminders** on the right day, and a due date worked out from "in six months". Decided 1 Jan 2027, the owner (idea 21 of the playtest of that day, a new feature): build it as one button that makes a calendar file with the pill times and the dates when tests are due, for the calendar the person already uses. Needs a design pick:
-  - **What an event is called.** 1. "Pills" or "Test due", with the names of medicines and tests only when the person ticks that (recommended: many calendars are kept online and show on a locked phone); 2. always the names.
+- [ ] **Reminders** on the right day, and a due date worked out from "in six months". Decided 1 Jan 2027, the owner (idea 21 of the playtest of that day, a new feature): build it as one button that makes a calendar file with the pill times and the dates when tests are due, for the calendar the person already uses. Ready to build:
+  - **What an event is called.** 1. "Pills" or "Test due", with the names of medicines and tests only when the person ticks that (recommended: many calendars are kept online and show on a locked phone); 2. always the names. Decided 1 Jan 2027, the owner: option 1.
   - Either way, the page says before the file is made that a calendar may be online and that the file isn't locked (ARCHITECTURE 5.1).
   - The list holds how often a medicine is taken, not a clock time, so the person gives the times. A due date comes from a checked paper or from the person. The app never works out by itself that a test is due, because that is medical.
   - The file is a copy of that day, and the page says to make a new one when the list changes.
@@ -593,8 +593,8 @@ What the record and the brief say:
 
 Questions people can answer:
 
-- [ ] **The question about charts is asked in everyday words** (finding 12, Review and Trends, 4 testers), such as "Creatinine: was this a blood test?", with yes, no and not sure, and nothing chosen beforehand. When the paper doesn't say what was sampled, the question says so. The code, the long name and the method go behind "More detail". It follows finding 13 of the second playtest of 30 Dec 2026, which put the question right after Verify (`_chart_picks.html`, `lab_names.py`). Needs a design pick, what "not sure" does: 1. the test stays off the charts, and Trends says so and keeps the question (recommended: the app doesn't answer for the person); 2. it goes on the charts with a mark.
-- [ ] **On the pages of somebody the person looks after, questions use that person's name** (idea 20), as in "Does Alex take this now?" instead of "I take this now". Needs a design pick, how the app knows whose pages they are: 1. Setup asks once for each person "Are these your own records?", and until that is answered the words stay as they are (recommended: it also fits a carer who added only one person); 2. names for everybody as soon as there are two people.
+- [ ] **The question about charts is asked in everyday words** (finding 12, Review and Trends, 4 testers), such as "Creatinine: was this a blood test?", with yes, no and not sure, and nothing chosen beforehand. When the paper doesn't say what was sampled, the question says so. The code, the long name and the method go behind "More detail". It follows finding 13 of the second playtest of 30 Dec 2026, which put the question right after Verify (`_chart_picks.html`, `lab_names.py`). Ready to build. What "not sure" does: 1. the test stays off the charts, and Trends says so and keeps the question (recommended: the app doesn't answer for the person); 2. it goes on the charts with a mark. Decided 1 Jan 2027, the owner: option 1.
+- [ ] **On the pages of somebody the person looks after, questions use that person's name** (idea 20), as in "Does Alex take this now?" instead of "I take this now". Ready to build. How the app knows whose pages they are: 1. Setup asks once for each person "Are these your own records?", and until that is answered the words stay as they are (recommended: it also fits a carer who added only one person); 2. names for everybody as soon as there are two people. Decided 1 Jan 2027, the owner: option 1.
 
 Setup and New papers:
 
@@ -605,9 +605,9 @@ Setup and New papers:
 
 New, or taken away:
 
-- [ ] **A one-page sheet for the family** (idea 19, a new feature): each checked result with its everyday name, the lab's range, the lab's own high or low mark, and questions for the doctor. It adds no judgement of its own. Needs a design pick:
-  - **Which results:** 1. those of the papers the person picks (recommended: people wanted to hand over what one visit said); 2. the newest of every test.
-  - **Where the questions come from** (medical, so no recommendation): 1. only what the person types; 2. also fixed questions, in words the owner agrees.
+- [ ] **A one-page sheet for the family** (idea 19, a new feature): each checked result with its everyday name, the lab's range, the lab's own high or low mark, and questions for the doctor. It adds no judgement of its own. Still needs the owner's answer on the questions:
+  - **Which results:** 1. those of the papers the person picks (recommended: people wanted to hand over what one visit said); 2. the newest of every test. Decided 1 Jan 2027, the owner: option 1.
+  - **Where the questions come from** (still open; medical, so no recommendation): 1. only what the person types; 2. also fixed questions, in words the owner agrees.
 - [ ] **Everything saved counts at once, without "Update database"** (idea 22). Ready to build.
   - **It replaces an earlier decision.** [Decision 1](decisions/README.md) makes the files the record and the database a copy built from them, which is why the person is asked to update it. The owner's yes of 1 Jan 2027 replaces that decision as far as the updating is left to the person. The build adds an entry to `docs/decisions/` that says so, and takes the step out of ARCHITECTURE 1.2.
   - **What has to stay:** the files are still the record and the database can still be thrown away (ARCHITECTURE 4.1 and 4.2). The brief and the evidence for an AI still refuse when the database is behind (4.4), and an unexpected file or the encryption check can still stop an update (4.7, `gates.check_encryption`). The page then says what is wrong and what to do, and that the save itself is safe.
