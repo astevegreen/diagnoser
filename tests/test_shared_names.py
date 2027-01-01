@@ -207,7 +207,7 @@ def test_correcting_one_name_never_turns_the_other_entrys_answers_around(fx, pag
     assert _post(page, action="map", key="lisinopril", item_id=FAM).status_code == 422
     assert _post(page, action="add", key="lisinopril", name="Candesartan", item_kind="rx").status_code == 422
     assert phone.load_aliases(fx.data_root) == {} and len(_log(fx).items) == 2 and len(_own_rows(fx)) == 1
-    assert phone._Items(fx.data_root).resolve("pa", "Lisinopril", "stop", "2027-01-01", "2027-01-01T09:00:00Z") == MET  # a later answer
+    assert phone._Items(fx.data_root).resolve("pa", "Lisinopril", "stop", "2099-01-01", "2099-01-01T09:00:00Z") == MET  # a later answer: after the correction stamped now
 
 
 @pytest.mark.parametrize("change", ["stop", "dose"])
