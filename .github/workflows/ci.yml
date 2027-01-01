@@ -52,6 +52,11 @@ jobs:
         shell: bash
         run: git diff --name-only --no-renames -z HEAD^1 HEAD | node tools/ci-docs-only.mjs | tee -a "$GITHUB_OUTPUT"
 
+      # A new source file over 600 lines fails; an older one that grew only warns (owner, 31 Dec 2026).
+      - name: New-file size cap
+        if: github.event_name == 'pull_request' && matrix.part == 1
+        run: node tools/ci-file-size.mjs
+
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
