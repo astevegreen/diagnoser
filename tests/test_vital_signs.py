@@ -336,7 +336,7 @@ def test_issues_that_cannot_be_read_still_leave_the_reading_saved(fx, monkeypatc
 
 
 def test_a_typed_reading_needs_no_rebuild_and_no_cache(fx, monkeypatch):
-    monkeypatch.setattr("diagnoser.serve.app._auto_rebuild", lambda *a: None)
+    monkeypatch.setattr("diagnoser.serve.trends_page._auto_rebuild", lambda *a: None)
     c = _client(fx)
     assert not fx.ctx.cache_db.exists() and "Add a home reading" in _section(c)
     assert _post(c, WEIGHT).status_code == 303
