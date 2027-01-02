@@ -25,6 +25,8 @@ POST = {"Origin": ORIGIN}
 HELD = "zorblat"  # the other machine, whose files can't be opened
 SAID = "1 file of saved entries couldn't be opened"
 
+pytestmark = pytest.mark.usefixtures("steady_day")
+
 
 @pytest.fixture
 def held(fx, monkeypatch):

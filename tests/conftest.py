@@ -187,6 +187,15 @@ def pressed(client, **choices) -> dict[str, str]:
 
 
 @pytest.fixture
+def steady_day(monkeypatch):
+    """The app's clock is the one of `steady_clock.py`, which never passes midnight; that file says how to use it."""
+    import steady_clock
+
+    for module, name, stand_in in steady_clock.places():
+        monkeypatch.setattr(module, name, stand_in)
+
+
+@pytest.fixture
 def no_battery(monkeypatch):
     from diagnoser import winsys
 
