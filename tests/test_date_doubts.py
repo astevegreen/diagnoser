@@ -12,7 +12,7 @@ import pytest
 from conftest import confirm_settings
 from fastapi.testclient import TestClient
 
-from diagnoser import cli, date_order, extract, rebuild, review, setup_page, skipped, trust
+from diagnoser import cli, date_order, extract, rebuild, review, setup_page, setup_reading, skipped, trust
 from diagnoser.date_order import DAY_FIRST, LAB, MONTH_FIRST, NEVER, PERSON, SETTING, UNSET
 from diagnoser.serve.app import ServeState, create_app
 from diagnoser.serve.results import read_note
@@ -273,8 +273,8 @@ def run_adds(taught, monkeypatch):
     """Has the next `extract.run_extract` bring one more report, printed as given, and report what `rep` says."""
     assert _loaded(taught, taught.doc) == 2
     preview = setup_page.ExtractPreview(ready_pdf=1)
-    monkeypatch.setattr(setup_page, "select_extract_candidates", lambda *a, **k: ([], preview))
-    monkeypatch.setattr(setup_page, "check_extract_pages", lambda *a, **k: None)
+    monkeypatch.setattr(setup_reading, "select_extract_candidates", lambda *a, **k: ([], preview))
+    monkeypatch.setattr(setup_reading, "check_extract_pages", lambda *a, **k: None)
     real = extract.run_extract
 
     def adds(printed, **rep):
