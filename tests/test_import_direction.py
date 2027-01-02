@@ -57,7 +57,7 @@ CLOSES_A_CIRCLE = {
     "trends": ["followups"],
 }
 # The modules of the last layer (ARCHITECTURE, section 7), which may use `serve/`.
-TOP_LAYER = {"cli", "setup_page", "setup_fixes", "backup", "doctor", "page_restore"}
+TOP_LAYER = {"cli", "setup_page", "setup_fixes", "setup_actions", "setup_reading", "setup_reading_test", "backup", "doctor", "page_restore"}
 IMPORTS_SERVE = {"inventory": ["serve.tasks"]}  # a module of a layer above `serve/` in the table
 
 
