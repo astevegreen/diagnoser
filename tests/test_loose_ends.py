@@ -13,8 +13,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import setup_checklist, setup_page
-from diagnoser import backup, events, followups, issues, medications, rebuild, reconcile, regimen, review, review_queue, safety_drafts, safety_rules, spotcheck, trends
+from diagnoser import (
+    backup, events, followups, issues, medications, rebuild, reconcile, regimen, review, review_queue, safety_drafts,
+    safety_rules, setup_checklist, setup_waiting, spotcheck, trends,
+)
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import loose_ends, upkeep
 from diagnoser.serve.app import create_app
@@ -62,8 +64,8 @@ def clean(demo, monkeypatch):
     demo.ctx.save(cfg)
     backup.record_backup_status(demo.ctx, cfg, 1, 1)
     monkeypatch.setattr(upkeep, "reading", reading)
-    for module in (setup_page, setup_checklist):  # the row here, and the Setup checklist behind the upkeep rows
-        monkeypatch.setattr(module, "new_papers", lambda *a, **k: setup_page.NewPapers())
+    for module in (setup_waiting, setup_checklist):  # the row here, and the Setup checklist behind the upkeep rows
+        monkeypatch.setattr(module, "new_papers", lambda *a, **k: setup_waiting.NewPapers())
     monkeypatch.setattr(medications, "page_model", lambda *a, **k: real_meds(*a, **k) | {"stale": False, "reconcile": [], "compared": True})
     monkeypatch.setattr(trends, "open_follow_ups",
                         lambda *a, **k: [f | {"due": "no_date"} for f in real_follow_ups(*a, **k)])
@@ -90,8 +92,8 @@ def test_a_backup_holding_a_file_that_wasnt_imported_is_a_loose_end(clean):
     ({"later": 3, "asked": 1}, "New papers, for everybody: none can be read now, 3 can't be read yet (see why they wait)"),
 ])
 def test_papers_not_read_yet_are_a_loose_end(clean, monkeypatch, papers, words):
-    for module in (setup_page, setup_checklist):  # the row here, and the Setup checklist behind the upkeep rows
-        monkeypatch.setattr(module, "new_papers", lambda *a, **k: setup_page.NewPapers(**papers))
+    for module in (setup_waiting, setup_checklist):  # the row here, and the Setup checklist behind the upkeep rows
+        monkeypatch.setattr(module, "new_papers", lambda *a, **k: setup_waiting.NewPapers(**papers))
     block = _build(clean)
     text = unescape(re.sub(r"<[^>]+>", "", str(block.upkeep[0]["text"])))
     assert (len(block.upkeep), text, block.upkeep[0]["href"], block.clear) == (1, words, "/setup/run/extract", False)
@@ -99,8 +101,8 @@ def test_papers_not_read_yet_are_a_loose_end(clean, monkeypatch, papers, words):
 
 
 def test_files_that_only_cant_be_read_are_no_loose_end(clean, monkeypatch):
-    for module in (setup_page, setup_checklist):  # the row here, and the Setup checklist behind the upkeep rows
-        monkeypatch.setattr(module, "new_papers", lambda *a, **k: setup_page.NewPapers(later=2))
+    for module in (setup_waiting, setup_checklist):  # the row here, and the Setup checklist behind the upkeep rows
+        monkeypatch.setattr(module, "new_papers", lambda *a, **k: setup_waiting.NewPapers(later=2))
     assert _build(clean).upkeep == []
 
 

@@ -7,7 +7,7 @@ import time
 
 from fastapi.testclient import TestClient
 
-from diagnoser import cli, events, rebuild, regimen, setup_page
+from diagnoser import cli, events, rebuild, regimen, setup_actions, setup_checklist
 from diagnoser.serve.app import create_app
 from diagnoser.serve.page_base import ServeState
 
@@ -112,13 +112,13 @@ def test_medications_says_how_many_names_are_not_looked_up(fx, monkeypatch):
     monkeypatch.setattr(cli, "rxnav_client", lambda: rx)
     monkeypatch.setattr(cli, "label_client", lambda: FakeLabels())
     monkeypatch.setattr(cli, "dsld_client", lambda: FakeDSLD())
-    setup_page.run_refs_action(_client(fx)[0], fx.ctx.load())
+    setup_actions.run_refs_action(_client(fx)[0], fx.ctx.load())
     assert "to look up" not in client.get("/medications?profile=pa").text
 
 
 def test_the_checklist_has_a_mappings_step_and_the_hints_name_the_birth_date(fx):
     state, client = _client(fx)
-    steps = {s.id: s for s in setup_page.build_checklist(state, fx.ctx.load()).steps}
+    steps = {s.id: s for s in setup_checklist.build_checklist(state, fx.ctx.load()).steps}
     assert [s.number for s in steps.values()] == list(range(1, 11))
     assert steps["mappings"].number == 9 and steps["mappings"].action_href == "/mappings"
     assert steps["meds_issues"].buttons[0].href == "/setup/run/refs"
@@ -134,7 +134,7 @@ def test_the_mappings_step_counts_test_names_waiting_for_a_code(fx):
                             "unit_raw": "ng/mL"}]}
     (fx.data_root / "verified" / "pa" / f"{'e' * 16}.json").write_text(json.dumps(doc), encoding="utf-8")
     rebuild.run_rebuild(fx.ctx, cfg)
-    step = {s.id: s for s in setup_page.build_checklist(state, cfg).steps}["mappings"]
+    step = {s.id: s for s in setup_checklist.build_checklist(state, cfg).steps}["mappings"]
     assert not step.done and "1 test name(s) waiting to be matched" in step.status_text
     assert step.optional and "one chart in Trends" in step.status_text
 

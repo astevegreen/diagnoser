@@ -115,12 +115,12 @@ def router(state: ServeState) -> APIRouter:
 
     def next_for_papers(cfg) -> tuple[str, str] | None:
         """(address, button) to go on with new papers after an answer on Inventory, or None when none waits."""
-        from diagnoser import inventory, setup_page
+        from diagnoser import inventory, setup_waiting
 
         try:
             inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
             owners = inventory.root_owners(cfg.data_root)
-            papers = setup_page.new_papers(cfg, inv, owners)
+            papers = setup_waiting.new_papers(cfg, inv, owners)
             if papers.unread or papers.unmapped:
                 return "/setup/run/extract", "Next: go on to your new papers"
             if inventory.unowned_folders(inv, owners):
@@ -138,9 +138,9 @@ def router(state: ServeState) -> APIRouter:
         cfg = _load(state)
         message = MESSAGES.get(msg)
         if msg == "folder_header" and cfg is not None and cfg.data_root and re.fullmatch(r"[a-z0-9]{1,16}", who):
-            from diagnoser import setup_page
+            from diagnoser import setup_add_person
 
-            said = setup_page.header_problem(cfg.data_root, who)  # read again: it may be corrected already
+            said = setup_add_person.header_problem(cfg.data_root, who)  # read again: it may be corrected already
             message = ("fail", f"Whose papers are in that folder wasn't saved. {said}") if said else MESSAGES["folder_failed"]
         model = {"mode": state.mode, "cfg": cfg, "inv": None, "picked": move}
         if cfg is not None and cfg.data_root:
@@ -186,15 +186,15 @@ def router(state: ServeState) -> APIRouter:
     @r.post("/inventory/one-persons")
     async def one_persons_folder(request: Request):
         """A folder that one person listed holds nobody else's papers: its papers aren't asked about."""
-        from diagnoser import setup_page
+        from diagnoser import setup_add_person, setup_people
 
         form = await request.form()
         cfg = _load(state)
         if cfg is None or cfg.data_root is None:
             return RedirectResponse("/inventory?msg=noconfig", status_code=303)
         try:
-            setup_page.one_persons_folder(cfg.data_root, str(form.get("root") or ""))
-        except setup_page.HeaderNotFound as exc:
+            setup_add_person.one_persons_folder(cfg.data_root, str(form.get("root") or ""))
+        except setup_people.HeaderNotFound as exc:
             return RedirectResponse(f"/inventory?msg=folder_header&who={exc.token}", status_code=303)
         except (UserError, OSError) as exc:
             state.log(exc)
@@ -228,7 +228,7 @@ def router(state: ServeState) -> APIRouter:
     @r.post("/inventory/whose-folder")
     async def whose_folder(request: Request):
         """Whose papers are in a folder that is nobody's yet. Like whose a document is, only the page records it."""
-        from diagnoser import setup_page
+        from diagnoser import setup_add_person, setup_people
 
         form = await request.form()
         cfg = _load(state)
@@ -238,8 +238,8 @@ def router(state: ServeState) -> APIRouter:
         if not people:
             return RedirectResponse("/inventory?msg=folder_unpicked#whose-folder", status_code=303)
         try:
-            setup_page.give_folder(cfg.data_root, cfg, str(form.get("root") or ""), people)
-        except setup_page.HeaderNotFound as exc:
+            setup_add_person.give_folder(cfg.data_root, cfg, str(form.get("root") or ""), people)
+        except setup_people.HeaderNotFound as exc:
             return RedirectResponse(f"/inventory?msg=folder_header&who={exc.token}#whose-folder", status_code=303)
         except (UserError, OSError) as exc:
             state.log(exc)

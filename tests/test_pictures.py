@@ -19,7 +19,7 @@ from PIL.PngImagePlugin import PngInfo
 from test_extract import _reply, no_network  # noqa: F401  (fixture)
 from test_scan import FakeEngine, ocr_words
 
-from diagnoser import brief, cli, extract, inventory, pages, pictures, review, setup_page
+from diagnoser import brief, cli, extract, inventory, pages, pictures, review, setup_papers
 from diagnoser.guard.precommit import path_reason
 from diagnoser.inventory import sha256_file
 from diagnoser.serve.app import create_app
@@ -302,7 +302,7 @@ def test_an_undecided_picture_is_listed_and_goes_nowhere(photo, monkeypatch):
         dry = extract.dry_run(photo.fx.cfg, "fake", None, **kw)
         assert dry.skipped[extract.UNDECIDED_PICTURE] == 2, kw
         assert photo.sha not in [c.sha256 for c in _run(photo, None, **kw)[1].calls]
-    _, preview = setup_page.select_extract_candidates(photo.fx.cfg)
+    _, preview = setup_papers.select_extract_candidates(photo.fx.cfg)
     assert any("not decided" in reason and n == 2 for reason, n in preview.skipped.items())
 
 

@@ -423,7 +423,7 @@ def test_auto_lookup_setting_default_and_roundtrip(fx):
 
 
 def test_auto_lookup_toggle_and_bg_trigger(fx, monkeypatch):
-    from diagnoser import gates, rebuild, rxnorm, setup_page
+    from diagnoser import gates, rebuild, rxnorm, setup_actions
 
     state, c = _real_client(fx)
     r = c.get("/medications?profile=pa")
@@ -431,7 +431,7 @@ def test_auto_lookup_toggle_and_bg_trigger(fx, monkeypatch):
     assert 'id="med-auto-lookup"' in r.text
 
     calls = []
-    monkeypatch.setattr(setup_page, "run_refs_action", lambda s, cfg, **kw: calls.append("refs") or "ok")
+    monkeypatch.setattr(setup_actions, "run_refs_action", lambda s, cfg, **kw: calls.append("refs") or "ok")
     monkeypatch.setattr(rebuild, "run_rebuild", lambda ctx, cfg: ({}, 0))
     monkeypatch.setattr(rxnorm, "pending_names", lambda root, profile=None: ["Examplestatin"])
 
@@ -472,14 +472,14 @@ def test_auto_lookup_toggle_and_bg_trigger(fx, monkeypatch):
 
 
 def test_auto_lookup_refused_in_fixtures_mode(fx, monkeypatch):
-    from diagnoser import rxnorm, setup_page
+    from diagnoser import rxnorm, setup_actions
 
     cfg = fx.ctx.load()
     cfg.auto_lookup_med_names = True
     fx.ctx.save(cfg)
 
     calls = []
-    monkeypatch.setattr(setup_page, "run_refs_action", lambda s, c: calls.append("refs") or "ok")
+    monkeypatch.setattr(setup_actions, "run_refs_action", lambda s, c: calls.append("refs") or "ok")
     monkeypatch.setattr(rxnorm, "pending_names", lambda root, profile=None: ["Examplestatin"])
 
     state = ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")
@@ -691,7 +691,7 @@ def test_the_auto_lookup_says_which_names_go_where(fx):
 
 @pytest.mark.parametrize("where", ["gate", "names", "lookup", "rebuild"])
 def test_an_auto_lookup_that_is_refused_says_why_on_the_next_page(fx, monkeypatch, where):
-    from diagnoser import gates, rebuild, rxnorm, setup_page
+    from diagnoser import gates, rebuild, rxnorm, setup_actions
     from diagnoser.errors import UserError
 
     state, c = _real_client(fx)
@@ -701,12 +701,12 @@ def test_an_auto_lookup_that_is_refused_says_why_on_the_next_page(fx, monkeypatc
         raise (gates.GateRefused if where == "gate" else UserError)("a made-up reason")
 
     monkeypatch.setattr(rxnorm, "pending_names", lambda root, profile=None: ["Examplestatin"])
-    monkeypatch.setattr(setup_page, "run_refs_action", lambda s, cfg, **kw: "ok")
+    monkeypatch.setattr(setup_actions, "run_refs_action", lambda s, cfg, **kw: "ok")
     monkeypatch.setattr(rebuild, "run_rebuild", lambda ctx, cfg: ({}, 0))
     if where == "gate":
         monkeypatch.setattr(gates, "check_encryption", refuse)
     else:
-        owner, name = {"names": (rxnorm, "pending_names"), "lookup": (setup_page, "run_refs_action"),
+        owner, name = {"names": (rxnorm, "pending_names"), "lookup": (setup_actions, "run_refs_action"),
                        "rebuild": (rebuild, "run_rebuild")}[where]
         monkeypatch.setattr(owner, name, refuse)
 
@@ -741,7 +741,7 @@ def test_an_auto_lookup_with_no_internet_says_so(fx, monkeypatch):
 @pytest.mark.parametrize(("where", "reason"), [("names", "a file couldn't be read"), ("lookup", "something went wrong"),
                                                ("rebuild", "something went wrong")])
 def test_an_auto_lookup_that_breaks_says_so_without_the_error_text(fx, monkeypatch, where, reason):
-    from diagnoser import rebuild, rxnorm, setup_page
+    from diagnoser import rebuild, rxnorm, setup_actions
 
     state, c = _real_client(fx)
     c.post("/medications/pa/auto-lookup", data={"auto_lookup_names": "on"}, headers=POST)
@@ -750,9 +750,9 @@ def test_an_auto_lookup_that_breaks_says_so_without_the_error_text(fx, monkeypat
         raise (OSError if where == "names" else RuntimeError)("made-up path text")
 
     monkeypatch.setattr(rxnorm, "pending_names", lambda root, profile=None: ["Examplestatin"])
-    monkeypatch.setattr(setup_page, "run_refs_action", lambda s, cfg, **kw: "ok")
+    monkeypatch.setattr(setup_actions, "run_refs_action", lambda s, cfg, **kw: "ok")
     monkeypatch.setattr(rebuild, "run_rebuild", lambda ctx, cfg: ({}, 0))
-    owner, name = {"names": (rxnorm, "pending_names"), "lookup": (setup_page, "run_refs_action"), "rebuild": (rebuild, "run_rebuild")}[where]
+    owner, name = {"names": (rxnorm, "pending_names"), "lookup": (setup_actions, "run_refs_action"), "rebuild": (rebuild, "run_rebuild")}[where]
     monkeypatch.setattr(owner, name, broken)
 
     r = _add(c, name="Examplestatin")

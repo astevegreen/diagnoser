@@ -102,7 +102,7 @@ def router(state: ServeState) -> APIRouter:
 
     @r.get("/review/{profile}/{doc_id}")
     async def review_doc(request: Request, profile: str, doc_id: str, msg: str = "", undo: str = "", ruled: str = "", marks: str = "", charts: str = "", view: str = ""):
-        from diagnoser import review, setup_page
+        from diagnoser import review, setup_reading
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
@@ -119,7 +119,7 @@ def router(state: ServeState) -> APIRouter:
             rebuild_notice=state.pop_rebuild_notice(),
             error=None,
             lock=lock,
-            reextract=setup_page.reextract_state(cfg.data_root, profile, doc_id),
+            reextract=setup_reading.reextract_state(cfg.data_root, profile, doc_id),
             nav=build_nav_context(state, request, cfg, profile),
             undo=_undo_doc(undo) if msg in _UNDOABLE else "",
             ruled=_undo_doc(ruled),
@@ -245,7 +245,7 @@ def router(state: ServeState) -> APIRouter:
 
     @r.post("/review/{profile}/{doc_id}/reextract")
     async def review_reextract(profile: str, doc_id: str, request: Request):
-        from diagnoser import review, setup_page
+        from diagnoser import review, setup_reading
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
@@ -255,7 +255,7 @@ def router(state: ServeState) -> APIRouter:
             error, status = "Another task is already running. Wait a moment and try again.", 409
         else:
             try:
-                setup_page.run_reextract_action(state, cfg, profile, doc_id)
+                setup_reading.run_reextract_action(state, cfg, profile, doc_id)
             except GateRefused as exc:
                 error, status = str(exc), 403
             except UserError as exc:

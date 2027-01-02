@@ -20,7 +20,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from diagnoser import backup, cli, page_restore, setup_page
+from diagnoser import backup, cli, page_restore, setup_actions, setup_fixes, setup_waiting
 from diagnoser.config import ConfigError, Context
 from diagnoser.doctor import drive_mode
 from diagnoser.errors import GateRefused, UserError
@@ -85,7 +85,7 @@ def backup_router(state, render, load) -> APIRouter:
         return {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
 
     def _said(cfg, exc: Exception) -> str:
-        return setup_page.redact_message(state.ctx, cfg, page_restore.plain(exc) if isinstance(exc, UserError) else str(exc))
+        return setup_fixes.redact_message(state.ctx, cfg, page_restore.plain(exc) if isinstance(exc, UserError) else str(exc))
 
     def no_config():
         return RedirectResponse("/setup?msg=noconfig", status_code=303)
@@ -327,7 +327,7 @@ def backup_router(state, render, load) -> APIRouter:
     def _refresh() -> str:
         """Update the database, so the page never shows the old records beside the restored ones."""
         try:
-            return setup_page.run_rebuild_action(state, state.ctx.require())
+            return setup_actions.run_rebuild_action(state, state.ctx.require())
         except Exception as exc:
             if not isinstance(exc, (UserError, GateRefused)):
                 state.log(exc)
@@ -420,7 +420,7 @@ def _new_folder(folder: Path) -> Path:
 
 def _named(ctx: Context, folders: list[Path]) -> str:
     """Folders as the owner finds them in File Explorer."""
-    return ", ".join(f'"{setup_page.folder_words(ctx, p)}"' for p in folders)
+    return ", ".join(f'"{setup_waiting.folder_words(ctx, p)}"' for p in folders)
 
 
 def _inside(counts: dict, tokens: list[str]) -> str:

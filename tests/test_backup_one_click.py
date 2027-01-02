@@ -10,7 +10,7 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import backup, setup_page
+from diagnoser import backup, setup_actions, setup_fixes
 from diagnoser.config import MachineConfig
 from diagnoser.serve.app import create_app
 from diagnoser.serve.page_base import ServeState
@@ -87,15 +87,15 @@ def test_a_typed_folder_wins_over_the_remembered_one(fx, tmp_path):
     cfg = fx.ctx.load()
     cfg.backup_recipients = ["age1example"]
     cfg.backup_destination = old
-    assert setup_page.validate_backup_dest(fx.ctx, cfg, str(new)) == new
-    assert setup_page.validate_backup_dest(fx.ctx, cfg, "  ") == old
+    assert setup_actions.validate_backup_dest(fx.ctx, cfg, str(new)) == new
+    assert setup_actions.validate_backup_dest(fx.ctx, cfg, "  ") == old
 
 
 def test_the_remembered_folder_is_redacted_from_messages(fx, tmp_path):
     cfg = fx.ctx.load()
     cfg.backup_destination = tmp_path / "PrivateMount"
     assert fx.ctx.path_labels(cfg)[str(tmp_path / "PrivateMount")] == "backup destination"
-    out = setup_page.redact_message(fx.ctx, cfg, f"wrote {tmp_path / 'PrivateMount'}")
+    out = setup_fixes.redact_message(fx.ctx, cfg, f"wrote {tmp_path / 'PrivateMount'}")
     assert "PrivateMount" not in out
 
 
@@ -131,7 +131,7 @@ def test_a_folder_a_backup_would_refuse_is_not_saved(keyed, tmp_path):
 def test_the_check_button_is_a_plain_post_not_a_backup_task():
     from pathlib import Path
 
-    js = (Path(setup_page.__file__).parent / "serve" / "static" / "enhance.js").read_text(encoding="utf-8")
+    js = (Path(setup_actions.__file__).parent / "serve" / "static" / "enhance.js").read_text(encoding="utf-8")
     assert js.index('event.submitter.hasAttribute("formaction")') < js.index("handleAsyncTaskForm(form);")
 
 

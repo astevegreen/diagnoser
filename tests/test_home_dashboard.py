@@ -739,7 +739,7 @@ def test_zero_profile_home_shows_calm_welcome_card(fx):
 
 
 def test_agent_data_not_used_settles_ui_but_keeps_cli_gate_blocked(fx):
-    from diagnoser import gates, setup_page
+    from diagnoser import gates, setup_checklist
     from diagnoser.errors import GateRefused
 
     state, c = _client(fx)
@@ -765,7 +765,7 @@ def test_agent_data_not_used_settles_ui_but_keeps_cli_gate_blocked(fx):
     assert '<details id="machine-status" class="machine-status">' in r_after.text
     assert "You said that you don't use Claude or Antigravity on this computer" in r_after.text
 
-    summary = setup_page.build_checklist(state, saved)
+    summary = setup_checklist.build_checklist(state, saved)
     agent_step = next(s for s in summary.steps if s.id == "agent_settings")
     assert agent_step.done is True
     assert agent_step.optional is True
@@ -789,7 +789,7 @@ def test_agent_data_not_used_settles_ui_but_keeps_cli_gate_blocked(fx):
 
 
 def test_home_scan_papers_redirects_and_preserves_setup_notice(fx, bitlocker, monkeypatch):
-    from diagnoser import setup_page
+    from diagnoser import setup_papers, setup_waiting
 
     state, c = _client(fx)
     r_home = c.get("/")
@@ -803,12 +803,12 @@ def test_home_scan_papers_redirects_and_preserves_setup_notice(fx, bitlocker, mo
 
     # 2. When caught up (no ready files, no waiting authors, no pending profiles), sets home_notice only
     state.set_setup_notice("ok", "setup sentinel")
-    orig_preview = setup_page.preview_extract
-    orig_waiting = setup_page.waiting_for_owner
+    orig_preview = setup_papers.preview_extract
+    orig_waiting = setup_waiting.waiting_for_owner
     orig_needs = inventory.needs_profile
     try:
-        setup_page.preview_extract = lambda cfg: setup_page.ExtractPreview()
-        setup_page.waiting_for_owner = lambda root, inv: 0
+        setup_papers.preview_extract = lambda cfg: setup_papers.ExtractPreview()
+        setup_waiting.waiting_for_owner = lambda root, inv: 0
         inventory.needs_profile = lambda inv, owners: []
         assert c.post("/home/scan-papers", headers=POST).headers["location"] == "/inventory#pictures"  # the fixtures' photo
         monkeypatch.setattr(inventory, "undecided_pictures", lambda inv: [])
@@ -816,8 +816,8 @@ def test_home_scan_papers_redirects_and_preserves_setup_notice(fx, bitlocker, mo
         assert r_none.status_code == 303
         assert r_none.headers["location"] == "/"
     finally:
-        setup_page.preview_extract = orig_preview
-        setup_page.waiting_for_owner = orig_waiting
+        setup_papers.preview_extract = orig_preview
+        setup_waiting.waiting_for_owner = orig_waiting
         inventory.needs_profile = orig_needs
 
     assert "No new papers were found." in c.get("/").text
@@ -836,11 +836,11 @@ def test_home_scan_papers_redirects_and_preserves_setup_notice(fx, bitlocker, mo
 
 @pytest.mark.parametrize("after_the_scan", ["preview_extract", "waiting_for_owner"])
 def test_a_fault_after_the_scan_is_a_notice_on_home_not_a_500(fx, monkeypatch, after_the_scan):
-    from diagnoser import setup_checklist, setup_page
+    from diagnoser import setup_actions, setup_checklist, setup_papers, setup_waiting
 
     state, c = _client(fx)
-    monkeypatch.setattr(setup_page, "run_inventory_action", lambda state, cfg: "counted")
-    monkeypatch.setattr(setup_page, after_the_scan, _cant_read)
+    monkeypatch.setattr(setup_actions, "run_inventory_action", lambda state, cfg: "counted")
+    monkeypatch.setattr({"preview_extract": setup_papers, "waiting_for_owner": setup_waiting}[after_the_scan], after_the_scan, _cant_read)
     if after_the_scan == "waiting_for_owner":  # Home's checklist asks it too
         monkeypatch.setattr(setup_checklist, after_the_scan, _cant_read)
     r = c.post("/home/scan-papers", headers=POST)

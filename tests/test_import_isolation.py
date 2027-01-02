@@ -6,7 +6,7 @@ import pytest
 
 from test_live_progress_and_extract_controls import _make_client
 
-from diagnoser import backup, cli, fhir, garmin, genome, phone, setup_page, wearables
+from diagnoser import backup, cli, fhir, garmin, genome, phone, setup_actions, wearables
 
 
 def _record(monkeypatch, calls):
@@ -26,7 +26,7 @@ def test_the_page_and_the_cli_run_the_same_importers_in_the_same_order(fx, monke
     cli.run_imports(fx.ctx, fx.ctx.load(), lambda *a, **k: None)
     cli_calls, calls[:] = list(calls), []
     state, _ = _make_client(fx, mode="real")
-    setup_page.run_import_action(state, fx.ctx.load())
+    setup_actions.run_import_action(state, fx.ctx.load())
     assert calls == cli_calls
     assert set(calls) == {s.key for s in cli.importers()} == {"garmin", "wearables", "fhir", "genome", "phone"}
 
@@ -36,7 +36,7 @@ def test_the_page_imports_a_wearable_file(fx, monkeypatch):
     real = wearables.run_import
     monkeypatch.setattr(wearables, "run_import", lambda *a, **k: seen.append(1) or real(*a, **k))
     state, _ = _make_client(fx, mode="real")
-    msg = setup_page.run_import_action(state, fx.ctx.load())
+    msg = setup_actions.run_import_action(state, fx.ctx.load())
     assert seen and "wearable file(s)" in msg
 
 
@@ -50,7 +50,7 @@ def test_a_moved_file_that_fails_is_reported_and_the_other_importers_still_run(f
     calls: list[str] = []
     _record(monkeypatch, calls)
     state, _ = _make_client(fx, mode="real")
-    msg = setup_page.run_import_action(state, fx.ctx.load())
+    msg = setup_actions.run_import_action(state, fx.ctx.load())
     assert calls == ["garmin", "wearables", "fhir", "genome", "phone"]
     assert "0 Garmin export(s)" in msg and "Garmin export(s) could not be imported" in msg
     assert "private" not in msg
@@ -73,7 +73,7 @@ def test_an_importer_that_raises_is_collected_and_the_cli_exits_non_zero(fx, mon
     assert not any("private" in s for s in said)
 
     state, _ = _make_client(fx, mode="real")
-    msg = setup_page.run_import_action(state, fx.ctx.load())
+    msg = setup_actions.run_import_action(state, fx.ctx.load())
     assert "FHIR bundle(s) importer stopped (OSError)" in msg and "private" not in msg
 
 
@@ -119,7 +119,7 @@ def test_a_refusal_runs_the_rest_writes_the_log_and_prints_no_counts(fx, monkeyp
 
     state, _ = _make_client(fx, mode="real")
     with pytest.raises(UserError):
-        setup_page.run_import_action(state, fx.ctx.load())
+        setup_actions.run_import_action(state, fx.ctx.load())
     assert len(set(fx.ctx.logs_dir.iterdir()) - before) == 2
 
 

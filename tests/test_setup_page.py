@@ -15,7 +15,10 @@ from fastapi.testclient import TestClient
 from conftest import drawn
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
-from diagnoser import evidence, inventory, issues, keystore, medications, rebuild, review, scrub, setup_checklist, setup_page
+from diagnoser import (
+    evidence, inventory, issues, keystore, medications, rebuild, review, scrub, setup_checklist, setup_page,
+    setup_people,
+)
 from diagnoser.errors import UserError
 from diagnoser.serve.app import create_app
 from diagnoser.serve.page_base import _enhance_integrity, SCRIPT_CSP, ServeState
@@ -73,18 +76,18 @@ def test_profile_step_is_not_done_while_a_birth_date_is_blank(fx, fake_keyring):
     def by_id(s):
         return {step.id: step for step in s.steps}
 
-    s0 = setup_page.build_checklist(state, fx.ctx.load())
+    s0 = setup_checklist.build_checklist(state, fx.ctx.load())
     assert not by_id(s0)["profiles"].done
     assert "pa" in by_id(s0)["profiles"].status_text and "pb" in by_id(s0)["profiles"].status_text
     assert "hidden from AI tools" in by_id(s0)["profiles"].status_text
 
     set_birth_dates(root, "pa")
-    s1 = setup_page.build_checklist(state, fx.ctx.load())
+    s1 = setup_checklist.build_checklist(state, fx.ctx.load())
     assert not by_id(s1)["profiles"].done
     assert "pb" in by_id(s1)["profiles"].status_text and "pa" not in by_id(s1)["profiles"].status_text
 
     set_birth_dates(root, "pb")
-    s2 = setup_page.build_checklist(state, fx.ctx.load())
+    s2 = setup_checklist.build_checklist(state, fx.ctx.load())
     assert by_id(s2)["profiles"].done
 
 
@@ -165,7 +168,7 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
         fx.ctx.cache_db.unlink()
 
     state, client = _make_client(fx, mode="real")
-    s0 = setup_page.build_checklist(state, fx.ctx.load())
+    s0 = setup_checklist.build_checklist(state, fx.ctx.load())
     def by_id(s):
         return {step.id: step for step in s.steps}
 
@@ -183,14 +186,14 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     for tok, name in (("pa", "Synth Alpha"), ("pb", "Synth Beta")):
         r = client.post("/setup/identities", data={"profile": tok, "names": name, "list_hash": _list_hash(client, tok)}, headers=POST)
         assert r.status_code == 303
-    s1 = setup_page.build_checklist(state, fx.ctx.load())
+    s1 = setup_checklist.build_checklist(state, fx.ctx.load())
     assert by_id(s1)["identities"].done
     assert s1.next_step is not None and s1.next_step.id == "gemini_key"
 
     # Complete step 3: Gemini key
     r = client.post("/setup/gemini-key", data={"gemini_key": FAKE_KEY}, headers=POST)
     assert r.status_code == 303
-    s2 = setup_page.build_checklist(state, fx.ctx.load())
+    s2 = setup_checklist.build_checklist(state, fx.ctx.load())
     assert by_id(s2)["gemini_key"].done
     assert s2.next_step is not None and s2.next_step.id == "agent_settings"
 
@@ -201,7 +204,7 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
         headers=POST,
     )
     assert r.status_code == 303
-    s3 = setup_page.build_checklist(state, fx.ctx.load())
+    s3 = setup_checklist.build_checklist(state, fx.ctx.load())
     assert by_id(s3)["agent_settings"].done
     assert s3.next_step is not None and s3.next_step.id == "inventory"
 
@@ -214,7 +217,7 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     pending = inventory.needs_profile(inv, owners)
     if pending:
         inventory.assign_profiles(root, {e.doc_id: "pa" for e in pending})
-    s4 = setup_page.build_checklist(state, cfg)
+    s4 = setup_checklist.build_checklist(state, cfg)
     assert by_id(s4)["inventory"].done
 
     # Complete step 7: verified document with no staged queue
@@ -234,14 +237,14 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
         encoding="utf-8",
     )
     assert not review.queue(root)
-    s5 = setup_page.build_checklist(state, cfg)
+    s5 = setup_checklist.build_checklist(state, cfg)
     assert by_id(s5)["extract_review"].done
 
     # Records waiting for review don't hold Setup on step 7: the next step moves on, and Review is the first button
     first, second = vdir / "1111111111111111.json", vdir / "2222222222222222.json"
     second.write_text(first.read_text(encoding="utf-8").replace("1111111111111111", "2222222222222222"), encoding="utf-8")
     review.reopen(root, "pa", "2222222222222222", cfg.machine_id)
-    waiting = setup_page.build_checklist(state, cfg)
+    waiting = setup_checklist.build_checklist(state, cfg)
     step = by_id(waiting)["extract_review"]
     assert not step.done and [b.label for b in step.buttons] == ["Review records", "Read new papers"]
     assert waiting.next_step is not None and waiting.next_step.id == "import_rebuild"
@@ -249,14 +252,14 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     drop = root / "inbox" / "waiting.zip"
     drop.parent.mkdir(parents=True, exist_ok=True)
     drop.write_bytes(b"synthetic")
-    assert setup_page.build_checklist(state, cfg).next_step.buttons[0].label == "Import inbox & Garmin"
+    assert setup_checklist.build_checklist(state, cfg).next_step.buttons[0].label == "Import inbox & Garmin"
     drop.unlink()
     page = client.get("/setup").text
     assert "/setup/run/rebuild" in page[page.index('id="update-database"'):page.index('class="setup-steps-details"')]
     # With nothing verified yet, reviewing one record does come first
     held = first.read_text(encoding="utf-8")
     first.unlink()
-    none_verified = setup_page.build_checklist(state, cfg).next_step
+    none_verified = setup_checklist.build_checklist(state, cfg).next_step
     assert none_verified.id == "extract_review" and "Verify at least one, or dismiss them all" in none_verified.status_text
     # Every record dismissed, none verified: that review is finished too
     staged = review.staging_path(root, "pa", "2222222222222222")
@@ -264,7 +267,7 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     second_text = second.read_text(encoding="utf-8")
     second.unlink()
     staged.write_text(json.dumps({**json.loads(staged_text), "status": "skipped"}), encoding="utf-8")
-    aside = by_id(setup_page.build_checklist(state, cfg))["extract_review"]
+    aside = by_id(setup_checklist.build_checklist(state, cfg))["extract_review"]
     assert aside.done and "1 dismissed" in aside.status_text
     staged.write_text(staged_text, encoding="utf-8")
     second.write_text(second_text, encoding="utf-8")
@@ -276,20 +279,20 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
         medications.act(root, "pa", {"action": "confirm", "items": []}, cfg.machine_id, cache_db=fx.ctx.cache_db)
         issues.act(root, "pa", {"action": "create", "title": "Elbow ache"}, cfg.machine_id)
         rebuild.run_rebuild(fx.ctx, cfg)
-        assert setup_page.build_checklist(state, cfg).next_step.id == "extract_review"
+        assert setup_checklist.build_checklist(state, cfg).next_step.id == "extract_review"
     review.staging_path(root, "pa", "2222222222222222").unlink()
 
     # Complete step 8: rebuild cache (with empty inbox)
     rebuild.run_rebuild(fx.ctx, cfg)
-    s6 = setup_page.build_checklist(state, cfg)
+    s6 = setup_checklist.build_checklist(state, cfg)
     assert by_id(s6)["import_rebuild"].done
 
     # A new event the cache lacks makes the step "to do" again, until the next rebuild
     issues.act(root, "pa", {"action": "create", "title": "Stale check"}, cfg.machine_id)
-    stale = by_id(setup_page.build_checklist(state, cfg))["import_rebuild"]
+    stale = by_id(setup_checklist.build_checklist(state, cfg))["import_rebuild"]
     assert not stale.done and "behind" in stale.status_text
     rebuild.run_rebuild(fx.ctx, cfg)
-    assert by_id(setup_page.build_checklist(state, cfg))["import_rebuild"].done
+    assert by_id(setup_checklist.build_checklist(state, cfg))["import_rebuild"].done
 
     # So does a birth date or sex changed after the rebuild
     from dx_scenario import change_person
@@ -297,10 +300,10 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     toml = root / "private" / "profiles.toml"
     before = toml.read_text(encoding="utf-8")
     change_person(fx, "birth_year", "1950")
-    stale = by_id(setup_page.build_checklist(state, cfg))["import_rebuild"]
+    stale = by_id(setup_checklist.build_checklist(state, cfg))["import_rebuild"]
     assert not stale.done and "behind" in stale.status_text
     toml.write_text(before, encoding="utf-8")
-    assert by_id(setup_page.build_checklist(state, cfg))["import_rebuild"].done
+    assert by_id(setup_checklist.build_checklist(state, cfg))["import_rebuild"].done
 
     # A check that itself fails stays "to do", with its own wording
     def boom(*a, **k):
@@ -308,14 +311,14 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(evidence, "check_current", boom)
-        broken = by_id(setup_page.build_checklist(state, cfg))["import_rebuild"]
+        broken = by_id(setup_checklist.build_checklist(state, cfg))["import_rebuild"]
     assert not broken.done and "couldn't be checked" in broken.status_text and "behind" not in broken.status_text
 
     # Complete step 9: confirm medications + add an issue
     medications.act(root, "pa", {"action": "confirm", "items": []}, cfg.machine_id, cache_db=fx.ctx.cache_db)
     issues.act(root, "pa", {"action": "create", "title": "Knee ache"}, cfg.machine_id)
     rebuild.run_rebuild(fx.ctx, cfg)
-    s7 = setup_page.build_checklist(state, cfg)
+    s7 = setup_checklist.build_checklist(state, cfg)
     assert by_id(s7)["meds_issues"].done
     assert not s7.incomplete
     assert s7.done_count == s7.total_count
@@ -581,7 +584,7 @@ def test_checklist_optional_key_for_csv_only_and_unmatched_csv_step(fx, fake_key
     (root / "inbox" / "unmatched.csv").write_text("Test,Result,Date\nTSH,2.1,2026-01-01\n", encoding="utf-8")
 
     state, _ = _make_client(fx, mode="real")
-    s = setup_page.build_checklist(state, fx.ctx.load())
+    s = setup_checklist.build_checklist(state, fx.ctx.load())
     by_id = {step.id: step for step in s.steps}
 
     assert by_id["gemini_key"].done is True
@@ -676,7 +679,7 @@ def test_privacy_list_save_asks_before_emptying_a_saved_field(fx, fake_keyring):
     assert areas["names"] == "Synth Typed" and areas["emails"] == ""
     assert f'name="list_hash" value="{stale}"' in r.text
     assert 'name="confirm_empty" value="emails"' in r.text
-    label = {key: text for key, text, _ in setup_page.IDENTITY_FIELD_META}["emails"]
+    label = {key: text for key, text, _ in setup_people.IDENTITY_FIELD_META}["emails"]
     assert f"{label} (1 saved entry)" in r.text
 
     # A confirmation that doesn't cover every emptied field asks again.

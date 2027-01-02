@@ -383,16 +383,16 @@ def test_a_table_left_because_a_mapping_cant_be_read_isnt_called_a_lab_table(key
 
 
 def test_a_part_of_the_import_that_stopped_is_never_a_complete_backup(keyed, tmp_path, monkeypatch):
-    from diagnoser import phone, setup_page
+    from diagnoser import phone, setup_actions
 
     fx, cfg, _ = keyed
-    assert _left(fx, cfg, tmp_path / "usb") == {} and setup_page.backup_level(fx.ctx) == "ok"
+    assert _left(fx, cfg, tmp_path / "usb") == {} and setup_actions.backup_level(fx.ctx) == "ok"
 
     def boom(*a, **k):
         raise RuntimeError("x")
 
     monkeypatch.setattr(phone, "run_import", boom)
-    assert _left(fx, cfg, tmp_path / "usb") == {} and setup_page.backup_level(fx.ctx) == "warn"
+    assert _left(fx, cfg, tmp_path / "usb") == {} and setup_actions.backup_level(fx.ctx) == "warn"
     _drop_phone(fx, "r-b01")
     assert "stopped" in _left(fx, cfg, tmp_path / "usb")["phone/r-b01.json"]
 

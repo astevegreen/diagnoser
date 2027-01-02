@@ -8,7 +8,7 @@ import pymupdf
 import pytest
 
 from conftest import pressed
-from diagnoser import cli, extract, fixtures, inventory, sending, setup_page, textdoc, transcribe
+from diagnoser import cli, extract, fixtures, inventory, sending, setup_add_person, setup_reading, textdoc, transcribe
 from diagnoser.inventory import sha256_file
 from test_add_new_papers import POST as PAPERS
 from test_add_new_papers import _client, _only, _scan
@@ -67,8 +67,8 @@ def photo(home, monkeypatch):  # noqa: F811
 
 def _press(home):  # noqa: F811
     shown = pressed(home.client())
-    with contextlib.suppress(setup_page.NotAllRead):  # the page says that nothing was read, where a change stopped it
-        _action(home, shown=setup_page.parse_shown(shown["shown_pages"], shown["shown_second_model"], shown["shown_files"]))
+    with contextlib.suppress(setup_reading.NotAllRead):  # the page says that nothing was read, where a change stopped it
+        _action(home, shown=setup_reading.parse_shown(shown["shown_pages"], shown["shown_second_model"], shown["shown_files"]))
 
 
 def _terminal(home):  # noqa: F811
@@ -298,7 +298,7 @@ def test_a_folder_that_is_nobodys_is_given_to_someone_on_the_page(fx, people):
 def test_a_folder_is_added_to_a_list_over_several_lines_or_to_none(fx, written):
     path = fx.data_root / "private" / "profiles.toml"
     path.write_text(f'# kept\n[profiles.pa]\ndisplay_name = "A"\n{written}emails = ["a@example.org"]\n\n[profiles.pb]\ndisplay_name = "B"\n', encoding="utf-8")
-    setup_page.give_folder(fx.data_root, fx.cfg, "pb1", ["pa"])
+    setup_add_person.give_folder(fx.data_root, fx.cfg, "pb1", ["pa"])
     text = path.read_text(encoding="utf-8")
     # Nobody but "pa" was ticked for pb1. Whose papers the other two hold was never said, and "pb" has no folder.
     assert inventory.root_owners(fx.data_root) == ({"pa1": ["pa", "pb"], "x[1]": ["pa", "pb"]} if written else {}) | {"pb1": ["pa"]}

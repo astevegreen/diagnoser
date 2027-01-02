@@ -223,7 +223,7 @@ def test_setup_s_extract_page_warns_and_the_owner_can_clear_it(fx, monkeypatch):
 
 
 def test_a_staged_new_copy_is_listed_too(fx):
-    from diagnoser import setup_page
+    from diagnoser import setup_waiting
 
     _scan(fx)
     old = _old_id(fx)
@@ -231,10 +231,10 @@ def test_a_staged_new_copy_is_listed_too(fx):
     _resave(fx)
     new = _only_new(_scan(fx), old).doc_id
     _read(fx, "pa", new, verified=False)
-    (row,) = setup_page.new_copy_rows(fx.cfg)["flagged"]
+    (row,) = setup_waiting.new_copy_rows(fx.cfg)["flagged"]
     assert row["doc_id"] == new and row["where"] == "Waiting in Review"
     _read(fx, "pa", new)  # verified: the owner has decided
-    assert setup_page.new_copy_rows(fx.cfg)["flagged"] == []
+    assert setup_waiting.new_copy_rows(fx.cfg)["flagged"] == []
 
 
 def test_a_monthly_export_kept_apart_is_not_flagged_again_until_undone(fx):

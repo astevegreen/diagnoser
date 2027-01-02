@@ -10,7 +10,9 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import cli, extract, fhir, garmin, inventory, issues, keystore, medications, phone, rebuild, setup_page
+from diagnoser import (
+    cli, extract, fhir, garmin, inventory, issues, keystore, medications, phone, rebuild, setup_actions, setup_fixes,
+)
 from diagnoser.errors import GateRefused
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve.app import create_app
@@ -326,7 +328,7 @@ def test_recoverable_errors_render_plain_english_and_direct_fix_buttons(fx, fake
 
     # 2. Unconfirmed agent settings -> FixAction to /#agent-data
     monkeypatch.setattr(
-        setup_page,
+        setup_actions,
         "run_inventory_action",
         lambda *a, **kw: (_ for _ in ()).throw(
             GateRefused(
@@ -359,17 +361,17 @@ def test_recoverable_errors_render_plain_english_and_direct_fix_buttons(fx, fake
     assert _open_sections(r_bkey.text)["backup"] is True
 
     # 5. Unmapped CSV & unassigned profile helpers map directly to /sources and /inventory#assign
-    plain_csv, fixes_csv = setup_page.explain_error(fx.ctx, cfg, "no matching source mapping")
+    plain_csv, fixes_csv = setup_fixes.explain_error(fx.ctx, cfg, "no matching source mapping")
     assert "column mapping" in plain_csv.lower()
     assert any(f.href == "/sources" for f in fixes_csv)
 
-    plain_assign, fixes_assign = setup_page.explain_error(fx.ctx, cfg, "no profile yet; assign it on the page")
+    plain_assign, fixes_assign = setup_fixes.explain_error(fx.ctx, cfg, "no profile yet; assign it on the page")
     assert "Inventory" in plain_assign
     assert any(f.href == "/inventory#assign" for f in fixes_assign)
 
     # 6. Unexpected 500 error keeps "newest error file", redacts details, and offers Back to Setup fix button
     monkeypatch.setattr(
-        setup_page,
+        setup_actions,
         "run_rebuild_action",
         lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom with secret")),
     )
@@ -460,8 +462,8 @@ def test_fixtures_mode_smoke_setup_help_and_extract(tmp_path):
 
 
 def test_static_key_saved_confirmation_does_not_show_add_key_fix_button(fx, fake_keyring):
-    assert setup_page.suggest_notice_fixes("AI reader key saved in your Windows password vault.") == []
-    assert setup_page.suggest_notice_fixes("AI reader key saved for this demo session only. Your real Windows password vault was not touched.") == []
+    assert setup_fixes.suggest_notice_fixes("AI reader key saved in your Windows password vault.") == []
+    assert setup_fixes.suggest_notice_fixes("AI reader key saved for this demo session only. Your real Windows password vault was not touched.") == []
 
     _, client = _make_client(fx, mode="real")
     for msg_code in ("gemini_key_saved", "gemini_key_demo"):

@@ -11,7 +11,7 @@ from datetime import date
 import pytest
 from starlette.testclient import TestClient
 
-from diagnoser import date_order, extract, inventory, records, review, rowkey, setup_page, trust
+from diagnoser import date_order, extract, inventory, records, review, rowkey, setup_people, trust
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.date_order import DAY_FIRST, MONTH_FIRST, Decision, decide, evidence
 from diagnoser.dates import read_event_date, read_printed_date
@@ -606,18 +606,18 @@ def test_a_changed_setting_works_out_only_the_waiting_documents_again(reports):
     review.save_draft(reports.root, "pa", drafted, reports.form(drafted))
     kept = reports.staged(drafted)
     form = {"display_name": "Person", "date_order": DAY_FIRST}
-    setup_page.save_profile(reports.root, "pa", form)
+    setup_people.save_profile(reports.root, "pa", form)
     assert _day(reports.staged(waiting)["record"]) == MARCH and reports.staged(waiting)["date_order"]["hold"] is False
     assert reports.staged(drafted) == kept and reports.verified(done["doc_id"]) == done
     text = (reports.root / "private" / "profiles.toml").read_text(encoding="utf-8")
     assert 'date_order = "day_first"' in text
-    setup_page.save_profile(reports.root, "pa", {"display_name": "Person"})  # a form without the field leaves it
+    setup_people.save_profile(reports.root, "pa", {"display_name": "Person"})  # a form without the field leaves it
     assert 'date_order = "day_first"' in (reports.root / "private" / "profiles.toml").read_text(encoding="utf-8")
-    setup_page.save_profile(reports.root, "pa", form | {"date_order": ""})
+    setup_people.save_profile(reports.root, "pa", form | {"date_order": ""})
     assert "date_order" not in (reports.root / "private" / "profiles.toml").read_text(encoding="utf-8")
     assert _day(reports.staged(waiting)["record"]) == MAY
     with pytest.raises(UserError):
-        setup_page.save_profile(reports.root, "pa", form | {"date_order": "sideways"})
+        setup_people.save_profile(reports.root, "pa", form | {"date_order": "sideways"})
 
 
 def test_a_correction_can_switch_the_order_and_keeps_every_row(reports):

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from diagnoser import allergy_log, brief, events, extract, inventory, not_mine, sending, sent_papers, setup_page, transcribe
+from diagnoser import allergy_log, brief, cli, events, extract, inventory, not_mine, sending, sent_papers, transcribe
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve import sent
@@ -357,7 +357,7 @@ def test_the_red_box_says_whether_papers_went_with_a_link(home, monkeypatch, url
             raise FAULTS[fault]
         return extract.ExtractReport(to_read=1, unanswered={"network": 1})
     sending.set_authors(home.root, {home.note: "provider"})
-    monkeypatch.setattr(setup_page.cli, "make_transcriber", lambda *a, **k: home.fake)
+    monkeypatch.setattr(cli, "make_transcriber", lambda *a, **k: home.fake)
     monkeypatch.setattr(extract, "run_extract", failing)
     text, links, task = ends(home, url)
     if goes:

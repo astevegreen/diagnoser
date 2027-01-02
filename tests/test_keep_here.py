@@ -6,7 +6,9 @@ from html import unescape
 
 import pytest
 
-from diagnoser import cli, extract, fixtures, inventory, keystore, sending, setup_page, textdoc, transcribe
+from diagnoser import (
+    cli, extract, fixtures, inventory, keystore, sending, setup_papers, setup_waiting, textdoc, transcribe,
+)
 from diagnoser.errors import UserError
 from test_long_texts import chat, parts, rescan, save
 from test_new_copy_warning import _resave
@@ -42,8 +44,8 @@ def test_a_kept_paper_is_read_here_whoever_wrote_it(home, author, which):
     if author:
         sending.set_authors(home.root, {doc_id: author})
     assert keep(home, doc_id) == 1 and keep(home, doc_id) == 0
-    ids, _ = setup_page.select_extract_candidates(home.fx.cfg, batch_limit=10)
-    seen = setup_page.preview_extract(home.fx.cfg)
+    ids, _ = setup_papers.select_extract_candidates(home.fx.cfg, batch_limit=10)
+    seen = setup_papers.preview_extract(home.fx.cfg)
     plan = extract.dry_run(home.fx.cfg, transcribe.DEFAULT_MODEL, [doc_id])
     assert ids == [doc_id] and (seen.kept_notes, seen.uses_gemini_count, seen.pages, plan.pages) == (1, 0, 0, 0)
     assert home.run(doc_id).staged == 1 and home.fake.calls == []
@@ -129,7 +131,7 @@ def test_each_gate_refuses_a_kept_paper_by_itself(home, author):
     if author:
         sending.set_authors(home.root, {home.note: author})
     keep(home, home.note)
-    e, masker = home.entry(), setup_page.personal_masker(home.root)
+    e, masker = home.entry(), setup_waiting.personal_masker(home.root)
     with pytest.raises(UserError, match=re.escape(sending.KEPT_HERE)):
         sending.require(e, home.path, masker)
     listed = textdoc.Masker.from_identities(home.root / "private" / "identities.json", personal=e.author in inventory.PERSONAL)

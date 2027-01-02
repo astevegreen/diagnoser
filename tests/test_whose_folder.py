@@ -8,7 +8,10 @@ import sqlite3
 import pymupdf
 import pytest
 
-from diagnoser import cli, extract, fixtures, inventory, keystore, not_mine, rebuild, review, sending, setup_page, transcribe, whose_peek
+from diagnoser import (
+    cli, extract, fixtures, inventory, keystore, not_mine, rebuild, review, sending, setup_add_person, setup_papers,
+    setup_people, setup_reading, transcribe, whose_peek,
+)
 from diagnoser.errors import UserError
 from conftest import confirm_settings
 from test_add_new_papers import POST, _client, _scan
@@ -65,8 +68,8 @@ def _note(fx, *names):
 def test_every_paper_waits_when_another_person_has_no_folder(shared):
     assert _whose(shared) == dict.fromkeys(("one", "two", "three", "hers"))
     assert _note(shared, "one", "two", "three", "hers").staged == 0  # nothing is read or sent before the answer
-    _, preview = setup_page.select_extract_candidates(shared.cfg, text_as_note=True)
-    assert preview.files == [] and preview.skipped[setup_page.NO_PERSON] == 4
+    _, preview = setup_papers.select_extract_candidates(shared.cfg, text_as_note=True)
+    assert preview.files == [] and preview.skipped[setup_papers.NO_PERSON] == 4
     page = shared.page.get("/setup/run/extract").text
     assert 'name="confirm"' not in page and "Read these papers" not in page and "say whose they are" in page
 
@@ -94,13 +97,13 @@ def test_a_folder_of_one_persons_papers_only_isnt_asked_about(shared):
     r = shared.page.post("/inventory/one-persons", data={"root": "hh1"}, headers=POST)  # settled already
     assert r.headers["location"] == "/inventory?msg=folder_failed"
     # Her father's profile is edited: hers keeps the answer.
-    assert setup_page.save_profile(shared.data_root, "pa", {"display_name": DAD, "birth_date": "1948-03-03"}) in (True, False)
+    assert setup_people.save_profile(shared.data_root, "pa", {"display_name": DAD, "birth_date": "1948-03-03"}) in (True, False)
     assert set(_whose(shared).values()) == {"pb"}
 
 
 def test_somebody_who_ticked_one_person_for_a_folder_isnt_asked(fx):
     _profiles(fx.data_root, hers="[]")
-    setup_page.give_folder(fx.data_root, fx.cfg, "hh1", ["pb"])
+    setup_add_person.give_folder(fx.data_root, fx.cfg, "hh1", ["pb"])
     assert inventory.root_owners(fx.data_root) == {"hh1": ["pb"]}
 
 
@@ -222,9 +225,9 @@ def test_a_file_error_at_one_paper_leaves_no_old_database_for_the_others(shared,
 def test_a_person_added_to_someone_who_lived_alone_here_has_the_question_put(fx):
     path = fx.data_root / "private" / "profiles.toml"
     path.write_text('[profiles.pa]\ndisplay_name = "A"\nraw_roots = []\n', encoding="utf-8")
-    setup_page.give_folder(fx.data_root, fx.cfg, "hh1", ["pa"])
+    setup_add_person.give_folder(fx.data_root, fx.cfg, "hh1", ["pa"])
     assert "own_folders" not in path.read_text(encoding="utf-8")  # nobody else was there to be left unticked
-    setup_page.add_profile(fx.data_root, fx.cfg, {"display_name": "Dad"})
+    setup_add_person.add_profile(fx.data_root, fx.cfg, {"display_name": "Dad"})
     assert inventory.root_owners(fx.data_root).nobody_said == {"hh1": "pa"}
 
 
@@ -255,9 +258,9 @@ def test_papers_there_was_no_time_to_look_at_are_named_and_looked_at_before_any_
 
     def press(page):
         f = fields(page)
-        shown = setup_page.parse_shown(f["shown_pages"], f["shown_second_model"], f["shown_files"], doubts=f["shown_doubts"])
+        shown = setup_reading.parse_shown(f["shown_pages"], f["shown_second_model"], f["shown_files"], doubts=f["shown_doubts"])
         monkeypatch.setattr(extract, "run_extract", lambda *a, **k: pytest.fail("papers were sent"))
-        setup_page.run_extract_action(shared.state, shared.cfg, object(), shown=shown)
+        setup_reading.run_extract_action(shared.state, shared.cfg, object(), shown=shown)
 
     with pytest.raises(UserError, match="may be somebody else's, and the page you started from didn't say so yet"):
         press(page)

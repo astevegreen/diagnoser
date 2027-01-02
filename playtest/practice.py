@@ -143,10 +143,10 @@ def _seal_keyring(world) -> None:
 
 def _seal_backup_folder(world) -> None:
     """The paths a person types. They are compared as text, so that a real drive or network folder isn't even looked at."""
-    from diagnoser import page_restore, setup_actions, setup_page
+    from diagnoser import page_restore, setup_actions
     from diagnoser.errors import UserError
 
-    real, base = setup_page.backup_folder, os.path.normcase(os.path.abspath(world.base))
+    real, base = setup_actions.backup_folder, os.path.normcase(os.path.abspath(world.base))
 
     def backup_folder(ctx, cfg, raw_dest):
         typed = (raw_dest or "").strip()
@@ -154,7 +154,7 @@ def _seal_backup_folder(world) -> None:
             raise UserError("Enter an existing absolute folder path on an external disk.")
         return real(ctx, cfg, raw_dest)
 
-    setup_actions.backup_folder = setup_page.backup_folder = backup_folder
+    setup_actions.backup_folder = backup_folder  # its only readers are in that module
     any_path = page_restore.typed_path
 
     def typed_path(text):  # where a backup is, and the folder for its papers

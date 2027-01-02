@@ -11,7 +11,10 @@ from html.parser import HTMLParser
 import pytest
 from test_trust_consumers import POST, _auto_doc, _client, _lab, _qualify, _reviewed_seed, _write_json
 
-from diagnoser import body_scans, brief, events, followups, ideas, issue_timeline, microbiome, possibilities, rebuild, records, review, rowdrop, setup_page, test_numbers, trends, trust, vital_signs
+from diagnoser import (
+    body_scans, brief, events, followups, ideas, issue_timeline, microbiome, possibilities, rebuild, records, review,
+    rowdrop, setup_page, test_numbers, trends, trust, vital_signs,
+)
 from diagnoser.errors import UserError
 from diagnoser.serve import search
 

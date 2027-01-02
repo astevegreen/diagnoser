@@ -9,7 +9,7 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import extract, inventory, keystore, rebuild, review, review_save, setup_page
+from diagnoser import extract, inventory, keystore, rebuild, review, review_save, setup_checklist
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, stage_review_demo
 from diagnoser.inventory import sha256_file
@@ -189,7 +189,7 @@ def test_setup_step_7_shows_calm_progress_without_double_counting(fx, monkeypatc
     review.reopen(fx.data_root, "pa", d_reopen, "desktop")
 
     state, c = _client(fx)
-    checklist = setup_page.build_checklist(state, fx.ctx.load())
+    checklist = setup_checklist.build_checklist(state, fx.ctx.load())
     step7 = next(s for s in checklist.steps if s.id == "extract_review")
     assert step7.done is False
     assert step7.status_text == "1 of 2 verified — you can stop anytime (1 waiting for review)."

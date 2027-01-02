@@ -7,7 +7,10 @@ import threading
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from diagnoser import cli, gates, keystore, sent_papers, setup_page, transcribe
+from diagnoser import (
+    cli, gates, keystore, sent_papers, setup_actions, setup_fixes, setup_papers, setup_reading, setup_reading_test,
+    transcribe,
+)
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.serve import tasks
 from diagnoser.serve.setup_parts import _beside_the_form, _logs_hint, _typed_folder, _wants_json
@@ -38,9 +41,9 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
         form = await request.form()
         file_type = str(form.get("file_type") or "all")
         batch_limit_raw = str(form.get("batch_limit") or "")
-        text_as_note = str(form.get("text_as_note") or "") == "1" and file_type != setup_page.SEND_AGAIN
-        confirm_pages = setup_page.parse_confirm_pages(str(form.get("confirm_pages") or ""))
-        shown = setup_page.parse_shown(form.get("shown_pages"), form.get("shown_second_model"), form.get("shown_files"), form.get("shown_batch"),
+        text_as_note = str(form.get("text_as_note") or "") == "1" and file_type != setup_papers.SEND_AGAIN
+        confirm_pages = setup_reading.parse_confirm_pages(str(form.get("confirm_pages") or ""))
+        shown = setup_reading.parse_shown(form.get("shown_pages"), form.get("shown_second_model"), form.get("shown_files"), form.get("shown_batch"),
                                        form.get("shown_mark"), form.get("shown_doubts"), form.get("shown_note"))
         backup_dest = str(form.get("backup_dest") or "")
 
@@ -56,11 +59,11 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
         cleaned_dest = backup_dest.strip()
         extra_labels = {cleaned_dest: "backup destination"} if action == "backup" and len(cleaned_dest) >= 3 else None
         def redact(text):
-            return setup_page.redact_message(state.ctx, cfg, text, extra_labels=extra_labels)
+            return setup_fixes.redact_message(state.ctx, cfg, text, extra_labels=extra_labels)
 
         sent = _typed_folder(backup_dest) if action == "backup" else None
 
-        def _err(status_code: int, message: str, fixes: list[setup_page.FixAction] | None = None):
+        def _err(status_code: int, message: str, fixes: list[setup_fixes.FixAction] | None = None):
             if wants_json:
                 if sent is not None:  # the page the form is on stays, with the form as it is
                     fixes = _beside_the_form(fixes or [], sent[1], sent[1])
@@ -81,7 +84,7 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
             return _err(
                 409,
                 "Another setup task is already running. Wait a moment and try again.",
-                setup_page.suggest_fixes("already running", action=action, status_code=409),
+                setup_fixes.suggest_fixes("already running", action=action, status_code=409),
             )
 
         limit: int | None = None
@@ -104,14 +107,14 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
                 gates.check_encryption(state.ctx, cfg, what="Look up medication names")
             elif action == "extract":
                 gates.check_encryption(state.ctx, cfg, what="Read new papers")
-                limit = setup_page.parse_batch_limit(batch_limit_raw)
-                doc_ids, preview = setup_page.select_extract_candidates(
+                limit = setup_papers.parse_batch_limit(batch_limit_raw)
+                doc_ids, preview = setup_papers.select_extract_candidates(
                     cfg, file_type=file_type, batch_limit=limit, text_as_note=bool(text_as_note)
                 )
                 needs_gemini = preview.ready_pdf > 0 or (preview.ready_text > 0 and not text_as_note)
                 if getattr(state, "mode", "real") == "fixtures" and (
                     needs_gemini
-                    or not setup_page.is_fixtures_extract_allowed(file_type, preview, text_as_note=text_as_note)
+                    or not setup_reading.is_fixtures_extract_allowed(file_type, preview, text_as_note=text_as_note)
                 ):
                     raise UserError(
                         "Demo mode never calls the live Gemini API or reads your real password vault. "
@@ -120,9 +123,9 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
                 tr = cli.make_transcriber() if needs_gemini else None
                 if isinstance(tr, transcribe.GeminiTranscriber) and tr._client is None and not keystore.has_gemini_key():
                     raise UserError("no Gemini API key is stored; add one under AI reader key on Setup")
-                if file_type == setup_page.SEND_AGAIN:
-                    setup_page.check_again(state, cfg, doc_ids, shown)
-                setup_page.check_extract_pages(  # refused here, before the task starts, so the page shows it at once
+                if file_type == setup_papers.SEND_AGAIN:
+                    setup_reading.check_again(state, cfg, doc_ids, shown)
+                setup_reading.check_extract_pages(  # refused here, before the task starts, so the page shows it at once
                     cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages,
                     model=transcribe.DEFAULT_MODEL, file_type=file_type, batch_limit=limit, shown=shown,
                     files=preview.files,
@@ -150,10 +153,10 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
                         "Start Diagnoser normally when you're ready to back up your own records."
                     )
                 gates.check_encryption(state.ctx, cfg, what="Run encrypted backup")
-                dest_path = setup_page.validate_backup_dest(state.ctx, cfg, backup_dest)
+                dest_path = setup_actions.validate_backup_dest(state.ctx, cfg, backup_dest)
         except GateRefused as exc:
             state.run_lock.release()
-            plain, fixes = setup_page.explain_error(
+            plain, fixes = setup_fixes.explain_error(
                 state.ctx,
                 cfg,
                 str(exc),
@@ -163,12 +166,12 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
                 is_fixtures=(state.mode == "fixtures"),
             )
             return _err(403, plain, fixes)
-        except setup_page.NotAllRead as exc:
+        except setup_reading.NotAllRead as exc:
             state.run_lock.release()
             return _err(422, redact(str(exc)), [exc.fix])
         except UserError as exc:
             state.run_lock.release()
-            plain, fixes = setup_page.explain_error(
+            plain, fixes = setup_fixes.explain_error(
                 state.ctx,
                 cfg,
                 str(exc),
@@ -177,8 +180,8 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
                 status_code=422,
                 is_fixtures=(state.mode == "fixtures"),
             )
-            if isinstance(exc, setup_page.PagesOverCeiling):
-                fixes = [setup_page.FixAction("Check this batch's pages", exc.href), *fixes]
+            if isinstance(exc, setup_reading.PagesOverCeiling):
+                fixes = [setup_fixes.FixAction("Check this batch's pages", exc.href), *fixes]
             return _err(422, plain, fixes)
         except Exception as exc:
             state.run_lock.release()
@@ -186,7 +189,7 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
             return _err(
                 500,
                 f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.",
-                [setup_page.FixAction("Back to Setup", "/setup")],
+                [setup_fixes.FixAction("Back to Setup", "/setup")],
             )
 
         unit, label = _TASK_LABELS[action]
@@ -200,13 +203,13 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
 
             try:
                 if action == "inventory":
-                    summary = setup_page.run_inventory_action(state, cfg, on_progress=_on_progress, cancel=task.cancel_event)
+                    summary = setup_actions.run_inventory_action(state, cfg, on_progress=_on_progress, cancel=task.cancel_event)
                 elif action == "import":
-                    summary = setup_page.run_import_action(state, cfg, on_progress=_on_progress, cancel=task.cancel_event)
+                    summary = setup_actions.run_import_action(state, cfg, on_progress=_on_progress, cancel=task.cancel_event)
                 elif action == "refs":
-                    summary = setup_page.run_refs_action(state, cfg, on_progress=_on_progress, cancel=task.cancel_event)
+                    summary = setup_actions.run_refs_action(state, cfg, on_progress=_on_progress, cancel=task.cancel_event)
                 elif action == "extract":
-                    summary = setup_page.run_extract_action(
+                    summary = setup_reading.run_extract_action(
                         state,
                         cfg,
                         tr,
@@ -220,9 +223,9 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
                         counted=lambda read, total: papers.append((read, total)),
                     )
                 elif action == "reading-test":
-                    summary = setup_page.run_reading_test_action(state, cfg, tr, second=second, on_progress=_on_progress, cancel=task.cancel_event)
+                    summary = setup_reading_test.run_reading_test_action(state, cfg, tr, second=second, on_progress=_on_progress, cancel=task.cancel_event)
                 else:
-                    summary = setup_page.run_backup_action(
+                    summary = setup_actions.run_backup_action(
                         state,
                         cfg,
                         str(dest_path),
@@ -233,7 +236,7 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
                 msg = str(exc).strip() or "Cancelled."
                 tasks.finish_task(state, task.task_id, status="cancelled", summary=redact(msg))
             except GateRefused as exc:
-                plain, _fixes = setup_page.explain_error(
+                plain, _fixes = setup_fixes.explain_error(
                     state.ctx,
                     cfg,
                     str(exc),
@@ -243,11 +246,11 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
                     is_fixtures=(state.mode == "fixtures"),
                 )
                 tasks.finish_task(state, task.task_id, status="failed", error=plain + sent_papers.after(exc))
-            except setup_page.NotAllRead as exc:
+            except setup_reading.NotAllRead as exc:
                 tasks.finish_task(state, task.task_id, status="failed", error=redact(str(exc)) + sent_papers.after(exc),
                                   next_step=(exc.fix.href, exc.fix.label), papers=(exc.read, exc.total))
             except UserError as exc:
-                plain, _fixes = setup_page.explain_error(
+                plain, _fixes = setup_fixes.explain_error(
                     state.ctx,
                     cfg,
                     str(exc),
@@ -269,7 +272,7 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
                 tasks.finish_task(state, task.task_id, status="completed", summary=redact(summary),
                                   next_step=_to_review(cfg) if action == "extract" else None,
                                   papers=papers[-1] if papers else None,
-                                  level=setup_page.backup_level(state.ctx) if action == "backup" else "ok")
+                                  level=setup_actions.backup_level(state.ctx) if action == "backup" else "ok")
             finally:
                 state.run_lock.release()
 
@@ -298,7 +301,7 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
     async def setup_task_page(request: Request, task_id: str):
         cfg = load(state)
         def redact(text):
-            return setup_page.redact_message(state.ctx, cfg, text)
+            return setup_fixes.redact_message(state.ctx, cfg, text)
         snap = tasks.snapshot_task(state, task_id, redact)
         if snap is None:
             return render(
@@ -323,7 +326,7 @@ def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRo
     async def setup_task_status(task_id: str):
         cfg = load(state)
         def redact(text):
-            return setup_page.redact_message(state.ctx, cfg, text)
+            return setup_fixes.redact_message(state.ctx, cfg, text)
         snap = tasks.snapshot_task(state, task_id, redact)
         if snap is None:
             return JSONResponse({"error": "Task not found."}, status_code=404)

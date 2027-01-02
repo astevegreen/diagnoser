@@ -11,7 +11,9 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import extract, inventory, sending, setup_page
+from diagnoser import (
+    extract, inventory, sending, setup_checklist, setup_page, setup_papers, setup_reading, setup_waiting, sources, transcribe,
+)
 from diagnoser.fixtures import write_demo_brief
 from diagnoser.serve.app import create_app
 from diagnoser.serve.page_base import ServeState
@@ -91,7 +93,7 @@ def test_nothing_new_says_so_and_names_the_folder_without_the_user_folder(fx, ba
 def test_a_papers_folder_that_isnt_there_is_said(fx):
     cfg = _only(fx)
     cfg.raw_roots["pb1"].rmdir()
-    level, text = setup_page.nothing_new(fx.ctx, cfg, setup_page.ExtractPreview())
+    level, text = setup_waiting.nothing_new(fx.ctx, cfg, setup_papers.ExtractPreview())
     assert level == "warn" and "couldn't be opened" in text and cfg.raw_roots["pb1"].name in text
 
 
@@ -151,22 +153,22 @@ def test_nothing_is_read_before_the_confirmation_and_the_batch_is_named(fx):
     assert not list((fx.data_root / "staging").glob("*/*.json"))
     batch = page[page.index('id="batch-files"'):].split("</p>")[0]
     assert batch.count("_letter.md") == 3
-    _, whole = setup_page.select_extract_candidates(cfg)
+    _, whole = setup_papers.select_extract_candidates(cfg)
     assert _shown(c.get("/setup/run/extract").text)["shown_files"] == whole.shown_files != ""
 
 
 def test_a_file_the_page_didnt_name_is_not_sent(fx):
     cfg = _only(fx, A_letter="pa1")
     _scan(cfg)
-    _, before = setup_page.select_extract_candidates(cfg)
-    shown = setup_page.parse_shown("99", before.second_model, before.shown_files)
+    _, before = setup_papers.select_extract_candidates(cfg)
+    shown = setup_reading.parse_shown("99", before.second_model, before.shown_files)
     (cfg.raw_roots["pa1"] / "Late.md").write_text("# Late\nTSH 2.2 mIU/L\n", encoding="utf-8")
     _scan(cfg)
-    _, now = setup_page.select_extract_candidates(cfg)
-    args = dict(text_as_note=False, confirmed_pages=None, model=setup_page.transcribe.DEFAULT_MODEL, file_type="all", batch_limit=None)
-    with pytest.raises(setup_page.PagesChanged, match="didn't name"):
-        setup_page.check_extract_pages(cfg, None, shown=shown, files=now.files, **args)
-    setup_page.check_extract_pages(cfg, None, shown=shown, files=before.files, **args)
+    _, now = setup_papers.select_extract_candidates(cfg)
+    args = dict(text_as_note=False, confirmed_pages=None, model=transcribe.DEFAULT_MODEL, file_type="all", batch_limit=None)
+    with pytest.raises(setup_reading.PagesChanged, match="didn't name"):
+        setup_reading.check_extract_pages(cfg, None, shown=shown, files=now.files, **args)
+    setup_reading.check_extract_pages(cfg, None, shown=shown, files=before.files, **args)
 
 
 @pytest.mark.parametrize("url", ["/setup/run/extract", "/setup/tasks/extract"])
@@ -217,7 +219,7 @@ def test_progress_is_the_real_count_or_starting(fx, monkeypatch):
 
 def _checklist(fx):
     state, c = _client(fx)
-    return setup_page.build_checklist(state, fx.ctx.load()), c
+    return setup_checklist.build_checklist(state, fx.ctx.load()), c
 
 
 def test_unread_papers_counts_what_the_last_scan_found_once_per_file(fx):
@@ -226,12 +228,12 @@ def test_unread_papers_counts_what_the_last_scan_found_once_per_file(fx):
     _scan(cfg)
     inv = inventory.Inventory.load_or_empty(fx.data_root / "private" / "inventory.json")
     owners = inventory.root_owners(fx.data_root)
-    assert setup_page.new_papers(cfg, inv, owners) == setup_page.NewPapers(now=2, later=1)  # the household letter has no person yet
+    assert setup_waiting.new_papers(cfg, inv, owners) == setup_waiting.NewPapers(now=2, later=1)  # the household letter has no person yet
     for doc_id in inv.entries:
         path = fx.data_root / "verified" / "pa" / f"{doc_id}.json"
         path.parent.mkdir(exist_ok=True)
         path.write_text("{}", encoding="utf-8")
-    assert setup_page.new_papers(cfg, inv, owners) == setup_page.NewPapers()
+    assert setup_waiting.new_papers(cfg, inv, owners) == setup_waiting.NewPapers()
 
 
 @pytest.mark.asks_author
@@ -244,7 +246,7 @@ def test_the_count_on_home_agrees_with_what_new_papers_shows(fx):
     (folder / "broken.pdf").write_bytes(b"%PDF-1.4 not a real one")
     (folder / "table.csv").write_text("Quux,Corge\n1,2\n", encoding="utf-8")
     (folder / "mapped.csv").write_text("Day,Test,Result\n2026-03-01,TSH,2.0\n", encoding="utf-8")
-    mapping = setup_page.sources.mapping_path(fx.data_root, "pa", "synth-labs")
+    mapping = sources.mapping_path(fx.data_root, "pa", "synth-labs")
     mapping.parent.mkdir(parents=True, exist_ok=True)
     mapping.write_text('source = "synth-labs"\n\n[tables.main]\nlayout = "labs"\ntest = "Test"\nvalue = "Result"\n'
                        'collected_at = "Day"\ndate_format = "%Y-%m-%d"\n', encoding="utf-8")
@@ -252,10 +254,10 @@ def test_the_count_on_home_agrees_with_what_new_papers_shows(fx):
     path = fx.data_root / "private" / "inventory.json"
     of = {e.path: d for d, e in inventory.Inventory.load(path).entries.items() if not e.missing}
     sending.set_authors(fx.data_root, {of["A_letter.md"]: "provider", of["C_letter.md"]: "self", of["Whose_letter.md"]: "provider"})
-    papers = setup_page.new_papers(cfg, inventory.Inventory.load(path), inventory.root_owners(fx.data_root))
-    assert papers == setup_page.NewPapers(now=2, later=6, asked=2, unmapped=1)
-    preview = setup_page.preview_extract(cfg)
-    waits = {why: n for why, n in preview.skipped.items() if why not in setup_page._SETTLED}
+    papers = setup_waiting.new_papers(cfg, inventory.Inventory.load(path), inventory.root_owners(fx.data_root))
+    assert papers == setup_waiting.NewPapers(now=2, later=6, asked=2, unmapped=1)
+    preview = setup_papers.preview_extract(cfg)
+    waits = {why: n for why, n in preview.skipped.items() if why not in setup_waiting._SETTLED}
     assert (preview.total_ready, sum(waits.values()) + preview.unmapped_csv) == (papers.now, papers.later)
     _, c = _client(fx)
     home = c.get("/")
@@ -304,7 +306,7 @@ def test_new_papers_speaks_of_the_last_look_and_not_of_a_new_one(fx):
 def test_new_papers_names_a_folder_that_isnt_there(fx):
     cfg = _only(fx)
     cfg.raw_roots["pb1"].rmdir()
-    level, text = setup_page.nothing_waiting(fx.ctx, cfg, setup_page.ExtractPreview())
+    level, text = setup_waiting.nothing_waiting(fx.ctx, cfg, setup_papers.ExtractPreview())
     assert level == "warn" and "couldn't be opened" in text and cfg.raw_roots["pb1"].name in text
 
 
@@ -319,17 +321,18 @@ def test_matching_test_names_is_optional_and_never_before_papers_or_review(fx):
 
 
 def _only_upkeep_left(monkeypatch, unread):
-    real = setup_page.build_checklist
+    real = setup_checklist.build_checklist
 
     def built(state, cfg, *a, **k):
         summary = real(state, cfg, *a, **k)
         for s in summary.steps:
             s.is_next, s.done = s.id == "mappings", s.id != "mappings"
         summary.next_step = next(s for s in summary.steps if s.id == "mappings")
-        summary.papers = setup_page.NewPapers(now=unread)
+        summary.papers = setup_waiting.NewPapers(now=unread)
         return summary
 
-    monkeypatch.setattr(setup_page, "build_checklist", built)
+    for module in (setup_page, setup_checklist):  # Setup took the name when it was imported; Home reads it from the checklist
+        monkeypatch.setattr(module, "build_checklist", built)
 
 
 def test_setup_puts_new_papers_first_and_calls_upkeep_optional(fx, monkeypatch):

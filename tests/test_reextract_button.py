@@ -2,7 +2,7 @@
 
 from fastapi.testclient import TestClient
 
-from diagnoser import extract, gates, inventory, review, setup_page, sources
+from diagnoser import extract, gates, inventory, review, setup_reading, sources
 from diagnoser.errors import GateRefused
 from diagnoser.inventory import sha256_file
 from diagnoser.serve.app import create_app
@@ -65,7 +65,7 @@ def test_button_shows_for_staged_table_and_text_note_only(fx):
     assert "Re-read this note" in client.get(f"/review/pa/{note}").text
     assert "Re-read this note" not in client.get(f"/review/pa/{table}").text
     assert "--text-as-note" not in client.get(f"/review/pa/{table}").text
-    assert setup_page.reextract_state(fx.data_root, "pa", note) == {"text_as_note": True, "stale": False, "missing": False}
+    assert setup_reading.reextract_state(fx.data_root, "pa", note) == {"text_as_note": True, "stale": False, "missing": False}
 
 
 def test_post_reextracts_a_table_after_a_mapping_change_and_the_rows_change(fx):
@@ -110,7 +110,7 @@ def test_post_refuses_a_document_that_would_need_a_paid_extract(fx, tmp_path):
         '{"status": "staged", "record": {"source_kind": "digital", "extractor_version": "p1+m", "lab_results": []}}',
         encoding="utf-8",
     )
-    assert setup_page.reextract_state(fx.data_root, "pa", pdf) is None
+    assert setup_reading.reextract_state(fx.data_root, "pa", pdf) is None
     calls = []
     orig = extract.run_extract
     extract.run_extract = lambda *a, **k: calls.append(a) or orig(*a, **k)
@@ -184,5 +184,5 @@ def test_a_missing_mapping_is_marked(fx):
     assert "no longer exists" not in client.get(f"/review/pa/{table}").text
     for f in (fx.data_root / "mappings" / "sources" / "pa").glob("*.toml"):
         f.unlink()
-    assert setup_page.reextract_state(fx.data_root, "pa", table)["missing"] is True
+    assert setup_reading.reextract_state(fx.data_root, "pa", table)["missing"] is True
     assert "no longer exists" in client.get(f"/review/pa/{table}").text

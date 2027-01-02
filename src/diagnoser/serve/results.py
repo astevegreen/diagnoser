@@ -21,7 +21,10 @@ from pathlib import Path
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import cli, extract, gates, inventory, keystore, long_texts, note_reading, review, sending, sent_papers, setup_page, transcribe, verifylock
+from diagnoser import (
+    cli, extract, gates, inventory, keystore, long_texts, note_reading, review, sending, sent_papers,
+    setup_checklist, setup_fixes, setup_reading, setup_waiting, transcribe, verifylock,
+)
 from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE
 from diagnoser.pages import SCAN, SCAN_TEXT, TEXT
@@ -48,20 +51,20 @@ def _read_note(state, cfg, note: note_reading.Held, transcriber, *, on_progress,
         on_progress=on_progress, cancel=cancel, reading=reading,
     )
     if rep.problems or rep.usage:
-        setup_page._write_action_log(state.ctx.logs_dir, "extract", "\n".join(rep.problems + rep.usage))
+        setup_fixes._write_action_log(state.ctx.logs_dir, "extract", "\n".join(rep.problems + rep.usage))
     if rep.cancelled or (not rep.staged and cancel is not None and cancel.is_set()):
         raise tasks.TaskCancelled("Cancelled. The note is as it was. If Gemini had already answered, its reply is kept and reading again is free.")
     if not rep.staged:
-        if trouble := setup_page.gemini_trouble(rep):
+        if trouble := setup_reading.gemini_trouble(rep):
             why, fix = trouble[0]  # one document, so one reason
             if fix.href == "/setup/run/extract":  # a note is read again from its own page
-                fix = setup_page.FixAction("Back to this document", f"/review/{note.profile}/{note.doc_id}")
-            raise setup_page.NotAllRead(f"The document wasn't read. {why} The note is as it was.", fix, 0, 1)
+                fix = setup_fixes.FixAction("Back to this document", f"/review/{note.profile}/{note.doc_id}")
+            raise setup_reading.NotAllRead(f"The document wasn't read. {why} The note is as it was.", fix, 0, 1)
         reason = next(iter(rep.skipped), "the document was not read")
         if "paid once" in reason:
             reason = "Gemini's reply didn't fit, so no results were read. It was charged once; reading again sends the document again"
         raise UserError(f"{reason.rstrip('.')}. The note is as it was")
-    dates_note = setup_page.hold_doubted_dates(state, cfg, doubted) if cfg.auto_read_digital_labs else ""
+    dates_note = setup_reading.hold_doubted_dates(state, cfg, doubted) if cfg.auto_read_digital_labs else ""
     verified = note.revision is not None
     tail = "The note stays in force until you verify them." if verified else "Nothing counts until you verify the document."
     return f"Read {rep.rows_read()} from this document. Check the rows on Review. {tail}{dates_note}"
@@ -71,7 +74,7 @@ def would_send(cfg, entry, path, author: str) -> sending.Outgoing | None:
     """What a personal note would send under `author`, or None for a clinic's."""
     if author not in inventory.PERSONAL:
         return None
-    return sending.outgoing(path, dataclasses.replace(entry, author=author), setup_page.personal_masker(cfg.data_root))
+    return sending.outgoing(path, dataclasses.replace(entry, author=author), setup_waiting.personal_masker(cfg.data_root))
 
 
 def as_sent(cfg, entry, author: str | None):
@@ -93,7 +96,7 @@ def router(state) -> APIRouter:
         """The confirm screen; `blocked` says why there is nothing to confirm. `author` is the one just picked on it."""
         model = {"blocked": None, "filename": doc_id, "doc_type": None, "doc_date": None, "lines": 0, "pages": 0, "estimate": "",
                  "kept": None, "kept_here": False, "verified": False, "reading_open": False, "asks_whose": False, "author": None, "out": None, "paged": False, "scans": 0,
-                 "place": None, "labels": setup_page.AUTHOR_LABELS}
+                 "place": None, "labels": setup_waiting.AUTHOR_LABELS}
         try:
             note = note_reading.require(cfg.data_root, profile, doc_id)
             model |= {"doc_type": note.record.get("doc_type"), "doc_date": note.record.get("doc_date"),
@@ -115,14 +118,14 @@ def router(state) -> APIRouter:
             if not isinstance(exc, (UserError, OSError)):  # a damaged PDF or picture
                 state.log(exc)
                 blocked = "the original file couldn't be read"
-            model["blocked"] = setup_page.redact_message(state.ctx, cfg, blocked)
+            model["blocked"] = setup_fixes.redact_message(state.ctx, cfg, blocked)
             model["reading_open"] = review.open_reading(note_reading._staging(cfg.data_root, profile, doc_id) or {}) is not None
             note = note_reading.held(cfg.data_root, profile, doc_id)
             model["asks_whose"] = note is not None and note_reading.asks_whose(cfg.data_root, note)
         low, high = extract.PAGE_COST_USD
         return _render(
             "review_results.html", status, mode=state.mode, profile=profile, doc_id=doc_id, error=error, error_fixes=list(fixes),
-            has_gemini_key=setup_page._has_gemini_key(state)[0], page_cost=f"${low:.2f} to ${high:.2f}",
+            has_gemini_key=setup_checklist._has_gemini_key(state)[0], page_cost=f"${low:.2f} to ${high:.2f}",
             nav=build_nav_context(state, request, cfg, profile), **model,
         )
 
@@ -146,9 +149,9 @@ def router(state) -> APIRouter:
         try:
             note_reading.require(cfg.data_root, profile, doc_id)
             entry, path = note_reading.source(cfg, profile, doc_id)
-            picture = setup_page.page_picture(path, entry, n)
+            picture = setup_waiting.page_picture(path, entry, n)
         except UserError as exc:
-            return PlainTextResponse(setup_page.redact_message(state.ctx, cfg, f"This picture can't be shown: {exc}."), status_code=404)
+            return PlainTextResponse(setup_fixes.redact_message(state.ctx, cfg, f"This picture can't be shown: {exc}."), status_code=404)
         except Exception as exc:
             state.log(exc)
             return PlainTextResponse("This picture can't be shown: its file couldn't be read.", status_code=404)
@@ -162,7 +165,7 @@ def router(state) -> APIRouter:
             return RedirectResponse("/review", status_code=303)
 
         def plain(exc: Exception, status: int):
-            return setup_page.explain_error(state.ctx, cfg, str(exc), action="extract", status_code=status, is_fixtures=state.mode == "fixtures")
+            return setup_fixes.explain_error(state.ctx, cfg, str(exc), action="extract", status_code=status, is_fixtures=state.mode == "fixtures")
 
         def refused(exc: Exception, status: int):
             text, fixes = plain(exc, status)
@@ -177,7 +180,7 @@ def router(state) -> APIRouter:
             note_reading.check_identities(cfg.data_root, note)
             if author not in AUTHORS:
                 raise UserError("say who wrote this document first")
-            if setup_page.parse_confirm_pages(confirm_pages) != extract.pages_sent(as_sent(cfg, entry, author)):
+            if setup_reading.parse_confirm_pages(confirm_pages) != extract.pages_sent(as_sent(cfg, entry, author)):
                 raise UserError("check the pages and the estimate below, then press the button to send them")
             if entry.kept_as_note and kept_here != "1":  # kept since the page was opened, which didn't say so
                 raise UserError("you said that this paper stays on this computer. Read what it says about that below, then press the button to go ahead")
@@ -214,7 +217,7 @@ def router(state) -> APIRouter:
                 )
             except tasks.TaskCancelled as exc:
                 tasks.finish_task(state, task.task_id, status="cancelled", summary=str(exc))
-            except setup_page.NotAllRead as exc:
+            except setup_reading.NotAllRead as exc:
                 tasks.finish_task(state, task.task_id, status="failed", error=str(exc) + sent_papers.after(exc), next_step=(exc.fix.href, exc.fix.label), papers=(0, 1))
             except UserError as exc:
                 tasks.finish_task(state, task.task_id, status="failed", error=plain(exc, 422)[0] + sent_papers.after(exc))
@@ -246,7 +249,7 @@ def router(state) -> APIRouter:
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
-            return page(request, cfg, profile, doc_id, 422, setup_page.redact_message(state.ctx, cfg, reason))
+            return page(request, cfg, profile, doc_id, 422, setup_fixes.redact_message(state.ctx, cfg, reason))
         back = "/review" if status == "verified" else f"/review/{profile}/{doc_id}"
         return RedirectResponse(f"{back}?msg=reading_set_aside", status_code=303)
 

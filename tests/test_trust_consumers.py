@@ -369,7 +369,7 @@ def test_brief_auto_read_never_masks_confirmed_abnormal_and_hidden_empties_pendi
 
 
 def test_reject_row_validation_sample_search_hover_setup_and_measurements_followup(fx, monkeypatch):
-    from diagnoser import review, review_pages, setup_page
+    from diagnoser import gates, review, review_pages, setup_page
     from diagnoser.serve import search
 
     root = fx.data_root
@@ -494,7 +494,6 @@ def test_reject_row_validation_sample_search_hover_setup_and_measurements_follow
     finally:
         state.run_lock.release()
 
-    from diagnoser import gates
     from diagnoser.errors import GateRefused
 
     def _refuse(_ctx, _cfg, *, what=""):

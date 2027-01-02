@@ -8,7 +8,7 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import layout, phone, scrub, setup_add_person, setup_page
+from diagnoser import layout, phone, scrub, setup_add_person
 from diagnoser.errors import UserError
 from diagnoser.fixtures import SPOUSE_EMAIL
 from diagnoser.serve.app import create_app
@@ -33,10 +33,10 @@ def _profiles(fx):
 
 
 def test_the_next_token_skips_used_ones():
-    assert setup_page.next_profile_token(set()) == "pa"
-    assert setup_page.next_profile_token({"pa", "pb"}) == "pc"
-    assert setup_page.next_profile_token({"pa", "pc"}) == "pb"
-    assert setup_page.next_profile_token({f"p{c}" for c in "abcdefghijklmnopqrstuvwxyz"}) == "p1"
+    assert setup_add_person.next_profile_token(set()) == "pa"
+    assert setup_add_person.next_profile_token({"pa", "pb"}) == "pc"
+    assert setup_add_person.next_profile_token({"pa", "pc"}) == "pb"
+    assert setup_add_person.next_profile_token({f"p{c}" for c in "abcdefghijklmnopqrstuvwxyz"}) == "p1"
 
 
 def test_adding_a_person_from_the_page_writes_their_profile_and_opens_their_privacy_list(fx):
@@ -73,7 +73,7 @@ def test_adding_a_person_from_the_page_writes_their_profile_and_opens_their_priv
 
 
 def test_the_phone_form_accepts_the_new_person_and_whoever_may_log_for_them(fx):
-    setup_page.add_profile(fx.data_root, fx.ctx.load(), {
+    setup_add_person.add_profile(fx.data_root, fx.ctx.load(), {
         "display_name": "Third Person", "emails": NEW_EMAIL, "raw_roots": [], "logged_by": ["pa"],
     })
     _drop(fx, "r-300", profile="pc", email=NEW_EMAIL, answers={"issue": "left knee", "stiffness": "0"})
@@ -84,7 +84,7 @@ def test_the_phone_form_accepts_the_new_person_and_whoever_may_log_for_them(fx):
 
 
 def test_the_new_person_cannot_log_for_others(fx):
-    setup_page.add_profile(fx.data_root, fx.ctx.load(), {"display_name": "Third Person", "emails": NEW_EMAIL})
+    setup_add_person.add_profile(fx.data_root, fx.ctx.load(), {"display_name": "Third Person", "emails": NEW_EMAIL})
     _drop(fx, "r-302", profile="pa", email=NEW_EMAIL, answers={"issue": "left knee", "stiffness": "0"})
     assert phone.run_import(fx.data_root, "desktop").imported == 0
 
@@ -101,7 +101,7 @@ def test_bad_input_is_refused_and_nothing_is_written(fx, form, says):
     path = fx.data_root / "private" / "profiles.toml"
     before = path.read_bytes()
     with pytest.raises(UserError, match=says):
-        setup_page.add_profile(fx.data_root, fx.ctx.load(), form)
+        setup_add_person.add_profile(fx.data_root, fx.ctx.load(), form)
     assert path.read_bytes() == before
 
 
@@ -118,7 +118,7 @@ def test_a_crlf_file_with_no_can_log_for_gets_one(fx):
     path = fx.data_root / "private" / "profiles.toml"
     text = path.read_text(encoding="utf-8").replace('can_log_for = ["pb"]\n', "")
     path.write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
-    setup_page.add_profile(fx.data_root, fx.ctx.load(), {"display_name": "Third Person", "logged_by": ["pb"]})
+    setup_add_person.add_profile(fx.data_root, fx.ctx.load(), {"display_name": "Third Person", "logged_by": ["pb"]})
     profiles = _profiles(fx)
     assert profiles["pb"]["can_log_for"] == ["pb", "pc"]  # it defaulted to itself, and keeps that
     assert profiles["pc"]["emails"] == [] and profiles["pc"]["raw_roots"] == []

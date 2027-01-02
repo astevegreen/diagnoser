@@ -6,7 +6,9 @@ import sqlite3
 
 import pytest
 
-from diagnoser import delete_paper, extract, inventory, not_mine, rebuild, review, sending, setup_page
+from diagnoser import (
+    delete_paper, extract, inventory, not_mine, rebuild, review, sending, setup_papers, setup_waiting,
+)
 from diagnoser.errors import UserError
 from diagnoser.serve import sent
 from test_not_mine import _files, _rows, paper, two_parts  # noqa: F401 - fixtures
@@ -49,9 +51,9 @@ def test_its_file_is_never_offered_again_and_nothing_brings_it_back(paper):  # n
     inventory.write(paper.cfg, inventory.scan(paper.cfg).inventory)  # another look in the folder
     inv = inventory.Inventory.load(root / "private" / "inventory.json")
     assert doc in inv.entries and not inv.entries[doc].missing
-    assert doc not in setup_page.select_extract_candidates(paper.cfg, batch_limit=99)[0]
+    assert doc not in setup_papers.select_extract_candidates(paper.cfg, batch_limit=99)[0]
     for staged in (False, True):
-        assert doc not in {e.doc_id for e in setup_page.unread_documents(root, inv, staged=staged)}
+        assert doc not in {e.doc_id for e in setup_waiting.unread_documents(root, inv, staged=staged)}
     batch = extract.dry_run(paper.cfg, "a-model", [doc])
     assert batch.pages == 0
     assert ("pa", doc) not in review.queue(root) and review.dismissed_items(root) == [] and review.progress_counts(root)["skipped"] == 0

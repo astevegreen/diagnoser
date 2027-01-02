@@ -125,7 +125,7 @@ class ServeState:
     upkeep_reading: tuple | None = None
     upkeep_generation: int = 0
     last_activity: float = 0.0
-    again_round: str = field(default_factory=lambda: secrets.token_hex(8))  # setup_page.again_mark: new with each "Send again"
+    again_round: str = field(default_factory=lambda: secrets.token_hex(8))  # setup_reading.again_mark: new with each "Send again"
     tasks: dict[str, TaskState] = field(default_factory=dict)
     bg_refs_thread: threading.Thread | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -331,7 +331,7 @@ def _refresh_form(state: ServeState, cfg: MachineConfig) -> None:
 
 def _auto_rebuild(state: ServeState, cfg: MachineConfig) -> None:
     """Refresh health.sqlite after an owner save without ever failing or rolling back the save."""
-    from diagnoser import rebuild, setup_page
+    from diagnoser import rebuild, setup_fixes
 
     if not state.run_lock.acquire(blocking=False):
         state.set_rebuild_notice(
@@ -346,12 +346,12 @@ def _auto_rebuild(state: ServeState, cfg: MachineConfig) -> None:
     except GateRefused as exc:
         state.set_rebuild_notice(
             "warn",
-            f"Saved, but the database refresh was skipped ({setup_page.redact_message(state.ctx, cfg, str(exc))}).",
+            f"Saved, but the database refresh was skipped ({setup_fixes.redact_message(state.ctx, cfg, str(exc))}).",
         )
     except UserError as exc:
         state.set_rebuild_notice(
             "warn",
-            f"Saved, but the database refresh failed ({setup_page.redact_message(state.ctx, cfg, str(exc))}). "
+            f"Saved, but the database refresh failed ({setup_fixes.redact_message(state.ctx, cfg, str(exc))}). "
             "Open Setup to check and retry.",
         )
     except (sqlite3.DatabaseError, OSError) as exc:

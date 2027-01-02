@@ -12,7 +12,9 @@ import pytest
 from conftest import confirm_settings
 from fastapi.testclient import TestClient
 
-from diagnoser import cli, date_order, extract, rebuild, review, setup_page, setup_reading, skipped, trust
+from diagnoser import (
+    cli, date_order, extract, rebuild, review, setup_actions, setup_papers, setup_reading, skipped, trust,
+)
 from diagnoser.date_order import DAY_FIRST, LAB, MONTH_FIRST, NEVER, PERSON, SETTING, UNSET
 from diagnoser.serve.app import create_app
 from diagnoser.serve.page_base import ServeState
@@ -273,7 +275,7 @@ def test_setup_says_so_and_the_database_holds_them_at_once(auto):
 def run_adds(taught, monkeypatch):
     """Has the next `extract.run_extract` bring one more report, printed as given, and report what `rep` says."""
     assert _loaded(taught, taught.doc) == 2
-    preview = setup_page.ExtractPreview(ready_pdf=1)
+    preview = setup_papers.ExtractPreview(ready_pdf=1)
     monkeypatch.setattr(setup_reading, "select_extract_candidates", lambda *a, **k: ([], preview))
     monkeypatch.setattr(setup_reading, "check_extract_pages", lambda *a, **k: None)
     real = extract.run_extract
@@ -292,15 +294,15 @@ def run_adds(taught, monkeypatch):
 
 
 def test_an_extract_that_brings_doubt_updates_the_database_and_says_so(taught, run_adds):
-    assert "swapped" not in setup_page.run_extract_action(run_adds("07/04/2025"), taught.fx.cfg, object())
-    said = setup_page.run_extract_action(run_adds("03/14/2025"), taught.fx.cfg, object())
+    assert "swapped" not in setup_reading.run_extract_action(run_adds("07/04/2025"), taught.fx.cfg, object())
+    said = setup_reading.run_extract_action(run_adds("03/14/2025"), taught.fx.cfg, object())
     assert "2 reports read automatically earlier may have month and day swapped, so they wait in Review" in said
     assert _in_database(taught, taught.doc) == (0, 2)
 
 
 def test_a_cancelled_extract_says_it_too(taught, run_adds):
     with pytest.raises(TaskCancelled, match="1 report read automatically earlier may have month and day swapped"):
-        setup_page.run_extract_action(run_adds("03/14/2025", cancelled=True), taught.fx.cfg, object())
+        setup_reading.run_extract_action(run_adds("03/14/2025", cancelled=True), taught.fx.cfg, object())
     assert _in_database(taught, taught.doc) == (0, 2)
 
 
@@ -310,7 +312,7 @@ def test_an_extract_whose_update_fails_says_that_trends_still_counts_them(taught
 
     state = run_adds("03/14/2025")
     monkeypatch.setattr(rebuild, "run_rebuild", refuse)
-    said = setup_page.run_extract_action(state, taught.fx.cfg, object())
+    said = setup_reading.run_extract_action(state, taught.fx.cfg, object())
     assert "month and day swapped" in said and "The database couldn't be updated with this yet, so Trends still counts them" in said
     assert _in_database(taught, taught.doc) == (2, 0)
 
@@ -348,7 +350,7 @@ def test_a_waiting_file_that_cant_be_read_is_said_by_the_update_and_on_review(ta
         assert client.get(page).text.count(place) == 1
     path.write_bytes(whole)  # synced since: Review looks at the files, the other pages at the last update
     assert place not in client.get("/review").text and place in client.get("/").text
-    assert "need a look" not in setup_page.run_rebuild_action(ServeState(ctx=taught.fx.ctx, port=PORT, mode="fixtures"), taught.fx.cfg)
+    assert "need a look" not in setup_actions.run_rebuild_action(ServeState(ctx=taught.fx.ctx, port=PORT, mode="fixtures"), taught.fx.cfg)
     assert skipped.notices(taught.fx.ctx.cache_db) == []
 
 

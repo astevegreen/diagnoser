@@ -22,47 +22,18 @@ from diagnoser import (
     set_ranges,
     transcribe,
 )
-from diagnoser import cli, rebuild, sources  # noqa: F401
 from diagnoser.config import (
     ConfigError, Context, MachineConfig, validate_exclude_pattern,
 )
 from diagnoser.dates import day_words
 from diagnoser.errors import UserError
 from diagnoser.paths import _canon, is_exclude_pattern, is_within, nfc
-from diagnoser.setup_actions import (  # noqa: F401
-    backup_folder, backup_level, choose_backup_folder, files_here, remember_backup_dest, run_backup_action, run_import_action,
-    run_inventory_action, run_rebuild_action, run_refs_action, validate_backup_dest,
+from diagnoser.setup_checklist import _has_gemini_key, build_checklist
+from diagnoser.setup_people import (
+    IDENTITY_FIELD_META, _PROFILE_RE, _birth_date_str, _load_identities_raw, _load_profiles_raw, _sex_other, identities_hash,
 )
-from diagnoser.setup_add_person import (  # noqa: F401
-    ProfileAddedError, add_profile, give_folder, header_problem, next_profile_token, one_persons_folder,
-)
-from diagnoser.setup_checklist import (  # noqa: F401
-    KEY_NEEDED, MAPPINGS_FOR, SetupStep, SetupSummary, StepButton, _cache_current, _has_gemini_key, build_checklist,
-)
-from diagnoser.setup_fixes import (  # noqa: F401
-    FixAction, _write_action_log, explain_error, redact_message, section_from_fixes, suggest_fixes, suggest_notice_fixes,
-)
-from diagnoser.setup_papers import (  # noqa: F401
-    EXTRACT_BATCH_CHOICES, NO_LONGER_THERE, NO_PERSON, NO_PICTURE_ANSWER, NOBODYS_FOLDER, SEND_AGAIN, SENDING_SKIPS, UNUSABLE,
-    VALID_EXTRACT_TYPES, Doubts, ExtractPreview, ReadyFile, doubted_ids, parse_batch_limit, preview_extract, select_extract_candidates,
-    whose_doubts,
-)
-from diagnoser.setup_people import (  # noqa: F401
-    IDENTITY_FIELD_META, _PROFILE_RE, EmptiesFields, HeaderNotFound, _birth_date_str, _load_identities_raw, _load_profiles_raw,
-    _sex_other, ask_to_empty, identities_hash, keep_typed, save_identities, save_profile,
-)
-from diagnoser.setup_reading import (  # noqa: F401
-    _SEND_AGAIN, NotAllRead, PagesChanged, PagesOverCeiling, ShownPages, _not_all_read, _read_elsewhere, again_mark, check_again,
-    check_extract_pages, check_whose, extract_batch_href, extract_plan, gemini_trouble, hold_doubted_dates, is_fixtures_extract_allowed,
-    model_of, parse_confirm_pages, parse_shown, reextract_state, run_extract_action, run_reextract_action,
-)
-from diagnoser.setup_reading_test import (  # noqa: F401
-    _load_qualified_models, parse_second_model, reading_test_model, run_reading_test_action, second_model_view,
-)
-from diagnoser.setup_waiting import (  # noqa: F401
-    _SETTLED, AUTHOR_LABELS, NewPapers, authors_model, folder_label, folder_labels, folder_words, new_copy_rows, new_papers, nothing_new,
-    nothing_waiting, page_picture, personal_file, personal_masker, unread_documents, waiting_for_owner, waits_on_inventory,
-)
+from diagnoser.setup_reading_test import _load_qualified_models, reading_test_model, second_model_view
+from diagnoser.setup_waiting import folder_labels
 
 
 def _scan_subfolders(base: Path, limit: int = 200) -> list[tuple[str, int, Path]]:

@@ -20,7 +20,7 @@ from diagnoser.serve.page_base import (
 
 def _maybe_start_bg_med_lookup(state: ServeState, cfg: MachineConfig) -> threading.Thread | None:
     """Start an opt-in background medication name lookup after save, keeping demo-mode refusal and encryption gate."""
-    from diagnoser import rebuild, rxnorm, setup_page
+    from diagnoser import rebuild, rxnorm, setup_actions, setup_fixes
     from diagnoser.scrub import sendable
 
     if not cfg.auto_lookup_med_names:
@@ -32,7 +32,7 @@ def _maybe_start_bg_med_lookup(state: ServeState, cfg: MachineConfig) -> threadi
     def _say(what: str, why: Exception | str) -> None:
         """The next page that loads says why: nobody is waiting on this lookup to hear it otherwise. An exception's
         text is redacted; anything but a refusal gets a fixed reason, since its text can hold a path."""
-        reason = why if isinstance(why, str) else setup_page.redact_message(state.ctx, cfg, str(why))
+        reason = why if isinstance(why, str) else setup_fixes.redact_message(state.ctx, cfg, str(why))
         state.add_rebuild_notice("warn", f"{what} ({reason}).")
 
     def _failed(n: int) -> None:
@@ -60,7 +60,7 @@ def _maybe_start_bg_med_lookup(state: ServeState, cfg: MachineConfig) -> threadi
     def _worker() -> None:
         what = not_looked_up
         try:
-            setup_page.run_refs_action(state, cfg, on_failed=_failed)
+            setup_actions.run_refs_action(state, cfg, on_failed=_failed)
             what = "Medication names were looked up, but the database wasn't refreshed"
             gates.check_encryption(state.ctx, cfg, what="Update database")
             rebuild.run_rebuild(state.ctx, cfg)

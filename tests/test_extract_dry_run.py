@@ -13,7 +13,7 @@ from test_extract import RECORDINGS, _doc_id, _fake, _unverify, efx, no_network 
 from test_scan import FakeEngine
 from test_setup_actions import POST, _make_client, fake_keyring  # noqa: F401  (fixture)
 
-from diagnoser import cli, extract, inventory, keystore, setup_page
+from diagnoser import cli, extract, inventory, keystore, setup_papers, setup_reading
 from diagnoser.config import EXTRACT_PAGE_CEILING, ConfigError, MachineConfig
 from diagnoser.serve.page_base import ServeState
 
@@ -141,7 +141,7 @@ def test_a_document_over_the_ceiling_is_refused_split_it(efx):
     rep = extract.run_extract(efx.cfg, fake, [doc])  # named, too
     assert rep.staged == 0 and rep.skipped == {reason: 1} and fake.calls == []
     assert extract.dry_run(efx.cfg, "fake", [doc]).skipped == {reason: 1}
-    ids, preview = setup_page.select_extract_candidates(efx.cfg, file_type="pdf")
+    ids, preview = setup_papers.select_extract_candidates(efx.cfg, file_type="pdf")
     assert doc not in ids and preview.skipped[reason] == 1
     _set_pages(efx, {doc: EXTRACT_PAGE_CEILING})  # at the ceiling it goes
     assert extract.dry_run(efx.cfg, "fake", [doc]).pages == EXTRACT_PAGE_CEILING
@@ -162,17 +162,17 @@ def test_the_page_refuses_a_batch_over_the_ceiling_until_it_is_confirmed_at_its_
     cfg = _set_ceiling(efx, 1)
     state = ServeState(ctx=efx.ctx, port=54331, mode="real")
     fake = _fake(efx)
-    with pytest.raises(setup_page.PagesOverCeiling) as exc:
-        setup_page.run_extract_action(state, cfg, fake, file_type="pdf", batch_limit=2)
+    with pytest.raises(setup_reading.PagesOverCeiling) as exc:
+        setup_reading.run_extract_action(state, cfg, fake, file_type="pdf", batch_limit=2)
     msg = str(exc.value)
     assert msg.startswith("This batch would send 2 pages to Gemini, about $0.02 to $0.04 (an estimate)")
     assert "limit of 1 pages" in msg
     assert exc.value.href == "/setup/run/extract?file_type=pdf&batch_limit=2&text_as_note=#extract-confirm"
-    with pytest.raises(setup_page.PagesOverCeiling, match="The go-ahead was for 40 pages, but this batch would send 2"):
-        setup_page.run_extract_action(state, cfg, fake, file_type="pdf", batch_limit=2, confirm_pages=40)
+    with pytest.raises(setup_reading.PagesOverCeiling, match="The go-ahead was for 40 pages, but this batch would send 2"):
+        setup_reading.run_extract_action(state, cfg, fake, file_type="pdf", batch_limit=2, confirm_pages=40)
     assert fake.calls == [] and _staged_files(efx) == []
-    with contextlib.suppress(setup_page.NotAllRead):  # which two PDFs come first changes with the session, and the fake has no reply for some
-        setup_page.run_extract_action(state, cfg, fake, file_type="pdf", batch_limit=2, confirm_pages=2)
+    with contextlib.suppress(setup_reading.NotAllRead):  # which two PDFs come first changes with the session, and the fake has no reply for some
+        setup_reading.run_extract_action(state, cfg, fake, file_type="pdf", batch_limit=2, confirm_pages=2)
     assert fake.calls
 
 
@@ -184,8 +184,8 @@ def test_the_preview_and_the_page_count_skip_refused_replies_under_the_same_mode
     refused = _fake(efx, {**RECORDINGS, "nfd": _reply(LABS, doc_type=7)}, model="other-model")
     extract.run_extract(efx.cfg, refused, [nfd])  # its reply is kept, refused, under "other-model" only
     for model in ("other-model", "fake"):
-        ids, preview = setup_page.select_extract_candidates(efx.cfg, file_type="pdf", model=model)
-        plan = setup_page.extract_plan(efx.cfg, ids, text_as_note=False, model=model)
+        ids, preview = setup_papers.select_extract_candidates(efx.cfg, file_type="pdf", model=model)
+        plan = setup_reading.extract_plan(efx.cfg, ids, text_as_note=False, model=model)
         assert (nfd in ids) == (model == "fake")
         assert plan.pages == preview.pages  # one model: the box's count is the preview's
 
@@ -204,8 +204,8 @@ def test_the_confirm_screen_shows_pages_the_estimate_and_the_go_ahead_box(fx, fa
     efx = _inventoried(fx)
     _, client = _make_client(efx)
     page = client.get(kept_here).text
-    preview = setup_page.preview_extract(efx.cfg)
-    kept = setup_page.extract_plan(efx.ctx.load(), None, text_as_note=True, model="gemini-any")  # the box is ticked, so text stays here
+    preview = setup_papers.preview_extract(efx.cfg)
+    kept = setup_reading.extract_plan(efx.ctx.load(), None, text_as_note=True, model="gemini-any")  # the box is ticked, so text stays here
     assert 0 < kept.pages < preview.pages and "This batch:" not in page
     counted = page[page.index('id="extract-estimate"'):].split("</p>")[0]  # one count: what the form sends as it stands
     assert f"{kept.pages} page(s) go to Gemini, {kept.estimate}" in " ".join(counted.split()) and str(preview.estimate) not in counted
@@ -214,12 +214,12 @@ def test_the_confirm_screen_shows_pages_the_estimate_and_the_go_ahead_box(fx, fa
     assert 'name="confirm_pages"' not in page  # under the ceiling: no box
     cfg = _set_ceiling(efx, 1)
     page = client.get(kept_here).text
-    plan = setup_page.extract_plan(cfg, None, text_as_note=True, model="gemini-any")  # the box is ticked, so text stays here
+    plan = setup_reading.extract_plan(cfg, None, text_as_note=True, model="gemini-any")  # the box is ticked, so text stays here
     assert f'name="confirm_pages" value="{plan.pages}"' in page  # the tick carries the count it was given for
     assert f"Send {plan.pages} pages to Gemini in this run, {plan.estimate}" in page
     # the refusal's link: the same box for the batch the owner picked, with that batch's own count
-    ids, _ = setup_page.select_extract_candidates(cfg, file_type="pdf", batch_limit=3)
-    batch = setup_page.extract_plan(cfg, ids, text_as_note=False, model="gemini-any")
+    ids, _ = setup_papers.select_extract_candidates(cfg, file_type="pdf", batch_limit=3)
+    batch = setup_reading.extract_plan(cfg, ids, text_as_note=False, model="gemini-any")
     assert 1 < batch.pages < plan.pages
     page = client.get("/setup/run/extract?file_type=pdf&batch_limit=3&text_as_note=").text
     assert f'name="confirm_pages" value="{batch.pages}"' in page and f"Send {batch.pages} pages to Gemini in this run, {batch.estimate}" in page
@@ -231,13 +231,13 @@ def test_a_batch_under_the_limit_shows_its_own_pages_too(fx, fake_keyring):
     efx = _inventoried(fx)
     cfg = _set_ceiling(efx, 500)
     _, client = _make_client(efx)
-    ids, _ = setup_page.select_extract_candidates(cfg, file_type="pdf", batch_limit=3)
-    batch, everything = (setup_page.extract_plan(cfg, d, text_as_note=False, model="gemini-any") for d in (ids, None))
+    ids, _ = setup_papers.select_extract_candidates(cfg, file_type="pdf", batch_limit=3)
+    batch, everything = (setup_reading.extract_plan(cfg, d, text_as_note=False, model="gemini-any") for d in (ids, None))
     assert 0 < batch.pages < everything.pages
-    page = client.get(setup_page.extract_batch_href("pdf", 3, False)).text
+    page = client.get(setup_reading.extract_batch_href("pdf", 3, False)).text
     assert f'id="extract-confirm"><strong>This batch:</strong> {batch.pages} page(s) to Gemini, {batch.estimate}' in page
     assert 'name="confirm_pages"' not in page
-    page = client.get(setup_page.extract_batch_href("csv", None, False)).text
+    page = client.get(setup_reading.extract_batch_href("csv", None, False)).text
     assert "<strong>This batch:</strong> nothing goes to Gemini." in page
 
 
@@ -267,7 +267,7 @@ def test_a_test_batch_takes_the_shortest_files_first(efx):
     others = [d for d in extract.Batch(efx.cfg, None, None, file_types={"pdf"}).wanted if d != target]
     assert others
     _set_pages(efx, {**{d: 5 for d in others}, target: 1})
-    ids, preview = setup_page.select_extract_candidates(efx.cfg, file_type="pdf", batch_limit=1)
+    ids, preview = setup_papers.select_extract_candidates(efx.cfg, file_type="pdf", batch_limit=1)
     assert ids == [target] and preview.pages == 1
     assert extract.Batch(efx.cfg, "fake", None, file_types={"pdf"}, limit=1).wanted == [target]
     fake = _fake(efx)
@@ -315,8 +315,8 @@ def test_a_batch_size_the_select_cannot_show_reopens_as_all_files_for_the_box_to
     cfg = _set_ceiling(efx, 1)
     _, client = _make_client(efx)
     page = client.get("/setup/run/extract?file_type=pdf&batch_limit=2&text_as_note=").text
-    ids, _ = setup_page.select_extract_candidates(cfg, file_type="pdf")
-    every_pdf = setup_page.extract_plan(cfg, ids, text_as_note=False, model="gemini-any")
+    ids, _ = setup_papers.select_extract_candidates(cfg, file_type="pdf")
+    every_pdf = setup_reading.extract_plan(cfg, ids, text_as_note=False, model="gemini-any")
     assert '<option value="" selected>' in page and '<option value="pdf" selected>' in page
     assert f'name="confirm_pages" value="{every_pdf.pages}"' in page  # the box counts what the select shows
     assert every_pdf.pages > 3
