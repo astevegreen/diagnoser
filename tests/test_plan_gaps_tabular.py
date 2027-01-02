@@ -18,7 +18,8 @@ from conftest import drawn
 from diagnoser import dedup, extract, fhir, inventory, review, sources, trends
 from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import MAX_FIELDS, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import MAX_FIELDS, ServeState
 from diagnoser.transcribe import FakeTranscriber
 
 PORT = 8779

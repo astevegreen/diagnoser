@@ -17,7 +17,8 @@ from diagnoser.serve.setup_parts import _AUTHOR_FIELD, _KEEP_FIELD, _MARK_FIELD,
 
 
 def sending_router(state, render, load, messages: dict[str, tuple[str, str]]) -> tuple[APIRouter, Callable, Callable]:
-    from diagnoser.serve.app import MAX_FIELDS, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import MAX_FIELDS
 
     router = APIRouter()
 

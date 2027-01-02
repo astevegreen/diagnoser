@@ -82,8 +82,9 @@ def beside(cfg, profile: str, paper, lines, *, row=_row, base=path, around: int 
 def router(state, look_up_names) -> APIRouter:
     """`look_up_names(state, cfg)` starts the look-up of new medicine names, as Medications does after an add."""
     from diagnoser.serve import paper_diagnoses
-    from diagnoser.serve.app import (MESSAGES, _auto_rebuild, _load, _refresh_form, _render, _undo_doc,
-                                     build_nav_context)
+    from diagnoser.serve.messages import MESSAGES
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _auto_rebuild, _load, _refresh_form, _render, _undo_doc
 
     r = APIRouter()
 

@@ -18,7 +18,7 @@ How it's reached:
 | --- | --- |
 | Every word the tour says, the order, and what each step waits for | `src/diagnoser/serve/tour_steps.toml` |
 | What a step points at | a marker in the page's template: `{{ tour("name") }}` |
-| The engine: steps, progress, the panel's data, the routes | `src/diagnoser/serve/tour.py` |
+| The engine: steps, progress, the panel's data | `src/diagnoser/serve/tour.py`; the routes in `tour_page.py` |
 | The panel | `templates/_tour.html` (drawn by `base.html` on every page while a tour runs) |
 | The start page | `templates/tour.html` |
 | Scrolling to the marked element | `static/tour.js` (the server decides everything else) |
@@ -44,7 +44,7 @@ it.
   action changed. Move the marker or update the step's `wait`.
 - "its action answered 4xx": the form now needs a value the test doesn't give. Add it to the step's `fill`.
 
-**A page joins the sidebar or Records & setup** (`NAV_GROUPS` in `serve/nav.py`): the tests fail until it is
+**A page joins the sidebar or Records & setup** (`NAV_GROUPS` in `serve/nav_pages.py`): the tests fail until it is
 either in the tour (a step on it) or in `[skip]` with a reason. Removing a page asks the same of `[skip]`. An
 upkeep page also needs its line in `PAGES` (`serve/upkeep.py`).
 

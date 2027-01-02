@@ -12,7 +12,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import dates, extract, inventory, issues, medications, rebuild, review
 from diagnoser.inventory import sha256_file
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from diagnoser.transcribe import FakeTranscriber
 
 PORT = 8779

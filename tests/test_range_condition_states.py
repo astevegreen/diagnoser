@@ -134,7 +134,7 @@ def test_the_page_offers_the_owners_words_to_a_female_profile_only(fx):
 
 
 def test_a_period_is_entered_and_shown_in_the_owners_words(fx, monkeypatch):
-    monkeypatch.setattr("diagnoser.serve.app._auto_rebuild", lambda state, cfg: None)
+    monkeypatch.setattr("diagnoser.serve.page_base._auto_rebuild", lambda state, cfg: None)
     c = client(fx)
     r = c.post("/ranges/condition", data={"profile": "pb", "action": "add", "variable": "pregnancy", "value": T1,
                                           "start_partial": "2024-03"}, headers=POST)

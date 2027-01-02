@@ -16,7 +16,8 @@ from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, demo_fixtures, stage_review_demo
 from diagnoser.inventory import sha256_file
 from diagnoser.markdown_view import highlight_redacted_text, render_markdown
-from diagnoser.serve.app import CSP, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import CSP, ServeState
 from diagnoser.transcribe import FakeTranscriber
 
 PORT = 8785

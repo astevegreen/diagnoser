@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import issues, medications, setup_page
 from diagnoser.dates import day_words
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from diagnoser.serve.refill import HERE, MARK, refill
 
 PORT = 8803

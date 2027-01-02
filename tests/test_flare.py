@@ -20,8 +20,9 @@ from diagnoser.errors import UserError
 from diagnoser.flare import CANT, CHANGE, FEW, MET, NOT_MET, UNUSUAL
 from diagnoser.rebuild import build
 from diagnoser.safety_drafts import DRAFTS, draft_hash, resolve
-from diagnoser.serve import app as serve_app
-from diagnoser.serve.app import CSP, SCRIPT_CSP, ServeState, create_app
+from diagnoser.serve import issues_phone, page_base
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import CSP, SCRIPT_CSP, ServeState
 
 PORT = 54396
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -218,7 +219,8 @@ def test_a_rule_accepted_before_the_flare_check_existed_still_fits():
 
 @pytest.fixture(autouse=True)
 def no_rebuild(monkeypatch):
-    monkeypatch.setattr(serve_app, "_auto_rebuild", lambda state, cfg: None)
+    for module in (page_base, issues_phone):  # the second took the name when it was imported
+        monkeypatch.setattr(module, "_auto_rebuild", lambda state, cfg: None)
 
 
 def client(fx) -> TestClient:

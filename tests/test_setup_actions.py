@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import cli, extract, fixtures, inventory, keystore, setup_checklist, setup_page, sources
 from diagnoser.errors import UserError
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 54323
 ORIGIN = f"http://127.0.0.1:{PORT}"

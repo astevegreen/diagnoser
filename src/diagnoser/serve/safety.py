@@ -19,7 +19,8 @@ from diagnoser import address, flare, medications, safety_drafts
 from diagnoser import safety_rules as sf
 from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
-from diagnoser.serve.ranges import _WRITE_FAILED, _people, _profile, _text, _ticked
+from diagnoser.serve.range_facts import _people
+from diagnoser.serve.ranges import _WRITE_FAILED, _profile, _text, _ticked
 
 MESSAGES = {
     "rule_accepted": ("ok", "Accepted. The rule is in force for the people you ticked."),
@@ -130,7 +131,8 @@ def _resolved(form, draft: safety_drafts.Draft) -> dict:
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _auto_rebuild, _load, _render, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _auto_rebuild, _load, _render
 
     r = APIRouter()
 

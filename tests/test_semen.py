@@ -10,7 +10,8 @@ from test_missing_records import NOTE, REPORT, Cache
 
 from diagnoser import checks, mappings, normalize, semen, trends
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 ORIGIN = "http://127.0.0.1:8793"
 FIRST, SECOND, URINE = "d" * 16, "e" * 16, "f" * 16

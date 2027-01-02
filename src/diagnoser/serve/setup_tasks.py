@@ -23,7 +23,7 @@ _TASK_LABELS = {
 
 
 def tasks_router(state, render, load, _page, _script_props, _to_review) -> APIRouter:
-    from diagnoser.serve.app import build_nav_context
+    from diagnoser.serve.nav import build_nav_context
 
     router = APIRouter()
 

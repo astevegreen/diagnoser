@@ -16,7 +16,8 @@ from diagnoser import checkin_form, evidence, events, issues, phone, regimen, sa
 from diagnoser.errors import UserError
 from diagnoser.fixtures import MRN, OWNER
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from test_checkin_form import CODE_GS, ORIGIN, PORT, _js_object
 from test_phone import _drop, _phone_events
 from test_phone_two_machines import _both_import, _sync

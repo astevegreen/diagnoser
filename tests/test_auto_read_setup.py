@@ -14,7 +14,8 @@ from diagnoser import cli, extract, gates, keystore, reading_testset, review, ro
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import GateRefused
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from test_reading_testset import _perfect, _reader
 from test_setup_task_failures import _wait, fake_keyring  # noqa: F401  (a fixture)
 from test_trust_consumers import ORIGIN, PORT, POST, _auto_doc, _client, _lab, _qualify, _reviewed_seed

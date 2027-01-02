@@ -19,7 +19,8 @@ from diagnoser import diaries, events, followups, issues, medications, phone_que
 from diagnoser.dates import day_words
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import launcher, loose_ends, search
-from diagnoser.serve.app import CSP, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import CSP, ServeState
 
 PORT = 54371
 ORIGIN = f"http://127.0.0.1:{PORT}"

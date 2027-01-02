@@ -11,7 +11,8 @@ from diagnoser.serve.setup_parts import _parts_message
 
 
 def read_router(state, render, load, messages: dict[str, tuple[str, str]], _script_props, _run_action, _authors) -> APIRouter:
-    from diagnoser.serve.app import _profiles, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _profiles
 
     router = APIRouter()
 

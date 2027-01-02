@@ -15,14 +15,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser.fixtures import demo_fixtures
-from diagnoser.serve import app as app_module
-from diagnoser.serve import tour, upkeep
-from diagnoser.serve.app import CSP, NAV_GROUPS, PROFILE_COOKIE, ServeState, create_app
+from diagnoser.serve import page_base, tour, upkeep
+from diagnoser.serve.app import create_app
+from diagnoser.serve.nav_pages import NAV_GROUPS
+from diagnoser.serve.page_base import CSP, PROFILE_COOKIE, ServeState
 
 PORT = 54351
 ORIGIN = f"http://127.0.0.1:{PORT}"
 POST = {"Origin": ORIGIN}
-TEMPLATES = Path(app_module.__file__).parent / "templates"
+TEMPLATES = Path(page_base.__file__).parent / "templates"
 NAV_PATHS = [path for _, items in NAV_GROUPS for path, _ in items]
 MARKER = re.compile(r"""\btour\(\s*["']([a-z][a-z0-9-]*)["']\s*\)""")
 

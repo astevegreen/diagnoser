@@ -17,7 +17,8 @@ from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
 from diagnoser import evidence, inventory, issues, keystore, medications, rebuild, review, scrub, setup_checklist, setup_page
 from diagnoser.errors import UserError
-from diagnoser.serve.app import SCRIPT_CSP, ServeState, _enhance_integrity, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import _enhance_integrity, SCRIPT_CSP, ServeState
 
 PORT = 54322
 ORIGIN = f"http://127.0.0.1:{PORT}"

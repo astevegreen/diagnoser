@@ -16,7 +16,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import backup, cli, extract, inventory, keystore, setup_page, sources
 from diagnoser.fixtures import demo_fixtures
-from diagnoser.serve.app import CSP, SCRIPT_CSP, ServeState, _enhance_integrity, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import _enhance_integrity, CSP, SCRIPT_CSP, ServeState
 from diagnoser.serve.tasks import TASK_ID_RE, TaskCancelled
 
 PORT = 54351

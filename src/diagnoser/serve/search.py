@@ -600,7 +600,10 @@ def run(state, root: Path | None, profile: str, pats: list[re.Pattern], today: s
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _closed, _load, _logs_hint, _profiles, _render, _resolve_profile, _set_profile_cookie, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import (
+        _closed, _load, _logs_hint, _profiles, _render, _resolve_profile, _set_profile_cookie,
+    )
 
     r = APIRouter()
 

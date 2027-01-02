@@ -12,7 +12,8 @@ from diagnoser.dates import day_words
 from diagnoser.errors import UserError
 from diagnoser.fixtures import EMAIL, MRN, OWNER, SSN
 from diagnoser.rebuild import build
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8775
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -595,7 +596,7 @@ def _logged_earlier(fx, *entries):
 
 def _flagged(c, r, msg):
     """The save went through, and its page says both what was saved and that it raised a red flag."""
-    from diagnoser.serve.app import MESSAGES
+    from diagnoser.serve.messages import MESSAGES
 
     assert r.status_code == 303 and r.headers["location"].endswith(f"msg={msg}_flag"), r.headers.get("location")
     page = c.get(r.headers["location"]).text
@@ -603,7 +604,7 @@ def _flagged(c, r, msg):
 
 
 def test_every_save_that_can_raise_a_red_flag_has_a_message_for_it():
-    from diagnoser.serve.app import MESSAGES
+    from diagnoser.serve.messages import MESSAGES
 
     assert {k for k in MESSAGES if k.endswith("_flag")} == {f"{k}_flag" for k in medications.FLAGGED}
     for k in medications.FLAGGED:

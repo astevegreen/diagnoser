@@ -41,7 +41,7 @@ def router(state) -> APIRouter:
     @r.get("/trends/{profile}/issue/{issue_id}.html")
     async def issue_chart(request: Request, profile: str, issue_id: str):
         from diagnoser import diaries, home_readings, issue_timeline, issues, trends
-        from diagnoser.serve.app import _text_size, _theme
+        from diagnoser.serve.page_base import _text_size, _theme
 
         root = data_root()
         if root is None or not re.fullmatch(PROFILE, profile):
@@ -59,7 +59,7 @@ def router(state) -> APIRouter:
 
     def _garmin_chart(request: Request, profile: str, html_of) -> Response:
         from diagnoser import trends
-        from diagnoser.serve.app import _text_size, _theme
+        from diagnoser.serve.page_base import _text_size, _theme
 
         conn = trends.open_cache(state.ctx.cache_db) if re.fullmatch(PROFILE, profile) else None
         if conn is None:
@@ -85,7 +85,8 @@ def router(state) -> APIRouter:
     @r.get("/garmin")
     async def garmin(request: Request, profile: str = ""):
         from diagnoser import garmin_page, trends
-        from diagnoser.serve.app import _load, _render, _resolve_profile, _set_profile_cookie, build_nav_context
+        from diagnoser.serve.nav import build_nav_context
+        from diagnoser.serve.page_base import _load, _render, _resolve_profile, _set_profile_cookie
 
         conn = trends.open_cache(state.ctx.cache_db)
         try:

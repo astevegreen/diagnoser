@@ -11,7 +11,9 @@ from diagnoser.fixtures_tracking import write_demo_tracking
 from diagnoser.inventory import scan, sha256_file, write as write_inventory
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve import home_page
-from diagnoser.serve.app import CSP, PROFILE_COOKIE, SCRIPT_CSP, ServeState, build_nav_context, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.nav import build_nav_context
+from diagnoser.serve.page_base import CSP, PROFILE_COOKIE, SCRIPT_CSP, ServeState
 
 PORT = 54331
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -116,7 +118,7 @@ def test_closed_screens_omit_nav_and_never_leak_profiles(fx, monkeypatch):
 
 
 def test_closed_screens_follow_the_appearance_pick(fx, monkeypatch):
-    from diagnoser.serve.app import THEME_COOKIE
+    from diagnoser.serve.page_base import THEME_COOKIE
 
     _, c_real = _client(fx, mode="real")
     c_real.cookies.clear()
@@ -336,7 +338,7 @@ def test_post_only_routes_canonicalize_current_path_and_switch_targets(fx):
 
 
 def test_appearance_pick_sets_the_page_colour_scheme_and_returns_to_the_page(fx):
-    from diagnoser.serve.app import THEME_COOKIE
+    from diagnoser.serve.page_base import THEME_COOKIE
 
     _, c = _client(fx)
     r0 = c.get("/trends")

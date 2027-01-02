@@ -8,7 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser.serve import launcher
-from diagnoser.serve.app import COOKIE, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import COOKIE, ServeState
 
 PORT = 54321
 ORIGIN = f"http://127.0.0.1:{PORT}"

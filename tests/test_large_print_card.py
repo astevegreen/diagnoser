@@ -15,9 +15,9 @@ from test_brief_whole_list import _add, _mg, _plan
 from diagnoser import allergy_log, brief, issues, medications, papers_left, regimen
 from diagnoser.fixtures import OWNER, SPOUSE
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve import app as app_module
-from diagnoser.serve import nav
-from diagnoser.serve.app import SCRIPT_CSP, ServeState, create_app
+from diagnoser.serve import app as app_module, nav
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import SCRIPT_CSP, ServeState
 
 PORT = 54398
 ORIGIN = f"http://127.0.0.1:{PORT}"

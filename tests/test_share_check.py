@@ -19,7 +19,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import fixtures, share_check
 from diagnoser.errors import UserError
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 REPO = Path(__file__).resolve().parents[1]
 # Spelled in two parts: CI skips the tests for a docs-only change unless a test names the doc (tools/ci-docs-only.mjs),
