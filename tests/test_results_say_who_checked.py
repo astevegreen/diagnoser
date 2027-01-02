@@ -40,6 +40,7 @@ NO_NEED = {
     "serve.briefs": "reads row keys only; the brief it shows comes from `brief`, which has a trial",
     "serve.loose_ends": "counts results",
     "serve.ranges": "reads test names and days of draws; prints no result",
+    "serve.range_facts": "reads test names and days of draws for the fasting marks; prints no result",
     "serve.upkeep": "asks which tests a person has, for the drafted ranges",
     "set_ranges": "judges each result; the verdict is shown only beside the result, by `trends`, `brief` and `evidence`",
 }
