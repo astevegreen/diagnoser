@@ -12,6 +12,7 @@ from diagnoser import inventory
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.serve import app as app_module
 from diagnoser.serve import launcher
+from diagnoser.serve import page_base
 from diagnoser.serve.app import CSP, ServeState, create_app
 
 PORT = 54322
@@ -62,7 +63,7 @@ def test_a_failing_page_gives_a_fixed_text_the_headers_and_a_log(fx, monkeypatch
 
 def test_a_failing_page_still_answers_when_the_log_cannot_be_written(fx, monkeypatch, capfd):
     monkeypatch.setattr(app_module, "page_model", _fail)
-    monkeypatch.setattr(app_module, "log_exception", _fail)
+    monkeypatch.setattr(page_base, "log_exception", _fail)
     _, client = _client(fx)
     r = client.get("/")
     assert r.status_code == 500 and _has_all(r.headers) and "planted" not in r.text.lower()
