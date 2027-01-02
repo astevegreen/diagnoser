@@ -44,7 +44,7 @@ it.
   action changed. Move the marker or update the step's `wait`.
 - "its action answered 4xx": the form now needs a value the test doesn't give. Add it to the step's `fill`.
 
-**A page joins the sidebar or Records & setup** (`NAV_GROUPS` in `serve/app.py`): the tests fail until it is
+**A page joins the sidebar or Records & setup** (`NAV_GROUPS` in `serve/nav.py`): the tests fail until it is
 either in the tour (a step on it) or in `[skip]` with a reason. Removing a page asks the same of `[skip]`. An
 upkeep page also needs its line in `PAGES` (`serve/upkeep.py`).
 

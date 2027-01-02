@@ -16,6 +16,7 @@ from diagnoser import allergy_log, brief, issues, medications, papers_left, regi
 from diagnoser.fixtures import OWNER, SPOUSE
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve import app as app_module
+from diagnoser.serve import nav
 from diagnoser.serve.app import SCRIPT_CSP, ServeState, create_app
 
 PORT = 54398
@@ -275,7 +276,8 @@ def test_an_unknown_person_changes_no_choice(fx):
 
 
 def test_a_broken_machine_config_is_not_said_to_be_nobody_added(fx, monkeypatch):
-    monkeypatch.setattr(app_module, "_load", lambda state: None)
+    for module in (app_module, nav):  # the card reads it from the first, the sidebar from the second
+        monkeypatch.setattr(module, "_load", lambda state: None)
     html = _card(_client(fx))
     assert "This computer isn't set up yet." in unescape(html) and 'href="/setup"' in html
     assert "No person has been added" not in html

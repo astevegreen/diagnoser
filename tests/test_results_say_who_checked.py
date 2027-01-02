@@ -35,7 +35,7 @@ NO_NEED = {
     "missing_records": "asks which tests a paper holds, to say what may be missing; prints no value",
     "normalize": "adds codes and units, and keeps a checked copy before one nobody checked (`tests/test_trust_consumers.py`)",
     "rowkey": "names rows by their content",
-    "serve.app": "asks whether a table has any row, to grey out a page",
+    "serve.nav": "asks whether a table has any row, to grey out a page",
     "serve.briefs": "reads row keys only; the brief it shows comes from `brief`, which has a trial",
     "serve.loose_ends": "counts results",
     "serve.ranges": "reads test names and days of draws; prints no result",

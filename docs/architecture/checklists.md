@@ -45,7 +45,7 @@ A new sort of entry in the log, `events/<profile>/`.
 
 The look is in [design-system.md](../design-system.md), section 7.
 
-1. **Give it a place:** the sidebar (`NAV_GROUPS` in `serve/app.py`) or the upkeep list (`PAGES` in `serve/upkeep.py`), with a check that says "Couldn't check" when it fails. `tests/test_upkeep.py`
+1. **Give it a place:** the sidebar (`NAV_GROUPS` in `serve/nav.py`) or the upkeep list (`PAGES` in `serve/upkeep.py`), with a check that says "Couldn't check" when it fails. `tests/test_upkeep.py`
 2. **The guided tour:** a step, or a reason to skip it ([tour.md](../tour.md)). `tests/test_tour.py`
 3. **Switching person:** `PROFILE_SCOPED_PATHS`, or the switch leaves the page. Addresses that only take a form also need `_POST_ONLY_PREFIXES`. `tests/test_nav_and_profile_switcher.py`
 4. **No health words in an address, a title or a log.** Send them in the form's body. Add a new page to the list in `tests/test_no_health_words.py` by hand.
