@@ -1,6 +1,6 @@
 """The review form as a whole: what it opens with, the rows added by hand, the dates for every row, and its saved draft.
 
-Split from review.py, which re-exports these names."""
+Split from review.py, which re-exports those that something uses."""
 
 from __future__ import annotations
 
