@@ -15,6 +15,7 @@ from diagnoser import (
     missing_records,
     rebuild,
     review,
+    review_save,
     rowkey,
     trust,
 )
@@ -315,12 +316,12 @@ def test_verify_revises_auto_read_doc_preserving_row_confirmed_and_dismiss_works
     orig_append = review.append_event
     def _boom(*_a, **_kw):
         raise OSError("disk full")
-    monkeypatch.setattr(review, "append_event", _boom)
+    monkeypatch.setattr(review_save, "append_event", _boom)
     with pytest.raises(OSError):
         review.dismiss(root, "pa", doc2, "desktop", reason="duplicate scan")
     assert (root / "verified" / "pa" / f"{doc2}.json").exists()
     assert json.loads((root / "staging" / "pa" / f"{doc2}.json").read_text(encoding="utf-8"))["status"] == "auto_read"
-    monkeypatch.setattr(review, "append_event", orig_append)
+    monkeypatch.setattr(review_save, "append_event", orig_append)
 
     d_ev = review.dismiss(root, "pa", doc2, "desktop", reason="duplicate scan")
     assert d_ev["kind"] == "document_dismissed"

@@ -9,7 +9,7 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import extract, inventory, keystore, rebuild, review, setup_page
+from diagnoser import extract, inventory, keystore, rebuild, review, review_save, setup_page
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, stage_review_demo
 from diagnoser.inventory import sha256_file
@@ -263,7 +263,7 @@ def test_dismiss_refuses_reopened_doc_and_identifier_in_reason_and_rolls_back_on
     def full_disk(*_args, **_kwargs):
         raise OSError("disk full")
 
-    monkeypatch.setattr(review, "append_event", full_disk)
+    monkeypatch.setattr(review_save, "append_event", full_disk)
     with pytest.raises(OSError):
         review.dismiss(fx.data_root, "pb", spouse_doc, "desktop")
     assert review.staging_path(fx.data_root, "pb", spouse_doc).read_text(encoding="utf-8") == before
