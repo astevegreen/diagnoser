@@ -127,12 +127,12 @@ def test_a_database_that_cant_be_read_is_still_couldnt_check(fx):
 
 
 def test_an_empty_inventory_says_what_is_so(fx, monkeypatch):
-    from diagnoser.serve import app as app_module
+    from diagnoser.serve import inventory_page
 
     listed = fx.data_root / "private" / "inventory.json"
     listed.unlink(missing_ok=True)
     cfg = fx.ctx.load()
-    monkeypatch.setattr(app_module, "_load", lambda state: cfg)
+    monkeypatch.setattr(inventory_page, "_load", lambda state: cfg)
     scan = '<a href="/setup#step-inventory">Scan record folders on Setup</a>'
 
     for fresh in (None, datainit.SKELETONS["private", "inventory.json"]):  # `init` writes an empty list before any scan
