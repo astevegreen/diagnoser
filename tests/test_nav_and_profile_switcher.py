@@ -10,7 +10,7 @@ from diagnoser.fixtures import demo_fixtures, stage_review_demo, write_demo_brie
 from diagnoser.fixtures_tracking import write_demo_tracking
 from diagnoser.inventory import scan, sha256_file, write as write_inventory
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve import app as app_module
+from diagnoser.serve import home_page
 from diagnoser.serve.app import CSP, PROFILE_COOKIE, SCRIPT_CSP, ServeState, build_nav_context, create_app
 
 PORT = 54331
@@ -110,7 +110,7 @@ def test_closed_screens_omit_nav_and_never_leak_profiles(fx, monkeypatch):
     def boom(*_a, **_kw):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(app_module, "page_model", boom)
+    monkeypatch.setattr(home_page, "page_model", boom)
     r_500 = c_fx.get("/")
     assert r_500.status_code == 500 and "site-header" not in r_500.text
 
@@ -131,7 +131,7 @@ def test_closed_screens_follow_the_appearance_pick(fx, monkeypatch):
     def boom(*_a, **_kw):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(app_module, "page_model", boom)
+    monkeypatch.setattr(home_page, "page_model", boom)
     r_500 = c_fx.get("/")
     assert r_500.status_code == 500 and '<meta name="color-scheme" content="light">' in r_500.text
     r_quit = c_fx.post("/_quit", headers=POST)
