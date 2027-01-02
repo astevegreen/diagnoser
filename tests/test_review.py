@@ -8,7 +8,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import fhir, inventory, review
+from diagnoser import fhir, inventory, review, review_save
 from diagnoser.errors import UserError
 from diagnoser.fixtures import DEMO_RECORDINGS, OWNER, stage_review_demo
 from diagnoser.inventory import sha256_file
@@ -345,7 +345,7 @@ def test_no_verified_file_is_left_without_its_event(rfx, monkeypatch):
     def full_disk(*args):
         raise OSError("disk full")
 
-    monkeypatch.setattr(review, "append_event", full_disk)
+    monkeypatch.setattr(review_save, "append_event", full_disk)
     with pytest.raises(OSError):
         review.verify(rfx.data_root, "pa", doc, _form(review.screen(rfx.data_root, "pa", doc)), "desktop")
     assert not review.verified_path(rfx.data_root, "pa", doc).exists() and review.queue(rfx.data_root)[0] == ("pa", doc)
@@ -624,7 +624,7 @@ def _lock_staging(monkeypatch):
             raise PermissionError(13, "locked", str(path))
         write(path, text)
 
-    monkeypatch.setattr(review, "atomic_write_text", locked)
+    monkeypatch.setattr(review_save, "atomic_write_text", locked)
 
 
 def test_a_verify_that_cannot_mark_the_staging_file_still_counts(rfx, monkeypatch):
@@ -660,7 +660,7 @@ def test_a_failed_event_write_puts_the_earlier_revision_back(vfx, monkeypatch):
     def full_disk(*args):
         raise OSError("disk full")
 
-    monkeypatch.setattr(review, "append_event", full_disk)
+    monkeypatch.setattr(review_save, "append_event", full_disk)
     with pytest.raises(OSError):
         review.verify(vfx.data_root, "pa", doc, _form(m, **{"lab-2-value_raw": "83"}), "desktop")
     assert review.verified_path(vfx.data_root, "pa", doc).read_text(encoding="utf-8") == before
@@ -710,7 +710,7 @@ def test_a_failed_event_write_leaves_the_document_closed(vfx, monkeypatch):
     def full_disk(*args):
         raise OSError("disk full")
 
-    monkeypatch.setattr(review, "append_event", full_disk)
+    monkeypatch.setattr(review_save, "append_event", full_disk)
     with pytest.raises(OSError):
         review.reopen(vfx.data_root, "pa", doc, "desktop")
     assert review.staging_path(vfx.data_root, "pa", doc).read_text(encoding="utf-8") == before
