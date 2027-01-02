@@ -65,7 +65,7 @@ NONE, NONE_UNDONE, ADDED, REMOVED, RESTORED, NOT_MINE, NOT_MINE_UNDONE, IMPORT_S
 # `allergy_added` with the line's `skin_test` key.
 SKIN_TEST_ONLY, SKIN_UNSURE = SKIN_ANSWERS = ("test", "unsure")
 SKIN_KINDS = (SKIN_ANSWERED, SKIN_UNDONE)  # never copied for agents (`query.ROWS_LEFT_OUT`): when one was given would tell them of it
-_ROW_DROPPED = "row_dropped"  # `rowdrop.KIND`; that module imports the review screen
+_ROW_DROPPED = "row_dropped"  # `rowdrop.KIND`; that module reads the files behind Review
 _VERIFIED, _REOPENED, _DISMISSED, _DOC_RESTORED = "document_verified", "document_reopened", "document_dismissed", "document_restored"
 _DOCUMENT = (_VERIFIED, rowkey.REVISED, _REOPENED, _DISMISSED, _DOC_RESTORED, _ROW_DROPPED)
 SUBSTANCE_MAX, REACTION_MAX = 120, 200

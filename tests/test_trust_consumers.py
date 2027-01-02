@@ -454,7 +454,7 @@ def test_reject_row_validation_sample_search_hover_setup_and_measurements_follow
     assert 'id="auto-read"' in r_setup.text
     assert "5" in r_setup.text
 
-    # 5. review.sample_items renders on /review when a doc is sampled
+    # 5. review_queue.sample_items renders on /review when a doc is sampled
     rk0 = rowkey.keys(vrec, "lab_results")[0]
     monkeypatch.setattr(trust, "sample_rows", lambda did, rec, tiers: [("lab_results", 0, rk0)] if did == auto_id else [])
     r_rev = client.get("/review")

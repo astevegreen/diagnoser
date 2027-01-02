@@ -1,11 +1,11 @@
 """The page of a verified document's rows, where one is dropped or restored. Which rows are dropped: rowdrop.py.
 
-**Positions.** Decisions recorded by position (`review.decision_rows`: those
+**Positions.** Decisions recorded by position (`review_save.decision_rows`: those
 from before row keys) name rows as the cache numbers them, and the cache skips
 dropped rows. So a drop or a restore that would renumber a row one of those
 decisions names is refused, the same rule a correction follows
-(`review._check_pins`), and a correction counts each row dropped by position as
-a pinned row (`review.pinned_rows`), since dropping an earlier row there would
+(`review_save._check_pins`), and a correction counts each row dropped by position as
+a pinned row (`review_save.pinned_rows`), since dropping an earlier row there would
 move the drop. Decisions made by row key never hold a drop back. While a document is open for a correction, its rows are dropped on the
 review screen instead (the Drop box), so this refuses.
 """
@@ -58,7 +58,7 @@ def _to_rule_out(root: Path, profile: str, doc_id: str, items: list) -> dict[int
 def page_model(root: Path, profile: str, doc_id: str, *, auto_read: bool | None = None) -> dict:
     """What the rows screen shows: every row of the verified document, each marked dropped or not.
 
-    With `auto_read` (whether auto-read is on), each row also says when nobody has checked it (`review.row_marks`)."""
+    With `auto_read` (whether auto-read is on), each row also says when nobody has checked it (`review_trust.row_marks`)."""
     from diagnoser import trust
 
     rec = _verified(root, profile, doc_id)
