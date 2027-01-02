@@ -594,7 +594,8 @@ What the record and the brief say:
   - The latest with nothing ticked: "Latest check-in, 1 Jan 2027: tight or pressing." It doesn't mention warning signs, because an empty box is not a "no".
   - An older one with a ticked sign, from the last 3 months: "Earlier, 12 Nov 2026: sharp. Warning signs ticked: Chest pain, tightness or discomfort."
   - When some don't fit: "+2 earlier check-ins with a ticked warning sign in the last 3 months, not shown."
-  - When a check-in from the phone carries a tick that is none of the app's boxes (`signs_unread` in `issues.py`), it is never printed as one with nothing ticked: "Latest check-in, 1 Jan 2027: tight or pressing. Something was ticked on the phone that the app couldn't read; see Issues." An older one, from the last 3 months: "Earlier, 12 Nov 2026: sharp. Something was ticked on the phone that the app couldn't read; see Issues."
+  - When a check-in from the phone carries a tick that is none of the app's boxes (`signs_unread` in `issues.py`), it is never printed as one with nothing ticked: "Latest check-in, 1 Jan 2027: tight or pressing. Something was ticked on the phone that the app couldn't read; see Issues." An older one, from the last 3 months: "Earlier, 12 Nov 2026: sharp. Something was ticked on the phone that the app couldn't read; see Issues." With a warning sign ticked as well, both sentences print, the warning signs first, so that no sign is lost.
+  - [ ] **Words for the ones that don't fit** (owner, medical wording): the "+2 earlier check-ins with a ticked warning sign" line doesn't count an older check-in whose only tick the app couldn't read, because nobody knows that it was a warning sign. Leaving one out has to be said too. Only that line waits for its words.
 
 Questions people can answer:
 
