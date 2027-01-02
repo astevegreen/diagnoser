@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import drawn
-from diagnoser import brief, cli, extract, fixtures, inventory, note_reading, rebuild, review, sending, setup_page, textdoc, transcribe
+from diagnoser import brief, cli, extract, fixtures, inventory, note_reading, rebuild, review, sending, setup_page, setup_reading, textdoc, transcribe
 from diagnoser.errors import UserError
 from diagnoser.fixtures import ADDRESS, MRN, OWNER, PHONE, SPOUSE
 from diagnoser.inventory import sha256_file
@@ -867,7 +867,7 @@ def _after_the_check(monkeypatch, act):
         real(*a, **k)
         act()
 
-    monkeypatch.setattr(setup_page, "check_extract_pages", check)
+    monkeypatch.setattr(setup_reading, "check_extract_pages", check)
 
 
 @pytest.mark.parametrize("batch", [{}, {"file_type": "pdf"}, {"batch_limit": 3}])

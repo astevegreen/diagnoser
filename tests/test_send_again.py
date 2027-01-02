@@ -12,7 +12,7 @@ from test_add_new_papers import JSON_POST, POST, _client, _only, _scan
 from test_extract import RECORDINGS
 from test_read_results_from_note import Doc
 
-from diagnoser import cli, extract, inventory, keystore, setup_page, transcribe
+from diagnoser import cli, extract, inventory, keystore, setup_page, setup_reading, transcribe
 from diagnoser.inventory import sha256_file
 
 SAID = "The AI reader answered, but its answer couldn't be used."
@@ -418,7 +418,8 @@ def test_a_paper_that_may_be_somebody_elses_is_named_before_it_goes_again(papers
     papers.read()
     old = papers.form()
     first = next(iter(papers.good))[:16]
-    monkeypatch.setattr(setup_page, "whose_doubts", lambda cfg, files, **k: setup_page.Doubts({f.doc_id: ["The name on it differs."] for f in files if f.doc_id == first}))
+    for module in (setup_page, setup_reading):  # the page names the doubt, and the send checks it again
+        monkeypatch.setattr(module, "whose_doubts", lambda cfg, files, **k: setup_page.Doubts({f.doc_id: ["The name on it differs."] for f in files if f.doc_id == first}))
     before = papers.sent
     r = papers.client.post("/setup/run/extract", data=old, headers=POST)  # a page that didn't say so yet
     assert papers.sent == before and "1 paper(s) may be somebody else's" in papers.words(r)
