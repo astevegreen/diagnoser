@@ -41,7 +41,7 @@ def test_the_practice_copy_reaches_nothing_real(tmp_path):
     world = build(tmp_path / "pc", "linda", FIRST)
     out = _sealed(world, "2027-03-20", """
 import os, socket, keyring
-from diagnoser import gates, setup_page
+from diagnoser import gates, setup_actions
 from diagnoser.errors import UserError
 from diagnoser import cli, events, keystore, transcribe
 from diagnoser.config import Context
@@ -53,8 +53,8 @@ print(refused(lambda: socket.create_connection(("192.0.2.1", 443), 1)), refused(
 print(refused(Context.discover), refused(transcribe._make_client))
 print(type(cli.make_transcriber()).__name__, type(cli.rxnav_client()).__name__, type(cli.label_client()).__name__, type(cli.dsld_client()).__name__, gates.reader(["C:"]), keystore.get_gemini_key())
 cfg = world.context().require()
-print(isinstance(cli.make_transcriber(), transcribe.GeminiTranscriber), refused(lambda: setup_page.backup_folder(world.context(), cfg, "C:/")))
-print(setup_page.backup_folder(world.context(), cfg, str(world.base / "usb")).name)
+print(isinstance(cli.make_transcriber(), transcribe.GeminiTranscriber), refused(lambda: setup_actions.backup_folder(world.context(), cfg, "C:/")))
+print(setup_actions.backup_folder(world.context(), cfg, str(world.base / "usb")).name)
 from diagnoser import page_restore
 print(page_restore.typed_path("C:/"), page_restore.typed_path(str(world.base / "usb")).name)
 keyring.set_password("diagnoser", "x", "y")
