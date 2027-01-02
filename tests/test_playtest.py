@@ -676,8 +676,42 @@ def test_the_reading_service_can_refuse_the_key_or_stay_silent(tmp_path, monkeyp
 
 
 @pytest.mark.slow
+def test_the_sealed_setup_page_takes_no_backup_folder_outside_the_practice_machine(tmp_path):
+    """Typed in the page's own form, with either of its buttons. The folder is there and the key is made, so only the seal
+    can refuse it."""
+    world, outside = build(tmp_path / "pc", "linda", FIRST), tmp_path / "a real disk"
+    outside.mkdir()
+    out = _sealed(world, "2027-01-04T10:00", f"outside = {str(outside)!r}\n" + """
+import html, json, re
+from fastapi.testclient import TestClient
+from diagnoser import backup
+from diagnoser.serve.app import ServeState, create_app
+ctx = world.context()
+backup.save_key(ctx, backup.make_key()[1])
+state = ServeState(ctx=ctx, port=8779, mode="real")
+origin = "http://127.0.0.1:8779"
+page = TestClient(create_app(state), base_url=origin, follow_redirects=False)
+page.get("/_auth", params={"t": state.new_token()})
+(form,) = [f for f in re.findall("<form.*?</form>", page.get("/setup").text, re.DOTALL) if 'id="backup-dest"' in f]
+(save,), (run,) = re.findall('formaction="([^"]+)"', form), re.findall('<form[^>]* action="([^"]+)"', form)
+(box,) = re.findall('<input[^>]* name="([^"]+)"', form)
+said = []
+for address, folder in ((save, outside), (run, outside), (save, str(world.base / "usb"))):
+    r = page.post(address, data={box: folder}, headers={"Origin": origin})
+    kept = ctx.load().backup_destination
+    said.append([r.status_code, "Enter an existing absolute folder path on an external disk." in html.unescape(r.text), kept and kept.name])
+print(json.dumps(said))
+""")
+    assert json.loads(out.splitlines()[-1]) == [[422, True, None], [422, True, None], [200, False, "usb"]]
+    assert not list(outside.iterdir())
+
+
+@pytest.mark.slow
 def test_the_sealed_copy_reads_papers_once_the_key_is_saved(tmp_path):
-    """With the reader the page itself makes: the seal refuses a real client, and that must not stop the stand-in."""
+    """With the reader the page itself makes: the seal refuses a real client, and that must not stop the stand-in.
+
+    One paper is a scan. `conftest.py` keeps RapidOCR out of this process, not out of the one started here, where it read
+    the page twice: more than half of the time, alone and beside other programs."""
     world = build(tmp_path / "pc", "sam", FIRST)
     _person(world)
     out = _sealed(world, "2027-01-04T10:00", """
@@ -686,6 +720,11 @@ from diagnoser import cli, extract, inventory, keystore, sending
 from playtest import practice
 from playtest.world import PRACTICE_KEY
 practice.READ_SECONDS = 0
+class NoWords:
+    name = "no-words"
+    def version(self): return "0"
+    def read(self, png): return []
+extract.make_engine = NoWords
 cfg = world.context().require()
 inventory.write(cfg, inventory.scan(cfg).inventory)
 ids = [paper["sha"][:16] for paper in world.notes()["papers"].values()]
