@@ -75,14 +75,14 @@ def _run_failing_scan(fx, monkeypatch, exc):
 
 
 def test_worker_gate_refusal_fails_the_task_with_the_plain_message(fx, monkeypatch):
-    # Guards: `except GateRefused` in setup.py's _worker.
+    # Guards: `except GateRefused` in setup_tasks.py's _worker.
     _, body = _run_failing_scan(fx, monkeypatch, GateRefused("BitLocker is off on this drive"))
     assert body["status"] == "failed"
     assert "BitLocker" in body["error"]
 
 
 def test_worker_user_error_fails_the_task_and_redacts_paths(fx, monkeypatch):
-    # Guards: `except UserError` in setup.py's _worker, and the redaction inside explain_error.
+    # Guards: `except UserError` in setup_tasks.py's _worker, and the redaction inside explain_error.
     raw = str(fx.cfg.raw_roots["pa1"])
     _, body = _run_failing_scan(fx, monkeypatch, UserError(f"could not read {raw} today"))
     assert body["status"] == "failed"
@@ -91,7 +91,7 @@ def test_worker_user_error_fails_the_task_and_redacts_paths(fx, monkeypatch):
 
 
 def test_worker_crash_fails_the_task_without_leaking_the_exception_and_logs_it(fx, monkeypatch):
-    # Guards: the generic `except Exception` in setup.py's _worker (state.log + the fixed message).
+    # Guards: the generic `except Exception` in setup_tasks.py's _worker (state.log + the fixed message).
     raw = str(fx.cfg.raw_roots["pa1"])
     state, body = _run_failing_scan(fx, monkeypatch, RuntimeError(f"disk exploded at {raw}"))
     assert body["status"] == "failed"
