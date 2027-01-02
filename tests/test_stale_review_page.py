@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from diagnoser import review, review_files
+from diagnoser import review, review_files, review_form
 from diagnoser.errors import UserError
 from test_date_order import reports  # noqa: F401  (a fixture)
 from test_trust_consumers import POST, _client
@@ -236,10 +236,12 @@ def test_a_save_that_failed_on_a_locked_file_works_when_tried_again(doc, monkeyp
         raise PermissionError(13, "locked")
 
     monkeypatch.setattr(review, "atomic_write_text", locked)
+    monkeypatch.setattr(review_form, "atomic_write_text", locked)
     keep = {"over-lab-1": "typed:92.5"}
     got = tab.press(action, **{"lab-1-value_raw": "92.5"} | keep)
     assert got.status_code == 422 and 'value="92.5"' in got.text
     monkeypatch.setattr(review, "atomic_write_text", real)
+    monkeypatch.setattr(review_form, "atomic_write_text", real)
     tab.form = _fields(got.text)
     assert tab.press(action, **keep).status_code == 303
 
