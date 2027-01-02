@@ -13,7 +13,9 @@ from diagnoser import fixtures, inventory, issues, medications, rebuild, review
 from diagnoser.errors import UserError
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
-from diagnoser.serve.app import CSP, MESSAGES, SCRIPT_CSP, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.messages import MESSAGES
+from diagnoser.serve.page_base import CSP, SCRIPT_CSP, ServeState
 
 PORT = 8779
 ORIGIN = f"http://127.0.0.1:{PORT}"

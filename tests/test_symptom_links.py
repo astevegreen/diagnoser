@@ -15,7 +15,8 @@ from diagnoser.errors import UserError
 from diagnoser.fixtures import SSN
 from diagnoser.rebuild import run_rebuild
 from diagnoser.scrub import Scrubber
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from ideas_docs import JOURNAL_REPLY, Shelf
 
 PORT = 8776

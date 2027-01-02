@@ -20,7 +20,8 @@ from diagnoser import (body_scans, brief, dedup, evidence, followups, home_readi
 from diagnoser.fixtures_tracking import ISSUE, write_demo_tracking
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve import search
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "diagnoser"
 DOC, DAY, TODAY = "0123456789abcdef", "2026-03-14", "2026-12-02"

@@ -12,7 +12,9 @@ from markupsafe import Markup
 
 from diagnoser import skipped, trends, versioning
 from diagnoser.serve import banner_links, tasks
-from diagnoser.serve.app import MESSAGES, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.messages import MESSAGES
+from diagnoser.serve.page_base import ServeState
 
 TEMPLATES = Path(__file__).resolve().parents[1] / "src" / "diagnoser" / "serve" / "templates"
 # A banner's opening tag to the end of its element (a paragraph, or the first line of a block)

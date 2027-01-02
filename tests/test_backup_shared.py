@@ -50,7 +50,8 @@ def machine_a(fx):
 def _client(ctx, port=54397):
     from fastapi.testclient import TestClient
 
-    from diagnoser.serve.app import ServeState, create_app
+    from diagnoser.serve.app import create_app
+    from diagnoser.serve.page_base import ServeState
 
     origin = f"http://127.0.0.1:{port}"
     state = ServeState(ctx=ctx, port=port, mode="real")
@@ -324,7 +325,7 @@ def test_a_conflict_copy_does_not_stop_a_backup(fx, machine_a, usb):
 
 
 def test_the_setup_page_on_machine_b_accepts_the_shared_key(fx, machine_a, usb, tmp_path):
-    from diagnoser.serve.app import ServeState
+    from diagnoser.serve.page_base import ServeState
 
     ctx_a, cfg_a, *_ = machine_a
     ctx_b, cfg_b = _second_machine(fx, tmp_path)
@@ -345,7 +346,7 @@ def test_the_setup_page_on_machine_b_accepts_the_shared_key(fx, machine_a, usb, 
 
 
 def test_the_setup_badge_says_ready_with_a_confirmed_key_and_no_backup_yet(fx, tmp_path):
-    from diagnoser.serve.app import ServeState
+    from diagnoser.serve.page_base import ServeState
 
     ctx_b, _cfg_b = _second_machine(fx, tmp_path)
     _s, public = _key()
@@ -358,7 +359,8 @@ def test_the_setup_badge_says_ready_with_a_confirmed_key_and_no_backup_yet(fx, t
 def test_the_setup_banner_on_machine_b_follows_the_shared_key(fx, tmp_path):
     from fastapi.testclient import TestClient
 
-    from diagnoser.serve.app import ServeState, create_app
+    from diagnoser.serve.app import create_app
+    from diagnoser.serve.page_base import ServeState
 
     ctx_b, _cfg_b = _second_machine(fx, tmp_path)
     origin = "http://127.0.0.1:54398"

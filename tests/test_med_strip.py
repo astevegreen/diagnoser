@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 from diagnoser import events, regimen, trends
 from diagnoser.fixtures import write_demo_history
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8767
 ORIGIN = f"http://127.0.0.1:{PORT}"

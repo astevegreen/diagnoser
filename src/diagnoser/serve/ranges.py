@@ -12,9 +12,7 @@ from __future__ import annotations
 import math
 import re
 import sqlite3
-import tomllib
 from collections import Counter
-from pathlib import Path
 
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
@@ -23,6 +21,7 @@ from diagnoser import address, range_drafts, trends
 from diagnoser import set_ranges as sr
 from diagnoser.dates import day_words, local_day, normalize_compact_date, resolve_date_form
 from diagnoser.errors import UserError
+from diagnoser.serve.range_facts import _fits, _people, fasting_draws
 
 MESSAGES = {
     "range_accepted": ("ok", "Accepted as written."),
@@ -46,17 +45,6 @@ _FASTING_MARKS = {"yes": True, "no": False, "clear": None}
 
 
 # ---- reading what the page shows ------------------------------------------------------------------------------
-
-
-def _people(root: Path) -> list[dict]:
-    """profiles.toml's profiles: token, display name and `sex` as the verdicts read it (None: not set)."""
-    try:
-        data = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8"))
-        entries = sorted((data.get("profiles") or {}).items())
-    except (OSError, ValueError, AttributeError):  # Setup says what is wrong with the file
-        return []
-    return [{"token": t, "name": str(e.get("display_name") or t) if isinstance(e, dict) else t,
-             "sex": sr.sex_of(e) if isinstance(e, dict) else None} for t, e in entries]
 
 
 def _fmt(x: float) -> str:
@@ -100,15 +88,6 @@ def _source(body: str, document: str, year: int, url: str, locator: str = "") ->
             "url": url if isinstance(url, str) and _URL.fullmatch(url) else ""}
 
 
-def _fits(draft: range_drafts.Draft, sex: str | None) -> bool:
-    """Whether the accept form pre-ticks a profile: the draft's sex condition fits the profile's sex (PLAN 9a.2).
-    A sex-specific draft is not pre-ticked for a profile whose sex isn't set; the owner can still tick it."""
-    if draft.sex is not None:
-        return sex == draft.sex
-    female_only = any(getattr(draft, k) is not None for k in sr.FEMALE_ONLY)
-    return not (female_only and sex == "male")
-
-
 def _names(conn: sqlite3.Connection | None) -> dict[str, str]:
     """Each LOINC code's most common printed name in the cache, so a test reads as the lab prints it; a code the
     records lack takes its plain name from `range_drafts.NAMES`."""
@@ -120,32 +99,6 @@ def _names(conn: sqlite3.Connection | None) -> dict[str, str]:
     ):
         counts.setdefault(loinc, Counter())[name] += n
     return range_drafts.NAMES | {loinc: max(c.items(), key=lambda kv: (kv[1], kv[0]))[0] for loinc, c in counts.items()}
-
-
-def fasting_draws(conn: sqlite3.Connection | None, token: str, decided: sr.Decisions) -> list[dict]:
-    """The draws (a document's results of one day) that need a fasting mark: those holding a test for which the
-    profile accepted a range with a fasting condition, unless its code itself says fasting. Draws already marked stay listed, so a mark can be changed
-    or cleared. Newest first."""
-    need = sorted({r["loinc"] for r in decided.ranges.values() if r["conditions"]["fasting"] is not None}
-                  - sr.FASTING_LOINCS)  # a code that itself says fasting needs no mark
-    draws: dict[tuple[str, str], dict] = {}
-    if conn is not None and need:
-        rows = conn.execute(
-            f"""SELECT l.doc_id, l.collected_at, d.doc_date, l.analyte_raw
-                FROM lab_results l JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
-                WHERE p.token = ? AND l.duplicate_of IS NULL AND l.loinc IN ({', '.join('?' * len(need))})""",
-            (token, *need),
-        )
-        for doc_id, collected_at, doc_date, name in rows:
-            day = sr.draw_day(collected_at, doc_date)
-            if day is not None:  # an undated reading is judged against the printed range: nothing to mark
-                draws.setdefault((doc_id, day), {"doc_id": doc_id, "day": day, "tests": set()})["tests"].add(name)
-    for doc_id, day in decided.fasting:
-        draws.setdefault((doc_id, day), {"doc_id": doc_id, "day": day, "tests": set()})
-    out = []
-    for key, draw in sorted(draws.items(), key=lambda kv: (kv[0][1], kv[0][0]), reverse=True):
-        out.append(draw | {"tests": sorted(draw["tests"]), "mark": decided.fasting.get(key)})
-    return out
 
 
 def _accepted_view(rid: str, r: dict, names: dict[str, str], drafts: dict[str, range_drafts.Draft]) -> dict:
@@ -302,7 +255,8 @@ def _date(form, key: str) -> tuple[str | None, str | None]:
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _auto_rebuild, _load, _render, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _auto_rebuild, _load, _render
 
     r = APIRouter()
 

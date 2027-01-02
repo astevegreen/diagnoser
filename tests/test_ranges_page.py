@@ -20,9 +20,9 @@ from diagnoser import address, events, normalize, range_drafts, rebuild
 from diagnoser import set_ranges as sr
 from diagnoser.cli import build_parser
 from diagnoser.range_drafts import Draft
-from diagnoser.serve import app as serve_app
-from diagnoser.serve import ranges as page
-from diagnoser.serve.app import CSP, ServeState, create_app
+from diagnoser.serve import page_base, ranges as page
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import CSP, ServeState
 
 PORT = 54393
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -61,7 +61,7 @@ def owner_words(monkeypatch):
 def rebuilds(monkeypatch):
     """Count the page's cache refreshes instead of running them (one test runs the real one)."""
     calls = []
-    monkeypatch.setattr(serve_app, "_auto_rebuild", lambda state, cfg: calls.append(cfg))
+    monkeypatch.setattr(page_base, "_auto_rebuild", lambda state, cfg: calls.append(cfg))
     return calls
 
 

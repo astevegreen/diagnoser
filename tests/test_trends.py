@@ -12,7 +12,8 @@ from diagnoser import trends
 from diagnoser.fixtures import write_demo_history
 from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import CSP, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import CSP, ServeState
 
 PORT = 8767
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -135,7 +136,7 @@ def test_the_chart_css_names_every_panels_axes():
 
 @pytest.mark.parametrize("pick, scheme", [("dark", "dark"), ("light", "light"), ("", "light dark")])
 def test_the_chart_route_reads_the_appearance_cookie(tfx, pick, scheme):
-    from diagnoser.serve.app import THEME_COOKIE
+    from diagnoser.serve.page_base import THEME_COOKIE
 
     c = _client(tfx)
     if pick:

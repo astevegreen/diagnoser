@@ -15,7 +15,8 @@ from fastapi.testclient import TestClient
 from diagnoser import dates, events, home_readings, issue_timeline, issue_timeline_phone, issues, trends
 from diagnoser.fixtures_tracking import ASK, IMAGING_DOC, ISSUE, SPOUSE_ISSUE, write_demo_tracking
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import CSP, SCRIPT_CSP, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import CSP, SCRIPT_CSP, ServeState
 
 PORT = 8772
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -317,7 +318,7 @@ def test_another_profiles_or_an_unknown_issue_is_404(tfx, path):
 
 
 def test_the_chart_follows_the_appearance_pick(tfx):
-    from diagnoser.serve.app import THEME_COOKIE
+    from diagnoser.serve.page_base import THEME_COOKIE
 
     c = _client(tfx)
     c.cookies.set(THEME_COOKIE, "light")

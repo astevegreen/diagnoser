@@ -47,7 +47,8 @@ class _Held:
 
 
 def backup_router(state, render, load) -> APIRouter:
-    from diagnoser.serve.app import _logs_hint, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _logs_hint
 
     if state.mode != "fixtures":
         cut_short = page_restore.recover(state.ctx)  # before anything reads the records

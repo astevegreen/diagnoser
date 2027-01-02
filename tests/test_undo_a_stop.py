@@ -6,7 +6,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import events, issues, medications, regimen, safety_rules
 from diagnoser.safety_drafts import DRAFTS, resolve
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8798
 ORIGIN = f"http://127.0.0.1:{PORT}"

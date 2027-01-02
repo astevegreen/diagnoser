@@ -10,7 +10,8 @@ from test_phone_notes import _issue, _note
 
 from diagnoser import brief, events, issues
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8799
 ORIGIN = f"http://127.0.0.1:{PORT}"

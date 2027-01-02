@@ -14,7 +14,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import cli, date_order, extract, rebuild, review, setup_page, setup_reading, skipped, trust
 from diagnoser.date_order import DAY_FIRST, LAB, MONTH_FIRST, NEVER, PERSON, SETTING, UNSET
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from diagnoser.serve.results import read_note
 from diagnoser.serve.tasks import TaskCancelled
 from test_date_order import MARCH, MAY, ORIGIN, PORT, _day, reports  # noqa: F401  (a fixture)

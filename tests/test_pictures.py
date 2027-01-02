@@ -22,7 +22,8 @@ from test_scan import FakeEngine, ocr_words
 from diagnoser import brief, cli, extract, inventory, pages, pictures, review, setup_page
 from diagnoser.guard.precommit import path_reason
 from diagnoser.inventory import sha256_file
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from diagnoser.transcribe import FakeTranscriber
 
 FORMATS = {"jpg": "JPEG", "png": "PNG", "tif": "TIFF", "webp": "WEBP", "heic": "HEIF"}

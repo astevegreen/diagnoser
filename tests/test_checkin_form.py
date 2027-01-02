@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import checkin_form, phone
 from diagnoser.fixtures import MRN, OWNER
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from test_phone import _drop, _phone_events
 
 CODE_GS = (Path(__file__).resolve().parents[1] / "phone" / "Code.gs").read_text(encoding="utf-8")

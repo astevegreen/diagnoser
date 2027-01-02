@@ -25,7 +25,8 @@ _KEY_SAVED = ("gemini_key_saved", "gemini_key_demo")
 
 
 def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> APIRouter:
-    from diagnoser.serve.app import SCRIPT_CSP, _SCRIPT_PAGE_PATH, _enhance_integrity, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _enhance_integrity, _SCRIPT_PAGE_PATH, SCRIPT_CSP
 
     router = APIRouter()
 

@@ -14,7 +14,8 @@ from test_brief_allergies import _two_pages
 from diagnoser import brief, brief_agent, events, inventory, papers_left, regimen
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 DAY = "2026-11-30"
 PORT = 8797

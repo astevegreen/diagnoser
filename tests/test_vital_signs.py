@@ -19,7 +19,8 @@ from diagnoser.fixtures import OWNER, write_demo_visit
 from diagnoser.measurements import split_pressure
 from diagnoser.rebuild import run_rebuild
 from diagnoser.scrub import Scrubber
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from dx_scenario import ISSUE, TODAY, rebuild, scenario
 
 PORT = 54393

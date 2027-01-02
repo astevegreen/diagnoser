@@ -9,7 +9,8 @@ from diagnoser import garmin_page, trends
 from diagnoser.dates import day_words
 from diagnoser.fixtures_tracking import write_demo_tracking
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import CSP, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import CSP, ServeState
 
 PORT = 8772
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -153,7 +154,7 @@ def test_the_chart_sends_its_own_policy(gfx):
 
 @pytest.mark.parametrize("path", [CHART, "/trends/pa/garmin/measured.html"])
 def test_both_charts_follow_the_appearance_pick(gfx, path):
-    from diagnoser.serve.app import THEME_COOKIE
+    from diagnoser.serve.page_base import THEME_COOKIE
 
     c = _client(gfx)
     assert '<meta name="color-scheme" content="light dark">' in c.get(path).text

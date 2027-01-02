@@ -187,7 +187,7 @@ def seal(world) -> None:
 def _tour_window(ctx) -> None:
     """The guided tour as the real page starts it, but in this process and in the tester's own browser."""
     from diagnoser.fixtures import demo_fixtures
-    from diagnoser.serve.app import ServeState
+    from diagnoser.serve.page_base import ServeState
     from diagnoser.serve.launcher import Server, bind_local
 
     base = Path(tempfile.mkdtemp(prefix="tour-", dir=ctx.app_data))
@@ -209,7 +209,7 @@ def main(argv: list[str]) -> int:
         print("not a practice world", file=sys.stderr)
         return 2
     seal(world)
-    from diagnoser.serve.app import ServeState
+    from diagnoser.serve.page_base import ServeState
     from diagnoser.serve.launcher import Server, bind_local, lock_path, try_reopen
 
     ctx = world.context()

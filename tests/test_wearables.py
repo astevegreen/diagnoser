@@ -15,7 +15,8 @@ from diagnoser import biometrics, events, sources, wearables
 from diagnoser.errors import UserError
 from diagnoser.rebuild import build as rebuild
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 TODAY = "2026-12-08"
 FIT_HEADER = "Date,Move Minutes count,Calories (kcal),Distance (m),Heart Points,Low latitude (deg),Average weight (kg),Step count"

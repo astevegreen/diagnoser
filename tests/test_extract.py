@@ -1062,7 +1062,7 @@ def test_a_document_that_works_resets_the_count_of_errors_in_a_row(efx):
 def test_the_page_says_first_what_was_not_read_and_the_one_way_to_go_on(efx):
     """A run that stopped early reads as unfinished: how many papers were read, why the rest weren't, and one place to go."""
     from diagnoser import setup_page
-    from diagnoser.serve.app import ServeState
+    from diagnoser.serve.page_base import ServeState
 
     _unverify(efx)
     state = ServeState(ctx=efx.ctx, port=54329, mode="real")
@@ -1165,7 +1165,7 @@ def test_a_cancel_while_gemini_is_retried_stops_the_run_with_nothing_skipped(efx
     import threading
 
     from diagnoser import setup_page
-    from diagnoser.serve.app import ServeState
+    from diagnoser.serve.page_base import ServeState
     from diagnoser.serve.tasks import TaskCancelled
 
     _unverify(efx)

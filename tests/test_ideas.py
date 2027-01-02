@@ -15,7 +15,8 @@ from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, fhir_bundle
 from diagnoser.pdflib import pymupdf
 from diagnoser.scrub import Scrubber
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 pytestmark = pytest.mark.asks_author
 

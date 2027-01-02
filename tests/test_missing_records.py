@@ -17,7 +17,8 @@ from diagnoser.fixtures import OWNER
 from diagnoser.rebuild import SCHEMA, dump_hash, run_rebuild
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 from diagnoser.serve import loose_ends
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 TODAY = date(2025, 6, 1)
 ORIGIN = "http://127.0.0.1:8791"

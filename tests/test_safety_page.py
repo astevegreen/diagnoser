@@ -15,9 +15,9 @@ from diagnoser import events, issues, safety_drafts
 from diagnoser import safety_rules as sf
 from diagnoser.dates import day_words
 from diagnoser.safety_drafts import DRAFTS, draft_hash
-from diagnoser.serve import app as serve_app
-from diagnoser.serve import issues_phone
-from diagnoser.serve.app import CSP, ServeState, create_app
+from diagnoser.serve import issues_phone, page_base
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import CSP, ServeState
 
 PORT = 54395
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -29,7 +29,7 @@ SRC = Path(sf.__file__).parent
 @pytest.fixture(autouse=True)
 def rebuilds(monkeypatch):
     calls = []
-    monkeypatch.setattr(serve_app, "_auto_rebuild", lambda state, cfg: calls.append(cfg))
+    monkeypatch.setattr(page_base, "_auto_rebuild", lambda state, cfg: calls.append(cfg))
     monkeypatch.setattr(issues_phone, "_auto_rebuild", lambda state, cfg: calls.append(cfg))
     return calls
 

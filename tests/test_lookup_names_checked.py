@@ -62,7 +62,8 @@ def test_nothing_is_sent_without_the_privacy_list(tmp_path, module):
 def test_the_page_doesnt_ask_for_a_lookup_that_can_never_run(fx, monkeypatch):
     from starlette.testclient import TestClient
 
-    from diagnoser.serve.app import ServeState, create_app
+    from diagnoser.serve.app import create_app
+    from diagnoser.serve.page_base import ServeState
 
     state = ServeState(ctx=fx.ctx, port=8377, mode="real")
     c = TestClient(create_app(state), base_url="http://127.0.0.1:8377", follow_redirects=False)

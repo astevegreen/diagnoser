@@ -13,7 +13,7 @@ from diagnoser.errors import UserError
 
 
 def share_router(state, render, load) -> APIRouter:
-    from diagnoser.serve.app import build_nav_context
+    from diagnoser.serve.nav import build_nav_context
 
     router = APIRouter()
 

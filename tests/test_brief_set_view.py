@@ -28,7 +28,8 @@ from diagnoser import set_ranges as sr
 from diagnoser.errors import UserError
 from diagnoser.fixtures import MRN, OWNER, write_demo_history
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 54398
 ORIGIN = f"http://127.0.0.1:{PORT}"

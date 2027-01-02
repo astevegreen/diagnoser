@@ -9,7 +9,8 @@ from starlette.testclient import TestClient
 from diagnoser import brief, followups, genome, rebuild, reconcile, review, rowdrop
 from diagnoser.errors import UserError
 from diagnoser.serve import home_page
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 ORIGIN = "http://127.0.0.1:8765"
 POST = {"Origin": ORIGIN}

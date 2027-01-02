@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 from diagnoser import cli, extract, fhir, garmin, inventory, issues, keystore, medications, phone, rebuild, setup_page
 from diagnoser.errors import GateRefused
 from diagnoser.fixtures import demo_fixtures
-from diagnoser.serve.app import SCRIPT_CSP, ServeState, _enhance_integrity, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import _enhance_integrity, SCRIPT_CSP, ServeState
 
 PORT = 54361
 ORIGIN = f"http://127.0.0.1:{PORT}"

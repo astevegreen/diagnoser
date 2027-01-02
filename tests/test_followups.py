@@ -10,7 +10,8 @@ from diagnoser import followups, trends
 from diagnoser.fixtures import OWNER, write_demo_history
 from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import dump_hash, run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8773
 ORIGIN = f"http://127.0.0.1:{PORT}"

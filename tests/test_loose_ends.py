@@ -17,7 +17,8 @@ from diagnoser import setup_checklist, setup_page
 from diagnoser import backup, events, followups, issues, medications, rebuild, reconcile, regimen, review, review_queue, safety_drafts, safety_rules, spotcheck, trends
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import loose_ends, upkeep
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 ORIGIN = "http://127.0.0.1:54362"
 

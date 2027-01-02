@@ -14,7 +14,8 @@ def router(state) -> APIRouter:
     @r.get("/genome")
     async def genome(request: Request, profile: str = ""):
         from diagnoser import genome_reports, trends
-        from diagnoser.serve.app import _load, _render, _resolve_profile, _set_profile_cookie, build_nav_context
+        from diagnoser.serve.nav import build_nav_context
+        from diagnoser.serve.page_base import _load, _render, _resolve_profile, _set_profile_cookie
 
         conn = trends.open_cache(state.ctx.cache_db)
         try:

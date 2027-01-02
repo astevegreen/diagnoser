@@ -10,13 +10,14 @@ from fastapi.testclient import TestClient
 from diagnoser import trends
 from diagnoser.fixtures import write_demo_history
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve import app
-from diagnoser.serve.app import TEXT_COOKIE, ServeState, create_app
+from diagnoser.serve import page_base
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState, TEXT_COOKIE
 
 PORT = 54381
 ORIGIN = f"http://127.0.0.1:{PORT}"
 POST = {"Origin": ORIGIN}
-CSS = (Path(app.__file__).parent / "static" / "app.css").read_text(encoding="utf-8")
+CSS = (Path(page_base.__file__).parent / "static" / "app.css").read_text(encoding="utf-8")
 
 
 def _client(fx, mode: str = "fixtures"):

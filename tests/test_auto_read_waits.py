@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 from diagnoser import date_order, date_settle, events, extract, review, trust
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.date_order import DAY_FIRST
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from test_date_order import ORIGIN, PORT, reports  # noqa: F401  (a fixture)
 from test_date_settle import _a_verified_file_held, _an_event_file_held, _off, _save, _unqualified, held  # noqa: F401  (a fixture)
 

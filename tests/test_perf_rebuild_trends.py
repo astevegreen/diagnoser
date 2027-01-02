@@ -5,7 +5,8 @@ import json
 from starlette.testclient import TestClient
 
 from diagnoser import followups, rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 ORIGIN = "http://127.0.0.1:8765"
 

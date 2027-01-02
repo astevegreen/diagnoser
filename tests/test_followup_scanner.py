@@ -13,7 +13,8 @@ from diagnoser.fixtures import write_demo_history
 from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import SCHEMA, run_rebuild
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 TSH, LDL = "3016-3", "13457-7"
 TODAY = date(2025, 6, 1)
