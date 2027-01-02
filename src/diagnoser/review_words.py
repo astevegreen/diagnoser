@@ -1,6 +1,6 @@
 """The words of the review screen: each table's fields, labels and choices, and the kinds of check in words.
 
-Split from review.py, which re-exports these names."""
+Split from review.py, which re-exports those that something uses."""
 
 from __future__ import annotations
 

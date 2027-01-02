@@ -1,6 +1,6 @@
 """The counts a verify or a correction leaves in the log: the edits, and the errors no check had marked. Never the values.
 
-Split from review.py, which re-exports these names."""
+Split from review.py, which re-exports those that something uses."""
 
 from __future__ import annotations
 

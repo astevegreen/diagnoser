@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import review, safety_drafts, safety_rules
+from diagnoser import review, review_queue, safety_drafts, safety_rules
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import app as app_module
 from diagnoser.serve import upkeep
@@ -190,6 +190,7 @@ def test_a_failed_read_says_couldnt_check_and_never_nothing_waiting(demo, monkey
         raise OSError("no")
 
     monkeypatch.setattr(review, "queue", unreadable)
+    monkeypatch.setattr(review_queue, "queue", unreadable)
     state, c = _client(demo)
     html = _get(c, upkeep.PATH)
     row = _rows(html)["/review"]
