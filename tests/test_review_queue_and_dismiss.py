@@ -9,7 +9,9 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import extract, inventory, keystore, rebuild, review, review_save, setup_checklist
+from diagnoser import (
+    extract, inventory, keystore, rebuild, review_files, review_form, review_queue, review_save, setup_checklist,
+)
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, stage_review_demo
 from diagnoser.inventory import sha256_file
@@ -30,7 +32,7 @@ def _client(fx, mode: str = "fixtures"):
 
 
 def _stage_custom(fx, profile: str, doc_id: str, record: dict, *, status: str = "staged", checks=None, extra=None):
-    path = review.staging_path(fx.data_root, profile, doc_id)
+    path = review_files.staging_path(fx.data_root, profile, doc_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "doc_id": doc_id,
@@ -46,7 +48,7 @@ def _stage_custom(fx, profile: str, doc_id: str, record: dict, *, status: str = 
 
 
 def _write_verified(fx, profile: str, doc_id: str, record: dict | None = None):
-    path = review.verified_path(fx.data_root, profile, doc_id)
+    path = review_files.verified_path(fx.data_root, profile, doc_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     rec = {
         "doc_id": doc_id,
@@ -83,7 +85,7 @@ def test_queue_sorts_newest_iso_first_then_non_iso_then_empty_with_tiebreak(fx):
     _stage_custom(fx, "pa", "7777777777777777", {"source_kind": "digital", "doc_type": "lab_report", "doc_date": "2026-05-01"}, status="skipped")
     _stage_custom(fx, "pa", "8888888888888888", {"source_kind": "digital", "doc_type": "lab_report", "doc_date": "2026-06-01"}, status="verified")
 
-    assert review.queue(fx.data_root) == [
+    assert review_queue.queue(fx.data_root) == [
         ("pa", "6666666666666666"),  # 2026-02-01
         ("pa", "4444444444444444"),  # 2025-03-14 (pa < pb)
         ("pb", "5555555555555555"),  # 2025-03-14
@@ -136,7 +138,7 @@ def test_queue_items_metadata_and_duplicate_rules(fx):
     _stage_custom(fx, "pa", d_noinv_a, {"source_kind": "fhir", "doc_type": "lab_report", "doc_date": "2026-04-01"})
     _stage_custom(fx, "pa", d_noinv_b, {"source_kind": "tabular", "doc_type": "lab_report", "doc_date": "2026-04-01", "lines": 20})
 
-    items = {it["doc_id"]: it for it in review.queue_items(fx.data_root)}
+    items = {it["doc_id"]: it for it in review_queue.queue_items(fx.data_root)}
     assert items[d_pdf]["filename"] == "labs_march.pdf"
     assert items[d_pdf]["kind_badge"] == "PDF / image"
     assert items[d_pdf]["possible_duplicate"] is True
@@ -169,11 +171,11 @@ def test_progress_counts_avoids_double_counting_reopened_and_tracks_skipped(fx):
 
     _write_verified(fx, "pa", d_ver)
     _write_verified(fx, "pa", d_reopen)
-    review.reopen(fx.data_root, "pa", d_reopen, "desktop")
+    review_save.reopen(fx.data_root, "pa", d_reopen, "desktop")
     _stage_custom(fx, "pa", d_wait, {"source_kind": "digital", "doc_type": "lab_report", "doc_date": "2026-01-15"})
     _stage_custom(fx, "pa", d_skip, {"source_kind": "digital", "doc_type": "other", "doc_date": "2026-01-16"}, status="skipped")
 
-    p = review.progress_counts(fx.data_root)
+    p = review_queue.progress_counts(fx.data_root)
     assert p == {"verified": 1, "waiting": 2, "total": 3, "skipped": 1}
 
 
@@ -186,7 +188,7 @@ def test_setup_step_7_shows_calm_progress_without_double_counting(fx, monkeypatc
     d_reopen = "2000000000000002"
     _write_verified(fx, "pa", d_ver)
     _write_verified(fx, "pa", d_reopen)
-    review.reopen(fx.data_root, "pa", d_reopen, "desktop")
+    review_save.reopen(fx.data_root, "pa", d_reopen, "desktop")
 
     state, c = _client(fx)
     checklist = setup_checklist.build_checklist(state, fx.ctx.load())
@@ -205,13 +207,13 @@ def test_dismiss_marks_skipped_appends_event_keeps_raw_and_blocks_load(fx):
     doc = sha256_file(fx.files["letterhead"])[:16]
     raw_bytes = fx.files["letterhead"].read_bytes()
 
-    review.save_draft(fx.data_root, "pa", doc, {"doc_type": "other"})
-    ev = review.dismiss(fx.data_root, "pa", doc, "desktop", reason="stray receipt   file", now="2026-12-06T12:00:00Z")
+    review_form.save_draft(fx.data_root, "pa", doc, {"doc_type": "other"})
+    ev = review_save.dismiss(fx.data_root, "pa", doc, "desktop", reason="stray receipt   file", now="2026-12-06T12:00:00Z")
     assert ev["kind"] == "document_dismissed"
     assert ev["doc_id"] == doc
     assert ev["reason"] == "stray receipt file"
 
-    st = json.loads(review.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
+    st = json.loads(review_files.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
     assert st["status"] == "skipped"
     assert st["dismissed_at"] == "2026-12-06T12:00:00Z"
     assert st["dismissed_machine"] == "desktop"
@@ -219,10 +221,10 @@ def test_dismiss_marks_skipped_appends_event_keeps_raw_and_blocks_load(fx):
     assert st["dismissed_review"]  # kept for Restore
     assert "record" in st
     assert fx.files["letterhead"].read_bytes() == raw_bytes
-    assert ("pa", doc) not in review.queue(fx.data_root)
+    assert ("pa", doc) not in review_queue.queue(fx.data_root)
 
     with pytest.raises(UserError, match="was dismissed"):
-        review.load(fx.data_root, "pa", doc)
+        review_files.load(fx.data_root, "pa", doc)
 
     # Rebuild records status="skipped", while verified/ still wins if verified exists
     counts, _ = rebuild.run_rebuild(fx.ctx, fx.cfg)
@@ -231,7 +233,7 @@ def test_dismiss_marks_skipped_appends_event_keeps_raw_and_blocks_load(fx):
 
     # Re-staging via extract.stage clears dismissed_at and dismissed_machine
     extract.stage(
-        review.staging_path(fx.data_root, "pa", doc),
+        review_files.staging_path(fx.data_root, "pa", doc),
         doc_id=doc,
         profile="pa",
         sha256=sha256_file(fx.files["letterhead"]),
@@ -241,7 +243,7 @@ def test_dismiss_marks_skipped_appends_event_keeps_raw_and_blocks_load(fx):
         scrub=Scrubber([]),
         record=st["record"],
     )
-    restaged = json.loads(review.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
+    restaged = json.loads(review_files.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
     assert restaged["status"] == "staged"
     assert "dismissed_at" not in restaged
     assert "dismissed_machine" not in restaged
@@ -255,27 +257,27 @@ def test_dismiss_refuses_reopened_doc_and_identifier_in_reason_and_rolls_back_on
 
     # Refuses identifier in reason
     with pytest.raises(UserError, match="identifier"):
-        review.dismiss(fx.data_root, "pa", doc, "desktop", reason=f"belongs to {OWNER}")
-    assert ("pa", doc) in review.queue(fx.data_root)
+        review_save.dismiss(fx.data_root, "pa", doc, "desktop", reason=f"belongs to {OWNER}")
+    assert ("pa", doc) in review_queue.queue(fx.data_root)
 
     # Restores staging on OSError from events.append
-    before = review.staging_path(fx.data_root, "pb", spouse_doc).read_text(encoding="utf-8")
+    before = review_files.staging_path(fx.data_root, "pb", spouse_doc).read_text(encoding="utf-8")
 
     def full_disk(*_args, **_kwargs):
         raise OSError("disk full")
 
     monkeypatch.setattr(review_save, "append_event", full_disk)
     with pytest.raises(OSError):
-        review.dismiss(fx.data_root, "pb", spouse_doc, "desktop")
-    assert review.staging_path(fx.data_root, "pb", spouse_doc).read_text(encoding="utf-8") == before
-    assert ("pb", spouse_doc) in review.queue(fx.data_root)
+        review_save.dismiss(fx.data_root, "pb", spouse_doc, "desktop")
+    assert review_files.staging_path(fx.data_root, "pb", spouse_doc).read_text(encoding="utf-8") == before
+    assert ("pb", spouse_doc) in review_queue.queue(fx.data_root)
 
     # Refuses reopened doc
     monkeypatch.undo()
-    review.verify(fx.data_root, "pa", doc, {"doc_type": "lab_report", "doc_date": "2025-03-14"}, "desktop")
-    review.reopen(fx.data_root, "pa", doc, "desktop")
+    review_save.verify(fx.data_root, "pa", doc, {"doc_type": "lab_report", "doc_date": "2025-03-14"}, "desktop")
+    review_save.reopen(fx.data_root, "pa", doc, "desktop")
     with pytest.raises(UserError, match="already verified"):
-        review.dismiss(fx.data_root, "pa", doc, "desktop")
+        review_save.dismiss(fx.data_root, "pa", doc, "desktop")
 
 
 def test_rebuild_verified_wins_over_skipped_staging(fx):
@@ -303,7 +305,7 @@ def test_review_queue_dismiss_and_auto_rebuild_flow(fx):
     assert "<script" not in q_resp.text
     assert 'href="/review/next"' in q_resp.text
     assert f'/review/pa/{doc1}/dismiss' in q_resp.text
-    prog = review.progress_counts(fx.data_root)
+    prog = review_queue.progress_counts(fx.data_root)
     assert f"{prog['verified']} of {prog['total']} verified — you can stop anytime" in q_resp.text
 
     # Inline dismiss from queue triggers auto-rebuild and redirects to /review?msg=dismissed
@@ -364,8 +366,8 @@ def test_dismiss_route_handles_errors_cleanly_with_422_and_no_path_leak(fx, monk
     _, c = _client(fx)
 
     # Reopened doc hides Dismiss button and refuses POST /dismiss with 422
-    review.verify(fx.data_root, "pa", doc1, {"doc_type": "lab_report", "doc_date": "2025-03-14"}, "desktop")
-    review.reopen(fx.data_root, "pa", doc1, "desktop")
+    review_save.verify(fx.data_root, "pa", doc1, {"doc_type": "lab_report", "doc_date": "2025-03-14"}, "desktop")
+    review_save.reopen(fx.data_root, "pa", doc1, "desktop")
     reopened_page = c.get(f"/review/pa/{doc1}").text
     assert "Dismiss / Not a health record" not in reopened_page
     queue_page = c.get("/review").text
@@ -381,7 +383,7 @@ def test_dismiss_route_handles_errors_cleanly_with_422_and_no_path_leak(fx, monk
     def boom(*_args, **_kwargs):
         raise PermissionError(13, "locked", secret_path)
 
-    monkeypatch.setattr(review, "dismiss", boom)
+    monkeypatch.setattr(review_save, "dismiss", boom)
     r_os = c.post(f"/review/pa/{doc1}/dismiss", headers=POST)
     assert r_os.status_code == 422
     assert secret_path not in r_os.text

@@ -12,8 +12,9 @@ import pytest
 from test_trust_consumers import POST, _auto_doc, _client, _lab, _qualify, _reviewed_seed, _write_json
 
 from diagnoser import (
-    body_scans, brief, events, followups, ideas, issue_timeline, microbiome, possibilities, rebuild, records, review,
-    rowdrop, setup_page, test_numbers, trends, trust, vital_signs,
+    body_scans, brief, dates, events, followups, ideas, issue_timeline, microbiome, possibilities, rebuild, records,
+    review_facts, review_files, review_form, review_rulings, review_save, review_screen, review_trust, review_words,
+    rowdrop_page, setup_page, test_numbers, trends, trust, vital_signs,
 )
 from diagnoser.errors import UserError
 from diagnoser.serve import search
@@ -46,7 +47,7 @@ def _form(model: dict, *, ticked: bool = False, **changes: str) -> dict[str, str
         for row in group["rows"]:
             form |= {f"{group['prefix']}-{row['i']}-{f}": v for f, v in row["values"].items()}
             if row["said"] and row["said"]["value"]:
-                form[f"{group['prefix']}-{row['i']}-{review.SAID}"] = row["said"]["value"]
+                form[f"{group['prefix']}-{row['i']}-{review_words.SAID}"] = row["said"]["value"]
     form |= {f"folded-{t}": f["rows"] for t, f in model["folded"].items()}
     form |= {f"checked-{t}": "on" for t, f in model["folded"].items() if ticked or f["checked"]}
     return form | {k.replace("_", "-", 2): v for k, v in changes.items()}
@@ -54,8 +55,8 @@ def _form(model: dict, *, ticked: bool = False, **changes: str) -> dict[str, str
 
 def _verify(root, doc_id: str = DOC, *, ticked: bool = False, now: str = NOW, **changes: str) -> tuple[dict, dict]:
     """(the verified record, its event), from the form the page would post."""
-    ev = review.verify(root, "pa", doc_id, _form(review.screen(root, "pa", doc_id), ticked=ticked, **changes), "desktop", now=now)
-    return json.loads(review.verified_path(root, "pa", doc_id).read_text(encoding="utf-8")), ev
+    ev = review_save.verify(root, "pa", doc_id, _form(review_screen.screen(root, "pa", doc_id), ticked=ticked, **changes), "desktop", now=now)
+    return json.loads(review_files.verified_path(root, "pa", doc_id).read_text(encoding="utf-8")), ev
 
 
 class _Page(HTMLParser):
@@ -150,7 +151,7 @@ def test_the_page_itself_posts_what_verify_needs(fx, tick):
     if tick:
         form |= {"checked-lab_results": "on", "checked-measurements": "on"}
     assert c.post(f"/review/pa/{DOC}", data=form | {"action": "verify"}, headers=POST).status_code == 303
-    rec = json.loads(review.verified_path(fx.data_root, "pa", DOC).read_text(encoding="utf-8"))
+    rec = json.loads(review_files.verified_path(fx.data_root, "pa", DOC).read_text(encoding="utf-8"))
     assert rec.get("not_checked") == (None if tick else {"lab_results": [0, 2], "measurements": [0, 1, 2]})
 
 
@@ -165,7 +166,7 @@ def test_the_page_says_what_folding_means_and_a_saved_draft_remembers_a_tick(fx)
     everything = c.get(f"/review/pa/{DOC}?view=all").text
     assert everything.count('row(s) against the document</label>') == 2 and "are folded away" not in everything
     assert "checked-lab_results" not in _Page(everything).form  # showing every row isn't checking them
-    form = _form(review.screen(root, "pa", DOC)) | {"checked-lab_results": "on", "action": "save"}
+    form = _form(review_screen.screen(root, "pa", DOC)) | {"checked-lab_results": "on", "action": "save"}
     assert c.post(f"/review/pa/{DOC}", data=form, headers=POST).status_code == 303
     page = c.get(f"/review/pa/{DOC}").text
     assert '<details class="unflagged-rows" id="other-lab_results" open>' in page
@@ -193,7 +194,7 @@ def test_opening_and_folding_the_rows_keeps_what_was_typed(fx):
     form = _Page(page).form
     assert (form["lab-0-value_raw"], form["lab-1-value_raw"]) == ("93.5", "162")
     assert '<details class="unflagged-rows" id="other-lab_results">' in page
-    assert not review.verified_path(root, "pa", DOC).exists()
+    assert not review_files.verified_path(root, "pa", DOC).exists()
 
 
 def test_opening_the_rows_keeps_a_text_typed_to_mask_and_survives_a_failed_save(fx, monkeypatch):
@@ -209,7 +210,7 @@ def test_opening_the_rows_keeps_a_text_typed_to_mask_and_survives_a_failed_save(
     def full(*_a, **_k):
         raise OSError("disk full")
 
-    monkeypatch.setattr(review, "save_draft", full)
+    monkeypatch.setattr(review_form, "save_draft", full)
     r = c.post(url, data=form | {"lab-1-value_raw": "163"}, headers=POST)
     assert r.status_code == 422 and _Page(r.text).form["lab-1-value_raw"] == "163" and opened in r.text
 
@@ -218,7 +219,7 @@ def test_a_row_of_words_is_never_folded(fx):
     root = fx.data_root
     _staged(root, lab_results=[_lab("Glucose", 92.0), _lab("Sodium", 140.0, loinc="2951-2")], checks=[("lab_results", 0, "out_of_range")],
             conditions=[{"page": 1, "label": "Asthma"}], allergies=[{"page": 1, "substance": "Almonds"}])
-    assert set(review.screen(root, "pa", DOC)["folded"]) == {"lab_results"}
+    assert set(review_screen.screen(root, "pa", DOC)["folded"]) == {"lab_results"}
     _state, c = _client(fx)
     page = c.get(f"/review/pa/{DOC}").text
     folded = "".join(re.findall(r'<details class="unflagged-rows".*?</details>', page, re.DOTALL))
@@ -238,7 +239,7 @@ def test_one_date_picked_for_all_rows_checks_none_of_them(fx):
     assert form["lab-0-collected_at"] == "2026-03-15"
     form |= {"lab-2-value_raw": "141.0", "over-lab-2": "typed:141.0"}  # this one the person did type over
     assert c.post(f"/review/pa/{DOC}", data=form | {"action": "verify"}, headers=POST).status_code == 303
-    rec = json.loads(review.verified_path(root, "pa", DOC).read_text(encoding="utf-8"))
+    rec = json.loads(review_files.verified_path(root, "pa", DOC).read_text(encoding="utf-8"))
     assert [r["collected_at"] for r in rec["lab_results"]] == ["2026-03-15"] * 3
     assert rec["not_checked"] == {"lab_results": [0], "measurements": [0, 1, 2]}
 
@@ -256,7 +257,7 @@ def test_a_form_whose_document_cannot_be_read_comes_back_as_typed(fx):
     assert again["lab-1-value_raw"] == "12.7"
     path.write_text(kept, encoding="utf-8")
     assert c.post(f"/review/pa/{DOC}", data=again | {"action": "verify", "over-lab-1": "typed:12.7"}, headers=POST).status_code == 303
-    rec = json.loads(review.verified_path(fx.data_root, "pa", DOC).read_text(encoding="utf-8"))
+    rec = json.loads(review_files.verified_path(fx.data_root, "pa", DOC).read_text(encoding="utf-8"))
     assert rec["lab_results"][1]["value_raw"] == "12.7" and rec["not_checked"] == {"lab_results": [0, 2]}  # the measurements were ticked
 
 
@@ -264,17 +265,17 @@ def test_a_correction_shows_every_row_and_clears_the_mark(fx):
     root = fx.data_root
     _three(root)
     _verify(root)
-    review.reopen(root, "pa", DOC, "desktop")
-    assert review.screen(root, "pa", DOC)["folded"] == {}
+    review_save.reopen(root, "pa", DOC, "desktop")
+    assert review_screen.screen(root, "pa", DOC)["folded"] == {}
     rec, _ev = _verify(root, now="2026-12-01T10:00:00Z")
     assert rec["revision"] == 2 and "not_checked" not in rec
 
 
 def test_a_form_cannot_name_rows_the_document_does_not_have(fx):
     _staged(fx.data_root, lab_results=[_lab("Glucose", 92.0)])
-    form = _form(review.screen(fx.data_root, "pa", DOC)) | {"folded-lab_results": "0,7,x,-1", "folded-conditions": "0"}
-    review.verify(fx.data_root, "pa", DOC, form, "desktop", now=NOW)
-    rec = json.loads(review.verified_path(fx.data_root, "pa", DOC).read_text(encoding="utf-8"))
+    form = _form(review_screen.screen(fx.data_root, "pa", DOC)) | {"folded-lab_results": "0,7,x,-1", "folded-conditions": "0"}
+    review_save.verify(fx.data_root, "pa", DOC, form, "desktop", now=NOW)
+    rec = json.loads(review_files.verified_path(fx.data_root, "pa", DOC).read_text(encoding="utf-8"))
     assert rec["not_checked"] == {"lab_results": [0]}
 
 
@@ -287,9 +288,9 @@ def test_a_damaged_list_of_skipped_rows_is_refused(bad):
 def test_setup_leaves_out_the_counts_made_before_skipped_rows_were_told_apart(fx):
     root = fx.data_root
     counted = {"kind": "document_verified", "doc_id": DOC, "unchecked_rows": 5, "unchecked_edits": 1, "rows_added": 2}
-    review.append_event(root, "pa", "desktop", counted | {"id": "ev-0000000000000001", "ts": NOW})
+    events.append(root, "pa", "desktop", counted | {"id": "ev-0000000000000001", "ts": NOW})
     assert not any(setup_page.silent_error_summary(root).values())
-    review.append_event(root, "pa", "desktop", counted | {"id": "ev-0000000000000002", "ts": NOW, "skipped_rows": 4})
+    events.append(root, "pa", "desktop", counted | {"id": "ev-0000000000000002", "ts": NOW, "skipped_rows": 4})
     assert setup_page.silent_error_summary(root) == {"unchecked_rows": 5, "unchecked_edits": 1, "rows_added": 2, "skipped_rows": 4}
 
 
@@ -399,7 +400,7 @@ def test_the_brief_shows_the_picture_of_an_unchecked_value(skipped):
     assert f'src="{address}"' in c.get("/briefs?profile=pa").text
     picture = c.get(address)
     assert picture.status_code == 200 and picture.content.startswith(b"\x89PNG")
-    review.staging_path(skipped.data_root, "pa", DOC).unlink()  # neither picture needs what Review once held
+    review_files.staging_path(skipped.data_root, "pa", DOC).unlink()  # neither picture needs what Review once held
     assert c.get(address).status_code == 200 and c.get(f"/review/pa/{DOC}/page/1.png").status_code == 200
     assert c.get(f"/review/pb/{DOC}/page/1.png").status_code == 404
 
@@ -411,19 +412,19 @@ def test_a_wrong_unchecked_value_opens_its_document_for_a_correction_and_suspend
     for _again in range(2):  # the second press finds it already open
         r = c.post("/trust/pa/reject-row", data=form, headers=POST)
         assert r.status_code == 303 and r.headers["location"].startswith(f"/review/pa/{DOC}")
-    assert review.is_reopened_current(root, "pa", DOC)
+    assert review_files.is_reopened_current(root, "pa", DOC)
     assert not list(events.read(root, (trust.ROW_REJECTED,), "pa"))
 
 
 def test_only_a_row_nobody_checked_can_be_confirmed(skipped):
     root = skipped.data_root
-    rec = json.loads(review.verified_path(root, "pa", DOC).read_text(encoding="utf-8"))
+    rec = json.loads(review_files.verified_path(root, "pa", DOC).read_text(encoding="utf-8"))
     checked = trust.rowkey.keys(rec, "lab_results")[0]
     with pytest.raises(UserError, match="already checked"):
-        review.confirm_row(root, "pa", DOC, "lab_results", checked, "desktop")
+        review_rulings.confirm_row(root, "pa", DOC, "lab_results", checked, "desktop")
     _reviewed_seed(root)
     with pytest.raises(UserError, match="none of its rows"):
-        review.confirm_row(root, "pa", "0000111122223333", "lab_results", checked, "desktop")
+        review_rulings.confirm_row(root, "pa", "0000111122223333", "lab_results", checked, "desktop")
 
 
 def test_the_rows_page_of_an_auto_read_document_says_nobody_verified_it(fx):
@@ -431,7 +432,7 @@ def test_the_rows_page_of_an_auto_read_document_says_nobody_verified_it(fx):
     _qualify(root)
     _reviewed_seed(root)
     _auto_doc(root, "00000000eeeeffff", [_lab(), _lab("ALT", 60.0, loinc="1742-6")], checks=[{"table": "lab_results", "index": 1, "kind": "value_not_on_page"}])
-    model = rowdrop.page_model(root, "pa", "00000000eeeeffff", auto_read=True)
+    model = rowdrop_page.page_model(root, "pa", "00000000eeeeffff", auto_read=True)
     assert model["auto_read"] and [r["mark"] for r in model["tables"][0]["rows"]] == ["Auto-read", "Waiting in Review"]
     _state, c = _client(fx)
     page = c.get("/review/pa/00000000eeeeffff/rows").text
@@ -449,7 +450,7 @@ def _doubted(root, doc_id: str, **more) -> None:
 
 def _asked(root, doc_id: str) -> tuple[bool, bool]:
     """Whether Review still raises the doubt on the condition and on the allergy."""
-    groups = {g["table"]: g["rows"][0] for g in review.screen(root, "pa", doc_id)["others"]}
+    groups = {g["table"]: g["rows"][0] for g in review_screen.screen(root, "pa", doc_id)["others"]}
     return bool(groups["conditions"]["checks"]), bool(groups["allergies"]["checks"])
 
 
@@ -459,7 +460,7 @@ FACTS = {"conditions": [{"page": 1, "label": "Asthma"}], "allergies": [{"page": 
 def test_a_row_nobody_was_asked_about_settles_no_later_doubt(fx):
     root = fx.data_root
     _auto_doc(root, "00000000eeeeffff", [])
-    path = review.verified_path(root, "pa", "00000000eeeeffff")
+    path = review_files.verified_path(root, "pa", "00000000eeeeffff")
     _write_json(path, json.loads(path.read_text(encoding="utf-8")) | FACTS)  # held rows of a document read automatically
     _write_json(root / "verified" / "pa" / "1111222233334444.json", {  # imported from a portal
         "doc_id": "1111222233334444", "source_kind": "fhir", "doc_type": "fhir_export", "doc_date": "2026-01-10", "revision": 1, "machine": "desktop", **FACTS})
@@ -467,37 +468,37 @@ def test_a_row_nobody_was_asked_about_settles_no_later_doubt(fx):
     rec, _ev = _verify(root, "aa00000000000002")
     assert "answered" not in rec
     _doubted(root, DOC)
-    assert review.known_fact_decisions(root, "pa") == ({}, {}) and _asked(root, DOC) == (True, True)
+    assert review_facts.known_fact_decisions(root, "pa") == ({}, {}) and _asked(root, DOC) == (True, True)
 
 
 def test_a_settled_doubt_is_not_raised_again_and_a_correction_keeps_the_answer(fx):
     root = fx.data_root
     _doubted(root, DOC)
-    rec, _ev = _verify(root, **{f"cond_0_{review.SAID}": review.DIAGNOSED, "allergy_0_certainty": ideas.SUSPECTED})
+    rec, _ev = _verify(root, **{f"cond_0_{review_words.SAID}": review_words.DIAGNOSED, "allergy_0_certainty": ideas.SUSPECTED})
     assert rec["answered"] == {"conditions": [0], "allergies": [0]}
     _doubted(root, "aa00000000000002")
     assert _asked(root, "aa00000000000002") == (False, False)
     later, _ev = _verify(root, "aa00000000000002", now="2026-12-01T10:00:00Z")
     assert "answered" not in later and later["allergies"][0]["certainty"] == ideas.SUSPECTED  # repeated, not answered again
-    review.reopen(root, "pa", DOC, "desktop")
+    review_save.reopen(root, "pa", DOC, "desktop")
     rec, _ev = _verify(root, now="2026-12-02T10:00:00Z")
     assert rec["answered"] == {"conditions": [0], "allergies": [0]}
-    review.reopen(root, "pa", DOC, "desktop")
+    review_save.reopen(root, "pa", DOC, "desktop")
     rec, _ev = _verify(root, now="2026-12-03T10:00:00Z", allergy_0_drop="on")
-    assert rec["answered"] == {"conditions": [0]} and review.known_fact_decisions(root, "pa")[1] == {}
+    assert rec["answered"] == {"conditions": [0]} and review_facts.known_fact_decisions(root, "pa")[1] == {}
 
 
 def test_a_condition_moved_to_ideas_is_remembered_from_there(fx):
     root = fx.data_root
     _doubted(root, DOC)
-    rec, _ev = _verify(root, **{f"cond_0_{review.SAID}": review.AN_IDEA})
+    rec, _ev = _verify(root, **{f"cond_0_{review_words.SAID}": review_words.AN_IDEA})
     assert rec["answered"] == {"ideas": [0], "allergies": [0]} and not rec.get("conditions")
-    assert review.known_fact_decisions(root, "pa")[0] == {"asthma": review.AN_IDEA}
+    assert review_facts.known_fact_decisions(root, "pa")[0] == {"asthma": review_words.AN_IDEA}
 
 
 def test_only_a_full_review_of_a_documents_results_opens_a_lab_for_auto_read(fx):
     _reviewed_seed(fx.data_root)
-    seed = json.loads(review.verified_path(fx.data_root, "pa", "0000111122223333").read_text(encoding="utf-8"))
+    seed = json.loads(review_files.verified_path(fx.data_root, "pa", "0000111122223333").read_text(encoding="utf-8"))
     note = {k: v for k, v in seed.items() if k != "lab_results"}
     assert trust.first_doc_reviewed_labs({DOC: seed}) == {"synthlab"}
     for other in (note, seed | {"authored_by": "self"}, seed | {"source_kind": "fhir"}, seed | {"source_kind": "tabular"}, seed | {"verified_at": None},
@@ -524,18 +525,18 @@ def test_an_unchecked_result_rules_nothing_out_until_it_is_checked(fx):
             rule_out(**where)
     assert rule_out(page="2") == "exclusion_added"  # nothing on this page was left unchecked
     assert rule_out(page="1", basis="clinician_statement", label="Fakeosis") == "exclusion_added"  # it rests on no result
-    review.reopen(root, "pa", DOC, "desktop")
+    review_save.reopen(root, "pa", DOC, "desktop")
     _verify(root, now="2026-12-01T10:00:00Z")
     assert rule_out(page="1", label="Fakealgia") == "exclusion_added"
 
 
 def test_a_damaged_document_does_not_break_the_tiers(fx):
     _reviewed_seed(fx.data_root)
-    seed = json.loads(review.verified_path(fx.data_root, "pa", "0000111122223333").read_text(encoding="utf-8"))
+    seed = json.loads(review_files.verified_path(fx.data_root, "pa", "0000111122223333").read_text(encoding="utf-8"))
     assert trust.first_doc_reviewed_labs({DOC: seed | {"doc_type": ["lab_report"]}}) == set()
     _qualify(fx.data_root)
     auto = _auto_doc(fx.data_root, DOC, [_lab("Glucose", 92.0, flag="")])
-    marks = review.row_marks(fx.data_root, "pa", DOC, auto | {"lab_results": ["x", *auto["lab_results"]]}, auto_read=True)
+    marks = review_trust.row_marks(fx.data_root, "pa", DOC, auto | {"lab_results": ["x", *auto["lab_results"]]}, auto_read=True)
     assert marks["lab_results"] == ["Waiting in Review", "Auto-read"]
 
 
@@ -557,7 +558,7 @@ def test_a_result_with_no_warning_is_one_line_that_says_all_its_boxes_hold(fx):
     odd = {"page": 1, "name": "Femoral neck", "value_raw": "-1.2", "unit_raw": "T-score", "site": "Left hip", "method": "DXA", "measured_at": "2026-03-14",
            "ref_text": "above -1.0", "flag": "L", "section": "Bone density", "kind": "bone_density", "setting": "home", "position": "supine"}
     _staged(root, lab_results=[_lab("Glucose", 92.0), _lab("Sodium", 140.0, loinc="2951-2")], measurements=[odd])
-    model = review.screen(root, "pa", DOC)
+    model = review_screen.screen(root, "pa", DOC)
     assert not model["folded"] and not model["flagged"]
     _state, c = _client(fx)
     page = c.get(f"/review/pa/{DOC}").text
@@ -566,7 +567,7 @@ def test_a_result_with_no_warning_is_one_line_that_says_all_its_boxes_hold(fx):
     assert len(said) == 3 and "Glucose" in said[0] and "92.0" in said[0]
     for row, line in zip([*model["labs"], *model["others"][0]["rows"]], said, strict=False):
         for f, v in row["values"].items():
-            assert not v or (review.day_words(v) if f in ("collected_at", "measured_at") else words.get(v, v)) in line, (f, v, line)
+            assert not v or (dates.day_words(v) if f in ("collected_at", "measured_at") else words.get(v, v)) in line, (f, v, line)
     assert _Page(page).form["lab-0-value_raw"] == "92.0"  # its boxes are there, closed, and are posted
 
 
@@ -580,18 +581,18 @@ def test_a_line_says_which_parts_the_reading_left_empty(fx):
 def test_a_doubtful_dropped_or_nameless_row_keeps_its_boxes(fx):
     root = fx.data_root
     _three(root)
-    labs = review.screen(root, "pa", DOC)["labs"]
+    labs = review_screen.screen(root, "pa", DOC)["labs"]
     assert labs[1]["checks"] and [bool(x["line"]) for x in labs] == [True, False, True]
-    form = _form(review.screen(root, "pa", DOC))
-    review.save_draft(root, "pa", DOC, form | {"lab-0-drop": "on", "lab-2-value_raw": ""})
-    assert [bool(x["line"]) for x in review.screen(root, "pa", DOC)["labs"]] == [False, False, False]
+    form = _form(review_screen.screen(root, "pa", DOC))
+    review_form.save_draft(root, "pa", DOC, form | {"lab-0-drop": "on", "lab-2-value_raw": ""})
+    assert [bool(x["line"]) for x in review_screen.screen(root, "pa", DOC)["labs"]] == [False, False, False]
 
 
 def test_a_line_shows_the_draft_and_its_boxes_never_come_back_filled_by_the_browser(fx):
     """A line that said the old value over boxes holding another would have the person verify what they can't see."""
     root = fx.data_root
     _three(root)
-    review.save_draft(root, "pa", DOC, _form(review.screen(root, "pa", DOC)) | {"lab-0-value_raw": "93.5"})
+    review_form.save_draft(root, "pa", DOC, _form(review_screen.screen(root, "pa", DOC)) | {"lab-0-value_raw": "93.5"})
     _state, c = _client(fx)
     page = c.get(f"/review/pa/{DOC}?view=all").text
     assert "93.5" in _lines(page)[0]

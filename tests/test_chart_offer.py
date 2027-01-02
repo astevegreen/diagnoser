@@ -6,7 +6,7 @@ from html import unescape
 
 import pytest
 
-from diagnoser import normalize, review
+from diagnoser import normalize, review_files, review_screen
 from diagnoser.serve import chart_offer
 from test_review import POST, _client, _form, _id, rfx  # noqa: F401 - the fixture
 
@@ -14,7 +14,7 @@ from test_review import POST, _client, _form, _id, rfx  # noqa: F401 - the fixtu
 def _staged(fx, *rows, doc_date="2026-02-03"):
     """The demo's letterhead panel with these results instead of its own."""
     doc = _id(fx, "letterhead")
-    path = review.staging_path(fx.data_root, "pa", doc)
+    path = review_files.staging_path(fx.data_root, "pa", doc)
     staged = json.loads(path.read_text(encoding="utf-8"))
     staged["record"] |= {"doc_date": doc_date, "med_mentions": [], "conditions": [], "lab_results": [{"page": 1, **r} for r in rows]}
     path.write_text(json.dumps(staged), encoding="utf-8")
@@ -23,7 +23,7 @@ def _staged(fx, *rows, doc_date="2026-02-03"):
 
 def _verify(fx, doc, **typed):
     c = _client(fx)
-    r = c.post(f"/review/pa/{doc}", data=_form(review.screen(fx.data_root, "pa", doc)) | typed | {"action": "verify"}, headers=POST)
+    r = c.post(f"/review/pa/{doc}", data=_form(review_screen.screen(fx.data_root, "pa", doc)) | typed | {"action": "verify"}, headers=POST)
     assert r.status_code == 303, r.text
     return c, r.headers["location"]
 
@@ -81,7 +81,7 @@ def test_nothing_is_asked_without_a_test_that_waits_for_a_yes(rfx):  # noqa: F81
                                         ("diagnoses", {"conditions": [{"page": 1, "label": "Vorpal elbow", "status": "active"}]})])
 def test_the_papers_own_medicines_and_diagnoses_ask_too_and_the_press_comes_back(rfx, step, more):  # noqa: F811
     doc = _staged(rfx, CREATININE)
-    path = review.staging_path(rfx.data_root, "pa", doc)
+    path = review_files.staging_path(rfx.data_root, "pa", doc)
     staged = json.loads(path.read_text(encoding="utf-8"))
     staged["record"] |= more
     path.write_text(json.dumps(staged), encoding="utf-8")

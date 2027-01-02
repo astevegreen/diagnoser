@@ -9,8 +9,7 @@ from dx_scenario import exclude
 from test_differentials import cache
 from test_possibilities import client, post, section
 
-from diagnoser import brief, rowdrop
-from diagnoser import differential_record as rec
+from diagnoser import brief, differential_record as rec, rowdrop_page
 from diagnoser.errors import UserError
 from diagnoser.inventory import sha256_file
 from diagnoser.place import parse_lines, place
@@ -65,7 +64,7 @@ def _as_text(fx, lines=40):
 
 def test_the_rows_screen_labels_lines(fx):
     doc_id = _as_text(fx)
-    labs = next(t for t in rowdrop.page_model(fx.data_root, "pa", doc_id)["tables"] if t["table"] == "lab_results")
+    labs = next(t for t in rowdrop_page.page_model(fx.data_root, "pa", doc_id)["tables"] if t["table"] == "lab_results")
     assert [r["place"] for r in labs["rows"]] == ["lines 10-12", "line 11", "line 12"]
 
 
@@ -257,7 +256,7 @@ def test_an_exclusion_citing_a_page_and_a_line_is_skipped(fx):
 
 
 def test_the_review_screen_labels_a_staged_text_documents_lines(fx):
-    from diagnoser import inventory, review
+    from diagnoser import inventory, review_screen
     from diagnoser.fixtures import stage_review_demo
 
     inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
@@ -269,7 +268,7 @@ def test_the_review_screen_labels_a_staged_text_documents_lines(fx):
     rec_["lab_results"] = [{k: x for k, x in r.items() if k != "page"} | {"line": 4 + n} for n, r in enumerate(rec_.get("lab_results", []))]
     rec_["lab_results"][0]["line_end"] = 6
     path.write_text(json.dumps(staged), encoding="utf-8")
-    labs = review.screen(fx.data_root, "pa", path.stem)["labs"]
+    labs = review_screen.screen(fx.data_root, "pa", path.stem)["labs"]
     assert labs and labs[0]["place"] == "lines 4-6" and all(r["place"].startswith("line") for r in labs)
 
 

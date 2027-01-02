@@ -19,7 +19,7 @@ from PIL.PngImagePlugin import PngInfo
 from test_extract import _reply, no_network  # noqa: F401  (fixture)
 from test_scan import FakeEngine, ocr_words
 
-from diagnoser import brief, cli, extract, inventory, pages, pictures, review, setup_papers
+from diagnoser import brief, cli, extract, inventory, pages, pictures, review_pages, setup_papers
 from diagnoser.guard.precommit import path_reason
 from diagnoser.inventory import sha256_file
 from diagnoser.serve.app import create_app
@@ -312,7 +312,7 @@ def test_an_approved_picture_is_read_as_a_scan_without_its_metadata(photo):
     assert rep.staged == 1, rep.problems
     (page,) = fake.calls[0].pages
     assert page.mime == "image/jpeg" and page.text_layer is None and engine.calls == 1
-    sent, png = Image.open(io.BytesIO(page.image)), review.page_png(photo.fx.cfg, photo.doc_id, 1)
+    sent, png = Image.open(io.BytesIO(page.image)), review_pages.page_png(photo.fx.cfg, photo.doc_id, 1)
     assert sent.width < sent.height and "top right" in red(sent.convert("RGB"))  # upright
     assert red(Image.open(io.BytesIO(png)).convert("RGB")) == ["top right"]
     path = photo.fx.data_root / "staging" / "pa" / f"{photo.doc_id}.json"

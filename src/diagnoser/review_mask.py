@@ -1,6 +1,4 @@
-"""Masking a detail everywhere: one listed later is masked in every paper already read, and a page from before it is refused.
-
-Split from review.py, which re-exports those that something uses."""
+"""Masking a detail everywhere: one listed later is masked in every paper already read, and a page from before it is refused."""
 
 from __future__ import annotations
 

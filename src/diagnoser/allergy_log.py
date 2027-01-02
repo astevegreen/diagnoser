@@ -257,7 +257,7 @@ def _records(folder: Path) -> tuple[dict[str, dict], int]:
 def _as_reviewed(staging: dict, record_too: bool = True) -> Iterator[dict]:
     """What a document that waits in Review may say: its record, the rows a second model read otherwise, the lines no
     row was read from, the allergy lines quoted for no match, and the draft the person saved on the screen, as records."""
-    from diagnoser import medicine_lines, review
+    from diagnoser import medicine_lines, review_words
 
     record = staging["record"]
     if not isinstance(record, dict):
@@ -284,8 +284,8 @@ def _as_reviewed(staging: dict, record_too: bool = True) -> Iterator[dict]:
             yield {check["table"]: [row(check["table"], check.get("index")) | check["second"]]}
     draft = (staging.get("review") or {}).get("draft") if isinstance(staging.get("review"), dict) else None
     if isinstance(draft, dict):
-        for table, (prefix, _fields) in review._tables().items():
-            for one in filter(None, (prefix, review.ADDED.get(table))):
+        for table, (prefix, _fields) in review_words._tables().items():
+            for one in filter(None, (prefix, review_words.ADDED.get(table))):
                 typed: dict[str, dict] = {}
                 for name, value in draft.items():
                     if isinstance(value, str) and (m := re.fullmatch(rf"{one}-(\d+)-(\w+)", str(name))):

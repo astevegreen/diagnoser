@@ -7,7 +7,8 @@ import sqlite3
 import pytest
 
 from diagnoser import (
-    delete_paper, extract, inventory, not_mine, rebuild, review, sending, setup_papers, setup_waiting,
+    delete_paper, extract, inventory, not_mine, rebuild, review_files, review_queue, review_save, sending,
+    setup_papers, setup_waiting,
 )
 from diagnoser.errors import UserError
 from diagnoser.serve import sent
@@ -24,7 +25,7 @@ def _kept(fx, doc=None):
 
 
 def _marker(fx, who="pa", doc=None):
-    return json.loads(review.staging_path(fx.data_root, who, doc or fx.doc).read_text(encoding="utf-8"))
+    return json.loads(review_files.staging_path(fx.data_root, who, doc or fx.doc).read_text(encoding="utf-8"))
 
 
 def test_every_copy_goes_and_the_original_stays(paper):  # noqa: F811
@@ -32,11 +33,11 @@ def test_every_copy_goes_and_the_original_stays(paper):  # noqa: F811
     log = {p: p.read_bytes() for p in (root / "events").rglob("*.jsonl")}
     not_mine.take_out(root, "pa", doc, "desktop", to="pb")
     not_mine.take_out(root, "pb", doc, "desktop")  # its copies are two deep now
-    review.staging_path(root, "pa", doc).with_suffix(".md").write_text(VALUE, encoding="utf-8")
+    review_files.staging_path(root, "pa", doc).with_suffix(".md").write_text(VALUE, encoding="utf-8")
     (root / "verified" / "pa" / f"{doc} (1).json").write_text(json.dumps({"x": VALUE}), encoding="utf-8")  # Google Drive's own copy
     assert any(VALUE in p.read_text(encoding="utf-8") for p in _files(paper))
     assert delete_paper.delete(root, "pb", doc, "desktop", now="2026-12-30T12:00:00Z") == 1
-    assert _kept(paper) == [review.staging_path(root, "pb", doc)]
+    assert _kept(paper) == [review_files.staging_path(root, "pb", doc)]
     assert _marker(paper, "pb") == {"doc_id": doc, "profile": "pb", "status": "skipped", "record": {},
                                     "deleted_at": "2026-12-30T12:00:00Z", "deleted_machine": "desktop"}
     assert paper.files["letterhead"].read_bytes() == paper.raw
@@ -56,14 +57,14 @@ def test_its_file_is_never_offered_again_and_nothing_brings_it_back(paper):  # n
         assert doc not in {e.doc_id for e in setup_waiting.unread_documents(root, inv, staged=staged)}
     batch = extract.dry_run(paper.cfg, "a-model", [doc])
     assert batch.pages == 0
-    assert ("pa", doc) not in review.queue(root) and review.dismissed_items(root) == [] and review.progress_counts(root)["skipped"] == 0
-    for undo in (lambda: review.restore(root, "pa", doc, "desktop"), lambda: not_mine.take_out(root, "pa", doc, "desktop", to="pb"),
+    assert ("pa", doc) not in review_queue.queue(root) and review_save.dismissed_items(root) == [] and review_queue.progress_counts(root)["skipped"] == 0
+    for undo in (lambda: review_save.restore(root, "pa", doc, "desktop"), lambda: not_mine.take_out(root, "pa", doc, "desktop", to="pb"),
                  lambda: delete_paper.delete(root, "pa", doc, "desktop")):
         with pytest.raises(UserError, match="deleted for good"):
             undo()
     with pytest.raises(UserError):
         not_mine.put_back(root, "pa", doc, "desktop")
-    assert _kept(paper) == [review.staging_path(root, "pa", doc)]
+    assert _kept(paper) == [review_files.staging_path(root, "pa", doc)]
 
 
 def test_a_new_version_of_a_deleted_paper_isnt_called_a_copy_of_one_already_read(paper):  # noqa: F811
@@ -93,7 +94,7 @@ def test_only_a_paper_that_is_out_of_the_records_can_go(paper):  # noqa: F811
 def test_a_file_that_cant_be_read_stops_it(paper):  # noqa: F811
     root, doc = paper.data_root, paper.doc
     not_mine.take_out(root, "pa", doc, "desktop")
-    bad = review.verified_path(root, "pb", doc)
+    bad = review_files.verified_path(root, "pb", doc)
     bad.parent.mkdir(parents=True, exist_ok=True)
     bad.write_text('{"half', encoding="utf-8")
     was = {p: p.read_bytes() for p in _kept(paper)}
@@ -106,7 +107,7 @@ def test_a_text_goes_with_all_its_parts_or_not_at_all(two_parts, monkeypatch):  
     root, unread = two_parts.data_root, "00000000000000bb"
     monkeypatch.setattr(not_mine, "together", lambda root, d: [d, *(x for x in (two_parts.doc, two_parts.other, unread) if x != d)])
     not_mine.take_out(root, "pa", two_parts.doc, "desktop")
-    path = review.staging_path(root, "pa", two_parts.other)
+    path = review_files.staging_path(root, "pa", two_parts.other)
     out = path.read_text(encoding="utf-8")
     path.write_text(json.dumps(json.loads(out) | {"status": "staged"}), encoding="utf-8")
     was = {p: p.read_bytes() for p in _kept(two_parts)}
@@ -121,7 +122,7 @@ def test_a_text_goes_with_all_its_parts_or_not_at_all(two_parts, monkeypatch):  
 def test_a_part_that_was_deleted_doesnt_hold_up_the_others(paper, monkeypatch):  # noqa: F811
     """A chat that grew after its first part was deleted: the new part is a paper like any other."""
     root, old = paper.data_root, "00000000000000aa"
-    review.staging_path(root, "pa", old).write_text(json.dumps({"status": "skipped", "record": {}, inventory.DELETED: "2026-12-30T12:00:00Z"}), encoding="utf-8")
+    review_files.staging_path(root, "pa", old).write_text(json.dumps({"status": "skipped", "record": {}, inventory.DELETED: "2026-12-30T12:00:00Z"}), encoding="utf-8")
     entry = inventory.Inventory.load(root / "private" / "inventory.json").entries[paper.doc]
     monkeypatch.setattr(inventory.Inventory, "parts_of", lambda self, d: [entry, dataclasses.replace(entry, doc_id=old)])
     assert not_mine.together(root, paper.doc) == [paper.doc]
@@ -133,16 +134,16 @@ def test_a_part_that_was_deleted_doesnt_hold_up_the_others(paper, monkeypatch): 
 def test_one_cut_short_is_still_listed_and_can_be_finished(paper, monkeypatch):  # noqa: F811
     root, doc = paper.data_root, paper.doc
     not_mine.take_out(root, "pa", doc, "desktop")
-    extra = review.staging_path(root, "pb", doc)
+    extra = review_files.staging_path(root, "pb", doc)
     extra.parent.mkdir(parents=True, exist_ok=True)
     extra.write_text(json.dumps({"transcripts": {"1": VALUE}}), encoding="utf-8")  # a paid reply under somebody else
     with monkeypatch.context() as m:
         m.setattr(delete_paper, "atomic_write_text", lambda *a: (_ for _ in ()).throw(PermissionError(13, "held")))
         r = _client(paper).post(f"/review/pa/{doc}/delete", data={"sure": "1"}, headers=POST)
     assert r.status_code == 422 and "Try again" in r.text
-    assert [d["doc_id"] for d in review.dismissed_items(root)] == [doc]
+    assert [d["doc_id"] for d in review_save.dismissed_items(root)] == [doc]
     delete_paper.delete(root, "pa", doc, "desktop")
-    assert _kept(paper) == [review.staging_path(root, "pa", doc)] and inventory.is_deleted(root, doc)
+    assert _kept(paper) == [review_files.staging_path(root, "pa", doc)] and inventory.is_deleted(root, doc)
 
 
 @pytest.mark.asks_author
@@ -152,7 +153,7 @@ def test_a_paper_deleted_while_it_is_being_read_keeps_nothing(home, before):  # 
     root, doc = home.root, home.note
     sending.set_authors(root, {doc: "provider"})
     answer = home.fake.transcribe
-    marker = review.staging_path(root, "pb" if before else "pa", doc)  # it may be under somebody else
+    marker = review_files.staging_path(root, "pb" if before else "pa", doc)  # it may be under somebody else
 
     def meanwhile(request):
         marker.parent.mkdir(parents=True, exist_ok=True)
@@ -170,22 +171,22 @@ def test_a_paper_deleted_while_it_is_being_read_keeps_nothing(home, before):  # 
 def test_a_marker_that_holds_a_paper_again_can_be_reached(paper, holds):  # noqa: F811
     """Two computers at once: one deleted the paper, and the other's save of it came through as well."""
     root, doc = paper.data_root, paper.doc
-    checked = review.verified_path(root, "pa", doc).read_bytes()
+    checked = review_files.verified_path(root, "pa", doc).read_bytes()
     not_mine.take_out(root, "pa", doc, "desktop")
     out = _marker(paper)
     delete_paper.delete(root, "pa", doc, "desktop")
     if holds == "verified":
-        review.verified_path(root, "pa", doc).write_bytes(checked)
+        review_files.verified_path(root, "pa", doc).write_bytes(checked)
         assert not inventory.is_deleted(root, doc)
         not_mine.take_out(root, "pa", doc, "desktop")
     elif holds == "somebody else":
-        other = review.staging_path(root, "pb", doc)
+        other = review_files.staging_path(root, "pb", doc)
         other.parent.mkdir(parents=True, exist_ok=True)
         other.write_text(json.dumps(out | {"profile": "pb"}), encoding="utf-8")
     else:
         more = {holds: out[holds] if holds in out else {"1": {"reply": VALUE}}}
-        review.staging_path(root, "pa", doc).write_text(json.dumps(_marker(paper) | more), encoding="utf-8")
-    assert not inventory.is_deleted(root, doc) and [d["doc_id"] for d in review.dismissed_items(root)] == [doc]
+        review_files.staging_path(root, "pa", doc).write_text(json.dumps(_marker(paper) | more), encoding="utf-8")
+    assert not inventory.is_deleted(root, doc) and [d["doc_id"] for d in review_save.dismissed_items(root)] == [doc]
     delete_paper.delete(root, "pa", doc, "desktop")
     assert inventory.is_deleted(root, doc) and not any(VALUE in p.read_text(encoding="utf-8") for p in _kept(paper))
 
@@ -217,8 +218,8 @@ def test_what_was_sent_has_no_link_to_a_deleted_paper(paper):  # noqa: F811
 def test_an_old_dismissal_can_still_be_reached(paper):  # noqa: F811
     root = paper.data_root
     for i in range(30):
-        review.staging_path(root, "pa", f"{i:016x}").write_text(json.dumps({"status": "skipped", "record": {"doc_type": "other"}}), encoding="utf-8")
-    assert len(review.dismissed_items(root)) == 30
+        review_files.staging_path(root, "pa", f"{i:016x}").write_text(json.dumps({"status": "skipped", "record": {"doc_type": "other"}}), encoding="utf-8")
+    assert len(review_save.dismissed_items(root)) == 30
 
 
 def test_the_page_names_what_anybody_entered_from_it(paper, monkeypatch):  # noqa: F811

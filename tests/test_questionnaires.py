@@ -12,7 +12,10 @@ from conftest import confirm_settings
 from dx_scenario import ISSUE, TODAY, put, rebuild, scenario
 from test_measurements import POST, _client, _form, _page, _save, _text, _verified
 
-from diagnoser import contract, differential_record, evidence, extract, fhir, followups, inventory, possibilities, query, questionnaires, records, review, rowkey, score_charts, trends
+from diagnoser import (
+    contract, differential_record, evidence, extract, fhir, followups, inventory, possibilities, query,
+    questionnaires, records, review_files, review_save, review_screen, rowkey, score_charts, trends,
+)
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, _digital_pdf, fhir_bundle, write_demo_scores_and_cultures
 from diagnoser.inventory import sha256_file
@@ -130,10 +133,10 @@ def test_rows_can_be_corrected_dropped_and_added(staged):
     fx, doc_id = staged
     html = _client(fx).get(f"/review/pa/{doc_id}").text
     assert "Questionnaires" in html and "only in a key of score bands" in html
-    form = _form(review.screen(fx.data_root, "pa", doc_id)) | {
+    form = _form(review_screen.screen(fx.data_root, "pa", doc_id)) | {
         "quest-0-severity": "", "quest-1-drop": "on",
         "questadd-0-at": "1", "questadd-0-instrument": "AUDIT-C", "questadd-0-score_raw": "3/12"}
-    review.verify(fx.data_root, "pa", doc_id, form, "desktop")
+    review_save.verify(fx.data_root, "pa", doc_id, form, "desktop")
     assert _verified(fx, doc_id)["questionnaires"] == [_score(), _score("AUDIT-C", "3", "12")]
     run_rebuild(fx.ctx, fx.cfg)
 
@@ -146,8 +149,8 @@ def test_rows_can_be_corrected_dropped_and_added(staged):
 def test_a_row_that_is_not_a_score_is_refused(staged, change, words):
     fx, doc_id = staged
     with pytest.raises(UserError, match=words):
-        review.verify(fx.data_root, "pa", doc_id, _form(review.screen(fx.data_root, "pa", doc_id)) | change, "desktop")
-    assert not review.verified_path(fx.data_root, "pa", doc_id).exists()
+        review_save.verify(fx.data_root, "pa", doc_id, _form(review_screen.screen(fx.data_root, "pa", doc_id)) | change, "desktop")
+    assert not review_files.verified_path(fx.data_root, "pa", doc_id).exists()
 
 
 @pytest.mark.parametrize("bad", [{"score_raw": None}, {"instrument": None}, {"score_max": "about 27"}])

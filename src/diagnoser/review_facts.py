@@ -1,6 +1,4 @@
-"""What the person already decided about a condition or an allergy on another paper, which settles a check on this one.
-
-Split from review.py, which re-exports those that something uses."""
+"""What the person already decided about a condition or an allergy on another paper, which settles a check on this one."""
 
 from __future__ import annotations
 

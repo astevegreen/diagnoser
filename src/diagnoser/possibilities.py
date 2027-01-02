@@ -125,9 +125,9 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
 def _unchecked_results(root: Path, profile: str, doc_id: str, page: int | None, line: int | None, line_end: int | None) -> int:
     """How many of the results in the cited place Review saved as not checked: of the page or lines, or of the whole document
     when none is given. A result with no place of its own counts for any."""
-    from diagnoser import review
+    from diagnoser import review_trust
 
-    left = review.not_checked_rows(root, profile, doc_id)
+    left = review_trust.not_checked_rows(root, profile, doc_id)
     if not left:
         return 0
     rec = json.loads((root / "verified" / profile / f"{doc_id}.json").read_text(encoding="utf-8"))

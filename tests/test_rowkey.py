@@ -7,7 +7,10 @@ import pytest
 from conftest import confirm_settings
 from fastapi.testclient import TestClient
 
-from diagnoser import dedup, events, followups, medications, reconcile, regimen, review, rowdrop, rowkey, trends
+from diagnoser import (
+    dedup, events, followups, medications, reconcile, regimen, review_files, review_save, review_screen,
+    review_words, rowdrop, rowdrop_page, rowkey, trends,
+)
 from diagnoser.errors import UserError
 from diagnoser.rebuild import dump_hash, run_rebuild
 from diagnoser.serve.app import create_app
@@ -69,19 +72,19 @@ def _open_on_page(fx):
 
 
 def _correct(fx, **changes):
-    review.reopen(fx.data_root, "pa", DOC, "desktop")
-    m = review.screen(fx.data_root, "pa", DOC)
-    form = {f: m["doc"][f] for f in review.DOC_FIELDS}
+    review_save.reopen(fx.data_root, "pa", DOC, "desktop")
+    m = review_screen.screen(fx.data_root, "pa", DOC)
+    form = {f: m["doc"][f] for f in review_words.DOC_FIELDS}
     for lab in m["labs"]:
         form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
     for g in m["others"]:
         for r in g["rows"]:
             form |= {f"{g['prefix']}-{r['i']}-{f}": v for f, v in r["values"].items()}
-    return review.verify(fx.data_root, "pa", DOC, form | changes, "desktop")
+    return review_save.verify(fx.data_root, "pa", DOC, form | changes, "desktop")
 
 
 def _drop(fx, table, row, action="drop", **form):
-    return rowdrop.act(fx.data_root, "pa", DOC, {"action": action, "table": table, "row": str(row)} | form, "desktop")
+    return rowdrop_page.act(fx.data_root, "pa", DOC, {"action": action, "table": table, "row": str(row)} | form, "desktop")
 
 
 def _by_position(fx, kind, **fields):
@@ -204,7 +207,7 @@ def test_a_row_key_that_names_nothing_never_falls_back_to_the_position(kfx):
 
 def test_the_page_sends_the_key_and_a_stale_page_is_refused(kfx):
     client = TestClient(create_app(ServeState(ctx=kfx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
-    rec = json.loads(review.verified_path(kfx.data_root, "pa", DOC).read_text(encoding="utf-8"))
+    rec = json.loads(review_files.verified_path(kfx.data_root, "pa", DOC).read_text(encoding="utf-8"))
     key = rowkey.keys(rec, "follow_ups")[3]
     assert f'name="row_key" value="{key}"' in client.get("/trends").text
     assert f'name="row_key" value="{key}"' in client.get(f"/review/pa/{DOC}/rows").text
@@ -260,7 +263,7 @@ def test_a_drop_by_position_restored_by_key_still_holds_rows_in_place(kfx):
 
 def test_a_correction_in_another_profiles_folder_moves_nothing(kfx):
     _close(kfx, 3)
-    rec = json.loads(review.verified_path(kfx.data_root, "pa", DOC).read_text(encoding="utf-8"))
+    rec = json.loads(review_files.verified_path(kfx.data_root, "pa", DOC).read_text(encoding="utf-8"))
     old = rowkey.prints(rec["follow_ups"])
     events.append(kfx.data_root, "pb", "desktop", events.new(rowkey.REVISED, doc_id=DOC, revision=2, rows={"follow_ups": {old[3]: old[0]}}))
     run_rebuild(kfx.ctx, kfx.cfg)
@@ -539,7 +542,7 @@ def test_a_lost_restore_of_a_drop_by_position_is_counted(kfx):
 
 
 def test_a_lost_restore_made_after_an_edit_of_the_dropped_row_is_counted(kfx):
-    path = review.verified_path(kfx.data_root, "pa", DOC)
+    path = review_files.verified_path(kfx.data_root, "pa", DOC)
     first = path.read_bytes()
     _drop(kfx, "lab_results", 0)
     rec = json.loads(first)
@@ -554,7 +557,7 @@ def test_a_lost_restore_made_after_an_edit_of_the_dropped_row_is_counted(kfx):
 
 
 def test_events_rebuild_ignores_are_not_counted_and_never_stop_it(kfx):
-    rec = json.loads(review.verified_path(kfx.data_root, "pa", DOC).read_text(encoding="utf-8"))
+    rec = json.loads(review_files.verified_path(kfx.data_root, "pa", DOC).read_text(encoding="utf-8"))
     gone = f"9-{'0' * 8}.{rowkey.prints(rec['lab_results'])[0]}"
     for kind, f in ((rowdrop.KIND, {"table": "lab_results", "status": "bogus"}), (rowdrop.KIND, {"table": "nope", "status": "dropped"}),
                     (followups.KIND, {"status": "bogus"}), (reconcile.ANSWERED, {"key": f"dose_mismatch:{DOC}:0:x", "action": "bogus"}),
@@ -568,7 +571,7 @@ def test_events_rebuild_ignores_are_not_counted_and_never_stop_it(kfx):
 
 def test_every_kind_of_decision_is_counted_once_and_only_in_its_own_profile(lfx):
     _separate(lfx, A1C[0])
-    rec = json.loads(review.verified_path(lfx.data_root, "pa", DOC).read_text(encoding="utf-8"))
+    rec = json.loads(review_files.verified_path(lfx.data_root, "pa", DOC).read_text(encoding="utf-8"))
     rec["follow_ups"] = [{"page": 1, "text": CALL}]
     rec["med_mentions"] = [{"page": 1, "name_raw": "Examplestatin", "context": "med_list"}]
     gone = {t: rowkey.keys(rec, t)[0] for t in ("follow_ups", "med_mentions")}  # keys of a version the file never was
@@ -604,7 +607,7 @@ def test_a_dedup_pair_that_lost_its_other_row_is_not_counted(lfx):
     assert _untraced(lfx) == 0
     ev = [e for _, e in events.read(lfx.data_root, ("dedup_override",), "pa")][0]
     other = next(s for s in (ev["a"], ev["b"]) if s["doc_id"] != DOC)
-    rowdrop.act(lfx.data_root, "pa", other["doc_id"], {"action": "drop", "table": "lab_results", "row": str(other["row"])}, "desktop")
+    rowdrop_page.act(lfx.data_root, "pa", other["doc_id"], {"action": "drop", "table": "lab_results", "row": str(other["row"])}, "desktop")
     assert _untraced(lfx) == 0
 
 

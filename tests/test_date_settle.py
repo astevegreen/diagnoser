@@ -8,7 +8,10 @@ from html.parser import HTMLParser
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import date_settle, events, extract, reading_testset, review, sending, setup_people, trust
+from diagnoser import (
+    date_settle, events, extract, reading_testset, review_files, review_form, review_queue, review_save,
+    review_words, sending, setup_people, trust,
+)
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.date_order import DAY_FIRST, MONTH_FIRST
 from diagnoser.serve.app import create_app
@@ -44,7 +47,7 @@ def _kept_only(transcriber, request, *a, **k):
 
 
 def _rewrite(reports, doc, **new):  # noqa: F811
-    path = review.staging_path(reports.root, "pa", doc)
+    path = review_files.staging_path(reports.root, "pa", doc)
     path.write_text(json.dumps(reports.staged(doc) | new), encoding="utf-8")
 
 
@@ -60,12 +63,12 @@ def test_a_saved_setting_reads_the_report_that_waited_for_it(held, order, days):
     rec = held.verified(held.doc)
     assert _day(rec) == days and rec["reading"] and not rec.get("verified_at")
     assert (rec["date_order"], rec["date_order_basis"]) == (order, "setting") and held.staged(held.doc)["status"] == "auto_read"
-    assert (held.root / "verified" / "pa" / f"{held.doc}.json").exists() and not review.queue(held.root, auto_read=True)
+    assert (held.root / "verified" / "pa" / f"{held.doc}.json").exists() and not review_queue.queue(held.root, auto_read=True)
 
 
 def test_a_verified_report_that_teaches_the_labs_order_reads_the_others(held):
     waiting = _second(held)
-    review.verify(held.root, "pa", held.doc, held.form(held.doc), "desktop", cfg=held.fx.cfg)
+    review_save.verify(held.root, "pa", held.doc, held.form(held.doc), "desktop", cfg=held.fx.cfg)
     rec = held.verified(waiting)
     assert (rec["doc_date"], rec["date_order_basis"]) == ("2025-06-04", "lab") and rec["reading"]
 
@@ -88,7 +91,7 @@ def _off(r):
 
 
 def _draft(r):
-    review.save_draft(r.root, "pa", r.doc, r.form(r.doc))
+    review_form.save_draft(r.root, "pa", r.doc, r.form(r.doc))
 
 
 def _unqualified(r):
@@ -160,7 +163,7 @@ def _another_author(r):
 
 
 def _dismissed(r):
-    review.dismiss(r.root, "pa", r.doc, "desktop")
+    review_save.dismiss(r.root, "pa", r.doc, "desktop")
 
 
 def _new_lab(r):
@@ -177,7 +180,7 @@ def _name_never_compared(r):
     """Read by a version that didn't look at the name printed on it: nobody would be told if it were somebody else's."""
     staging = r.staged(r.doc)
     del staging["name_looked_at"]
-    review.staging_path(r.root, "pa", r.doc).write_text(json.dumps(staging), encoding="utf-8")
+    review_files.staging_path(r.root, "pa", r.doc).write_text(json.dumps(staging), encoding="utf-8")
 
 
 def _moved_here_by_hand(r):
@@ -200,7 +203,7 @@ def _name_listed_since(r):
 def _never_said(r):
     staging = r.staged(r.doc)
     del staging["checked_with"]
-    review.staging_path(r.root, "pa", r.doc).write_text(json.dumps(staging), encoding="utf-8")
+    review_files.staging_path(r.root, "pa", r.doc).write_text(json.dumps(staging), encoding="utf-8")
 
 
 @pytest.mark.parametrize("gate", [_name_never_compared, _moved_here_by_hand, _checked_for_another, _off, _draft, _unqualified, _new_checks, _before_the_unit_check, _old_prompt, _checked_row, _unread, _wrong, _several_dates,
@@ -246,7 +249,7 @@ def test_a_switch_waits_when_the_new_check_asks_whose_paper_it_is(held, monkeypa
         done = redo(cfg, doc_id, model)
         staging = held.staged(doc_id)  # the page now prints a birth date that isn't this person's
         staging[whose_paper.FIELD] = {"why": [whose_paper.BIRTH_DATE], "like": [], "key": "k"}
-        review.staging_path(held.root, "pa", doc_id).write_text(json.dumps(staging), encoding="utf-8")
+        review_files.staging_path(held.root, "pa", doc_id).write_text(json.dumps(staging), encoding="utf-8")
         return done
 
     monkeypatch.setattr(extract, "redo_from_kept", doubted)
@@ -261,7 +264,7 @@ def test_a_report_that_cant_be_checked_again_waits_and_says_why(held, why):
     if why == "no reply":
         staging = held.staged(held.doc)
         del staging["transcripts"]
-        review.staging_path(held.root, "pa", held.doc).write_text(json.dumps(staging), encoding="utf-8")
+        review_files.staging_path(held.root, "pa", held.doc).write_text(json.dumps(staging), encoding="utf-8")
     else:
         path = _original(held)
         path.write_bytes(path.read_bytes() + b"\n%changed") if why == "changed" else path.unlink()
@@ -415,16 +418,16 @@ def test_a_new_person_can_be_given_the_order_their_papers_use(held):
 
 def test_a_lost_staging_file_keeps_the_order(held):
     _save(held)
-    review.staging_path(held.root, "pa", held.doc).unlink()
-    staging = review._staging_from_verified(held.root, "pa", held.doc)
+    review_files.staging_path(held.root, "pa", held.doc).unlink()
+    staging = review_files._staging_from_verified(held.root, "pa", held.doc)
     assert staging["record"]["date_order"] == DAY_FIRST
-    review.save_draft(held.root, "pa", held.doc, held.form(held.doc))
+    review_form.save_draft(held.root, "pa", held.doc, held.form(held.doc))
     rec = held.verify(held.doc)
     assert _day(rec) == MARCH and (rec["date_order"], rec["date_order_basis"]) == (DAY_FIRST, "setting")
 
 
 def test_the_page_says_that_the_order_was_in_doubt():
-    assert "month first or day first" in review.DOC_CHECK_LABELS["date_order_unsure"]
+    assert "month first or day first" in review_words.DOC_CHECK_LABELS["date_order_unsure"]
 
 
 # ---- a pair's reading test ----------------------------------------------------------------------

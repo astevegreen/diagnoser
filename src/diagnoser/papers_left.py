@@ -9,7 +9,7 @@ isn't counted. Only counts leave this module: never a name or a path.
 
 from __future__ import annotations
 
-from diagnoser import inventory, review
+from diagnoser import inventory, review_queue
 from diagnoser.config import MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.paths import rel_key
@@ -26,7 +26,7 @@ def waiting(cfg: MachineConfig | None, profile: str) -> dict:
     try:
         inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
         owners = inventory.root_owners(root)
-        unchecked = sum(p == profile for p, _doc in review.queue(root, auto_read=bool(cfg.auto_read_digital_labs)))
+        unchecked = sum(p == profile for p, _doc in review_queue.queue(root, auto_read=bool(cfg.auto_read_digital_labs)))
         read = {p.stem for p in (root / "verified").glob("*/*.json")}
         unread, unsorted = set(), set()
         for doc_id, e in inv.entries.items():

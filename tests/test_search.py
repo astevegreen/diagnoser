@@ -15,7 +15,9 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import diaries, events, followups, issues, medications, phone_queue, rebuild, records, regimen, rowdrop, rowkey
+from diagnoser import (
+    diaries, events, followups, issues, medications, phone_queue, rebuild, records, regimen, rowdrop_page, rowkey,
+)
 from diagnoser.dates import day_words
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import launcher, loose_ends, search
@@ -146,7 +148,7 @@ def test_every_kind_is_found_with_its_date_and_a_link_that_lands_on_it(full):
 
 def test_a_link_names_the_right_row_after_a_row_before_it_was_dropped(full):
     for table in ("lab_results", "notes"):
-        rowdrop.act(full.data_root, "pa", DOC, {"action": "drop", "table": table, "row": "0"}, "desktop")
+        rowdrop_page.act(full.data_root, "pa", DOC, {"action": "drop", "table": table, "row": "0"}, "desktop")
     _rebuild(full)
     html = _post(full, WORD)
     rows = _client(full).get(f"/review/pa/{DOC}/rows").text

@@ -9,7 +9,9 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import fixtures, inventory, issues, medications, rebuild, review
+from diagnoser import (
+    fixtures, inventory, issues, medications, rebuild, review_files, review_save, review_screen, review_words,
+)
 from diagnoser.errors import UserError
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
@@ -42,7 +44,7 @@ def _doc_id(fx, key: str) -> str:
 
 
 def _review_form(model, **changes):
-    form = {"drawn_from": model["drawn_from"]} | {f: model["doc"][f] for f in review.DOC_FIELDS}
+    form = {"drawn_from": model["drawn_from"]} | {f: model["doc"][f] for f in review_words.DOC_FIELDS}
     for lab in model["labs"]:
         form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
     return form | changes
@@ -63,7 +65,7 @@ def test_review_verify_auto_rebuilds_and_draft_does_not(fx, monkeypatch):
     _, c = _client(rfx)
     doc1 = _doc_id(rfx, "letterhead")
     doc2 = _doc_id(rfx, "spouse")
-    form = _review_form(review.screen(rfx.data_root, "pa", doc1))
+    form = _review_form(review_screen.screen(rfx.data_root, "pa", doc1))
 
     # Draft save must NOT run rebuild
     calls = []
@@ -109,8 +111,8 @@ def test_review_last_doc_verify_shows_rebuild_notice_on_review_done(fx):
     doc1 = _doc_id(rfx, "letterhead")
     doc2 = _doc_id(rfx, "spouse")
 
-    review.verify(rfx.data_root, "pa", doc1, _review_form(review.screen(rfx.data_root, "pa", doc1)), "desktop")
-    form2 = _review_form(review.screen(rfx.data_root, "pb", doc2))
+    review_save.verify(rfx.data_root, "pa", doc1, _review_form(review_screen.screen(rfx.data_root, "pa", doc1)), "desktop")
+    form2 = _review_form(review_screen.screen(rfx.data_root, "pb", doc2))
     r = c.post(f"/review/pb/{doc2}", data=form2 | {"action": "verify"}, headers=POST)
     assert r.status_code == 303
     # it names medicines, so they come first; the lab marked a result on it, which the next page repeats
@@ -228,7 +230,7 @@ def test_review_verify_with_busy_lock_preserves_warn_banner_across_redirect(fx):
         rfx.ctx.cache_db.unlink()
     state, c = _client(rfx)
     doc1 = _doc_id(rfx, "letterhead")
-    form = _review_form(review.screen(rfx.data_root, "pa", doc1))
+    form = _review_form(review_screen.screen(rfx.data_root, "pa", doc1))
 
     assert state.run_lock.acquire(blocking=False)
     try:
@@ -238,7 +240,7 @@ def test_review_verify_with_busy_lock_preserves_warn_banner_across_redirect(fx):
 
     assert r.status_code == 303
     assert r.headers["location"] == "/review/next?msg=verified"
-    assert review.verified_path(rfx.data_root, "pa", doc1).exists()
+    assert review_files.verified_path(rfx.data_root, "pa", doc1).exists()
     assert not rfx.ctx.cache_db.exists()
 
     r_next = c.get(r.headers["location"])

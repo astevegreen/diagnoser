@@ -1,6 +1,4 @@
-"""What an AI would be shown of a verified paper, for the person to look at, and what is kept from it.
-
-Split from review.py, which re-exports those that something uses."""
+"""What an AI would be shown of a verified paper, for the person to look at, and what is kept from it."""
 
 from __future__ import annotations
 

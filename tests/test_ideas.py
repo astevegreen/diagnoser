@@ -10,7 +10,11 @@ from fastapi.testclient import TestClient
 from ideas_docs import DOCS, Shelf, bundle
 from test_differential_record import submission
 
-from diagnoser import brief, contract, differential_record, events, evidence, fhir, ideas, issues, measurements, possibilities, query, records, review, rowdrop, share_check, trends
+from diagnoser import (
+    brief, contract, differential_record, events, evidence, fhir, ideas, issues, measurements, possibilities, query,
+    records, review_files, review_form, review_preview, review_queue, review_save, review_screen, review_words,
+    rowdrop_page, share_check, trends,
+)
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, fhir_bundle
 from diagnoser.pdflib import pymupdf
@@ -23,7 +27,7 @@ pytestmark = pytest.mark.asks_author
 PORT = 54393
 ORIGIN = f"http://127.0.0.1:{PORT}"
 POST = {"Origin": ORIGIN}
-SAYS = review.CHECK_LABELS
+SAYS = review_words.CHECK_LABELS
 LAB = {"doc_id": "d0000000000000c1", "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-05-01", "pages": 1, "revision": 1, "machine": "desktop",
        "verified_at": "2025-05-02T00:00:00Z",
        "lab_results": [{"page": 1, "collected_at": "2025-05-01", "analyte_raw": "TSH", "value_raw": "2.1", "value_num": 2.1, "unit_raw": "mIU/L"}]}
@@ -153,9 +157,9 @@ def test_a_dropped_condition_needs_no_answer_and_an_unknown_answer_counts_as_non
 def test_the_checks_follow_the_author_picked_on_the_form(shelf):
     doc = shelf.put("journal")
     form = {"doc_type": "other", "doc_date": "2025-03-14", "authored_by": "provider"}
-    review.save_draft(shelf.root, "pa", doc, form)
+    review_form.save_draft(shelf.root, "pa", doc, form)
     assert not {c for c in shelf.checks(doc) if c[2] == SAYS[ideas.WHO_DIAGNOSED]}
-    review.save_draft(shelf.root, "pa", doc, form | {"authored_by": "ai"})
+    review_form.save_draft(shelf.root, "pa", doc, form | {"authored_by": "ai"})
     assert ("allergies", 0, SAYS[ideas.NO_SPEAKERS]) in shelf.checks(doc) and ("conditions", 0, SAYS[ideas.WHO_DIAGNOSED]) in shelf.checks(doc)
 
 
@@ -178,7 +182,7 @@ def test_a_chatbots_summary_has_every_row_marked(shelf, pdf):
 def test_a_correction_doesnt_ask_again_who_diagnosed_what(shelf):
     doc = shelf.put("journal")
     shelf.verify(doc, cond_0_said="clinician", cond_1_said="idea")
-    review.reopen(shelf.root, "pa", doc, "desktop")
+    review_save.reopen(shelf.root, "pa", doc, "desktop")
     assert not {c for c in shelf.checks(doc) if c[2] == SAYS[ideas.WHO_DIAGNOSED]}
     assert [c["label"] for c in shelf.verify(doc, symp_0_status="resolved", symp_0_ended="2025-01")["conditions"]] == ["Asthma"]
     assert (shelf.verified(doc)["symptoms"][0]["ended"], shelf.verified(doc)["symptoms"][0]["onset"]) == ("2025-01", "March 2024")
@@ -186,8 +190,8 @@ def test_a_correction_doesnt_ask_again_who_diagnosed_what(shelf):
 
 def test_the_queue_counts_what_waits_for_the_owners_word(shelf):
     doc = shelf.put("journal")
-    (item,) = [i for i in review.queue_items(shelf.root) if i["doc_id"] == doc]
-    read = json.loads(review.staging_path(shelf.root, "pa", doc).read_text(encoding="utf-8"))["checks"]
+    (item,) = [i for i in review_queue.queue_items(shelf.root) if i["doc_id"] == doc]
+    read = json.loads(review_files.staging_path(shelf.root, "pa", doc).read_text(encoding="utf-8"))["checks"]
     assert item["flagged"] == 2 + len(read) and shelf.screen(doc)["flagged"] >= 2
 
 
@@ -226,7 +230,7 @@ def test_the_review_page_shows_the_choices(shelf):
 def test_only_a_clinicians_or_the_owners_word_can_go_on_the_ruled_out_list(shelf):
     doc = shelf.put("chat")
     shelf.verify(doc)
-    offered = {r["i"]: r for t in rowdrop.page_model(shelf.root, "pa", doc)["tables"] if t["table"] == "ideas" for r in t["rows"] if r.get("rule_out")}
+    offered = {r["i"]: r for t in rowdrop_page.page_model(shelf.root, "pa", doc)["tables"] if t["table"] == "ideas" for r in t["rows"] if r.get("rule_out")}
     assert list(offered) == [0]  # the nickel an AI both raised and ruled out has no button
     assert offered[0]["rule_out"] == {"label": "glimmer syndrome", "scope": "condition", "reason": "ruled out last year", "page": None, "lines": "4"}
 
@@ -235,7 +239,7 @@ def test_only_a_clinicians_or_the_owners_word_can_go_on_the_ruled_out_list(shelf
 def test_who_ruled_it_out_decides_the_button(shelf, by, offers):
     doc = shelf.put("journal")
     shelf.verify(doc, cond_0_drop="on", cond_1_drop="on", idea_0_ruled_out_by=by)
-    assert review.ruled_out(shelf.root, "pa", doc) is offers
+    assert review_screen.ruled_out(shelf.root, "pa", doc) is offers
     html = _client(shelf.fx).get(f"/review/pa/{doc}/rows").text
     assert ("Add to Ruled out" in html) is offers
 
@@ -337,8 +341,8 @@ def test_symptoms_reach_the_context_with_whose_account_they_are(filed):
 def test_the_ai_preview_is_what_doc_gives(filed):
     for doc in filed.ids.values():
         rec = filed.verified(doc)
-        preview = review.ai_preview(filed.root, filed.fx.ctx.cache_db, "pa", doc)
-        straight = review.ai_preview(filed.root, filed.fx.ctx.cache_db.with_suffix(".away"), "pa", doc)
+        preview = review_preview.ai_preview(filed.root, filed.fx.ctx.cache_db, "pa", doc)
+        straight = review_preview.ai_preview(filed.root, filed.fx.ctx.cache_db.with_suffix(".away"), "pa", doc)
         for got in (preview, straight):
             _none_of_the_guesses(got["json_text"])
             assert {h["name"] for h in got["hidden_fields"]} >= {"ideas"}
@@ -355,10 +359,10 @@ def test_an_ai_chat_kept_as_a_local_note_gives_agents_no_text(shelf):
     doc = inventory.sha256_file(path)[:16]
     for author, hidden in (("ai", True), ("self", False)):
         sending.set_authors(shelf.root, {doc: author})
-        review.staging_path(shelf.root, "pa", doc).unlink(missing_ok=True)
-        review.verified_path(shelf.root, "pa", doc).unlink(missing_ok=True)
+        review_files.staging_path(shelf.root, "pa", doc).unlink(missing_ok=True)
+        review_files.verified_path(shelf.root, "pa", doc).unlink(missing_ok=True)
         extract.run_extract(shelf.fx.cfg, None, [doc], text_as_note=True, engine=fixtures._NoWordsEngine())
-        review.verify(shelf.root, "pa", doc, {"doc_type": "other", "doc_date": "2025-03-14", "authored_by": author}, "desktop")
+        review_save.verify(shelf.root, "pa", doc, {"doc_type": "other", "doc_date": "2025-03-14", "authored_by": author}, "desktop")
         shelf.rebuild()
         cache = shelf.fx.ctx.cache_db
         got = query.document(cache, doc, Scrubber([]))
@@ -368,7 +372,7 @@ def test_an_ai_chat_kept_as_a_local_note_gives_agents_no_text(shelf):
         assert (got.get("notes_not_shown", 0) > 0) is hidden and ("notes" not in got or not got["notes"]) is hidden
         away = shelf.fx.ctx.cache_db.with_suffix(".away")
         for db in (cache, away):
-            assert ("glimmer" not in json.dumps(review.ai_preview(shelf.root, db, "pa", doc))) is hidden
+            assert ("glimmer" not in json.dumps(review_preview.ai_preview(shelf.root, db, "pa", doc))) is hidden
 
 
 def _submit(shelf, ref, kind="lab", place=None, label="Synthetic finding", **more):
@@ -564,7 +568,7 @@ def test_an_ai_chat_kept_as_a_note_and_then_read_still_gives_agents_no_text(shel
     sending.set_authors(shelf.root, {doc: "ai"})
     extract.run_extract(fx.cfg, None, [doc], text_as_note=True, engine=fixtures._NoWordsEngine())
     if verified_first:
-        review.verify(shelf.root, "pa", doc, {"doc_type": "other", "doc_date": "2025-03-14", "authored_by": "ai"}, "desktop")
+        review_save.verify(shelf.root, "pa", doc, {"doc_type": "other", "doc_date": "2025-03-14", "authored_by": "ai"}, "desktop")
         shelf.rebuild()
     entry = inventory.Inventory.load(shelf.root / "private" / "inventory.json").entries[doc]
     shown = sending.outgoing(path, dataclasses.replace(entry, author="ai"), setup_waiting.personal_masker(shelf.root))
@@ -579,7 +583,7 @@ def test_an_ai_chat_kept_as_a_note_and_then_read_still_gives_agents_no_text(shel
     got = query.document(cache, doc, Scrubber([]))
     assert got["notes_not_shown"] == len(rec["notes"]) and got["ideas_not_shown"] and got["symptoms"] and "notes" not in got
     seen = [got, query.run_query(cache, "SELECT text FROM notes", Scrubber([]))]
-    seen += [review.ai_preview(shelf.root, db, "pa", doc)["json_text"] for db in (cache, cache.with_suffix(".away"))]
+    seen += [review_preview.ai_preview(shelf.root, db, "pa", doc)["json_text"] for db in (cache, cache.with_suffix(".away"))]
     assert "glimmer" not in json.dumps(seen)
 
 
@@ -620,7 +624,7 @@ def test_the_timeline_counts_symptoms_and_ideas(filed):
 def test_a_rebuild_refuses_an_idea_or_a_symptom_with_a_gap(shelf):
     doc = shelf.put("letter")
     shelf.verify(doc)
-    path = review.verified_path(shelf.root, "pa", doc)
+    path = review_files.verified_path(shelf.root, "pa", doc)
     good = json.loads(path.read_text(encoding="utf-8"))
     for table, row, says in (("ideas", {"kind": "cause", "label": "x"}, "raised_by"), ("symptoms", {"title": "x"}, "status"), ("ideas", {"kind": "cause", "raised_by": "ai"}, "label"),
                              ("ideas", {"kind": "guess", "label": "x", "raised_by": "ai"}, "kind")):

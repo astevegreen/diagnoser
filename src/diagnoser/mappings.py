@@ -47,7 +47,7 @@ from typing import NamedTuple
 from diagnoser import events, lab_names, normalize, semen
 from diagnoser.errors import UserError
 from diagnoser.paths import atomic_write_text
-from diagnoser.review import append_event
+from diagnoser.events import append as append_event
 from diagnoser.scrub import refuse_proposed
 
 KINDS = ("map_proposed", "map_rejected")

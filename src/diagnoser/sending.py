@@ -296,7 +296,7 @@ def _set_author(entry: Entry, author: str | None) -> bool:
 def set_authors(root: Path, choices: dict[str, str | None]) -> int:
     """Say who wrote each document (None: not decided). Returns how many changed. A new author drops the old approval, and
     replaces the one in a draft saved on Review before."""
-    from diagnoser import review
+    from diagnoser import review_files
 
     def change(inv: Inventory) -> int:
         changed = [
@@ -304,7 +304,7 @@ def set_authors(root: Path, choices: dict[str, str | None]) -> int:
             if (e := inv.entries.get(doc_id)) is not None and needs_author(e) and author in (None, *AUTHORS) and _set_author(e, author)
         ]
         for doc_id, author in changed:
-            review.take_author(root, doc_id, author)
+            review_files.take_author(root, doc_id, author)
         return len(changed)
 
     return _change(root, change)
@@ -315,7 +315,7 @@ def set_folder_author(root: Path, root_token: str, folder: str, author: str | No
     if not root_token or not folder or author not in (None, *AUTHORS):
         return 0
     norm_folder = "(top folder)" if folder in ("", ".", "(top folder)") else rel_key(folder)
-    from diagnoser import review
+    from diagnoser import review_files
 
     def change(inv: Inventory) -> int:
         changed = 0
@@ -330,7 +330,7 @@ def set_folder_author(root: Path, root_token: str, folder: str, author: str | No
             for e in inv.entries.values():
                 if e.root == root_token and folder_of(e.path) == norm_folder and needs_author(e) and e.author is None:
                     if _set_author(e, author):
-                        review.take_author(root, e.doc_id, author)
+                        review_files.take_author(root, e.doc_id, author)
                         changed += 1
         return changed
 
@@ -374,7 +374,7 @@ def decide_each(root: Path, marks: dict[str, str | None], choice: str | None, au
     write. Returns how many changed."""
     if choice not in (None, SEND, KEEP_NOTE, LEAVE_OUT) or any((choice == SEND) != bool(mark) for mark in marks.values()):
         raise UserError("pick what to do with this document")
-    from diagnoser import review
+    from diagnoser import review_files
 
     def change(inv: Inventory) -> int:
         changed = 0
@@ -384,7 +384,7 @@ def decide_each(root: Path, marks: dict[str, str | None], choice: str | None, au
                 continue
             before = (e.author, e.sending, e.approved)
             if author in AUTHORS and _set_author(e, author):
-                review.take_author(root, doc_id, author)
+                review_files.take_author(root, doc_id, author)
             if e.author in PERSONAL or choice in (None, KEEP_NOTE):
                 e.sending, e.approved = choice, mark
             changed += (e.author, e.sending, e.approved) != before

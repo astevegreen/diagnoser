@@ -522,18 +522,18 @@ def _known_names(found: list[Paper]) -> dict[str, set[str]]:
 
 def marks(root: Path, profile: str, doc_id: str) -> dict[str, list[str]]:
     """line id -> what Review doubts, or doubted, about those very words. Verify keeps the checks beside the rows as they were read
-    (review.py), so words the person put right there carry no mark, and those they left alone keep theirs."""
-    from diagnoser import paper_diagnoses, review
+    (review_save.py), so words the person put right there carry no mark, and those they left alone keep theirs."""
+    from diagnoser import paper_diagnoses, review_files, review_words
 
     out: dict[str, list[str]] = {}
-    for path in (review.staging_path(root, profile, doc_id), review.verified_path(root, profile, doc_id)):
+    for path in (review_files.staging_path(root, profile, doc_id), review_files.verified_path(root, profile, doc_id)):
         try:
             at = path.stat()
             found = _marked_file(path, at.st_mtime_ns, at.st_size)
         except OSError:
             continue
         for lid, kind in found:
-            said = paper_diagnoses.here(review.CHECK_LABELS.get(kind, kind.replace("_", " ")))  # this page has no Drop box either
+            said = paper_diagnoses.here(review_words.CHECK_LABELS.get(kind, kind.replace("_", " ")))  # this page has no Drop box either
             if said not in out.setdefault(lid, []):
                 out[lid].append(said)
     return out
@@ -550,7 +550,7 @@ def _marked_file(path: Path, _mtime: int, _size: int) -> tuple[tuple[str, str], 
 
 def marked(kept: dict) -> list[dict]:
     """The marks on medicine lines that a staging file, or an automatically read document, holds: [{"line": its id, "kind"}]. A
-    correction starts from the verified rows with no checks, so `review.reopen` keeps these as `medicine_marks`: no text of the paper."""
+    correction starts from the verified rows with no checks, so `review_save.reopen` keeps these as `medicine_marks`: no text of the paper."""
     rows, checks = (kept.get("record") or {}).get("med_mentions"), kept.get("checks")
     if checks is None:  # a document read automatically keeps both in its own record
         rows, checks = kept.get("med_mentions"), (kept.get("reading") or {}).get("checks")
@@ -714,11 +714,11 @@ def step(cache_db: Path | None, root: Path, profile: str, doc_id: str, today: st
 
 def _behind(cache_db: Path | None, root: Path, profile: str, paper: Paper) -> bool:
     """Whether the paper was corrected, or a row of it dropped or put back, since the database was made. True too when that can't be told."""
-    from diagnoser import review, rowdrop
+    from diagnoser import review_files, rowdrop
     from diagnoser.trends import open_cache
 
     try:
-        rec = json.loads(review.verified_path(root, profile, paper.doc_id).read_text(encoding="utf-8"))
+        rec = json.loads(review_files.verified_path(root, profile, paper.doc_id).read_text(encoding="utf-8"))
         if (rec.get("revision") or 1, str(rec.get("verified_at") or "")) != (paper.revision, paper.at):
             return True
     except (OSError, ValueError, AttributeError):

@@ -11,7 +11,10 @@ from conftest import confirm_settings
 from dx_scenario import ISSUE, TODAY, rebuild, scenario
 from test_measurements import POST, _client, _form, _page, _save, _text, _verified
 
-from diagnoser import (contract, differential_record, evidence, extract, family, fhir, inventory, possibilities, query, records, review, rowkey, trends)
+from diagnoser import (
+    contract, differential_record, evidence, extract, family, fhir, inventory, possibilities, query, records,
+    review_files, review_save, review_screen, rowkey, trends,
+)
 from diagnoser.checks import check_family, check_own_conditions
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, _digital_pdf, write_demo_visit
@@ -188,10 +191,10 @@ def test_rows_can_be_corrected_dropped_and_added(staged):
     fx, doc_id = staged
     html = _client(fx).get(f"/review/pa/{doc_id}").text
     assert "Family history" in html and "beside a relative" in html and "never a name, a birth date or a year" in html
-    form = _form(review.screen(fx.data_root, "pa", doc_id)) | {
+    form = _form(review_screen.screen(fx.data_root, "pa", doc_id)) | {
         "cond-0-drop": "on", "fam-0-relation": f"Mother ({KIN_NAME})",
         "famadd-0-at": "1", "famadd-0-relation": "Father", "famadd-0-condition": "Hypertension", "famadd-0-status": "present", "famadd-0-death_age": "71"}
-    review.verify(fx.data_root, "pa", doc_id, form, "desktop")
+    review_save.verify(fx.data_root, "pa", doc_id, form, "desktop")
     rec = _verified(fx, doc_id)
     assert rec["family_history"] == [_kin(onset_age="52"), _kin("family", "colon cancer", "absent"), _kin("father", "Hypertension", death_age="71")]
     assert not rec.get("conditions") and KIN_NAME not in json.dumps(rec)
@@ -206,8 +209,8 @@ def test_rows_can_be_corrected_dropped_and_added(staged):
 def test_a_row_that_says_who_it_is_is_refused(staged, change, words):
     fx, doc_id = staged
     with pytest.raises(UserError, match=words) as exc:
-        review.verify(fx.data_root, "pa", doc_id, _form(review.screen(fx.data_root, "pa", doc_id)) | change, "desktop")
-    assert KIN_NAME not in str(exc.value) and OWNER not in str(exc.value) and not review.verified_path(fx.data_root, "pa", doc_id).exists()
+        review_save.verify(fx.data_root, "pa", doc_id, _form(review_screen.screen(fx.data_root, "pa", doc_id)) | change, "desktop")
+    assert KIN_NAME not in str(exc.value) and OWNER not in str(exc.value) and not review_files.verified_path(fx.data_root, "pa", doc_id).exists()
 
 
 # ---- old files and old caches ------------------------------------------------------------------------------------

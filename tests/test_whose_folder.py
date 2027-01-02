@@ -9,8 +9,8 @@ import pymupdf
 import pytest
 
 from diagnoser import (
-    cli, extract, fixtures, inventory, keystore, not_mine, rebuild, review, sending, setup_add_person, setup_papers,
-    setup_people, setup_reading, transcribe, whose_peek,
+    cli, extract, fixtures, inventory, keystore, not_mine, rebuild, review_files, review_save, review_screen,
+    sending, setup_add_person, setup_papers, setup_people, setup_reading, transcribe, whose_peek,
 )
 from diagnoser.errors import UserError
 from conftest import confirm_settings
@@ -112,7 +112,7 @@ def test_a_paper_already_read_stays_where_it_is_when_a_person_is_added(shared):
     assert _note(shared, "hers").staged == 1
     _profiles(shared.data_root)
     assert _whose(shared) == {"one": None, "two": None, "three": None, "hers": "pb"}
-    review.dismiss(shared.data_root, "pb", shared.ids["hers"], "desktop")
+    review_save.dismiss(shared.data_root, "pb", shared.ids["hers"], "desktop")
     assert _whose(shared)["hers"] == "pb"  # it isn't new again
 
 
@@ -134,7 +134,7 @@ def test_papers_move_before_and_after_they_were_read_and_back(shared):
     root, ids = shared.data_root, shared.ids
     shared.page.post("/inventory/assign", data={f"doc-{d}": "pb" for d in ids.values()}, headers=POST)
     assert _note(shared, "one").staged == 1
-    staged = json.loads(review.staging_path(root, "pb", ids["one"]).read_text(encoding="utf-8"))
+    staged = json.loads(review_files.staging_path(root, "pb", ids["one"]).read_text(encoding="utf-8"))
     assert staged["paper_name"]["like"] == ["pa"]
 
     r = shared.page.post("/inventory/move", data={"to": "pa"}, headers=POST)
@@ -142,14 +142,14 @@ def test_papers_move_before_and_after_they_were_read_and_back(shared):
     r = shared.page.post("/inventory/move", data={"pick": [ids["one"], ids["two"]], "to": "pa"}, headers=POST)
     assert r.headers["location"] == "/inventory?msg=papers_moved"
     assert _whose(shared) == {"one": "pa", "two": "pa", "three": "pb", "hers": "pb"}
-    assert not review.staging_path(root, "pb", ids["one"]).exists()
-    theirs = json.loads(review.staging_path(root, "pa", ids["one"]).read_text(encoding="utf-8"))
+    assert not review_files.staging_path(root, "pb", ids["one"]).exists()
+    theirs = json.loads(review_files.staging_path(root, "pa", ids["one"]).read_text(encoding="utf-8"))
     assert theirs["status"] == "staged" and "paper_name" not in theirs and theirs["moved_from"]["profile"] == "pb"
     assert (shared.cfg.raw_roots["hh1"] / "one.md").exists()
 
     r = shared.page.post("/inventory/move", data={"pick": [ids["one"], ids["two"]], "to": "pb"}, headers=POST)
     assert _whose(shared)["one"] == _whose(shared)["two"] == "pb"
-    assert json.loads(review.staging_path(root, "pb", ids["one"]).read_text(encoding="utf-8")) == staged
+    assert json.loads(review_files.staging_path(root, "pb", ids["one"]).read_text(encoding="utf-8")) == staged
 
 
 def test_nobody_outside_the_household_gets_a_paper(shared):
@@ -168,9 +168,9 @@ def _all_hers(fx):
 
 def _check(fx, name, profile="pb", **more):
     root, doc = fx.data_root, fx.ids[name]
-    form = _form(review.screen(root, profile, doc)) | {"authored_by": "provider", "whose": "mine", "doc_type": "letter"} | more
-    review.verify(root, profile, doc, form, "desktop")
-    return review.verified_path(root, profile, doc).read_bytes()
+    form = _form(review_screen.screen(root, profile, doc)) | {"authored_by": "provider", "whose": "mine", "doc_type": "letter"} | more
+    review_save.verify(root, profile, doc, form, "desktop")
+    return review_files.verified_path(root, profile, doc).read_bytes()
 
 
 def test_a_moved_paper_that_is_read_again_still_goes_back_as_it_was(shared):
@@ -183,7 +183,7 @@ def test_a_moved_paper_that_is_read_again_still_goes_back_as_it_was(shared):
     assert r.headers["location"].endswith("msg=reextracted")
     r = shared.page.post("/inventory/move", data={"pick": [doc], "to": "pb"}, headers=POST)
     assert r.headers["location"] == "/inventory?msg=papers_back" and "as they were" in shared.page.get(r.headers["location"]).text
-    assert review.verified_path(root, "pb", doc).read_bytes() == checked and not review.staging_path(root, "pa", doc).exists()
+    assert review_files.verified_path(root, "pb", doc).read_bytes() == checked and not review_files.staging_path(root, "pa", doc).exists()
 
 
 def test_a_paper_taken_out_isnt_read_again_over_what_was_checked(shared):
@@ -198,7 +198,7 @@ def test_a_paper_taken_out_isnt_read_again_over_what_was_checked(shared):
     assert r.headers["location"] == "/inventory?msg=unchanged" and not_mine.holder(root, doc) == ""  # an answer sent along isn't one
     r = shared.page.post("/inventory/move", data={"pick": [doc], "to": "pb"}, headers=POST)  # ticked for it: it goes back in
     assert r.headers["location"] == "/inventory?msg=papers_back"
-    assert review.verified_path(root, "pb", doc).read_bytes() == checked
+    assert review_files.verified_path(root, "pb", doc).read_bytes() == checked
 
 
 def test_a_file_error_at_one_paper_leaves_no_old_database_for_the_others(shared, monkeypatch):

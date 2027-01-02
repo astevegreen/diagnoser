@@ -10,7 +10,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from diagnoser import cli, extract, gates, keystore, rebuild, review, sending, sent_papers, transcribe
+from diagnoser import (
+    cli, extract, gates, keystore, rebuild, review_trust, sending, sent_papers, transcribe,
+)
 from diagnoser.config import MachineConfig
 from diagnoser.errors import UserError, log_exception
 from diagnoser.serve.tasks import TaskCancelled
@@ -359,7 +361,7 @@ def run_extract_action(
         extra["cancel"] = cancel
     if preview.second_pages and getattr(state, "mode", "real") != "fixtures":
         extra["second_transcriber"] = cli.make_second_transcriber(cfg)
-    doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
+    doubted = review_trust.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
     if again:
         state.again_round = secrets.token_hex(8)  # from here on papers may go out, so no form made before now is good again
     with sent_papers.told(cfg.data_root, str(cfg.machine_id)):
@@ -401,8 +403,8 @@ def run_extract_action(
 def hold_doubted_dates(state: Any, cfg: MachineConfig, before: dict[str, str]) -> str:
     """After a run: when a report just read casts doubt on the dates of ones already counted, update the database at once,
     so that their results are held. Returns what to say of it, "" when no report's dates came into doubt."""
-    after = review.dates_in_doubt(cfg.data_root)
-    note = review.doubts_note(before, after)
+    after = review_trust.dates_in_doubt(cfg.data_root)
+    note = review_trust.doubts_note(before, after)
     if not note:
         return ""
     try:
@@ -418,10 +420,10 @@ def reextract_state(root: Path, profile: str, doc_id: str) -> dict[str, Any] | N
     """What the review page offers for one staged document: None unless it is a staged table or local text note.
 
     `text_as_note` picks the run's route; `stale` marks a table staged under a mapping that has since changed."""
-    from diagnoser import review, sources
+    from diagnoser import review_files, sources
 
     try:
-        staging = review.load(root, profile, doc_id)
+        staging = review_files.load(root, profile, doc_id)
     except UserError:
         return None
     if staging.get("status") != "staged":

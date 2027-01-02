@@ -94,9 +94,9 @@ def _unreadable_events(root: Path) -> bool:
 
 
 def _review(state, cfg) -> Status:
-    from diagnoser import review
+    from diagnoser import review_queue
 
-    return _count(len(review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))), "document to check", "documents to check")
+    return _count(len(review_queue.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))), "document to check", "documents to check")
 
 
 def _spot_check(state, cfg) -> Status:

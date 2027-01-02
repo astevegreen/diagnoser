@@ -13,7 +13,10 @@ from conftest import confirm_settings
 from test_auto_read_lifecycle import _lab, _qualify, _reviewed_seed
 from test_trust_consumers import _client
 
-from diagnoser import brief, evidence, events, extract, inventory, issues, query, rebuild, review, review_save, trends, trust
+from diagnoser import (
+    brief, events, evidence, extract, inventory, issues, query, rebuild, review_files, review_form, review_pages,
+    review_queue, review_save, review_screen, review_words, trends, trust,
+)
 from diagnoser.errors import UserError
 from diagnoser.pdflib import pymupdf
 from diagnoser.scrub import Scrubber
@@ -34,7 +37,7 @@ def _verified_only(root: Path, doc_id: str = DOC, *, unread: list[int] | None = 
             "checks": [HELD] if checks is None else checks, "unread_pages": unread or [], "candidate_dates_count": 1, "lab_key": "synthlab",
         },
     } | tables
-    path = review.verified_path(root, "pa", doc_id)
+    path = review_files.verified_path(root, "pa", doc_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(rec), encoding="utf-8")
     return rec
@@ -53,27 +56,27 @@ def gone(fx):
 
 @pytest.mark.parametrize("left", [None, {"transcripts": {"first": "kept"}}])
 def test_held_rows_are_reachable_without_a_staging_record(gone, left):
-    root, path = gone.data_root, review.staging_path(gone.data_root, "pa", DOC)
+    root, path = gone.data_root, review_files.staging_path(gone.data_root, "pa", DOC)
     if left is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(left), encoding="utf-8")
-    assert review.queue(root, auto_read=True) == [("pa", DOC)]
-    [item] = review.queue_items(root, auto_read=True)
+    assert review_queue.queue(root, auto_read=True) == [("pa", DOC)]
+    [item] = review_queue.queue_items(root, auto_read=True)
     assert (item["auto_read_held"], item["auto_read_promoted"], item["flagged"]) == (1, 1, 1)
-    progress = review.progress_counts(root, auto_read=True)
+    progress = review_queue.progress_counts(root, auto_read=True)
     assert progress["waiting"] == 1 and progress["total"] == progress["verified"] + 1  # never counted twice
 
     _state, c = _client(gone)
     assert f'href="/review/pa/{DOC}"' in c.get("/review").text
     page = c.get(f"/review/pa/{DOC}")
-    assert page.status_code == 200 and review.CHECK_LABELS["value_not_on_row"].replace("'", "&#39;") in page.text
+    assert page.status_code == 200 and review_words.CHECK_LABELS["value_not_on_row"].replace("'", "&#39;") in page.text
     assert path.exists() == (left is not None)  # looking writes nothing
 
-    ev = review.verify(root, "pa", DOC, FORM | {"lab-1-value_raw": "141"}, "desktop")
+    ev = review_save.verify(root, "pa", DOC, FORM | {"lab-1-value_raw": "141"}, "desktop")
     assert (ev["kind"], ev["revision"], ev["edits"]) == ("document_revised", 2, 1)
-    rec = json.loads(review.verified_path(root, "pa", DOC).read_text(encoding="utf-8"))
+    rec = json.loads(review_files.verified_path(root, "pa", DOC).read_text(encoding="utf-8"))
     assert rec["verified_at"] and "reading" not in rec and [r["value_num"] for r in rec["lab_results"]] == [92.0, 141.0]
-    assert review.queue(root, auto_read=True) == []
+    assert review_queue.queue(root, auto_read=True) == []
     staging = json.loads(path.read_text(encoding="utf-8"))
     assert staging["status"] == "verified" and staging.get("transcripts") == (left or {}).get("transcripts")
 
@@ -81,26 +84,26 @@ def test_held_rows_are_reachable_without_a_staging_record(gone, left):
 def test_only_a_document_with_held_rows_is_added_to_the_queue(gone):
     root = gone.data_root
     _verified_only(root, checks=[])
-    assert review.queue(root, auto_read=True) == []
-    assert review.queue(root, auto_read=False) == [("pa", DOC)]  # switched off, every row waits
+    assert review_queue.queue(root, auto_read=True) == []
+    assert review_queue.queue(root, auto_read=False) == [("pa", DOC)]  # switched off, every row waits
     with pytest.raises(UserError, match="isn't staged"):  # a document a person verified isn't opened this way
-        review.load(root, "pa", "0000111122223333")
+        review_files.load(root, "pa", "0000111122223333")
 
 
 def test_a_staging_file_that_cannot_be_read_is_listed_and_left_alone(gone):
-    root, path = gone.data_root, review.staging_path(gone.data_root, "pa", DOC)
+    root, path = gone.data_root, review_files.staging_path(gone.data_root, "pa", DOC)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("{cut", encoding="utf-8")
-    assert review.queue(root, auto_read=True) == [("pa", DOC)]
-    [item] = review.queue_items(root, auto_read=True)
+    assert review_queue.queue(root, auto_read=True) == [("pa", DOC)]
+    [item] = review_queue.queue_items(root, auto_read=True)
     assert item["unreadable"]
     with pytest.raises(UserError, match="can't be opened"):
-        review.load(root, "pa", DOC)
+        review_files.load(root, "pa", DOC)
     assert path.read_text(encoding="utf-8") == "{cut"
 
 
 def test_a_draft_a_dismissal_and_a_restore_work_without_a_staging_file(gone, monkeypatch):
-    root, path, target = gone.data_root, review.staging_path(gone.data_root, "pa", DOC), review.verified_path(gone.data_root, "pa", DOC)
+    root, path, target = gone.data_root, review_files.staging_path(gone.data_root, "pa", DOC), review_files.verified_path(gone.data_root, "pa", DOC)
 
     def full(*_a, **_kw):
         raise OSError("disk full")
@@ -108,18 +111,18 @@ def test_a_draft_a_dismissal_and_a_restore_work_without_a_staging_file(gone, mon
     with monkeypatch.context() as m:
         m.setattr(review_save, "append_event", full)
         with pytest.raises(OSError):
-            review.dismiss(root, "pa", DOC, "desktop")
+            review_save.dismiss(root, "pa", DOC, "desktop")
     assert target.exists() and not path.exists()  # as it was
 
-    review.save_draft(root, "pa", DOC, FORM | {"lab-1-value_raw": "141"})
-    assert review.screen(root, "pa", DOC)["labs"][1]["values"]["value_raw"] == "141"
-    assert review.queue_items(root, auto_read=True)[0]["has_draft"]
+    review_form.save_draft(root, "pa", DOC, FORM | {"lab-1-value_raw": "141"})
+    assert review_screen.screen(root, "pa", DOC)["labs"][1]["values"]["value_raw"] == "141"
+    assert review_queue.queue_items(root, auto_read=True)[0]["has_draft"]
     path.unlink()
 
-    review.dismiss(root, "pa", DOC, "desktop")
-    assert not target.exists() and review.queue(root, auto_read=True) == []
-    review.restore(root, "pa", DOC, "desktop")
-    assert review.queue(root, auto_read=True) == [("pa", DOC)]
+    review_save.dismiss(root, "pa", DOC, "desktop")
+    assert not target.exists() and review_queue.queue(root, auto_read=True) == []
+    review_save.restore(root, "pa", DOC, "desktop")
+    assert review_queue.queue(root, auto_read=True) == [("pa", DOC)]
 
 
 def test_the_warnings_the_verified_file_keeps_are_shown(gone):
@@ -127,7 +130,7 @@ def test_the_warnings_the_verified_file_keeps_are_shown(gone):
     _state, c = _client(gone)
     page = c.get(f"/review/pa/{DOC}").text
     assert "weren't read on: page 2." in page
-    assert review.DOC_CHECK_LABELS["wrong_person"].replace("'", "&#39;") in page
+    assert review_words.DOC_CHECK_LABELS["wrong_person"].replace("'", "&#39;") in page
 
 
 # ---- a pregnancy's held rows ------------------------------------------------------------------------------------
@@ -227,12 +230,12 @@ def test_a_row_picture_reads_its_pdf_once_and_still_refuses_a_changed_file(pictu
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
     monkeypatch.setattr(inventory, "sha256_file", lambda p: pytest.fail("hashed from the disk again"))
     monkeypatch.setattr(pymupdf, "open", opened)
-    png = review.row_crop_png(cfg, fx.data_root, "pa", DOC, "lab_results", 0)
+    png = review_pages.row_crop_png(cfg, fx.data_root, "pa", DOC, "lab_results", 0)
     assert png.startswith(b"\x89PNG") and reads.count(path.name) == 1
-    assert png != review.row_crop_png(cfg, fx.data_root, "pa", DOC, "lab_results", 1)
+    assert png != review_pages.row_crop_png(cfg, fx.data_root, "pa", DOC, "lab_results", 1)
     monkeypatch.undo()
 
     path.write_bytes(path.read_bytes() + b"\n% changed")
     with pytest.raises(UserError, match="isn't a PDF where the inventory saw it"):
-        review.row_crop_png(cfg, fx.data_root, "pa", DOC, "lab_results", 0)
-    assert review.row_crop_boxes(cfg, DOC, [("lab_results", 0, 1, _lab("Glucose", 92.0))]) == {}
+        review_pages.row_crop_png(cfg, fx.data_root, "pa", DOC, "lab_results", 0)
+    assert review_pages.row_crop_boxes(cfg, DOC, [("lab_results", 0, 1, _lab("Glucose", 92.0))]) == {}

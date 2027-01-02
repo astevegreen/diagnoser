@@ -37,10 +37,10 @@ def page_model(state: ServeState) -> dict:
             model["layout"] = check_layout(cfg.data_root)
             model["profiles"] = _profiles(cfg.data_root)
             model["inv"] = inventory_model(cfg, listings=False)
-            from diagnoser import review, setup_checklist
+            from diagnoser import review_queue, setup_checklist
 
             try:
-                model["review_waiting"] = len(review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)))
+                model["review_waiting"] = len(review_queue.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)))
                 model["setup"] = setup_checklist.build_checklist(state, cfg)
             except (UserError, OSError):
                 pass  # Home's first block (loose_ends.py) names what couldn't be checked

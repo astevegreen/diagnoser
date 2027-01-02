@@ -263,21 +263,21 @@ def test_an_identifier_in_a_lab_row_blanks_and_flags_that_row(efx, field, value)
 
 
 def test_a_flagged_row_must_be_dropped_before_verifying(efx):
-    from diagnoser import review
+    from diagnoser import review_files, review_save, review_screen, review_words
     from diagnoser.errors import UserError
 
     labs = [dict(LABS[0], analyte="Panel 123-45-6789"), *LABS[1:]]
     doc = _doc_id(efx, "nfd")
     extract.run_extract(efx.cfg, _fake(efx, {"nfd": _reply(labs)}), [doc])
-    m = review.screen(efx.data_root, "pa", doc)
+    m = review_screen.screen(efx.data_root, "pa", doc)
     assert m["first_check"] == 0 and any("tick Drop" in c for c in m["labs"][0]["checks"])
-    form = {f: m["doc"][f] for f in review.DOC_FIELDS}
+    form = {f: m["doc"][f] for f in review_words.DOC_FIELDS}
     for lab in m["labs"]:
         form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
     with pytest.raises(UserError, match="no test name"):
-        review.verify(efx.data_root, "pa", doc, form, "desktop")
-    review.verify(efx.data_root, "pa", doc, form | {"lab-0-drop": "on"}, "desktop")
-    verified = json.loads(review.verified_path(efx.data_root, "pa", doc).read_text(encoding="utf-8"))
+        review_save.verify(efx.data_root, "pa", doc, form, "desktop")
+    review_save.verify(efx.data_root, "pa", doc, form | {"lab-0-drop": "on"}, "desktop")
+    verified = json.loads(review_files.verified_path(efx.data_root, "pa", doc).read_text(encoding="utf-8"))
     assert len(verified["lab_results"]) == len(LABS) - 1
 
 
@@ -1221,7 +1221,7 @@ def _us_panel(**labs_extra):
 
 
 def test_us_printed_dates_are_read_month_first_and_verify_without_retyping(efx):
-    from diagnoser import review
+    from diagnoser import review_save, review_screen, review_words
 
     _unverify(efx)
     rep = extract.run_extract(efx.cfg, _fake(efx, {"letterhead": _us_panel()}), [_doc_id(efx, "letterhead")])
@@ -1236,23 +1236,23 @@ def test_us_printed_dates_are_read_month_first_and_verify_without_retyping(efx):
         ("lab_results", 2, "03.14.2025 8:15 PM"), ("follow_ups", 0, "09/12/2025"),
     }
 
-    m = review.screen(efx.data_root, "pa", _doc_id(efx, "letterhead"))
+    m = review_screen.screen(efx.data_root, "pa", _doc_id(efx, "letterhead"))
     assert (m["doc"]["doc_date"], m["doc_date_read"]) == ("2025-03-14", "03/14/2025")
     assert [lab["date_read"] for lab in m["labs"]] == ["03/14/2025", "3-14-2025 08:15", "03.14.2025 8:15 PM", None, None]
     assert m["others"][0]["rows"][0]["date_read"] == "09/12/2025"
 
     # A day-first date is never swapped: verify refuses it until the owner types the day.
-    form = {f: m["doc"][f] for f in review.DOC_FIELDS}
+    form = {f: m["doc"][f] for f in review_words.DOC_FIELDS}
     for lab in m["labs"]:
         form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
     form |= {f"fu-0-{f}": v for f, v in m["others"][0]["rows"][0]["values"].items()}
     with pytest.raises(extract.UserError, match="lab row 4: the collection date isn't YYYY-MM-DD"):
-        review.verify(efx.data_root, "pa", _doc_id(efx, "letterhead"), form, "desktop")
-    review.verify(efx.data_root, "pa", _doc_id(efx, "letterhead"), form | {"lab-3-collected_at": "2025-03-14"}, "desktop")
+        review_save.verify(efx.data_root, "pa", _doc_id(efx, "letterhead"), form, "desktop")
+    review_save.verify(efx.data_root, "pa", _doc_id(efx, "letterhead"), form | {"lab-3-collected_at": "2025-03-14"}, "desktop")
 
 
 def test_a_date_verify_would_refuse_is_marked_on_the_screen_until_it_is_fixed(efx):
-    from diagnoser import review
+    from diagnoser import review_queue, review_screen, review_words
 
     _unverify(efx)
     doc = _doc_id(efx, "letterhead")
@@ -1261,8 +1261,8 @@ def test_a_date_verify_would_refuse_is_marked_on_the_screen_until_it_is_fixed(ef
         doc_date="31.12.2024", follow_ups=[{"page": 1, "text": "repeat", "due_by": w} for w in ("09/12/27", "2027/09/12")],
     )
     extract.run_extract(efx.cfg, _fake(efx, {"letterhead": reply}), [doc])
-    label = review.CHECK_LABELS["date_unread"]
-    m = review.screen(efx.data_root, "pa", doc)
+    label = review_words.CHECK_LABELS["date_unread"]
+    m = review_screen.screen(efx.data_root, "pa", doc)
     assert [lab["values"]["collected_at"] for lab in m["labs"]] == ["2025-03-14", "2025-03-14", "14/03/2025", "14/03/25", "2025-03-14T08:15"]
     assert [lab["date_read"] for lab in m["labs"]] == ["03/14/25", None, None, None, None]
     assert [label in lab["checks"] for lab in m["labs"]] == [False, False, True, True, False]
@@ -1270,20 +1270,20 @@ def test_a_date_verify_would_refuse_is_marked_on_the_screen_until_it_is_fixed(ef
     assert [r["values"]["due_by"] for r in due] == ["09/12/27", "2027-09-12"]  # a due date can lie ahead: no century is guessed
     assert [r["checks"] for r in due] == [[label], []]
     assert m["doc_date_check"] == label
-    (item,) = [q for q in review.queue_items(efx.data_root) if q["doc_id"] == doc]
+    (item,) = [q for q in review_queue.queue_items(efx.data_root) if q["doc_id"] == doc]
     assert item["flagged"] == len(_staged(efx, "letterhead")["checks"]) + 4
 
     fixed = {"doc_date": "2024-12-31", "lab-2-collected_at": "2025-03-14", "lab-3-collected_at": "2025-02-30", "fu-0-due_by": "2027-09-12"}
-    m = review.screen(efx.data_root, "pa", doc, typed=fixed)
+    m = review_screen.screen(efx.data_root, "pa", doc, typed=fixed)
     assert [label in lab["checks"] for lab in m["labs"]] == [False, False, False, True, False]  # 30 February is still refused
     assert m["doc_date_check"] is None and m["others"][0]["rows"][0]["checks"] == []
 
 
 def test_a_changed_date_no_longer_says_it_was_read_from_the_print(efx):
-    from diagnoser import review
+    from diagnoser import review_screen
 
     extract.run_extract(efx.cfg, _fake(efx, {"letterhead": _us_panel()}), [_doc_id(efx, "letterhead")])
-    m = review.screen(efx.data_root, "pa", _doc_id(efx, "letterhead"), typed={"lab-0-collected_at": "2025-03-15", "doc_date": "2025-03-14"})
+    m = review_screen.screen(efx.data_root, "pa", _doc_id(efx, "letterhead"), typed={"lab-0-collected_at": "2025-03-15", "doc_date": "2025-03-14"})
     assert m["labs"][0]["date_read"] is None and m["doc_date_read"] == "03/14/2025"
 
 

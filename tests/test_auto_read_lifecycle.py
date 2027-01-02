@@ -9,15 +9,8 @@ from pathlib import Path
 import pytest
 
 from diagnoser import (
-    differential_record,
-    events,
-    extract,
-    missing_records,
-    rebuild,
-    review,
-    review_save,
-    rowkey,
-    trust,
+    differential_record, events, extract, missing_records, rebuild, review_queue, review_rulings, review_save,
+    review_screen, rowkey, trust,
 )
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
@@ -251,16 +244,16 @@ def test_review_queue_progress_and_toggle_off_without_moving_files(fx):
     _auto_pair(root, doc_id)
 
     # auto_read=True -> 0 held rows, so doc is NOT in waiting queue
-    assert review.queue(root, auto_read=True) == []
-    assert review.progress_counts(root, auto_read=True)["waiting"] == 0
-    assert len(review.sample_items(root, auto_read=True)) == 2
+    assert review_queue.queue(root, auto_read=True) == []
+    assert review_queue.progress_counts(root, auto_read=True)["waiting"] == 0
+    assert len(review_queue.sample_items(root, auto_read=True)) == 2
 
     # auto_read=False -> all unconfirmed rows return to needs_review without moving files
-    assert review.queue(root, auto_read=False) == [("pa", doc_id)]
-    qitems = review.queue_items(root, auto_read=False)
+    assert review_queue.queue(root, auto_read=False) == [("pa", doc_id)]
+    qitems = review_queue.queue_items(root, auto_read=False)
     assert qitems[0]["auto_read_held"] == 2
     assert qitems[0]["auto_read_promoted"] == 0
-    assert review.progress_counts(root, auto_read=False)["waiting"] == 1
+    assert review_queue.progress_counts(root, auto_read=False)["waiting"] == 1
     assert (root / "verified" / "pa" / f"{doc_id}.json").is_file()
 
 
@@ -271,7 +264,7 @@ def test_verify_revises_auto_read_doc_preserving_row_confirmed_and_dismiss_works
     doc_id = "00000000aaaabbbb"
     vrec, _ = _auto_pair(root, doc_id)
     rk0 = rowkey.keys(vrec, "lab_results")[0]
-    ev_conf = review.confirm_row(root, "pa", doc_id, "lab_results", rk0, "desktop")
+    ev_conf = review_rulings.confirm_row(root, "pa", doc_id, "lab_results", rk0, "desktop")
     assert ev_conf["kind"] == trust.ROW_CONFIRMED
 
     # Verify revises rev 1 -> rev 2 and emits document_revised with from/to/rows
@@ -292,7 +285,7 @@ def test_verify_revises_auto_read_doc_preserving_row_confirmed_and_dismiss_works
         "lab-1-ref_high": "145.0",
         "lab-1-collected_at": "2026-03-14",
     }
-    ev = review.verify(root, "pa", doc_id, form, "desktop")
+    ev = review_save.verify(root, "pa", doc_id, form, "desktop")
     assert ev["kind"] == "document_revised"
     assert ev["revision"] == 2
     assert "from" in ev and "to" in ev and "rows" in ev
@@ -306,24 +299,24 @@ def test_verify_revises_auto_read_doc_preserving_row_confirmed_and_dismiss_works
 
     # Already human-verified doc still refuses verify() and dismiss()
     with pytest.raises(UserError, match="already verified"):
-        review.verify(root, "pa", doc_id, form, "desktop")
+        review_save.verify(root, "pa", doc_id, form, "desktop")
     with pytest.raises(UserError, match="already verified"):
-        review.dismiss(root, "pa", doc_id, "desktop")
+        review_save.dismiss(root, "pa", doc_id, "desktop")
 
     # Dismissing an unconfirmed auto-read doc rolls back verified/ + staging if append_event fails
     doc2 = "00000001ccccdddd"
     _auto_pair(root, doc2)
-    orig_append = review.append_event
+    orig_append = events.append
     def _boom(*_a, **_kw):
         raise OSError("disk full")
     monkeypatch.setattr(review_save, "append_event", _boom)
     with pytest.raises(OSError):
-        review.dismiss(root, "pa", doc2, "desktop", reason="duplicate scan")
+        review_save.dismiss(root, "pa", doc2, "desktop", reason="duplicate scan")
     assert (root / "verified" / "pa" / f"{doc2}.json").exists()
     assert json.loads((root / "staging" / "pa" / f"{doc2}.json").read_text(encoding="utf-8"))["status"] == "auto_read"
     monkeypatch.setattr(review_save, "append_event", orig_append)
 
-    d_ev = review.dismiss(root, "pa", doc2, "desktop", reason="duplicate scan")
+    d_ev = review_save.dismiss(root, "pa", doc2, "desktop", reason="duplicate scan")
     assert d_ev["kind"] == "document_dismissed"
     assert not (root / "verified" / "pa" / f"{doc2}.json").exists()
     assert json.loads((root / "staging" / "pa" / f"{doc2}.json").read_text(encoding="utf-8"))["status"] == "skipped"
@@ -339,23 +332,23 @@ def test_reject_row_suspends_lab_model_and_audit_checks_exclude_unverified_auto_
 
     # Validation guards on confirm_row / reject_row
     with pytest.raises(UserError, match="lab or measurement"):
-        review.confirm_row(root, "pa", doc_id, "conditions", rk0, "desktop")
+        review_rulings.confirm_row(root, "pa", doc_id, "conditions", rk0, "desktop")
     with pytest.raises(UserError, match="lab or measurement"):
-        review.reject_row(root, "pa", doc_id, "conditions", rk0, "desktop")
+        review_rulings.reject_row(root, "pa", doc_id, "conditions", rk0, "desktop")
     with pytest.raises(UserError, match="not an auto-read"):
-        review.confirm_row(root, "pa", "0000111122223333", "lab_results", rk0, "desktop")
+        review_rulings.confirm_row(root, "pa", "0000111122223333", "lab_results", rk0, "desktop")
     with pytest.raises(UserError, match="no longer on the current revision"):
-        review.confirm_row(root, "pa", doc_id, "lab_results", "1-00000000.0000000000000000.0", "desktop")
+        review_rulings.confirm_row(root, "pa", doc_id, "lab_results", "1-00000000.0000000000000000.0", "desktop")
     ident_name = json.loads((root / "private" / "identities.json").read_text(encoding="utf-8"))["profiles"]["pa"]["names"][0]
     with pytest.raises(UserError, match="identifier"):
-        review.reject_row(root, "pa", doc_id, "lab_results", rk0, "desktop", reason=f"{ident_name} mismatch")
+        review_rulings.reject_row(root, "pa", doc_id, "lab_results", rk0, "desktop", reason=f"{ident_name} mismatch")
 
     # Reject row 0 -> suspends (synthlab, test-model-1), returning doc to waiting queue even with auto_read=True
-    ev_rej = review.reject_row(root, "pa", doc_id, "lab_results", rk0, "desktop", reason="wrong digit")
+    ev_rej = review_rulings.reject_row(root, "pa", doc_id, "lab_results", rk0, "desktop", reason="wrong digit")
     assert ev_rej["kind"] == trust.ROW_REJECTED
     assert ev_rej["lab_key"] == "synthlab"
     assert ev_rej["model"] == "test-model-1"
-    assert review.queue(root, auto_read=True) == [("pa", doc_id)]
+    assert review_queue.queue(root, auto_read=True) == [("pa", doc_id)]
 
     # Rebuild while suspended: doc has verified_at=NULL, held_rows=2, auto_read_rows=0
     conn = sqlite3.connect(":memory:")
@@ -391,9 +384,9 @@ def test_a_letter_already_saved_as_read_automatically_goes_back_to_review(fx):
     _reviewed_seed(root)
     _qualify(root)
     vrec, _ = _auto_pair(root)
-    assert review.queue(root, auto_read=True) == []
+    assert review_queue.queue(root, auto_read=True) == []
     _write_json(root / "verified" / "pa" / f"{vrec['doc_id']}.json", vrec | {"doc_type": "letter"})
-    assert review.queue(root, auto_read=True) == [("pa", vrec["doc_id"])]
+    assert review_queue.queue(root, auto_read=True) == [("pa", vrec["doc_id"])]
 
 
 def test_confirming_a_sampled_row_does_not_bring_up_the_next(fx):
@@ -402,26 +395,26 @@ def test_confirming_a_sampled_row_does_not_bring_up_the_next(fx):
     _qualify(root)
     vrec, _ = _auto_pair(root, labs=[_lab("Glucose", 90.0 + i) for i in range(8)])
     keys = rowkey.keys(vrec, "lab_results")
-    shown = lambda: [s["index"] for s in review.sample_items(root, auto_read=True)]  # noqa: E731
+    shown = lambda: [s["index"] for s in review_queue.sample_items(root, auto_read=True)]  # noqa: E731
     assert shown() == [0, 1, 2, 3, 4]
     for n, left in ((1, [0, 2, 3, 4]), (0, [2, 3, 4])):
-        review.confirm_row(root, "pa", vrec["doc_id"], "lab_results", keys[n], "desktop")
+        review_rulings.confirm_row(root, "pa", vrec["doc_id"], "lab_results", keys[n], "desktop")
         assert shown() == left
-    assert review.sample_items(root, auto_read=False) == []
+    assert review_queue.sample_items(root, auto_read=False) == []
 
 
 def test_a_correction_keeps_the_warnings_nobody_has_answered(fx):
     root = fx.data_root
     checks = [{"table": "lab_results", "index": 1, "page": 1, "kind": "value_not_on_page"}, {"kind": "multiple_candidate_dates"}]
     vrec, _ = _auto_pair(root, checks=checks)
-    review.reopen(root, "pa", vrec["doc_id"], "desktop")
-    model = review.screen(root, "pa", vrec["doc_id"])
+    review_save.reopen(root, "pa", vrec["doc_id"], "desktop")
+    model = review_screen.screen(root, "pa", vrec["doc_id"])
     assert [bool(r["checks"]) for r in model["labs"]] == [False, True] and model["folded"] == {}
     # Once a person has verified it, the warning was answered and a later correction starts clean.
     form = {f: str(v) for f, v in model["doc"].items()} | {f"lab-{r['i']}-{f}": v for r in model["labs"] for f, v in r["values"].items()}
-    review.verify(root, "pa", vrec["doc_id"], form, "desktop")
-    review.reopen(root, "pa", vrec["doc_id"], "desktop")
-    assert not any(r["checks"] for r in review.screen(root, "pa", vrec["doc_id"])["labs"])
+    review_save.verify(root, "pa", vrec["doc_id"], form, "desktop")
+    review_save.reopen(root, "pa", vrec["doc_id"], "desktop")
+    assert not any(r["checks"] for r in review_screen.screen(root, "pa", vrec["doc_id"])["labs"])
 
 
 def test_the_position_on_a_review_page_counts_as_the_queue_does(fx):
@@ -432,7 +425,7 @@ def test_the_position_on_a_review_page_counts_as_the_queue_does(fx):
     held, _ = _auto_pair(root, "00000001ccccdddd", checks=[{"table": "lab_results", "index": 0, "page": 1, "kind": "value_not_on_page"}])
     for on, total in ((True, 1), (False, 2)):
         fx.cfg.auto_read_digital_labs = on
-        model = review.screen(root, "pa", held["doc_id"], cfg=fx.cfg)
+        model = review_screen.screen(root, "pa", held["doc_id"], cfg=fx.cfg)
         assert (model["total"], model["progress"]["waiting"]) == (total, total)
 
 

@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 
 from conftest import drawn
 from diagnoser import (
-    brief, cli, extract, fixtures, inventory, note_reading, rebuild, review, sending, setup_papers, setup_reading,
-    setup_waiting, textdoc, transcribe,
+    brief, cli, extract, fixtures, inventory, note_reading, rebuild, review_files, review_form, review_save,
+    review_screen, review_words, sending, setup_papers, setup_reading, setup_waiting, textdoc, transcribe,
 )
 from diagnoser.errors import UserError
 from diagnoser.fixtures import ADDRESS, MRN, OWNER, PHONE, SPOUSE
@@ -436,9 +436,9 @@ def test_the_author_given_with_an_approval_replaces_an_older_drafts(home):
     """As "Read results from this" does before a reading that then fails."""
     sending.set_authors(home.root, {home.note: "provider"})
     home.run()
-    review.save_draft(home.root, "pa", home.note, {"doc_type": "letter", "authored_by": "provider"})
+    review_form.save_draft(home.root, "pa", home.note, {"doc_type": "letter", "authored_by": "provider"})
     home.allow(author="ai")
-    assert review.screen(home.root, "pa", home.note, cfg=home.fx.cfg)["doc"]["authored_by"] == "ai"
+    assert review_screen.screen(home.root, "pa", home.note, cfg=home.fx.cfg)["doc"]["authored_by"] == "ai"
 
 
 @pytest.mark.parametrize("staged_as", ["provider", None])
@@ -453,14 +453,14 @@ def test_review_goes_by_the_author_given_on_the_extract_page(home, which, staged
         del staging["record"]["authored_by"]
         path.write_text(json.dumps(staging), encoding="utf-8")
     c = home.client()
-    review.save_draft(home.root, "pa", doc_id, {"doc_type": "letter", "authored_by": "provider"})  # an older word
+    review_form.save_draft(home.root, "pa", doc_id, {"doc_type": "letter", "authored_by": "provider"})  # an older word
     c.post("/setup/run/extract/authors", data={f"author-{doc_id}": "ai"}, headers=POST)
-    model = review.screen(home.root, "pa", doc_id, cfg=home.fx.cfg)
+    model = review_screen.screen(home.root, "pa", doc_id, cfg=home.fx.cfg)
     assert (model["doc"]["authored_by"], model["doc"]["doc_type"]) == ("ai", "letter")  # the rest of the draft stays
     assert re.findall(r'name="authored_by" value="(\w+)" checked', c.get(f"/review/pa/{doc_id}").text) == ["ai"]
-    review.save_draft(home.root, "pa", doc_id, {"doc_type": "letter", "authored_by": "self"})
-    assert review.screen(home.root, "pa", doc_id, cfg=home.fx.cfg)["doc"]["authored_by"] == "self"  # a newer one
-    review.verify(home.root, "pa", doc_id, {"doc_type": "letter", "doc_date": "2025-03-14"}, "test")  # a form that doesn't say
+    review_form.save_draft(home.root, "pa", doc_id, {"doc_type": "letter", "authored_by": "self"})
+    assert review_screen.screen(home.root, "pa", doc_id, cfg=home.fx.cfg)["doc"]["authored_by"] == "self"  # a newer one
+    review_save.verify(home.root, "pa", doc_id, {"doc_type": "letter", "doc_date": "2025-03-14"}, "test")  # a form that doesn't say
     verified = json.loads((home.root / "verified" / "pa" / f"{doc_id}.json").read_text(encoding="utf-8"))
     assert verified["authored_by"] == "ai" and home.entry(doc_id).author == "ai"
 
@@ -645,8 +645,8 @@ def test_a_pdf_keeps_its_author_through_review(home):
     doc_id = home.key("digital")
     home.allow(doc_id, "self")
     home.run(doc_id)
-    review.verify(home.root, "pa", doc_id, {"doc_type": "other", "doc_date": "2025-03-14"}, "desktop")
-    verified = json.loads(review.verified_path(home.root, "pa", doc_id).read_text(encoding="utf-8"))
+    review_save.verify(home.root, "pa", doc_id, {"doc_type": "other", "doc_date": "2025-03-14"}, "desktop")
+    verified = json.loads(review_files.verified_path(home.root, "pa", doc_id).read_text(encoding="utf-8"))
     assert verified["authored_by"] == "self"
 
 
@@ -654,12 +654,12 @@ def test_a_pdf_keeps_its_author_through_review(home):
 def test_a_personal_documents_rows_say_so(home, author, said):
     home.allow(author=author)
     home.run()
-    review.verify(home.root, "pa", home.note, {"doc_type": "other", "doc_date": "2025-03-14"}, "desktop")
+    review_save.verify(home.root, "pa", home.note, {"doc_type": "other", "doc_date": "2025-03-14"}, "desktop")
     rebuild.run_rebuild(home.fx.ctx, home.fx.cfg)
     cites = brief._Cites()
     row = {"doc_id": home.note, "page": None, "line": 6, "line_end": None, "authored_by": author}
     assert cites.label(row).endswith(said) and cites.cited()[0]["authored_by"] == author
-    verified = json.loads(review.verified_path(home.root, "pa", home.note).read_text(encoding="utf-8"))
+    verified = json.loads(review_files.verified_path(home.root, "pa", home.note).read_text(encoding="utf-8"))
     assert [a["basis"] for a in verified["allergies"]] == ["self"]
 
 
@@ -809,7 +809,7 @@ def test_a_paged_note_is_read_for_results_as_it_was_shown(home, monkeypatch, whi
     staging = home.staged(doc_id)
     assert [n["text"] for n in staging["record"]["notes"]] == [note[0]["text"], "A made-up line."]
     assert staging["reading"]["carried"] == len(note) and staging["record"]["authored_by"] == "self"
-    review.screen(home.root, "pa", doc_id, cfg=home.fx.cfg)
+    review_screen.screen(home.root, "pa", doc_id, cfg=home.fx.cfg)
     c.post(f"{url}/set-aside", headers=POST)
     assert home.staged(doc_id)["record"]["notes"] == note
     if which == "letterhead":
@@ -820,7 +820,7 @@ def test_a_paged_note_is_read_for_results_as_it_was_shown(home, monkeypatch, whi
 
 def test_a_verified_paged_note_stays_in_force_and_is_never_auto_read(home, monkeypatch):
     doc_id = kept(home, "digital")
-    review.verify(home.root, "pa", doc_id, {"doc_type": "letter", "doc_date": "2025-03-14", "authored_by": "self"}, "desktop")
+    review_save.verify(home.root, "pa", doc_id, {"doc_type": "letter", "doc_date": "2025-03-14", "authored_by": "self"}, "desktop")
     (item,) = [d for d in note_reading.verified_notes(home.root) if d["doc_id"] == doc_id]
     assert item["doc_type"] == "letter"
     c, url = home.client(), f"/review/pa/{doc_id}/results"
@@ -834,8 +834,8 @@ def test_a_verified_paged_note_stays_in_force_and_is_never_auto_read(home, monke
     _, snap = read_it(home, c, url, monkeypatch, author="provider", mark="")
     assert snap["status"] == "completed", snap
     assert home.fake.calls[0].pages[0].image
-    assert home.staged(doc_id)["status"] == review.REOPENED
-    assert json.loads(review.verified_path(home.root, "pa", doc_id).read_text(encoding="utf-8"))["revision"] == 1
+    assert home.staged(doc_id)["status"] == review_words.REOPENED
+    assert json.loads(review_files.verified_path(home.root, "pa", doc_id).read_text(encoding="utf-8"))["revision"] == 1
 
 
 def test_a_paged_note_goes_nowhere_when_the_form_isnt_what_was_shown(home, monkeypatch):

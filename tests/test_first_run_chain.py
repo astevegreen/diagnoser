@@ -4,7 +4,7 @@
 module's own seams replaced by fakes: `make_transcriber` (replays recorded replies by file hash) and the three
 reference clients `import --refs` builds (`rxnav_client`, `label_client`, `dsld_client`). Sockets are blocked.
 
-Steps, as `docs/setup-windows.md` gives them: inventory, extract, verify (the page's own `review.verify`, as the
+Steps, as `docs/setup-windows.md` gives them: inventory, extract, verify (the page's own `review_save.verify`, as the
 review screen posts it), the medication and issue entries the page writes as events, rebuild, `import --refs`, rebuild
 again, `brief render` and an encrypted backup. Each step's output is checked for counts only.
 """
@@ -17,7 +17,7 @@ import pymupdf
 import pytest
 from conftest import confirm_settings
 
-from diagnoser import brief, cli, events, issues, regimen, review
+from diagnoser import brief, cli, events, issues, regimen, review_queue, review_save, review_screen, review_words
 from diagnoser.backup import decrypt_listing
 from diagnoser.inventory import sha256_file
 from diagnoser.transcribe import FakeTranscriber
@@ -95,7 +95,7 @@ def _put(fx, kind, ts, **fields):
 
 
 def _form(model):
-    form = {f: model["doc"][f] for f in review.DOC_FIELDS}
+    form = {f: model["doc"][f] for f in review_words.DOC_FIELDS}
     for lab in model["labs"]:
         form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
     return form
@@ -128,11 +128,11 @@ def test_the_first_run_chain_from_inventory_to_backup(fx, run, monkeypatch, no_n
         assert planted.lower() not in everything(out, err)
 
     # 2. Verify what was read, one screen at a time, as the review page posts it.
-    queue = review.queue(fx.data_root)
+    queue = review_queue.queue(fx.data_root)
     assert len(queue) == 3
     for profile, doc in queue:
-        review.verify(fx.data_root, profile, doc, _form(review.screen(fx.data_root, profile, doc)), "desktop")
-    assert review.queue(fx.data_root) == []
+        review_save.verify(fx.data_root, profile, doc, _form(review_screen.screen(fx.data_root, profile, doc)), "desktop")
+    assert review_queue.queue(fx.data_root) == []
     assert (verified("pa") - before[0], verified("pb") - before[1]) == (2, 1)
 
     # 3. The medication, issue and check-in entries the page writes as events.

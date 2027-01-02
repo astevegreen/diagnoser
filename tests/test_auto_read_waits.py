@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import date_order, date_settle, events, extract, review, trust
+from diagnoser import date_order, date_settle, errors, events, extract, review_files, review_queue, review_save, trust
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.date_order import DAY_FIRST
 from diagnoser.serve.app import create_app
@@ -62,10 +62,10 @@ def test_a_report_released_by_a_dismissal_says_why(reports):
     proving = reports.add("03/14/2025")
     reports.doc = reports.add("07/04/2025")
     assert reports.staged(reports.doc)["date_order"]["hold"] and _waits(reports) is None
-    review.dismiss(reports.root, "pa", proving, "desktop")
+    review_save.dismiss(reports.root, "pa", proving, "desktop")
     assert not reports.staged(reports.doc)["date_order"]["hold"] and reports.verified(reports.doc) is None
     assert _waits(reports) == date_settle.DISMISSED and date_settle.WAITS[date_settle.DISMISSED] in _shown(reports)
-    review.restore(reports.root, "pa", proving, "desktop")  # doubted again: the page says so, and not that it was dismissed
+    review_save.restore(reports.root, "pa", proving, "desktop")  # doubted again: the page says so, and not that it was dismissed
     assert reports.staged(reports.doc)["date_order"]["hold"] and date_settle.WAITS[date_settle.DISMISSED] not in _shown(reports)
 
 
@@ -119,7 +119,7 @@ def test_a_staged_report_says_which_checks_ran_and_one_without_the_medicines_che
     assert set(held.staged(held.doc)["checks_run"]) >= set(extract.STAGED_CHECKS)
     staging = held.staged(held.doc)
     del staging["checks_run"]  # staged before medicines were checked against the paper
-    review.staging_path(held.root, "pa", held.doc).write_text(json.dumps(staging), encoding="utf-8")
+    review_files.staging_path(held.root, "pa", held.doc).write_text(json.dumps(staging), encoding="utf-8")
     with pytest.MonkeyPatch.context() as m:
         m.setattr(extract, "redo_from_kept", lambda *a: False)  # its file can't be read again
         assert _save(held) == [] and held.verified(held.doc) is None and _waits(held) == date_settle.NOT_RECHECKED
@@ -135,18 +135,18 @@ def test_a_staged_report_says_which_checks_ran_and_one_without_the_medicines_che
 
 def test_one_whose_staging_file_cant_be_read_is_listed_and_left_alone(held, monkeypatch):
     _save(held)  # read automatically
-    path = review.staging_path(held.root, "pa", held.doc)
+    path = review_files.staging_path(held.root, "pa", held.doc)
     hold = {"lab_results": [0]}  # a person still has to look at a row
     vp = held.root / "verified" / "pa" / f"{held.doc}.json"
     vp.write_text(json.dumps(held.verified(held.doc) | {"reading": held.verified(held.doc)["reading"] | {"unread_pages": [1]}}), encoding="utf-8")
     assert hold
     before = path.read_bytes()
     path.write_text("{half synced", encoding="utf-8")
-    items = review.queue_items(held.root, auto_read=True)
+    items = review_queue.queue_items(held.root, auto_read=True)
     (item,) = [i for i in items if i["doc_id"] == held.doc]
     assert item["unreadable"]
-    with pytest.raises(review.UserError, match="may still be syncing"):
-        review.load(held.root, "pa", held.doc)
+    with pytest.raises(errors.UserError, match="may still be syncing"):
+        review_files.load(held.root, "pa", held.doc)
     page = TestClient(create_app(ServeState(ctx=held.fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
     held.fx.ctx.save(held.fx.cfg)
     text = page.get("/review").text

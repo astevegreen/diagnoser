@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from diagnoser import review, typed_over
+from diagnoser import review_files, review_save, review_screen, typed_over
 from diagnoser.errors import UserError
 from test_review import POST, _client, _form, _id, rfx  # noqa: F401 - the fixture
 
@@ -37,7 +37,7 @@ def test_a_scan_goes_by_the_checks_made_when_it_was_read():
 def _paper(fx):
     """The letterhead panel, its page and a row of it whose value stands on the page."""
     doc = _id(fx, "letterhead")
-    m = review.screen(fx.data_root, "pa", doc)
+    m = review_screen.screen(fx.data_root, "pa", doc)
     row = next(lab for lab in m["labs"] if lab["values"]["analyte_raw"] == "Creatinine")
     return doc, m, row["i"], row["values"]["value_raw"]
 
@@ -47,7 +47,7 @@ def test_verify_asks_once_and_saves_what_was_picked(rfx):  # noqa: F811
     page, url = _client(rfx), f"/review/pa/{doc}"
     form = _form(m, **{f"lab-{i}-value_raw": "0.89"}) | {"action": "verify"}
     r = page.post(url, data=form, headers=POST)
-    assert r.status_code == 422 and not review.verified_path(rfx.data_root, "pa", doc).exists()
+    assert r.status_code == 422 and not review_files.verified_path(rfx.data_root, "pa", doc).exists()
     box = r.text[r.text.index('id="typed-over"'):]
     assert f"The paper seems to say {read}. You typed 0.89." in box and "Keep 0.89, as I typed it" in box and f"Use {read}, as the paper says" in box
     assert 'value="0.89"' in r.text  # what was typed is still in the field
@@ -59,7 +59,7 @@ def test_verify_asks_once_and_saves_what_was_picked(rfx):  # noqa: F811
 
 
 def _saved(fx, doc):
-    rec = json.loads(review.verified_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
+    rec = json.loads(review_files.verified_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
     return next(r["value_raw"] for r in rec["lab_results"] if r["analyte_raw"] == "Creatinine")
 
 
@@ -67,13 +67,13 @@ def test_the_papers_value_can_be_taken_back(rfx):  # noqa: F811
     doc, m, i, read = _paper(rfx)
     form = _form(m, **{f"lab-{i}-value_raw": "0.89"})
     with pytest.raises(UserError, match="isn't the one the paper seems to show"):
-        review.verify(rfx.data_root, "pa", doc, form, "desktop", cfg=rfx.cfg)
-    review.verify(rfx.data_root, "pa", doc, form | {f"over-lab-{i}": "paper:0.89"}, "desktop", cfg=rfx.cfg)
+        review_save.verify(rfx.data_root, "pa", doc, form, "desktop", cfg=rfx.cfg)
+    review_save.verify(rfx.data_root, "pa", doc, form | {f"over-lab-{i}": "paper:0.89"}, "desktop", cfg=rfx.cfg)
     assert _saved(rfx, doc) == read
 
 
 def test_a_value_the_paper_shows_is_saved_without_a_question(rfx):  # noqa: F811
     """AST and ALT were read the wrong way round: typing them as printed asks nothing."""
     doc, m, _, _ = _paper(rfx)
-    review.verify(rfx.data_root, "pa", doc, _form(m, **{"lab-0-value_raw": "31", "lab-1-value_raw": "44"}), "desktop", cfg=rfx.cfg)
-    assert review.verified_path(rfx.data_root, "pa", doc).exists()
+    review_save.verify(rfx.data_root, "pa", doc, _form(m, **{"lab-0-value_raw": "31", "lab-1-value_raw": "44"}), "desktop", cfg=rfx.cfg)
+    assert review_files.verified_path(rfx.data_root, "pa", doc).exists()

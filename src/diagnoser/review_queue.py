@@ -1,6 +1,4 @@
-"""The papers waiting in Review: the queue, its counts, and the sample of rows read automatically.
-
-Split from review.py, which re-exports those that something uses."""
+"""The papers waiting in Review: the queue, its counts, and the sample of rows read automatically."""
 
 from __future__ import annotations
 

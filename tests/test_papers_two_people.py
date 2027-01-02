@@ -17,7 +17,10 @@ from pathlib import Path
 import pymupdf
 import pytest
 
-from diagnoser import brief, events, evidence, extract, inventory, not_mine, paths, rebuild, review, review_mask, review_save, sending, trust
+from diagnoser import (
+    brief, events, evidence, extract, inventory, not_mine, paths, rebuild, review_files, review_form,
+    review_mask, review_queue, review_save, review_screen, sending, trust,
+)
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
 from diagnoser.inventory import sha256_file
@@ -76,19 +79,19 @@ class Papers:
     # ---- what is there ----
 
     def files(self, who: str, doc: str) -> dict[str, bytes]:
-        at = {"staging": review.staging_path(self.root, who, doc), "verified": review.verified_path(self.root, who, doc)}
+        at = {"staging": review_files.staging_path(self.root, who, doc), "verified": review_files.verified_path(self.root, who, doc)}
         return {k: p.read_bytes() for k, p in at.items() if p.exists()}
 
     def status(self, who: str, doc: str) -> str:
-        path = review.staging_path(self.root, who, doc)
+        path = review_files.staging_path(self.root, who, doc)
         return json.loads(path.read_bytes()).get("status", "") if path.exists() else ""
 
     def checked(self, who: str, doc: str) -> bool:
-        return review.verified_path(self.root, who, doc).exists()
+        return review_files.verified_path(self.root, who, doc).exists()
 
     def whose(self) -> dict[str, str]:
         """Read off the folders and the Review queue, not off the module that is tested."""
-        waits = review.queue(self.root, auto_read=True)
+        waits = review_queue.queue(self.root, auto_read=True)
         out = {}
         for doc in self.docs:
             has = [p for p in PEOPLE if self.checked(p, doc) or (p, doc) in waits]
@@ -134,17 +137,17 @@ class Papers:
         extract.run_extract(self.fx.cfg, FakeTranscriber(self.replies), [doc])
 
     def verify(self, doc: str, who: str, **typed) -> None:
-        form = _form(review.screen(self.root, who, doc, cfg=self.fx.cfg)) | {"authored_by": "provider", "whose": "mine", "date_order_said": "on"} | typed
-        review.verify(self.root, who, doc, form, self.machine)
+        form = _form(review_screen.screen(self.root, who, doc, cfg=self.fx.cfg)) | {"authored_by": "provider", "whose": "mine", "date_order_said": "on"} | typed
+        review_save.verify(self.root, who, doc, form, self.machine)
 
     def correct(self, doc: str, who: str) -> None:
         if self.status(who, doc) != "reopened":
-            review.reopen(self.root, who, doc, self.machine)
+            review_save.reopen(self.root, who, doc, self.machine)
         if self.rng.random() < 0.5:
             self.verify(doc, who, **{"lab-1-value_raw": str(self.rng.randint(137, 144))})
 
     def draft(self, doc: str, who: str) -> None:
-        review.save_draft(self.root, who, doc, _form(review.screen(self.root, who, doc), **{"lab-1-value_raw": str(self.rng.randint(100, 200))}))
+        review_form.save_draft(self.root, who, doc, _form(review_screen.screen(self.root, who, doc), **{"lab-1-value_raw": str(self.rng.randint(100, 200))}))
 
     def move(self, doc: str, who: str) -> None:
         not_mine.take_out(self.root, who, doc, self.machine, to=PEOPLE[who == "pa"])
@@ -160,10 +163,10 @@ class Papers:
         not_mine.put_back(self.root, who, doc, self.machine)
 
     def dismiss(self, doc: str, who: str) -> None:
-        review.dismiss(self.root, who, doc, self.machine)
+        review_save.dismiss(self.root, who, doc, self.machine)
 
     def restore(self, doc: str, who: str) -> None:
-        review.restore(self.root, who, doc, self.machine)
+        review_save.restore(self.root, who, doc, self.machine)
 
     WHAT = ("read", "read", "verify", "verify", "correct", "draft", "move", "move", "move_several", "take_out", "undo", "undo", "undo", "dismiss", "restore", "restore")
 
@@ -276,7 +279,7 @@ class Papers:
         m.setattr(paths, "atomic_write_bytes", on(paths.atomic_write_bytes))
         m.setattr(Path, "unlink", on(Path.unlink))
         append = on(events.append)
-        for module in (events, review, review_mask, review_save, not_mine):
+        for module in (events, review_mask, review_save, not_mine):
             m.setattr(module, "append" if module is events else "append_event", append)
 
 

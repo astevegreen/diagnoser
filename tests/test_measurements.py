@@ -12,8 +12,11 @@ from conftest import confirm_settings
 from dx_scenario import ISSUE, TODAY, rebuild, scenario
 from fastapi.testclient import TestClient
 
-from diagnoser import (contract, differential_record, evidence, events, extract, followups, inventory, issue_timeline, issues, measurements,
-                       query, records, review, rowdrop, rowkey, trends)
+from diagnoser import (
+    contract, differential_record, events, evidence, extract, followups, inventory, issue_timeline, issues,
+    measurements, query, records, review_files, review_form, review_save, review_screen, review_words, rowdrop,
+    rowkey, trends,
+)
 from diagnoser.checks import Check, check_measurement_flags, check_measurements, measured_fields, signed_number, signed_range
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, _digital_pdf, write_demo_scans
@@ -218,7 +221,7 @@ def staged(fx):
 
 
 def _form(model, **changes):
-    form = {f: model["doc"][f] for f in review.DOC_FIELDS}
+    form = {f: model["doc"][f] for f in review_words.DOC_FIELDS}
     for lab in model["labs"]:
         form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
     for group in model["others"]:
@@ -228,7 +231,7 @@ def _form(model, **changes):
 
 
 def _verified(fx, doc_id):
-    return json.loads(review.verified_path(fx.data_root, "pa", doc_id).read_text(encoding="utf-8"))
+    return json.loads(review_files.verified_path(fx.data_root, "pa", doc_id).read_text(encoding="utf-8"))
 
 
 def test_a_dxa_report_is_read_checked_and_staged(staged):
@@ -259,7 +262,7 @@ def test_a_text_note_is_read_the_same_way(fx):
 
 def test_the_screen_offers_the_rows_with_the_documents_date(staged):
     fx, doc_id = staged
-    model = review.screen(fx.data_root, "pa", doc_id)
+    model = review_screen.screen(fx.data_root, "pa", doc_id)
     group = next(g for g in model["others"] if g["table"] == "measurements")
     assert [r["values"]["measured_at"] for r in group["rows"]] == ["2024-04-22"] * 3 and all(r["date_from_doc"] for r in group["rows"])
     html = _client(fx).get(f"/review/pa/{doc_id}").text
@@ -268,10 +271,10 @@ def test_the_screen_offers_the_rows_with_the_documents_date(staged):
 
 def test_edits_drops_and_added_rows_reach_the_verified_file(staged):
     fx, doc_id = staged
-    form = _form(review.screen(fx.data_root, "pa", doc_id))
+    form = _form(review_screen.screen(fx.data_root, "pa", doc_id))
     form |= {"meas-0-value_raw": "46.8", "meas-1-drop": "on", "meas-2-kind": "bone_density",
              "measadd-1-at": "1", "measadd-1-name": "Z-score", "measadd-1-value_raw": "\u22120.6", "measadd-1-kind": "bone_density", "measadd-3-kind": "other"}
-    review.verify(fx.data_root, "pa", doc_id, form, "desktop")
+    review_save.verify(fx.data_root, "pa", doc_id, form, "desktop")
     rows = _verified(fx, doc_id)["measurements"]
     assert [(r["name"], r["value_num"]) for r in rows] == [("Fat Mass", 46.8), ("T-score", -0.4), ("Z-score", -0.6)]
     assert rows[2]["measured_at"] == "2024-04-22" and rows[2]["page"] == 1
@@ -290,15 +293,15 @@ def test_edits_drops_and_added_rows_reach_the_verified_file(staged):
 def test_a_bad_measurement_is_refused(staged, change, words):
     fx, doc_id = staged
     with pytest.raises(UserError, match=words):
-        review.verify(fx.data_root, "pa", doc_id, _form(review.screen(fx.data_root, "pa", doc_id)) | change, "desktop")
-    assert not review.verified_path(fx.data_root, "pa", doc_id).exists()
+        review_save.verify(fx.data_root, "pa", doc_id, _form(review_screen.screen(fx.data_root, "pa", doc_id)) | change, "desktop")
+    assert not review_files.verified_path(fx.data_root, "pa", doc_id).exists()
 
 
 def test_a_draft_keeps_an_added_row(staged):
     fx, doc_id = staged
-    form = _form(review.screen(fx.data_root, "pa", doc_id)) | {"measadd-2-name": "Lean Mass", "measadd-2-value_raw": "121.9"}
-    review.save_draft(fx.data_root, "pa", doc_id, form)
-    adds = review.screen(fx.data_root, "pa", doc_id)["adds"]
+    form = _form(review_screen.screen(fx.data_root, "pa", doc_id)) | {"measadd-2-name": "Lean Mass", "measadd-2-value_raw": "121.9"}
+    review_form.save_draft(fx.data_root, "pa", doc_id, form)
+    adds = review_screen.screen(fx.data_root, "pa", doc_id)["adds"]
     assert adds["typed"] == 1 and adds["rows"][0]["name"] == "Lean Mass"
     assert 'name="measadd-0-name" value="Lean Mass"' in _client(fx).get(f"/review/pa/{doc_id}").text
 
@@ -306,15 +309,15 @@ def test_a_draft_keeps_an_added_row(staged):
 def test_an_identifier_typed_into_a_measurement_refuses_the_verify(staged):
     fx, doc_id = staged
     with pytest.raises(UserError) as exc:
-        review.verify(fx.data_root, "pa", doc_id, _form(review.screen(fx.data_root, "pa", doc_id)) | {"meas-0-method": f"DXA of {OWNER}"}, "desktop")
+        review_save.verify(fx.data_root, "pa", doc_id, _form(review_screen.screen(fx.data_root, "pa", doc_id)) | {"meas-0-method": f"DXA of {OWNER}"}, "desktop")
     assert OWNER not in str(exc.value)
 
 
 def test_a_report_verified_before_the_table_existed_can_be_filled_in(fx):
     _save(fx, OLD, notes=[{"page": 1, "text": "Body fat 26.4 %."}])
-    review.reopen(fx.data_root, "pa", OLD, "desktop")
-    form = _form(review.screen(fx.data_root, "pa", OLD)) | {"measadd-0-at": "1", "measadd-0-name": "Body fat", "measadd-0-value_raw": "26.4", "measadd-0-unit_raw": "%"}
-    review.verify(fx.data_root, "pa", OLD, form, "desktop")
+    review_save.reopen(fx.data_root, "pa", OLD, "desktop")
+    form = _form(review_screen.screen(fx.data_root, "pa", OLD)) | {"measadd-0-at": "1", "measadd-0-name": "Body fat", "measadd-0-value_raw": "26.4", "measadd-0-unit_raw": "%"}
+    review_save.verify(fx.data_root, "pa", OLD, form, "desktop")
     rec = _verified(fx, OLD)
     assert rec["revision"] == 2 and rec["measurements"][0]["value_num"] == 26.4 and rec["notes"][0]["text"] == "Body fat 26.4 %."
 

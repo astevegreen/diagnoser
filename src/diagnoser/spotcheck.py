@@ -24,7 +24,7 @@ import json
 import re
 from pathlib import Path
 
-from diagnoser import events, rowdrop, rowkey
+from diagnoser import events, rowdrop_page, rowkey
 from diagnoser.dates import local_day
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE
@@ -61,7 +61,7 @@ def _range(row: dict) -> str:
 
 def _document(root: Path, profile: str, doc_id: str, rec: dict) -> dict:
     """One document as the page shows it: its sample, and `seen`, which names exactly that sample."""
-    model = rowdrop.page_model(root, profile, doc_id)
+    model = rowdrop_page.page_model(root, profile, doc_id)
     tables, picked, total = [], [], 0
     for t in model["tables"]:
         rows = [r for r in t["rows"] if not r["dropped"]]
@@ -70,7 +70,7 @@ def _document(root: Path, profile: str, doc_id: str, rec: dict) -> dict:
         chosen = sorted(rows, key=lambda r: hashlib.sha256(r["key"].encode("ascii")).hexdigest())[:limit]
         chosen.sort(key=lambda r: r["i"])
         if t["table"] == "lab_results":
-            at = list(rowdrop.LAB_LABELS).index("ref_text")
+            at = list(rowdrop_page.LAB_LABELS).index("ref_text")
             for r in chosen:
                 item = rec["lab_results"][r["i"]]
                 r["cells"][at] = r["cells"][at] or (_range(item) if isinstance(item, dict) else "")

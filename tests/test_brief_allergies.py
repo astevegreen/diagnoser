@@ -12,7 +12,9 @@ from fastapi.testclient import TestClient
 from test_brief import _verified
 from test_brief_stopped import _item
 
-from diagnoser import allergy_log, allergy_words, brief, brief_agent, events, fhir, regimen, review, rowdrop, rowkey
+from diagnoser import (
+    allergy_log, allergy_words, brief, brief_agent, events, fhir, regimen, review_form, rowdrop, rowkey,
+)
 from diagnoser.errors import UserError
 from diagnoser.fixtures import fhir_bundle
 from diagnoser.rebuild import run_rebuild
@@ -370,7 +372,7 @@ def test_the_saved_draft_of_a_paper_in_review_is_read(afx):
     _staged(afx, med_mentions=[{"name_raw": "Examplecillin", "context": "med_list", "page": 1}])
     _act(afx, "none")
     assert allergy_log.standing(afx.data_root, "pa").nka
-    review.save_draft(afx.data_root, "pa", DOC, {"med-0-name_raw": "Examplecillin", "med-0-context": "allergy"})
+    review_form.save_draft(afx.data_root, "pa", DOC, {"med-0-name_raw": "Examplecillin", "med-0-context": "allergy"})
     _held(afx, "waits in Review names an allergy", rebuild=False)
 
 
@@ -610,15 +612,15 @@ def test_a_paper_read_automatically_is_held_by_its_second_reading_and_its_draft(
     _auto_read(afx, [{"kind": "second_model_also", "table": "allergies", "second": {"substance": "Latex"}}], **record)
     assert allergy_log.standing(afx.data_root, "pa").waiting
     _auto_read(afx, **record)
-    review.save_draft(afx.data_root, "pa", DOC, {"med-0-name_raw": "Examplecillin", "med-0-context": "allergy"})
+    review_form.save_draft(afx.data_root, "pa", DOC, {"med-0-name_raw": "Examplecillin", "med-0-context": "allergy"})
     assert allergy_log.standing(afx.data_root, "pa").waiting
 
 
 def test_a_draft_that_changes_nothing_isnt_a_second_mention(afx):
     _staged(afx, notes=[{"page": 1, "section": "Plan", "text": "No rash."}])
-    review.save_draft(afx.data_root, "pa", DOC, {"note-0-section": "Plan", "note-0-text": "No rash."})
+    review_form.save_draft(afx.data_root, "pa", DOC, {"note-0-section": "Plan", "note-0-text": "No rash."})
     assert len(allergy_log.standing(afx.data_root, "pa").mentions) == 1
-    review.save_draft(afx.data_root, "pa", DOC, {"note-0-section": "Plan", "note-0-text": "Rash with latex."})
+    review_form.save_draft(afx.data_root, "pa", DOC, {"note-0-section": "Plan", "note-0-text": "Rash with latex."})
     assert len(allergy_log.standing(afx.data_root, "pa").mentions) == 2
 
 

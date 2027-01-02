@@ -24,7 +24,7 @@ to the file on disk: one isn't synced yet, came from older code, or lost to
 another machine's correction of the same revision. `untraced.py` counts
 those, for the `rebuild` summary. Events from before row keys name a row by position only: they keep
 applying by position, and the pages still refuse a drop that would move them
-(`review.decision_rows`).
+(`review_save.decision_rows`).
 
 `rebuild` writes the current key of each cached row to `row_keys`, which the
 pages read and agents can't (it isn't in `query.READABLE`).

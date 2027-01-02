@@ -1,7 +1,7 @@
 """A paper that isn't this person's: out of their records, and back again if that was wrong.
 
 - It leaves with everything that was read from it. The original file isn't touched, moved or renamed.
-- It is a dismissal (`review.dismiss`) that says why, so every reader of the records, an older version's included, already
+- It is a dismissal (`review_save.dismiss`) that says why, so every reader of the records, an older version's included, already
   leaves it out: `document_dismissed` with `why: "not_mine"`, undone by `document_restored`. A checked paper's file goes from
   `verified/` too. `not_mine` in the staging file holds both files whole, as they were (`files`), and "Put it back" writes
   exactly those: a correction that was open comes back open, and what happened to the paper meanwhile changes nothing in them.
@@ -29,7 +29,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from diagnoser import inventory, review
+from diagnoser import date_order, inventory, review_files, review_save, review_words
 from diagnoser.errors import UserError
 from diagnoser.events import WRITE
 from diagnoser.events import append as append_event
@@ -66,7 +66,7 @@ def household(root: Path) -> dict[str, str]:
 
 
 def _path(root: Path, profile: str, doc_id: str) -> Path:
-    return review.staging_path(root, profile, doc_id)
+    return review_files.staging_path(root, profile, doc_id)
 
 
 def read(path: Path) -> dict | None:
@@ -139,7 +139,7 @@ def _trail(data: dict, checked: bool) -> list[dict]:
 
 def _holds(root: Path, profile: str, doc_id: str) -> bool:
     """Whether a paper is in this person's records: checked, or waiting on Review."""
-    if review.verified_path(root, profile, doc_id).exists():
+    if review_files.verified_path(root, profile, doc_id).exists():
         return True
     data = _peek(_path(root, profile, doc_id))
     return "record" in data and data.get("status") != "skipped"
@@ -148,7 +148,7 @@ def _holds(root: Path, profile: str, doc_id: str) -> bool:
 def unfinished(root: Path, profile: str, doc_id: str, data: dict) -> str:
     """Whose a paper still is when this person's staging file `data` is only the start of a move that never finished, or
     what one that was undone left behind; "" for any other."""
-    if not isinstance(data.get(CAME), dict) or data.get("status") == "skipped" or review.verified_path(root, profile, doc_id).exists():
+    if not isinstance(data.get(CAME), dict) or data.get("status") == "skipped" or review_files.verified_path(root, profile, doc_id).exists():
         return ""
     return next((b["profile"] for b in _trail(data, False) if b["profile"] != profile and _holds(root, b["profile"], doc_id)), "")
 
@@ -183,7 +183,7 @@ def _copies(root: Path, profile: str, doc_id: str) -> list[tuple[Path, dict, dic
     out = []
     for path in sorted((root / "staging").glob(f"*/{doc_id}.json"), key=lambda p: (p.parent.name != profile, p)):
         data = _peek(path)
-        checked = review.verified_path(root, path.parent.name, doc_id).exists()
+        checked = review_files.verified_path(root, path.parent.name, doc_id).exists()
         if (block := next((b for b in _trail(data, checked) if b["profile"] == profile), None)) is not None:
             out.append((path, data, block))
     return out
@@ -200,7 +200,7 @@ def _checked_since(root: Path, profile: str, doc_id: str) -> str:
 
 def _came_from(root: Path, profile: str, doc_id: str) -> list[str]:
     """Those who had a paper before it was filed under this person, while nobody has checked it since."""
-    checked = review.verified_path(root, profile, doc_id).exists()
+    checked = review_files.verified_path(root, profile, doc_id).exists()
     return [b["profile"] for b in _trail(_peek(_path(root, profile, doc_id)), checked) if b["profile"] != profile]
 
 
@@ -210,7 +210,7 @@ def is_away(root: Path, profile: str, doc_id: str) -> bool:
 
 def _theirs(root: Path, profile: str, doc_id: str) -> tuple[dict, dict | None]:
     """The paper as it stands in this person's records: its staging file, and its verified one when it was checked."""
-    verified = read(review.verified_path(root, profile, doc_id))
+    verified = read(review_files.verified_path(root, profile, doc_id))
     staging = read(_path(root, profile, doc_id))
     if verified is None and inventory.is_marker(staging):
         raise UserError("this paper was deleted for good")
@@ -218,7 +218,7 @@ def _theirs(root: Path, profile: str, doc_id: str) -> tuple[dict, dict | None]:
         raise UserError("that paper isn't in these records; reload the page")
     if (verified or (staging or {}).get("record") or {}).get("source_kind") == "fhir":
         raise UserError(FHIR)
-    if staging is not None and review.open_reading(staging):
+    if staging is not None and review_files.open_reading(staging):
         raise UserError("results read from this note are waiting to be checked. Check them or set them aside first, then come back here")
     return staging or {}, verified
 
@@ -304,7 +304,7 @@ def give(root: Path, choices: dict[str, str], machine: str, now: str | None = No
             refused.append("this paper was deleted for good")
             continue
         held = {d: who for d in docs if (who := owners.holder(d)) is not None}
-        twice = [(d, p.parent.name, "") for d in held if picked and review.verified_path(root, to, d).exists()
+        twice = [(d, p.parent.name, "") for d in held if picked and review_files.verified_path(root, to, d).exists()
                  for p in sorted((root / "verified").glob(f"*/{d}.json")) if p.parent.name != to]
         if twice:  # two computers had it checked for two people: it stays with the one who was picked
             read += twice
@@ -429,7 +429,7 @@ def _standing(root: Path, profile: str, doc_id: str) -> tuple[dict, dict | None,
         return files, None, before
     data = dict(files["staging"] or {}) | {"doc_id": doc_id, "profile": profile}
     if files["verified"] is not None:  # what was checked is what they see
-        data["record"] = {k: v for k, v in files["verified"].items() if k not in review._META}
+        data["record"] = {k: v for k, v in files["verified"].items() if k not in review_words._META}
         for k in ("review", "reopened", "verified_at"):
             data.pop(k, None)
     return files, data, before
@@ -440,7 +440,7 @@ def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", 
     """Take a paper, and the other parts of its text, out of this person's records; file it under `to` when that is given.
     All of the parts go or none; only one that was never read is left out. Finishes a move there that was begun.
     Returns the events; none when the paper went back to `to`, who had it before."""
-    now = now or review._now()
+    now = now or review_files._now()
     if to and (to == profile or to not in household(root)):
         raise UserError("pick somebody else of this household from the list")
     if to and to in _came_from(root, profile, doc_id):  # back where it was before, as it was there
@@ -452,7 +452,7 @@ def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", 
     begun: set[str] = set()  # the parts that `to` has already and may have begun to check: only this person's files are left
     inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
     for d in together(root, doc_id):
-        if d != doc_id and not _path(root, profile, d).exists() and not review.verified_path(root, profile, d).exists():
+        if d != doc_id and not _path(root, profile, d).exists() and not review_files.verified_path(root, profile, d).exists():
             if d in inv.entries and not _files_of(root, d):
                 unread[d] = inv.entries[d].profile
             continue  # a part that was never read has nothing to take out, but it is read later for whoever it is filed under
@@ -469,7 +469,7 @@ def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", 
                 raise UserError("this paper is already out of these records; reload the page")
             continue
         theirs = (read(_path(root, to, d)) or {}) if to else {}
-        if to and ("record" in theirs or review.verified_path(root, to, d).exists()):
+        if to and ("record" in theirs or review_files.verified_path(root, to, d).exists()):
             if _path(root, to, d) not in [p for p, _, _ in _copies(root, profile, d)]:
                 raise UserError(f"{household(root)[to]}'s records already hold this paper, so it can only be taken out here")
             if not _holds(root, profile, d):
@@ -496,7 +496,7 @@ def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", 
                 _drop_copies(root, steps, profile, d, but=to)
             steps.file_under(root, dict.fromkeys(found, to) | dict.fromkeys(unread, to))
         for d, (data, away) in found.items():
-            home, checked = _path(root, profile, d), review.verified_path(root, profile, d)
+            home, checked = _path(root, profile, d), review_files.verified_path(root, profile, d)
             if not to and not checked.exists():
                 _drop_copies(root, steps, profile, d)
             out.append(steps.event(root, profile, machine, _event("document_dismissed", now, d, why=WHY, **({"to": to} if to else {}))))
@@ -512,14 +512,14 @@ def take_out(root: Path, profile: str, doc_id: str, machine: str, to: str = "", 
     except OSError:
         steps.undo()
         raise
-    if any(review.date_order.proves(data) for data, _ in found.values()):
-        review._dates_again(root, profile, None)
+    if any(date_order.proves(data) for data, _ in found.values()):
+        review_save._dates_again(root, profile, None)
     return out
 
 
 def _marks(files: dict) -> dict[str, list[dict]]:
     """What was doubted about the words of a medicine or a diagnosis, still to be said beside it when a checked paper is
-    checked again, as after a correction (`review.reopen`), under the names a staging file has them by."""
+    checked again, as after a correction (`review_save.reopen`), under the names a staging file has them by."""
     from diagnoser import paper_diagnoses, paper_medicines
 
     out = {}
@@ -534,7 +534,7 @@ def _filed(data: dict, away: dict, to: str) -> dict:
     left = (*_ASKED, AWAY, CAME, "dismissed_at", "dismissed_machine", "revisions")  # the last: another person's earlier versions
     new = {k: v for k, v in data.items() if k not in left}
     if away["files"]["verified"] is not None:  # its warnings were answered then, unless nobody has seen it
-        new["checks"] = copy.deepcopy(review.unseen_checks(away["files"]["verified"]))
+        new["checks"] = copy.deepcopy(review_files.unseen_checks(away["files"]["verified"]))
         new.pop("unread_medicines", None)
         new |= _marks(away["files"])
     return new | {"status": "staged", "profile": to, BY_HAND: True, CAME: away}
@@ -573,7 +573,7 @@ def forget_unfinished(root: Path, profile: str, doc_id: str) -> None:
 def put_back(root: Path, profile: str, doc_id: str, machine: str, now: str | None = None) -> bool:
     """Undo `take_out`, for every part of the text, and finish an undo that was begun. Returns whether the paper counts
     again at once: it does when it was checked before, and otherwise it waits on Review as it did."""
-    now = now or review._now()
+    now = now or review_files._now()
     parts = together(root, doc_id)
     for path in [p for d in parts for p in _files_of(root, d)]:
         try:
@@ -594,9 +594,9 @@ def put_back(root: Path, profile: str, doc_id: str, machine: str, now: str | Non
     steps, counts, again = _Steps(), False, False
     try:
         for d, (_, _, block) in found.items():
-            home, checked = _path(root, profile, d), review.verified_path(root, profile, d)
+            home, checked = _path(root, profile, d), review_files.verified_path(root, profile, d)
             staging, verified, was = read(home), read(checked), block["files"]
-            again = again or bool(review.date_order.of(was.get("staging") or {}))
+            again = again or bool(date_order.of(was.get("staging") or {}))
             event = _event("document_restored", now, d, why=WHY)
             if staging is not None and "record" in staging and staging.get("status") != "skipped":  # they never lost it
                 steps.event(root, profile, machine, event)
@@ -625,12 +625,12 @@ def put_back(root: Path, profile: str, doc_id: str, machine: str, now: str | Non
         steps.undo()
         raise
     if again:
-        review._dates_again(root, profile, None)
+        review_save._dates_again(root, profile, None)
     return counts
 
 
 def rescrub(data: dict, scrub: Callable[[dict], dict], text: Callable[[str], str], quoted: Callable[[dict], object]) -> bool:
-    """Mask a detail that was just listed in the files a paper came from too (`review.mask_and_rescrub`), since "Put it back"
+    """Mask a detail that was just listed in the files a paper came from too (`review_mask.mask_and_rescrub`), since "Put it back"
     writes them as they are. A checked one that held it waits on Review again then: no person has seen it so. `quoted` masks
     what else a staging file quotes from the page, its draft included."""
     changed = False
@@ -640,19 +640,19 @@ def rescrub(data: dict, scrub: Callable[[dict], dict], text: Callable[[str], str
         if verified is not None and (new := scrub(verified)) != verified:
             marks, files["verified"] = _marks(files), None
             staging = files["staging"] = {k: v for k, v in (staging or {}).items() if k not in ("review", "reopened", "verified_at", "unread_medicines", CAME)} | {
-                "doc_id": data.get("doc_id"), "profile": block["profile"], "status": "staged", "checks": review.unseen_checks(new), **marks,
-                "record": {k: v for k, v in new.items() if k not in review._META}}
+                "doc_id": data.get("doc_id"), "profile": block["profile"], "status": "staged", "checks": review_files.unseen_checks(new), **marks,
+                "record": {k: v for k, v in new.items() if k not in review_words._META}}
             quoted(staging)
             changed = True
         elif staging is not None and isinstance(staging.get("record"), dict):
             old = json.dumps(staging, sort_keys=True)
             quoted(staging)
-            was = review.record_hash(staging["record"])
+            was = review_files.record_hash(staging["record"])
             staging["record"] = scrub(staging["record"])
             draft = staging.get("review")
             if isinstance(draft, dict) and isinstance(draft.get("draft"), dict):
                 draft["draft"] = {k: text(v) if isinstance(v, str) else v for k, v in draft["draft"].items()}
                 if draft.get("record") == was:
-                    draft["record"] = review.record_hash(staging["record"])
+                    draft["record"] = review_files.record_hash(staging["record"])
             changed = changed or json.dumps(staging, sort_keys=True) != old
     return changed

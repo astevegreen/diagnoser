@@ -16,8 +16,11 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from diagnoser import (allergy_log, biometrics, date_order, differentials, events, followups, garmin, genome, genome_reports, home_readings, issues, measurements, normalize, older_imports, reconcile,
-                       regimen, regimen_propose, rowdrop, rowkey, rxnorm, set_ranges, skipped, trust, untraced, wearables)
+from diagnoser import (
+    allergy_log, biometrics, date_order, differentials, events, followups, garmin, genome, genome_reports,
+    home_readings, issues, measurements, normalize, older_imports, reconcile, regimen, regimen_propose, rowdrop,
+    rowkey, rxnorm, set_ranges, skipped, trust, untraced, wearables,
+)
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, is_marker, profile_of, root_owners

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from diagnoser import contract, extract, inventory, review, scrub, textdoc
+from diagnoser import contract, extract, inventory, review_pages, review_save, review_screen, scrub, textdoc
 from diagnoser.contract import TEXT_PROMPT_VERSION, TextExtraction, validate_text
 from diagnoser.errors import UserError
 from diagnoser.fixtures import ADDRESS, EMAIL, MRN, OWNER, PHONE
@@ -347,10 +347,10 @@ def test_a_table_still_waits_for_its_importer(fx):
 
 def test_a_staged_text_document_waits_for_its_review_screen(note):
     _run(note)
-    screen = review.screen(note.fx.data_root, "pa", note.doc_id)
+    screen = review_screen.screen(note.fx.data_root, "pa", note.doc_id)
     assert screen["page_images"] is False
     with pytest.raises(UserError, match="who wrote"):
-        review.verify(note.fx.data_root, "pa", note.doc_id, {"authored_by": ""}, "desktop")
+        review_save.verify(note.fx.data_root, "pa", note.doc_id, {"authored_by": ""}, "desktop")
     assert not (note.fx.data_root / "verified" / "pa" / f"{note.doc_id}.json").exists()
 
 
@@ -427,7 +427,7 @@ def test_crlf_and_decomposed_text_keep_the_inventorys_line_numbers(fx):
 
 def test_a_text_documents_page_image_is_refused(note):
     with pytest.raises(UserError, match="lines, not pages"):
-        review.page_png(note.fx.cfg, note.doc_id, 1)
+        review_pages.page_png(note.fx.cfg, note.doc_id, 1)
 
 
 @pytest.mark.parametrize("line", ["CRP < 0.5 mg/L (0.0-1.0)", "CRP <0.5 mg/L (0.0-1.0)"])

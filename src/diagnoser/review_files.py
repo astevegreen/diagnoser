@@ -1,6 +1,4 @@
-"""The files behind the review screen: a document's staging and verified file, which reading a page was drawn from, and who wrote it.
-
-Split from review.py, which re-exports these names."""
+"""The files behind the review screen: a document's staging and verified file, which reading a page was drawn from, and who wrote it."""
 
 from __future__ import annotations
 

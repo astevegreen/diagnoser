@@ -4,7 +4,10 @@ by the tests of ideas and symptoms (ideas.py). One further document is a FHIR bu
 import dataclasses
 import json
 
-from diagnoser import extract, fixtures, inventory, rebuild, review, sending, setup_waiting, transcribe
+from diagnoser import (
+    extract, fixtures, inventory, rebuild, review_files, review_save, review_screen, sending, setup_waiting,
+    transcribe,
+)
 from diagnoser.fixtures import fhir_bundle
 from diagnoser.inventory import sha256_file
 from diagnoser.pdflib import pymupdf
@@ -131,7 +134,7 @@ class Shelf:
         return doc_id
 
     def screen(self, doc_id: str) -> dict:
-        return review.screen(self.root, "pa", doc_id, cfg=self.fx.cfg)
+        return review_screen.screen(self.root, "pa", doc_id, cfg=self.fx.cfg)
 
     def verify(self, doc_id: str, **answers) -> dict:
         """Verify with the form as the page fills it in, plus `answers` (`cond_0_said="clinician"`). Returns the record."""
@@ -140,11 +143,11 @@ class Shelf:
         for group in model["others"]:
             for row in group["rows"]:
                 form |= {f"{group['prefix']}-{row['i']}-{f}": v for f, v in row["values"].items()}
-        review.verify(self.root, "pa", doc_id, form | {k.replace("_", "-", 2): v for k, v in answers.items()}, "desktop")
+        review_save.verify(self.root, "pa", doc_id, form | {k.replace("_", "-", 2): v for k, v in answers.items()}, "desktop")
         return self.verified(doc_id)
 
     def verified(self, doc_id: str) -> dict:
-        return json.loads(review.verified_path(self.root, "pa", doc_id).read_text(encoding="utf-8"))
+        return json.loads(review_files.verified_path(self.root, "pa", doc_id).read_text(encoding="utf-8"))
 
     def checks(self, doc_id: str) -> set[tuple[str, int, str]]:
         """What Review says beside each row, as (table, row, its words)."""

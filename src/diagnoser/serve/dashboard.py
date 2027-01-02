@@ -8,7 +8,7 @@ from collections import Counter
 from datetime import date, datetime
 from typing import Any
 
-from diagnoser import backup, followups, inventory, issues, medications, review, spotcheck, trends
+from diagnoser import backup, followups, inventory, issues, medications, review_queue, spotcheck, trends
 from diagnoser.config import MachineConfig
 from diagnoser.errors import UserError
 
@@ -209,7 +209,7 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
                 conn.close()
 
     try:
-        queue = review.queue(root, auto_read=bool(cfg.auto_read_digital_labs))
+        queue = review_queue.queue(root, auto_read=bool(cfg.auto_read_digital_labs))
     except (UserError, OSError):
         queue = []
     by_profile = dict(Counter(p for p, _ in queue))

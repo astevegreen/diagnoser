@@ -1,6 +1,4 @@
-"""What saves, reopens, dismisses and restores a paper on Review, and the earlier decisions a correction must not move.
-
-Split from review.py, which re-exports those that something uses."""
+"""What saves, reopens, dismisses and restores a paper on Review, and the earlier decisions a correction must not move."""
 
 from __future__ import annotations
 

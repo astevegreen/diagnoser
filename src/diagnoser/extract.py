@@ -1355,7 +1355,7 @@ def taken_out(root: Path, doc_id: str) -> str:
 
 def has_open_reading(root: Path, doc_id: str) -> bool:
     """A staged local note whose results were read (note_reading.py) and wait for the owner."""
-    from diagnoser.review import open_reading
+    from diagnoser.review_files import open_reading
 
     for path in (root / "staging").glob(f"*/{doc_id}.json"):
         try:

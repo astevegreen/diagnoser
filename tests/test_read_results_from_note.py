@@ -8,7 +8,10 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import cli, events, extract, fixtures, gates, inventory, note_reading, rebuild, review, rowdrop, rowkey, transcribe, whose_paper
+from diagnoser import (
+    cli, events, extract, fixtures, gates, inventory, note_reading, rebuild, review_files, review_form, review_mask,
+    review_queue, review_save, review_screen, review_words, rowdrop, rowkey, transcribe, whose_paper,
+)
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.inventory import sha256_file
 from diagnoser.serve.app import create_app
@@ -67,17 +70,17 @@ class Doc:
 
     @property
     def staging(self):
-        return json.loads(review.staging_path(self.fx.data_root, self.profile, self.id).read_text(encoding="utf-8"))
+        return json.loads(review_files.staging_path(self.fx.data_root, self.profile, self.id).read_text(encoding="utf-8"))
 
     @property
     def verified(self):
-        return json.loads(review.verified_path(self.fx.data_root, self.profile, self.id).read_text(encoding="utf-8"))
+        return json.loads(review_files.verified_path(self.fx.data_root, self.profile, self.id).read_text(encoding="utf-8"))
 
     def but_transcripts(self):
         return {k: v for k, v in self.staging.items() if k != "transcripts"}
 
     def verify(self, **form):
-        return review.verify(self.fx.data_root, self.profile, self.id, FORM | form, "desktop")
+        return review_save.verify(self.fx.data_root, self.profile, self.id, FORM | form, "desktop")
 
     def post(self, pages="1", **form):
         """The confirm screen's button, with the author and the mark the screen holds; a clinic's when it holds none."""
@@ -100,7 +103,7 @@ class Doc:
 
     def screen_form(self):
         """What the review screen's Verify sends: every field as shown."""
-        m = review.screen(self.fx.data_root, self.profile, self.id, cfg=self.fx.cfg)
+        m = review_screen.screen(self.fx.data_root, self.profile, self.id, cfg=self.fx.cfg)
         form = {"drawn_from": m["drawn_from"]} | {f: v for f, v in m["doc"].items() if v} | ({"reading": m["reading"]["at"]} if m["reading"] else {})
         for prefix, rows in [("lab", m["labs"])] + [(g["prefix"], g["rows"]) for g in m["others"]]:
             for row in rows:
@@ -142,7 +145,7 @@ def test_never_for_a_document_read_into_rows(fx, doc):
     fixtures.stage_review_demo(fx)
     rebuild.run_rebuild(fx.ctx, fx.cfg)
     digital = next(p.stem for p in (fx.data_root / "verified" / "pa").glob("*.json") if not p.name.startswith("._"))
-    staged = next(d for p, d in review.queue(fx.data_root) if p == "pa" and d != doc.id)
+    staged = next(d for p, d in review_queue.queue(fx.data_root) if p == "pa" and d != doc.id)
     for other in (digital, staged):
         assert note_reading.held(fx.data_root, "pa", other) is None
         assert f"/review/pa/{other}/results" not in doc.client.get("/trends?profile=pa").text + doc.client.get("/review").text
@@ -201,7 +204,7 @@ def test_a_verified_note_stays_in_force_until_verify_then_its_rows_reach_the_cac
     assert page.count("The app can miss an allergy. Compare the allergies with the paper yourself.") == 1
     assert "Gemini read the date as 15 Mar 2025" in page and "Gemini read the type as Lab report" in page
     assert f"{doc.url}/results/set-aside" in page and "Dismiss / Not a health record" not in page
-    model = review.screen(doc.fx.data_root, "pa", doc.id, cfg=doc.fx.cfg)
+    model = review_screen.screen(doc.fx.data_root, "pa", doc.id, cfg=doc.fx.cfg)
     assert model["doc"] == {"doc_type": "letter", "doc_date": "2025-03-14", "authored_by": "provider"}
     assert model["labs"][1]["checks"] and not model["labs"][0]["checks"]  # each check stays on its own row
     notes = next(g for g in model["others"] if g["table"] == "notes")["rows"]
@@ -232,8 +235,8 @@ def test_a_decision_on_the_notes_row_follows_it(doc, by_position):
     form = doc.screen_form()
     if by_position:
         with pytest.raises(UserError, match="by position"):
-            review.verify(root, "pa", doc.id, form | {"note-0-drop": "on"}, "desktop")
-    review.verify(root, "pa", doc.id, form | {"note-0-text": "Edited on the way."}, "desktop")
+            review_save.verify(root, "pa", doc.id, form | {"note-0-drop": "on"}, "desktop")
+    review_save.verify(root, "pa", doc.id, form | {"note-0-text": "Edited on the way."}, "desktop")
     assert rowdrop.dropped(root, "pa", doc.id) == {"notes": {0}}
     assert doc.cache("SELECT text FROM notes WHERE doc_id = ?", doc.id) == [("completely different words here",)]
     (event,) = [ev for _p, ev in events.read(root, (rowkey.REVISED,), "pa")]
@@ -243,7 +246,7 @@ def test_a_decision_on_the_notes_row_follows_it(doc, by_position):
 def test_dropping_the_carried_note_keeps_the_rows(doc):
     doc.verify()
     doc.read()
-    review.verify(doc.fx.data_root, "pa", doc.id, doc.screen_form() | {"note-0-drop": "on"}, "desktop")
+    review_save.verify(doc.fx.data_root, "pa", doc.id, doc.screen_form() | {"note-0-drop": "on"}, "desktop")
     assert [n["text"] for n in doc.verified["notes"]] == ["completely different words here"]
     assert len(doc.verified["lab_results"]) == 2
 
@@ -253,7 +256,7 @@ def test_setting_a_reading_aside_leaves_the_verified_note_and_reading_again_is_f
     note, before = doc.verified, doc.but_transcripts()
     doc.read()
     with pytest.raises(UserError, match="Set this reading aside"):
-        review.dismiss(doc.fx.data_root, "pa", doc.id, "desktop")
+        review_save.dismiss(doc.fx.data_root, "pa", doc.id, "desktop")
     page = doc.client.get("/review").text
     assert f'action="{doc.url}/results/set-aside"' in page and f'action="{doc.url}/dismiss"' not in page
     r = doc.set_aside()
@@ -269,21 +272,21 @@ def test_setting_a_reading_aside_leaves_the_verified_note_and_reading_again_is_f
 
 def test_a_note_verified_without_a_staging_file_is_read_too(doc):
     doc.verify()
-    review.staging_path(doc.fx.data_root, "pa", doc.id).unlink()  # as after a restore of verified/ alone
+    review_files.staging_path(doc.fx.data_root, "pa", doc.id).unlink()  # as after a restore of verified/ alone
     assert doc.read()["status"] == "completed"
-    assert doc.staging["status"] == review.REOPENED
+    assert doc.staging["status"] == review_words.REOPENED
     note_reading.set_aside(doc.fx.data_root, "pa", doc.id, "desktop")
     assert set(doc.staging) == {"transcripts"}
     doc.read()
-    review.verify(doc.fx.data_root, "pa", doc.id, doc.screen_form(), "desktop")
+    review_save.verify(doc.fx.data_root, "pa", doc.id, doc.screen_form(), "desktop")
     assert doc.verified["revision"] == 2
 
 
 def test_an_open_correction_keeps_its_draft(doc):
     root = doc.fx.data_root
     doc.verify()
-    review.reopen(root, "pa", doc.id, "desktop")
-    review.save_draft(root, "pa", doc.id, FORM | {"note-0-text": "Typed in the correction."})
+    review_save.reopen(root, "pa", doc.id, "desktop")
+    review_form.save_draft(root, "pa", doc.id, FORM | {"note-0-text": "Typed in the correction."})
     before = doc.but_transcripts()
     assert BUTTON in doc.client.get(doc.url).text
     doc.read()
@@ -291,7 +294,7 @@ def test_an_open_correction_keeps_its_draft(doc):
     assert doc.set_aside().headers["location"] == f"{doc.url}?msg=reading_set_aside"
     assert doc.but_transcripts() == before
     doc.read()
-    review.verify(root, "pa", doc.id, doc.screen_form(), "desktop")
+    review_save.verify(root, "pa", doc.id, doc.screen_form(), "desktop")
     assert doc.verified["notes"][0]["text"] == "Typed in the correction." and doc.verified["revision"] == 2
 
 
@@ -299,12 +302,12 @@ def test_an_open_correction_keeps_its_draft(doc):
 def test_a_staged_note_takes_the_readings_fields_and_verifies_as_revision_1(doc):
     before = doc.but_transcripts()
     assert "Nothing counts until you verify" in doc.read()["message"]
-    model = review.screen(doc.fx.data_root, "pa", doc.id, cfg=doc.fx.cfg)
+    model = review_screen.screen(doc.fx.data_root, "pa", doc.id, cfg=doc.fx.cfg)
     assert (model["doc"]["doc_type"], model["doc"]["doc_date"], model["reopened"]) == ("lab_report", "2025-03-15", None)
     note_reading.set_aside(doc.fx.data_root, "pa", doc.id, "desktop")
     assert doc.but_transcripts() == before
     doc.read()
-    ev = review.verify(doc.fx.data_root, "pa", doc.id, doc.screen_form() | {"authored_by": "provider"}, "desktop")
+    ev = review_save.verify(doc.fx.data_root, "pa", doc.id, doc.screen_form() | {"authored_by": "provider"}, "desktop")
     assert ev["kind"] == "document_verified" and doc.verified["revision"] == 1
     assert doc.cache("SELECT COUNT(*) FROM lab_results WHERE doc_id = ?", doc.id) == [(2,)]
 
@@ -312,9 +315,9 @@ def test_a_staged_note_takes_the_readings_fields_and_verifies_as_revision_1(doc)
 def test_a_draft_saved_while_gemini_reads_is_the_one_kept(doc):
     root = doc.fx.data_root
     draft = {"doc_type": "other", "doc_date": "", "authored_by": "self", "note-0-text": "Typed first."}
-    review.save_draft(root, "pa", doc.id, draft)
+    review_form.save_draft(root, "pa", doc.id, draft)
     record = doc.staging["record"]
-    doc.fake.during = lambda: review.save_draft(root, "pa", doc.id, draft | {"note-0-text": "Typed meanwhile."})
+    doc.fake.during = lambda: review_form.save_draft(root, "pa", doc.id, draft | {"note-0-text": "Typed meanwhile."})
     doc.read()
     form = doc.screen_form()
     assert form["note-0-text"] == "Typed meanwhile." and form["authored_by"] == "self"
@@ -324,12 +327,12 @@ def test_a_draft_saved_while_gemini_reads_is_the_one_kept(doc):
 
 
 def test_a_dismissed_note_is_refused_until_restored(doc):
-    review.dismiss(doc.fx.data_root, "pa", doc.id, "desktop")
+    review_save.dismiss(doc.fx.data_root, "pa", doc.id, "desktop")
     before = doc.staging
     r = doc.post()
     assert r.status_code == 422 and "restore it on Review first" in r.text
     assert doc.staging == before and doc.fake.calls == []
-    review.restore(doc.fx.data_root, "pa", doc.id, "desktop")
+    review_save.restore(doc.fx.data_root, "pa", doc.id, "desktop")
     assert doc.read()["status"] == "completed"
 
 
@@ -430,7 +433,7 @@ def test_a_page_opened_before_the_reading_cant_verify_its_rows(doc, correction):
     root = doc.fx.data_root
     if correction:
         doc.verify()
-        review.reopen(root, "pa", doc.id, "desktop")
+        review_save.reopen(root, "pa", doc.id, "desktop")
     old_page = doc.screen_form() | {"authored_by": "provider", "note-0-text": "Typed on the old page.", "action": "verify"}
     doc.read()
     r = doc.client.post(doc.url, data=old_page, headers=POST)
@@ -439,16 +442,16 @@ def test_a_page_opened_before_the_reading_cant_verify_its_rows(doc, correction):
     if correction:
         assert doc.verified["revision"] == 1
     else:
-        assert not review.verified_path(root, "pa", doc.id).exists()
+        assert not review_files.verified_path(root, "pa", doc.id).exists()
     # The document opened again carries the reading, so Verify works from there; the other way round is refused too.
-    at = review.screen(root, "pa", doc.id, cfg=doc.fx.cfg)["reading"]["at"]
+    at = review_screen.screen(root, "pa", doc.id, cfg=doc.fx.cfg)["reading"]["at"]
     assert f'name="reading" value="{at}"' in doc.client.get(doc.url).text
     shown = doc.screen_form()
     note_reading.set_aside(root, "pa", doc.id, "desktop")
     with pytest.raises(UserError, match="changed since you opened this page"):
-        review.verify(root, "pa", doc.id, shown, "desktop")
+        review_save.verify(root, "pa", doc.id, shown, "desktop")
     with pytest.raises(UserError, match="changed after this page"):  # the reading's own mark still says so by itself
-        review.verify(root, "pa", doc.id, {k: v for k, v in shown.items() if k != "drawn_from"}, "desktop")
+        review_save.verify(root, "pa", doc.id, {k: v for k, v in shown.items() if k != "drawn_from"}, "desktop")
 
 
 @pytest.mark.parametrize("then", ["draft", "verify"])
@@ -460,7 +463,7 @@ def test_a_save_between_the_check_and_the_write_isnt_overwritten(doc, monkeypatc
         if then == "verify":
             doc.verify()
         else:
-            review.save_draft(doc.fx.data_root, "pa", doc.id, FORM | {"note-0-text": "Typed just now."})
+            review_form.save_draft(doc.fx.data_root, "pa", doc.id, FORM | {"note-0-text": "Typed just now."})
         return out
 
     monkeypatch.setattr(note_reading, "_combined", slow)
@@ -483,24 +486,24 @@ def test_masking_a_word_reaches_the_note_kept_under_the_reading(doc):
     root = doc.fx.data_root
     doc.verify(**{"note-0-text": "Seen by Zorblatt Quimby."})
     doc.read()
-    review.mask_and_rescrub(root, "pa", "Zorblatt Quimby", "names", "desktop")
+    review_mask.mask_and_rescrub(root, "pa", "Zorblatt Quimby", "names", "desktop")
     under = {k: v for k, v in doc.staging["reading"]["before"].items() if k != "revisions"}  # an earlier revision is kept as it was
     assert under["record"]["notes"] and "Zorblatt" not in json.dumps([doc.staging["record"], under])
-    review.verify(root, "pa", doc.id, doc.screen_form(), "desktop")
+    review_save.verify(root, "pa", doc.id, doc.screen_form(), "desktop")
     assert doc.verified["revision"] == 3 and "Zorblatt" not in json.dumps(doc.verified)
 
 
 def test_masking_under_a_reading_keeps_the_earlier_revision_after_set_aside(doc):
     doc.verify(**{"note-0-text": "Seen by Zorblatt Quimby."})
     doc.read()
-    review.mask_and_rescrub(doc.fx.data_root, "pa", "Zorblatt Quimby", "names", "desktop")
+    review_mask.mask_and_rescrub(doc.fx.data_root, "pa", "Zorblatt Quimby", "names", "desktop")
     note_reading.set_aside(doc.fx.data_root, "pa", doc.id, "desktop")
     assert [r["revision"] for r in doc.staging["revisions"]] == [1] and doc.verified["revision"] == 2
 
 
 def test_a_note_masked_before_the_reading_still_reads(doc):
     doc.verify(**{"note-0-text": "Seen by Zorblatt Quimby."})
-    review.mask_and_rescrub(doc.fx.data_root, "pa", "Zorblatt Quimby", "names", "desktop")
+    review_mask.mask_and_rescrub(doc.fx.data_root, "pa", "Zorblatt Quimby", "names", "desktop")
     assert doc.read()["status"] == "completed"  # the older revision kept in the staging file doesn't block it
 
 
@@ -523,7 +526,7 @@ def test_the_two_profiles_stay_apart(fx, monkeypatch):
     wrong = b.client.post(f"/review/pa/{b.id}/results", data={"confirm_pages": "1", "author": "provider"}, headers=POST)
     assert wrong.status_code == 422 and b.fake.calls == []
     b.read()
-    review.verify(fx.data_root, "pb", b.id, b.screen_form(), "desktop")
+    review_save.verify(fx.data_root, "pb", b.id, b.screen_form(), "desktop")
     assert note_reading.held(fx.data_root, "pa", a.id).status == "verified" and a.verified["revision"] == 1
     rows = b.cache("SELECT DISTINCT p.token FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p ON p.profile_id = d.profile_id "
                    "WHERE d.doc_id IN (?, ?)", a.id, b.id)
@@ -545,7 +548,7 @@ def test_the_demo_holds_a_note_to_read(tmp_path, bitlocker):
 
 # ---- a note that may be somebody else's ---------------------------------------------------------------------------
 def _doubted(doc):
-    path = review.staging_path(doc.fx.data_root, "pa", doc.id)
+    path = review_files.staging_path(doc.fx.data_root, "pa", doc.id)
     path.write_text(json.dumps(doc.staging | {whose_paper.FIELD: {"why": [whose_paper.OTHER_NAME], "like": ["pb"], "key": "ghij"}}), encoding="utf-8")
 
 

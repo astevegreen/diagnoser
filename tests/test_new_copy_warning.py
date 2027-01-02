@@ -8,7 +8,7 @@ import json
 from conftest import confirm_settings
 from test_extract import _doc_id, _fake, _unverify, efx, no_network  # noqa: F401  (fixtures)
 
-from diagnoser import cli, extract, inventory, review
+from diagnoser import cli, extract, inventory, review_files, review_queue
 from diagnoser.fixtures import INVENTORY_CASES
 from diagnoser.inventory import scan, write
 
@@ -21,7 +21,7 @@ def _scan(fx):
 
 def _read(fx, profile: str, doc_id: str, *, verified: bool = True) -> None:
     """Mark a document as read: a verified file, or a staging file holding a record."""
-    path = (review.verified_path if verified else review.staging_path)(fx.data_root, profile, doc_id)
+    path = (review_files.verified_path if verified else review_files.staging_path)(fx.data_root, profile, doc_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"doc_id": doc_id, "record": {"doc_id": doc_id}}), encoding="utf-8")
 
@@ -104,9 +104,9 @@ def test_the_review_queue_says_which_document_it_looks_like(fx):
     new = _only_new(_scan(fx), old)
     _read(fx, "pa", new.doc_id, verified=False)
     rec = {"source_kind": "scan", "doc_type": "referral", "doc_date": "2026-01-02", "pages": 1}
-    path = review.staging_path(fx.data_root, "pa", new.doc_id)
+    path = review_files.staging_path(fx.data_root, "pa", new.doc_id)
     path.write_text(json.dumps({"doc_id": new.doc_id, "profile": "pa", "status": "staged", "record": rec, "checks": []}), encoding="utf-8")
-    (item,) = [i for i in review.queue_items(fx.data_root) if i["doc_id"] == new.doc_id]
+    (item,) = [i for i in review_queue.queue_items(fx.data_root) if i["doc_id"] == new.doc_id]
     assert item["possible_duplicate"] is True and item["new_copy_of"] == old
 
 

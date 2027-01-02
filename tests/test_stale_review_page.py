@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from diagnoser import review, review_files, review_form, review_mask, review_save
+from diagnoser import paths, review_files, review_form, review_mask, review_save
 from diagnoser.errors import UserError
 from test_date_order import reports  # noqa: F401  (a fixture)
 from test_trust_consumers import POST, _client
@@ -54,7 +54,7 @@ class Tab:
 def doc(reports):  # noqa: F811
     """A staged report of three rows, read before its first row's name was put on the privacy list."""
     reports.doc = reports.add("03/14/2025")
-    path = review.staging_path(reports.root, "pa", reports.doc)
+    path = review_files.staging_path(reports.root, "pa", reports.doc)
     staging = reports.staged(reports.doc)
     staging["record"]["lab_results"].insert(0, staging["record"]["lab_results"][0] | {"analyte_raw": "Zebulon", "value_raw": "7", "value_num": 7.0})
     path.write_text(json.dumps(staging), encoding="utf-8")
@@ -65,7 +65,7 @@ def _correcting(doc) -> None:
     """Verify the report and open it for a correction."""
     tab = Tab(doc, doc.doc)
     assert tab.press("verify").status_code == 303
-    review.reopen(doc.root, "pa", doc.doc, "desktop")
+    review_save.reopen(doc.root, "pa", doc.doc, "desktop")
 
 
 def _files(r) -> dict:
@@ -81,7 +81,7 @@ def test_a_page_left_open_while_a_row_is_masked_away_is_refused(doc, action):
     _correcting(doc)
     old = Tab(doc, doc.doc)
     assert old.form["lab-1-value_raw"] == "91"
-    review.mask_and_rescrub(doc.root, "pa", "Zebulon", "names", "desktop")
+    review_mask.mask_and_rescrub(doc.root, "pa", "Zebulon", "names", "desktop")
     assert [r["analyte_raw"] for r in doc.staged(doc.doc)["record"]["lab_results"]] == ["Glucose", "Sodium"]
     before = _files(doc)
     got = old.press(action, **{"lab-1-value_raw": "92.5"})
@@ -96,7 +96,7 @@ def test_verifying_from_an_old_page_puts_no_value_on_another_row(doc):
     _correcting(doc)
     old, other = Tab(doc, doc.doc), Tab(doc, doc.doc)
     assert other.press("verify", **{"lab-0-drop": "on"}).status_code == 303
-    review.reopen(doc.root, "pa", doc.doc, "desktop")
+    review_save.reopen(doc.root, "pa", doc.doc, "desktop")
     got = old.press("verify")
     now = doc.verified(doc.doc)["lab_results"]
     assert [(r["analyte_raw"], r["value_raw"]) for r in now] == [("Glucose", "91"), ("Sodium", "140")]
@@ -107,7 +107,7 @@ def test_a_document_read_again_since_is_refused(doc):
     old = Tab(doc, doc.doc)
     staging = doc.staged(doc.doc)
     staging["record"]["lab_results"].pop(0)
-    review.staging_path(doc.root, "pa", doc.doc).write_text(json.dumps(staging), encoding="utf-8")
+    review_files.staging_path(doc.root, "pa", doc.doc).write_text(json.dumps(staging), encoding="utf-8")
     assert old.press("draft").status_code == 409 and "review" not in doc.staged(doc.doc)
 
 
@@ -126,7 +126,7 @@ def test_a_form_that_says_no_record_is_refused(doc):
 
 def test_a_refused_page_stays_refused_and_keeps_what_was_typed(doc):
     old = Tab(doc, doc.doc)
-    review.mask_and_rescrub(doc.root, "pa", "Zebulon", "names", "desktop")
+    review_mask.mask_and_rescrub(doc.root, "pa", "Zebulon", "names", "desktop")
     first = old.press("draft", **{"lab-1-value_raw": "92.5", "lab-new0-analyte_raw": "Iron", "doc_date": "2025-03-15"})
     form = _fields(first.text)
     assert (form["lab-1-value_raw"], form["doc_date"], form["drawn_from"]) == ("92.5", "2025-03-15", old.form["drawn_from"])
@@ -135,7 +135,7 @@ def test_a_refused_page_stays_refused_and_keeps_what_was_typed(doc):
 
 def test_masking_from_an_old_page_is_refused_and_keeps_the_text(doc):
     old = Tab(doc, doc.doc)
-    review.mask_and_rescrub(doc.root, "pa", "Zebulon", "names", "desktop")
+    review_mask.mask_and_rescrub(doc.root, "pa", "Zebulon", "names", "desktop")
     before = _files(doc)
     got = old.client.post(f"{old.url}/mask", data={"term": "Quorvane", "field": "addresses", "drawn_from": old.form["drawn_from"]}, headers=POST)
     assert got.status_code == 409 and _files(doc) == before
@@ -156,7 +156,7 @@ def test_ordinary_use_is_never_refused(doc):
     assert failed.status_code == 422
     tab.form = _fields(failed.text) | {"doc_date": "2025-03-14"}  # corrected on the page that said what was wrong
     assert tab.press("verify", **{"over-lab-1": "typed:92"}).status_code == 303
-    review.reopen(doc.root, "pa", doc.doc, "desktop")
+    review_save.reopen(doc.root, "pa", doc.doc, "desktop")
     tab.open()
     assert tab.press("draft", **{"lab-2-value_raw": "141"}).status_code == 303
     assert tab.press("verify", **{"over-lab-2": "typed:141"}).status_code == 303
@@ -175,7 +175,7 @@ def test_a_document_opened_from_its_verified_file_alone_can_be_saved(reports):  
     reports.verify(reports.add("2025-03-01"))
     doc = reports.add("03/14/2025")
     assert reports.verified(doc)["reading"]
-    review.staging_path(reports.root, "pa", doc).unlink()
+    review_files.staging_path(reports.root, "pa", doc).unlink()
     tab = Tab(reports, doc)
     assert tab.press("draft").status_code == 303 and tab.press("draft").status_code == 303 and tab.press("verify").status_code == 303
 
@@ -209,8 +209,8 @@ def test_a_file_that_cant_be_read_for_a_moment_lets_no_old_page_through(doc, mon
     _correcting(doc)
     old, other = Tab(doc, doc.doc), Tab(doc, doc.doc)
     assert other.press("verify", **{"lab-0-drop": "on"}).status_code == 303
-    review.reopen(doc.root, "pa", doc.doc, "desktop")
-    before, real, reads = [doc.verified(doc.doc), doc.staged(doc.doc)], review.load, []
+    review_save.reopen(doc.root, "pa", doc.doc, "desktop")
+    before, real, reads = [doc.verified(doc.doc), doc.staged(doc.doc)], review_files.load, []
 
     def held(*a):
         reads.append(a)
@@ -230,7 +230,7 @@ def test_a_file_that_cant_be_read_for_a_moment_lets_no_old_page_through(doc, mon
 
 @pytest.mark.parametrize("action", ["draft", "verify"])
 def test_a_save_that_failed_on_a_locked_file_works_when_tried_again(doc, monkeypatch, action):
-    tab, real = Tab(doc, doc.doc), review.atomic_write_text
+    tab, real = Tab(doc, doc.doc), paths.atomic_write_text
 
     def locked(*a):
         raise PermissionError(13, "locked")

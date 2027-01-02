@@ -119,8 +119,10 @@ from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 
-from diagnoser import (allergy_log, biometrics, differentials, events, genome_reports, history_form, home_readings, issues, labels, medications, older_imports, regimen, rowdrop,
-                       rowkey, safety_rules, set_ranges, signals, trust, versioning)
+from diagnoser import (
+    allergy_log, biometrics, differentials, events, genome_reports, history_form, home_readings, issues, labels,
+    medications, older_imports, regimen, rowdrop, rowkey, safety_rules, set_ranges, signals, trust, versioning,
+)
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.measurements import VITAL

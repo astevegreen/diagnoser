@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import (
-    backup, events, followups, issues, medications, rebuild, reconcile, regimen, review, review_queue, safety_drafts,
+    backup, events, followups, issues, medications, rebuild, reconcile, regimen, review_queue, safety_drafts,
     safety_rules, setup_checklist, setup_waiting, spotcheck, trends,
 )
 from diagnoser.fixtures import demo_fixtures
@@ -161,14 +161,12 @@ def _fail(*_a, **_k):
     (loose_ends, "_database", "Database: it couldn't be checked"),
     (medications, "page_model", "Medication list: it couldn't be read"),
     (followups, "closed_in_files", "Follow-ups: it couldn't be read"),
-    (review, "queue", "Review: open the page to see why"),
+    (review_queue, "queue", "Review: open the page to see why"),
     (spotcheck, "page_model", "Spot-check: open the page to see why"),
 ])
 def test_each_source_that_fails_on_its_own_is_named(clean, monkeypatch, target, name, line):
     """The block alone: some of these would also stop the older cards below it."""
     monkeypatch.setattr(target, name, _fail)
-    if target is review:  # the count beside it reads the queue in its own module
-        monkeypatch.setattr(review_queue, name, _fail)
     block = _build(clean)
     assert line in block.unchecked
     assert not block.clear and not block.tasks
@@ -176,7 +174,7 @@ def test_each_source_that_fails_on_its_own_is_named(clean, monkeypatch, target, 
 
 @pytest.mark.parametrize("target, line", [
     ("diagnoser.followups.closed_in_files", "Follow-ups: it couldn't be read"),
-    ("diagnoser.review.queue", "Review: "),
+    ("diagnoser.review_queue.queue", "Review: "),
 ])
 def test_a_file_held_by_drive_leaves_home_open_and_named(clean, monkeypatch, target, line):
     """The older cards read these as well; they must not take the page down before the block can say so."""
@@ -184,8 +182,6 @@ def test_a_file_held_by_drive_leaves_home_open_and_named(clean, monkeypatch, tar
         raise PermissionError("held")
 
     monkeypatch.setattr(target, held)
-    if target == "diagnoser.review.queue":  # the count beside it reads the queue in its own module
-        monkeypatch.setattr(review_queue, "queue", held)
     text = _block(clean)
     assert line in text.split("Couldn't check:", 1)[1]
     assert not text.startswith("Nothing waiting to be done today")

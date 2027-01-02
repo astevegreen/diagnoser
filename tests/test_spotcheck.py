@@ -8,7 +8,7 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, fhir, review, rowdrop, rowkey, spotcheck
+from diagnoser import events, fhir, review_files, review_save, rowdrop_page, rowkey, spotcheck
 from diagnoser.dates import day_words
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER
@@ -35,7 +35,7 @@ def _one(fx):
 
 
 def _path(fx, doc):
-    return review.verified_path(fx.data_root, doc["profile"], doc["doc_id"])
+    return review_files.verified_path(fx.data_root, doc["profile"], doc["doc_id"])
 
 
 def _many_labs(fx, n):
@@ -94,7 +94,7 @@ def test_a_dropped_row_leaves_the_sample_and_the_old_page_is_refused(sfx):
     _many_labs(sfx, 40)
     doc = _one(sfx)
     row = next(t for t in doc["tables"] if t["heading"] == "Lab results")["rows"][0]
-    rowdrop.act(sfx.data_root, doc["profile"], doc["doc_id"], {"action": "drop", "table": "lab_results", "row": str(row["i"])}, "desktop")
+    rowdrop_page.act(sfx.data_root, doc["profile"], doc["doc_id"], {"action": "drop", "table": "lab_results", "row": str(row["i"])}, "desktop")
     with pytest.raises(UserError, match="changed since the page was shown"):
         _confirm(sfx, doc)
     labs = next(t for t in _one(sfx)["tables"] if t["heading"] == "Lab results")
@@ -105,10 +105,10 @@ def test_a_dropped_row_leaves_the_sample_and_the_old_page_is_refused(sfx):
 def test_a_correction_blocks_the_check_and_its_new_version_waits_again(sfx):
     doc = _one(sfx)
     _confirm(sfx, doc)
-    review.reopen(sfx.data_root, doc["profile"], doc["doc_id"], "desktop", now="2026-12-03T11:00:00Z")
+    review_save.reopen(sfx.data_root, doc["profile"], doc["doc_id"], "desktop", now="2026-12-03T11:00:00Z")
     with pytest.raises(UserError, match="open for a correction"):
         _confirm(sfx, doc)
-    review.verify(sfx.data_root, doc["profile"], doc["doc_id"], {"lab-0-value_raw": "5.1"}, "desktop", now="2026-12-03T12:00:00Z")
+    review_save.verify(sfx.data_root, doc["profile"], doc["doc_id"], {"lab-0-value_raw": "5.1"}, "desktop", now="2026-12-03T12:00:00Z")
     again = _one(sfx)
     assert again["version"] != doc["version"] and rowkey.revision(json.loads(_path(sfx, doc).read_text(encoding="utf-8"))) == 2
     assert _confirm(sfx, again) == "spot_checked"
@@ -137,7 +137,7 @@ def test_the_page_shows_the_sample_and_saves_the_check(sfx):
 
 def test_the_page_links_to_an_open_correction_and_offers_no_confirm(sfx):
     doc = _one(sfx)
-    review.reopen(sfx.data_root, doc["profile"], doc["doc_id"], "desktop", now="2026-12-03T11:00:00Z")
+    review_save.reopen(sfx.data_root, doc["profile"], doc["doc_id"], "desktop", now="2026-12-03T11:00:00Z")
     html = _client(sfx).get("/spot-check").text
     assert "open for a correction" in html and f'href="/review/{doc["profile"]}/{doc["doc_id"]}"' in html
     assert "These rows match" not in html

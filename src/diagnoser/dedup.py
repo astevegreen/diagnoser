@@ -34,7 +34,7 @@ from pathlib import Path
 from diagnoser import rowkey, trust
 from diagnoser.errors import UserError
 from diagnoser.normalize import _overrides
-from diagnoser.review import append_event
+from diagnoser.events import append as append_event
 
 DECISIONS = ("separate", "same")
 

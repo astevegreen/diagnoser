@@ -10,7 +10,10 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import differential_record, events, evidence, issue_timeline, issues, query, review, rowdrop, rowkey, symptom_links, untraced
+from diagnoser import (
+    differential_record, events, evidence, issue_timeline, issues, query, review_files, review_save, rowdrop_page,
+    rowkey, symptom_links, untraced,
+)
 from diagnoser.errors import UserError
 from diagnoser.fixtures import SSN
 from diagnoser.rebuild import run_rebuild
@@ -236,7 +239,7 @@ def test_another_persons_symptom_or_issue_is_refused(shelf, journal):
 
 def test_a_dropped_symptom_offers_nothing_and_is_refused(shelf, journal):
     form = _form(_rows(shelf, journal), "Start the issue")
-    rowdrop.act(shelf.root, "pa", journal, {"action": "drop", "table": "symptoms", "row": "0"}, "desktop")
+    rowdrop_page.act(shelf.root, "pa", journal, {"action": "drop", "table": "symptoms", "row": "0"}, "desktop")
     assert "Start an issue from this" not in _rows(shelf, journal)
     r = _post(shelf, form)
     assert r.status_code == 422 and "row is dropped" in r.text
@@ -297,7 +300,7 @@ def test_a_symptom_that_isnt_in_the_issue_cant_be_taken_out(shelf, journal):
 def test_a_symptom_is_taken_out_after_a_correction_and_every_link_to_it_goes(shelf, journal):
     one = _issue(shelf)
     _attach(shelf, journal, one)
-    review.reopen(shelf.root, "pa", journal, "desktop")
+    review_save.reopen(shelf.root, "pa", journal, "desktop")
     shelf.verify(journal, cond_0_said="clinician", symp_0_title="tingling in the feet and toes")
     # Another machine added the corrected row to the same issue.
     events.append(shelf.root, "pa", "laptop", events.new(issues.SYMPTOM_ATTACHED, issue_id=one, doc_id=journal,
@@ -312,7 +315,7 @@ def test_a_symptom_is_taken_out_after_a_correction_and_every_link_to_it_goes(she
 def test_a_symptom_taken_out_isnt_counted_lost_when_a_correction_isnt_here(shelf, journal):
     _start(shelf, journal)
     _detach(shelf, journal, "tingling in both feet")
-    path = review.verified_path(shelf.root, "pa", journal)
+    path = review_files.verified_path(shelf.root, "pa", journal)
     rec = shelf.verified(journal)
     rec["symptoms"][0]["title"], rec["revision"] = "tingling toes", 2  # another machine's correction, its event not synced
     path.write_text(json.dumps(rec), encoding="utf-8")
@@ -340,7 +343,7 @@ def test_taking_a_symptom_out_is_the_pages_alone():
 
 def test_the_link_follows_its_row_through_a_correction(shelf, journal):
     _start(shelf, journal)
-    review.reopen(shelf.root, "pa", journal, "desktop")
+    review_save.reopen(shelf.root, "pa", journal, "desktop")
     shelf.verify(journal, cond_0_said="clinician", symp_0_title="tingling in the feet and toes")
     assert "Start an issue from this" not in _rows(shelf, journal)
     counts = run_rebuild(shelf.fx.ctx, shelf.fx.cfg)[0]
@@ -352,7 +355,7 @@ def test_the_link_follows_its_row_through_a_correction(shelf, journal):
 
 def test_a_link_whose_correction_isnt_here_is_counted_and_the_symptom_is_offered_again(shelf, journal):
     _start(shelf, journal)
-    path = review.verified_path(shelf.root, "pa", journal)
+    path = review_files.verified_path(shelf.root, "pa", journal)
     rec = shelf.verified(journal)
     rec["symptoms"][0]["title"], rec["revision"] = "tingling toes", 2  # another machine's correction, its event not synced
     path.write_text(json.dumps(rec), encoding="utf-8")
@@ -366,7 +369,7 @@ def test_a_link_whose_correction_isnt_here_is_counted_and_the_symptom_is_offered
 def test_a_dropped_row_leaves_the_issue_and_a_restore_brings_it_back(shelf, journal):
     _start(shelf, journal)
     for action, n in (("drop", 0), ("restore", 1)):
-        rowdrop.act(shelf.root, "pa", journal, {"action": action, "table": "symptoms", "row": "0"}, "desktop")
+        rowdrop_page.act(shelf.root, "pa", journal, {"action": action, "table": "symptoms", "row": "0"}, "desktop")
         counts = run_rebuild(shelf.fx.ctx, shelf.fx.cfg)[0]
         assert (counts["issue_symptoms"], counts["decisions_untraced"], counts["issues"]) == (n, 0, 1)
         assert len(symptom_links.by_issue(shelf.root, "pa", _book(shelf))) == n

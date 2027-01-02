@@ -13,7 +13,10 @@ import time
 import pytest
 from starlette.testclient import TestClient
 
-from diagnoser import extract, inventory, left_out, medicine_lines, reading_testset, review, trust
+from diagnoser import (
+    extract, inventory, left_out, medicine_lines, reading_testset, review_files, review_form, review_mask,
+    review_save, review_screen, review_words, trust,
+)
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
 from diagnoser.inventory import sha256_file
@@ -169,7 +172,7 @@ def test_a_range_read_otherwise_than_its_line_prints_it(printed, read, warned):
     words = _page(f"Creatinine 0.88 mg/dL {printed}", "Sodium 140 mmol/L 136-145")
     checks = left_out.check_ranges("lab_results", [_lab("Creatinine", "0.88", "mg/dL", read)], words)
     assert [(c.index, c.kind) for c in checks] == ([(0, left_out.RANGE_DIFFERS)] if warned else [])
-    assert left_out.RANGE_DIFFERS in review.CHECK_LABELS
+    assert left_out.RANGE_DIFFERS in review_words.CHECK_LABELS
 
 
 @pytest.mark.parametrize("line", ["Vitamin B 12 450 pg/mL", "Factor 8 120 %", "Apolipoprotein B 100 90 mg/dL", "Vitamin B 12 >2000 pg/mL",
@@ -257,18 +260,18 @@ class Report:
         return self.staged()
 
     def staged(self):
-        return json.loads(review.staging_path(self.root, "pa", self.doc).read_text(encoding="utf-8"))
+        return json.loads(review_files.staging_path(self.root, "pa", self.doc).read_text(encoding="utf-8"))
 
     def verified(self):
-        path = review.verified_path(self.root, "pa", self.doc)
+        path = review_files.verified_path(self.root, "pa", self.doc)
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
     def screen(self):
-        return review.screen(self.root, "pa", self.doc, cfg=self.fx.cfg)
+        return review_screen.screen(self.root, "pa", self.doc, cfg=self.fx.cfg)
 
     def form(self, **typed):
         m = self.screen()
-        form = {"drawn_from": m["drawn_from"], "authored_by": "provider"} | {f: m["doc"][f] for f in review.DOC_FIELDS}
+        form = {"drawn_from": m["drawn_from"], "authored_by": "provider"} | {f: m["doc"][f] for f in review_words.DOC_FIELDS}
         form |= {f"lab-{lab['i']}-{f}": v for lab in m["labs"] for f, v in lab["values"].items()}
         form |= {f"labadd-{n}-{f}": v for n, row in enumerate(m["lab_adds"]["rows"]) for f, v in row.items()}
         return form | typed
@@ -307,7 +310,7 @@ def test_review_quotes_the_line_and_its_button_fills_a_row_in(report):
     assert report.post(**report.form(action="verify", **{"over-lab-0": "typed:92"})).status_code == 303  # 91 is what the page prints
     rec = report.verified()
     assert [r["analyte_raw"] for r in rec["lab_results"]] == [r[0] for r in ROWS] and "unread_lines" not in rec
-    review.reopen(report.root, "pa", report.doc, "desktop")
+    review_save.reopen(report.root, "pa", report.doc, "desktop")
     assert report.screen()["unread_lines"] == []  # the person who verified it had seen them
 
 
@@ -328,7 +331,7 @@ def test_a_button_from_an_older_list_adds_nothing_and_keeps_what_was_typed(repor
 def test_a_vital_sign_is_added_as_a_measurement(report):
     report.read(printed=[*ROWS[:2], ("Pulse", "64", "bpm", "")])
     key = report.screen()["unread_lines"][0]["key"]
-    assert review.add_line(report.root, "pa", report.doc, report.form(), key) == "measurements"
+    assert review_form.add_line(report.root, "pa", report.doc, report.form(), key) == "measurements"
     row = report.screen()["adds"]["rows"][0]
     assert (row["kind"], row["name"], row["value_raw"], row["unit_raw"]) == ("vital_sign", "Pulse", "64", "bpm")
 
@@ -444,17 +447,17 @@ def test_a_text_listed_later_hides_the_pieces_of_it(report, printed, term, field
     """In the lines kept and in the row the button filled in, which keeps its page so that Verify asks for it."""
     report.read(printed=[*ROWS[:2], printed, ("Ferritin", "48", "ng/mL")])
     while key := next((u["key"] for u in report.screen()["unread_lines"] if not u["added"]), None):
-        review.add_line(report.root, "pa", report.doc, report.form(**_adds(report)), key)
+        review_form.add_line(report.root, "pa", report.doc, report.form(**_adds(report)), key)
     before = json.dumps(report.staged())
     assert piece in before
-    review.mask_and_rescrub(report.root, "pa", term, field, "desktop")
+    review_mask.mask_and_rescrub(report.root, "pa", term, field, "desktop")
     staged = report.staged()
     assert piece not in json.dumps(staged) and {"page": 1} in staged["unread_lines"]
     assert [u["line"] for u in staged["unread_lines"] if u.get("line")] == ["Ferritin 48 ng/mL"]
     added = [k for k, v in staged["review"]["draft"].items() if v == "Ferritin"]
     assert added and piece not in report.client().get(f"/review/pa/{report.doc}").text
     with pytest.raises(UserError, match="has no (value|measure|test name|test)"):
-        review.verify(report.root, "pa", report.doc, report.form(**_adds(report)), "desktop")
+        review_save.verify(report.root, "pa", report.doc, report.form(**_adds(report)), "desktop")
 
 
 @pytest.mark.parametrize(("line", "term", "hidden"), [
@@ -480,8 +483,8 @@ HAND = {"labadd-0-at": "1", "labadd-0-analyte_raw": "Ferritin", "labadd-0-value_
 def test_masking_a_text_leaves_a_row_typed_by_hand_alone(report, term, hidden):
     """Even one with the name or the value of a line that is hidden now, or with a number that the text holds too."""
     report.read(printed=[*ROWS[:2], ("5512 Thistlebury Mews", "Weight 70 kg"), ("Ferritin", "480", "ng/mL", "30-400", "High")])
-    review.save_draft(report.root, "pa", report.doc, report.form(**HAND))
-    res = review.mask_and_rescrub(report.root, "pa", term, "addresses", "desktop")
+    review_form.save_draft(report.root, "pa", report.doc, report.form(**HAND))
+    res = review_mask.mask_and_rescrub(report.root, "pa", term, "addresses", "desktop")
     staged = report.staged()
     assert hidden not in json.dumps(staged["unread_lines"]) and res["emptied"] == []
     assert {k: v for k, v in staged["review"]["draft"].items() if k in HAND} == HAND
@@ -491,7 +494,7 @@ def test_masking_a_text_leaves_a_row_typed_by_hand_alone(report, term, hidden):
 def test_a_filled_in_row_loses_only_the_boxes_that_may_hold_the_text_and_the_person_is_told(report, edit):
     """Whatever was changed in the row since the button filled it in."""
     report.read(printed=[*ROWS[:2], ("5512 Thistlebury Mews", "Weight 70 kg")])
-    review.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
+    review_form.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
     page = report.client().get(f"/review/pa/{report.doc}").text
     (key,) = [u["key"] for u in report.screen()["unread_lines"]]
     assert f'name="measadd-0-from_line" value="{key}"' in page and "Boxes in this row were emptied" not in page
@@ -510,16 +513,16 @@ def test_the_page_names_the_paper_whose_boxes_were_emptied(report):
     other = report.doc
     report.path = report.path.with_name("second.pdf")
     report.read(printed=[*ROWS[:2], ("5512 Thistlebury Mews", "Weight 70 kg")])
-    review.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
+    review_form.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
     client = report.client()
     sent = client.post(f"/review/pa/{other}/mask", headers={"origin": ORIGIN}, data={
-        "term": "5512 Thistlebury Mews", "field": "addresses", "drawn_from": review.screen(report.root, "pa", other, cfg=report.fx.cfg)["drawn_from"]})
+        "term": "5512 Thistlebury Mews", "field": "addresses", "drawn_from": review_screen.screen(report.root, "pa", other, cfg=report.fx.cfg)["drawn_from"]})
     page = html.unescape(client.get(sent.headers["location"]).text)
     assert re.search(r"Some boxes you had added were emptied.*Fill them in again from the paper: second\.pdf \(Lab report, 2025-03-14\), page 1\.", page)
     assert "Boxes in this row were emptied" in html.unescape(client.get(f"/review/pa/{report.doc}").text)
     with pytest.raises(UserError, match="has no measure"):
-        review.verify(report.root, "pa", report.doc, report.form(**_adds(report)), "desktop")
-    review.verify(report.root, "pa", report.doc, report.form(**{**_adds(report), "measadd-0-name": "Weight"}), "desktop")
+        review_save.verify(report.root, "pa", report.doc, report.form(**_adds(report)), "desktop")
+    review_save.verify(report.root, "pa", report.doc, report.form(**{**_adds(report), "measadd-0-name": "Weight"}), "desktop")
     assert "from_line" not in json.dumps(report.verified())
 
 
@@ -539,18 +542,18 @@ def _adds(report):
 def test_a_verified_report_keeps_no_quoted_lines(report):
     """Masking a text listed later passes over the staging file of a verified report."""
     report.read()
-    review.verify(report.root, "pa", report.doc, report.form(), "desktop")
+    review_save.verify(report.root, "pa", report.doc, report.form(), "desktop")
     assert "unread_lines" not in report.staged()
 
 
 def test_a_line_with_no_value_filled_in_asks_for_it(report):
     report.read(printed=[*ROWS[:2], ("Vitamin B 12 450 pg/mL",)])
     (line,) = report.screen()["unread_lines"]
-    review.add_line(report.root, "pa", report.doc, report.form(), line["key"])
+    review_form.add_line(report.root, "pa", report.doc, report.form(), line["key"])
     assert report.screen()["unread_lines"][0]["added"]
     with pytest.raises(UserError, match="has no value"):
-        review.verify(report.root, "pa", report.doc, report.form(), "desktop")
-    review.add_line(report.root, "pa", report.doc, report.form(**{"labadd-0-value_raw": "450"}), line["key"])  # pressed again
+        review_save.verify(report.root, "pa", report.doc, report.form(), "desktop")
+    review_form.add_line(report.root, "pa", report.doc, report.form(**{"labadd-0-value_raw": "450"}), line["key"])  # pressed again
     m = report.screen()
     assert m["lab_adds"]["typed"] == 1 and m["unread_lines"][0]["added"]
 
@@ -591,9 +594,9 @@ def test_one_row_stands_for_one_line(report, lines, order):
 def test_a_row_typed_by_hand_counts_for_a_line_by_name_and_value(report):
     report.read(printed=[*ROWS[:2], ("Vitamin B 12 450 pg/mL",), ("Ferritin", "48", "ng/mL")])
     typed = {"labadd-0-at": "1", "labadd-0-analyte_raw": "Vitamin B", "labadd-0-value_raw": "450", "labadd-1-at": "1", "labadd-1-analyte_raw": "Ferritin", "labadd-1-value_raw": "49"}
-    review.save_draft(report.root, "pa", report.doc, report.form(**typed))
+    review_form.save_draft(report.root, "pa", report.doc, report.form(**typed))
     assert [u["added"] for u in report.screen()["unread_lines"]] == [False, False]
-    review.save_draft(report.root, "pa", report.doc, report.form(**typed | {"labadd-1-value_raw": "48"}))
+    review_form.save_draft(report.root, "pa", report.doc, report.form(**typed | {"labadd-1-value_raw": "48"}))
     assert [u["added"] for u in report.screen()["unread_lines"]] == [False, True]
 
 
@@ -628,7 +631,7 @@ def test_no_row_ever_stands_for_two_lines():
             lines[str(n)] = {"page": rng.choice([1, 1, 2]), "line": f"{name} {value or '5 6'} {unit}", "name": name, "value": value, "unit": unit}
         rows = [{"at": rng.choice(["1", "1", "2"]), "analyte_raw": rng.choice(["Neutrophils", "Factor"]), "value_raw": rng.choice(["5", "5", "6", ""]),
                  "unit_raw": rng.choice(["%", "K/uL", ""]), "from_line": rng.choice(["", "", "0", "1", "2", "999999"])} for _ in range(rng.randint(0, 5))]
-        added, changed = review._lines_added(lines, {f"labadd-{i}-{f}": v for i, row in enumerate(rows) for f, v in row.items()})
+        added, changed = review_form._lines_added(lines, {f"labadd-{i}-{f}": v for i, row in enumerate(rows) for f, v in row.items()})
         assert len(added) <= len(rows) and not added & changed and _own_rows(added, lines, rows), (lines, rows, added)
         some += len(added) > 1
     assert some > 400
@@ -640,7 +643,7 @@ def test_no_row_ever_stands_for_two_lines():
 def test_a_row_typed_by_hand_takes_one_line_the_one_with_its_unit_first(report, units, added):
     report.read(printed=[*ROWS[:2], ("Neutrophils", "5", "%"), ("Neutrophils", "5", "K/uL")])
     typed = {f"labadd-{n}-{f}": v for n, unit in enumerate(units) for f, v in (("at", "1"), ("analyte_raw", "Neutrophils"), ("value_raw", "5"), ("unit_raw", unit))}
-    review.save_draft(report.root, "pa", report.doc, report.form(**typed))
+    review_form.save_draft(report.root, "pa", report.doc, report.form(**typed))
     assert [u["added"] for u in report.screen()["unread_lines"]] == added
     assert report.client().get(f"/review/pa/{report.doc}").text.count('value="add_line-') == added.count(False)
 
@@ -648,8 +651,8 @@ def test_a_row_typed_by_hand_takes_one_line_the_one_with_its_unit_first(report, 
 def test_a_filled_in_row_stands_for_one_line_after_the_paper_is_read_again(report):
     """With the draft kept, whose row holds a number of the reading before."""
     report.read(printed=[*ROWS[:2], ("Neutrophils", "5", "%"), ("Neutrophils", "5", "K/uL")])
-    review.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][1]["key"])
-    path = review.staging_path(report.root, "pa", report.doc)
+    review_form.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][1]["key"])
+    path = review_files.staging_path(report.root, "pa", report.doc)
     again = report.staged()
     for u in again["unread_lines"]:
         u["id"] += 5000
@@ -665,11 +668,11 @@ def test_a_row_typed_over_gives_its_line_the_button_back(report, typed, still):
     """Not one completed with what the line prints, where the line left open which number is the value."""
     report.read(printed=[*ROWS[:2], ("Vitamin B 12 450 pg/mL",)])
     key = report.screen()["unread_lines"][0]["key"]
-    review.add_line(report.root, "pa", report.doc, report.form(), key)
-    review.save_draft(report.root, "pa", report.doc, report.form(**{f"labadd-0-{f}": v for f, v in typed.items()}))
+    review_form.add_line(report.root, "pa", report.doc, report.form(), key)
+    review_form.save_draft(report.root, "pa", report.doc, report.form(**{f"labadd-0-{f}": v for f, v in typed.items()}))
     page = report.client().get(f"/review/pa/{report.doc}").text
     assert ("Added below" in page, "The row below was changed" in page, f'value="add_line-{key}"' in page) == (still, not still, not still)
-    review.add_line(report.root, "pa", report.doc, report.form(), key)
+    review_form.add_line(report.root, "pa", report.doc, report.form(), key)
     m = report.screen()
     assert m["lab_adds"]["typed"] == (1 if still else 2) and m["unread_lines"][0]["added"]
     assert all(m["lab_adds"]["rows"][0][f] == v for f, v in typed.items())  # what was typed over it stays
@@ -677,8 +680,8 @@ def test_a_row_typed_over_gives_its_line_the_button_back(report, typed, still):
 
 def test_a_changed_value_the_line_prints_plainly_gives_the_button_back(report):
     report.read(printed=[*ROWS[:2], ("Ferritin", "48", "ng/mL", "30-400")])
-    review.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
-    review.save_draft(report.root, "pa", report.doc, report.form(**{"labadd-0-value_raw": "30"}))
+    review_form.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
+    review_form.save_draft(report.root, "pa", report.doc, report.form(**{"labadd-0-value_raw": "30"}))
     (line,) = report.screen()["unread_lines"]
     assert (line["added"], line["changed"]) == (False, True)
 
@@ -686,7 +689,7 @@ def test_a_changed_value_the_line_prints_plainly_gives_the_button_back(report):
 def test_a_paper_read_before_the_lines_had_numbers(report):
     """Each button is its own, and a row that was marked as emptied keeps its warning and what Verify asks."""
     report.read(printed=[*ROWS[:2], ("Ferritin", "48", "ng/mL"), ("Chloride", "101", "mmol/L", "70-99")])
-    path = review.staging_path(report.root, "pa", report.doc)
+    path = review_files.staging_path(report.root, "pa", report.doc)
     path.write_text(json.dumps(report.staged() | {"unread_lines": [{k: v for k, v in u.items() if k != "id"} for u in report.staged()["unread_lines"]]}), encoding="utf-8")
     assert re.findall(r'value="add_line-([^"]*)"', report.client().get(f"/review/pa/{report.doc}").text) == ["0", "1"]
     assert report.post(**report.form(action="add_line-1")).status_code == 303
@@ -716,7 +719,7 @@ def test_a_lines_key_says_nothing_of_the_line(report):
 
     first = keys()
     assert len(first) == 2 and all(re.fullmatch("[0-9]{6}", k) and Scrubber(LISTED)(k) == k for k in first)
-    path = review.staging_path(report.root, "pa", report.doc)
+    path = review_files.staging_path(report.root, "pa", report.doc)
     path.unlink()
     assert not first & keys()
 
@@ -724,9 +727,9 @@ def test_a_lines_key_says_nothing_of_the_line(report):
 def _listed_after(report, term, printed):
     """A row filled in from a line, then a text listed: the page's fields from before."""
     report.read(printed=[*ROWS[:2], printed])
-    review.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
+    review_form.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
     before = {**report.form(), **_adds(report)}
-    review.mask_and_rescrub(report.root, "pa", term, "addresses", "desktop")
+    review_mask.mask_and_rescrub(report.root, "pa", term, "addresses", "desktop")
     return before
 
 
@@ -735,11 +738,11 @@ def _listed_after(report, term, printed):
 def test_a_page_from_before_the_masking_cant_put_the_piece_back(report, action, cleared):
     """Nor when the row had been cleared on another page, so that masking found only the line to hide."""
     report.read(printed=[*ROWS[:2], ("5512 Thistlebury Mews", "Weight 70 kg")])
-    review.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
+    review_form.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
     old = {**report.form(), **_adds(report)}
     if cleared:
-        review.save_draft(report.root, "pa", report.doc, report.form())
-    review.mask_and_rescrub(report.root, "pa", "5512 Thistlebury Mews", "addresses", "desktop")
+        review_form.save_draft(report.root, "pa", report.doc, report.form())
+    review_mask.mask_and_rescrub(report.root, "pa", "5512 Thistlebury Mews", "addresses", "desktop")
     kept = report.staged()
     sent = report.post(**old | {"action": action, "measadd-0-value_raw": "71", "lab-0-value_raw": "92"})
     assert sent.status_code == 409 and "Thistlebury" not in sent.text and "nothing was written" in sent.text
@@ -762,9 +765,9 @@ def test_a_text_that_touches_nothing_here_refuses_no_page(report):
     """Though it masks a text typed by hand, as the page would when it saves."""
     _listed_after(report, "88 Elm Road", ("5512 Thistlebury Mews", "Weight 70 kg"))
     typed = report.form(**_adds(report)) | {"labadd-0-at": "1", "labadd-0-analyte_raw": "77 Quimby Road", "labadd-0-value_raw": "1"}
-    review.save_draft(report.root, "pa", report.doc, typed)
+    review_form.save_draft(report.root, "pa", report.doc, typed)
     before = {**report.form(), **_adds(report)}
-    review.mask_and_rescrub(report.root, "pa", "77 Quimby Road", "addresses", "desktop")
+    review_mask.mask_and_rescrub(report.root, "pa", "77 Quimby Road", "addresses", "desktop")
     assert "Quimby" not in json.dumps(report.staged())
     assert report.post(**before | {"action": "draft"}).status_code == 303
 
@@ -792,29 +795,29 @@ def test_an_emptied_range_is_filled_in_or_said_not_to_be_printed(report, fill, r
 def test_a_tick_that_nothing_is_printed_holds_for_the_boxes_it_was_given_for(report):
     """A second text empties another box of the row: the person is asked about that one too."""
     _listed_after(report, "99 Elm Road", ("Chloride", "101", "mmol/L", "70-99"))
-    review.save_draft(report.root, "pa", report.doc, report.form(**{"labadd-0-none_printed": "on"}))
-    review.mask_and_rescrub(report.root, "pa", "Mmol 12", "identifiers", "desktop")
+    review_form.save_draft(report.root, "pa", report.doc, report.form(**{"labadd-0-none_printed": "on"}))
+    review_mask.mask_and_rescrub(report.root, "pa", "Mmol 12", "identifiers", "desktop")
     assert report.screen()["lab_adds"]["emptied"] == [{"open": True, "may_be_none": ["range", "unit"]}]
     with pytest.raises(UserError, match="the range and the unit may have held"):
-        review.verify(report.root, "pa", report.doc, report.form(), "desktop")
+        review_save.verify(report.root, "pa", report.doc, report.form(), "desktop")
 
 
 def test_a_name_listed_later_is_masked_in_the_lines_kept(report):
     report.read(printed=[*ROWS[:2], ("Zorblatt Quimby index", "134", "mg/dL", "")])
     assert "Zorblatt" in json.dumps(report.staged()["unread_lines"])
-    review.mask_and_rescrub(report.root, "pa", "Zorblatt Quimby", "names", "desktop")
+    review_mask.mask_and_rescrub(report.root, "pa", "Zorblatt Quimby", "names", "desktop")
     assert "Zorblatt" not in json.dumps(report.staged()["unread_lines"])
     assert report.client().get(f"/review/pa/{report.doc}").status_code == 200
 
 
 def test_a_line_that_cant_be_shown_is_named_by_its_page(report):
     report.read()
-    path = review.staging_path(report.root, "pa", report.doc)
+    path = review_files.staging_path(report.root, "pa", report.doc)
     path.write_text(json.dumps(report.staged() | {"unread_lines": [{"page": 1}]}), encoding="utf-8")
     page = report.client().get(f"/review/pa/{report.doc}").text
     assert "A line with a name or an ID in it" in page and "add_line-" not in page
     with pytest.raises(UserError, match="the list of lines changed"):
-        review.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
+        review_form.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
 
 
 # ---- auto-read ----------------------------------------------------------------------------
@@ -826,7 +829,7 @@ def test_a_report_with_a_line_left_out_is_never_read_automatically(report, read,
     trust.record_qualification(report.root, reader="gemini", model="fake", prompt_version=PROMPT_VERSION, checks_version=trust.CHECKS_VERSION, passed=True)
     report.fx.cfg.auto_read_digital_labs = True
     report.read(read=ROWS, extra=["First report"])  # the lab's first one is checked by a person
-    review.verify(report.root, "pa", report.doc, report.form(), "desktop")
+    review_save.verify(report.root, "pa", report.doc, report.form(), "desktop")
     report.path = report.path.with_name("second.pdf")
     staged = report.read(read=read, extra=extra)
     assert (report.verified() is not None) == (held is None) and [k for k in ("unread_lines", "unread_medicines") if k in staged] == ([held] if held else [])
@@ -844,7 +847,7 @@ def test_a_report_of_allergens_or_drug_levels_is_still_read_automatically(report
     trust.record_qualification(report.root, reader="gemini", model="fake", prompt_version=PROMPT_VERSION, checks_version=trust.CHECKS_VERSION, passed=True)
     report.fx.cfg.auto_read_digital_labs = True
     report.read(read=ROWS, extra=["First report"])  # the lab's first one is checked by a person
-    review.verify(report.root, "pa", report.doc, report.form(), "desktop")
+    review_save.verify(report.root, "pa", report.doc, report.form(), "desktop")
     rows = [r for r in printed if len(r) == 4 and r[1] != "Result"]
     report.path = report.path.with_name("second.pdf")
     staged = report.read(read=rows, printed=printed)
@@ -871,8 +874,8 @@ def test_a_range_read_wrong_holds_its_own_row(report):
 
 def test_an_added_rows_date_follows_the_date_chosen_for_all_rows(report):
     report.read()
-    path = review.staging_path(report.root, "pa", report.doc)
+    path = review_files.staging_path(report.root, "pa", report.doc)
     path.write_text(json.dumps(report.staged() | {"candidate_dates": ["2025-03-14", "2025-03-16"]}), encoding="utf-8")
-    review.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
-    review.apply_candidate_date(report.root, "pa", report.doc, report.form(), "2025-03-16")
+    review_form.add_line(report.root, "pa", report.doc, report.form(), report.screen()["unread_lines"][0]["key"])
+    review_form.apply_candidate_date(report.root, "pa", report.doc, report.form(), "2025-03-16")
     assert report.screen()["lab_adds"]["rows"][0]["collected_at"] == "2025-03-16"

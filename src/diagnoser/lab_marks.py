@@ -142,13 +142,13 @@ def _records(root: Path, profile: str) -> tuple[dict[str, dict], bool]:
 
 def _held(root: Path, profile: str, records: dict[str, dict], auto_read: bool) -> dict[str, set[int]]:
     """doc_id -> the results of a paper read automatically that still wait in Review: nobody stands behind those yet."""
-    from diagnoser import review
+    from diagnoser import review_trust
 
     mine = {d: rec for d, rec in records.items() if trust.is_auto_read_doc(rec)}
     if not mine:
         return {}
-    ctx = review._load_trust_context(root)
-    tiers = {d: review._auto_read_tier_counts(profile, d, rec, auto_read=auto_read, trust_ctx=ctx)[2] for d, rec in mine.items()}
+    ctx = review_trust._load_trust_context(root)
+    tiers = {d: review_trust._auto_read_tier_counts(profile, d, rec, auto_read=auto_read, trust_ctx=ctx)[2] for d, rec in mine.items()}
     return {d: {i for i, tier in enumerate(t.get("lab_results", [])) if tier == trust.NEEDS_REVIEW} for d, t in tiers.items()}
 
 

@@ -48,8 +48,8 @@ def beside(cfg, profile: str, paper, lines, *, row=_row, base=path, around: int 
     """line id -> what stands beside it to compare with: `pictures` ({"src", "page"}, the crop where the row is found on
     its page, else the page), or `text` (a note's own numbered lines, with `around` more each side), or neither. `row` gives what to look for on the page
     and `base` the step's address, for the diagnoses (paper_diagnoses.py). `strict`: only pages that are sure to be shown
-    (`review.pages_shown`), and a crop only where it can't be of another line (`alone` in `review.found_crop_png`)."""
-    from diagnoser import review
+    (`review_pages.pages_shown`), and a crop only where it can't be of another line (`alone` in `review_pages.found_crop_png`)."""
+    from diagnoser import review_pages, review_screen
     from diagnoser.extract import locate
     from diagnoser.inventory import Inventory
 
@@ -64,15 +64,15 @@ def beside(cfg, profile: str, paper, lines, *, row=_row, base=path, around: int 
             return out
         spots = [(x, n) for x in lines for n in x.pages]
         if strict:
-            shown = review.pages_shown(cfg, paper.doc_id, {n for _x, n in spots})
+            shown = review_pages.pages_shown(cfg, paper.doc_id, {n for _x, n in spots})
             spots = [(x, n) for x, n in spots if n in shown]
         table = row(lines[0], 1)[0] if lines else ""
-        found = review.row_crop_boxes(cfg, paper.doc_id, [(table, i, n, row(x, n)[3]) for i, (x, n) in enumerate(spots)], strict)
+        found = review_pages.row_crop_boxes(cfg, paper.doc_id, [(table, i, n, row(x, n)[3]) for i, (x, n) in enumerate(spots)], strict)
         for i, (x, n) in enumerate(spots):
             src = f"{base(profile, x.doc_id)}/{x.id}/page/{n}.png" if (table, i) in found else f"/review/{profile}/{x.doc_id}/page/{n}.png"
             out[x.id]["pictures"].append({"src": src, "page": n, "crop": (table, i) in found})
     elif any(x.places for x in lines):
-        text, _why = review.source_lines(cfg, paper.doc_id)
+        text, _why = review_screen.source_lines(cfg, paper.doc_id)
         for x in lines if text else ():
             shown = sorted({n for a, b in x.places for n in range(max(a - around, 1), min(b + around, len(text)) + 1)})
             out[x.id]["text"] = [(n, text[n - 1]) for n in shown]
@@ -99,7 +99,7 @@ def router(state, look_up_names) -> APIRouter:
         return cfg, found
 
     def page(request: Request, cfg, profile: str, step, name: str, status: int = 200, **ctx):
-        from diagnoser import review
+        from diagnoser import review_queue
 
         shown = [ctx["line"]] if "line" in ctx else step.paper.lines
         others = [p for p in step.papers if p.to_answer and p.doc_id != step.paper.doc_id]
@@ -107,7 +107,7 @@ def router(state, look_up_names) -> APIRouter:
         diagnoses = paper_diagnoses.path(profile, step.paper.doc_id) if paper_diagnoses.waits(state, cfg, profile, step.paper.doc_id) else ""
         return _render(
             name, status, mode=state.mode, profile=profile, step=step, paper=step.paper, home=path(profile, step.paper.doc_id),
-            queue=len(review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))),
+            queue=len(review_queue.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))),
             diagnoses=diagnoses, others=others, others_href=path(profile, others[0].doc_id) if others else "",
             files_said=events.files_said(skipped) if skipped else "", nav=build_nav_context(state, request, cfg, profile),
             beside=beside(cfg, profile, step.paper, shown), where=paper_medicines.where, day=paper_medicines.plain_day, entry_text=paper_medicines.entry_text, **ctx)
@@ -154,7 +154,7 @@ def router(state, look_up_names) -> APIRouter:
 
     @r.get("/review/{profile}/{doc_id}/medicines/{line_id}/page/{n}.png")
     async def medicine_crop(profile: str, doc_id: str, line_id: str, n: int):
-        from diagnoser import review
+        from diagnoser import review_pages
 
         cfg, step = opened(profile, doc_id)
         if cfg is None:
@@ -163,7 +163,7 @@ def router(state, look_up_names) -> APIRouter:
             line = step.line(line_id)
             if n not in line.pages:
                 return PlainTextResponse("Not found.", status_code=404)
-            return Response(review.found_crop_png(cfg, doc_id, _row(line, n)), media_type="image/png")
+            return Response(review_pages.found_crop_png(cfg, doc_id, _row(line, n)), media_type="image/png")
         except UserError as exc:
             return PlainTextResponse(str(exc), status_code=404)
         except Exception as exc:  # a locked or damaged file: MuPDF's errors derive straight from Exception

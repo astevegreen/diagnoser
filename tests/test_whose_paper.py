@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from diagnoser import review, whose_paper
+from diagnoser import review_files, review_save, review_screen, whose_paper
 from diagnoser.errors import UserError
 from diagnoser.whose_paper import BIRTH_DATE, FIRST_NAME, OTHER_NAME
 from test_review import POST, _client, _form, _id, rfx  # noqa: F401 - the fixture
@@ -54,7 +54,7 @@ def test_the_words_shown_say_what_differs(known):
 
 
 def _flag(fx, doc, key="ghij"):
-    path = review.staging_path(fx.data_root, "pa", doc)
+    path = review_files.staging_path(fx.data_root, "pa", doc)
     data = json.loads(path.read_text(encoding="utf-8"))
     data[whose_paper.FIELD] = {"why": [FIRST_NAME], "like": [], "key": key}
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -66,14 +66,14 @@ def test_verify_waits_for_one_choice_and_remembers_it(rfx):  # noqa: F811
     page, url = _client(rfx), f"/review/pa/{doc}"
     shown = page.get(url).text
     assert shown.index('id="whose-paper"') < shown.index('id="review-form"') and "Yes, it's mine" in shown and "It's someone else's" in shown
-    form = _form(review.screen(rfx.data_root, "pa", doc)) | {"action": "verify"}
+    form = _form(review_screen.screen(rfx.data_root, "pa", doc)) | {"action": "verify"}
     r = page.post(url, data=form, headers=POST)
     assert r.status_code == 422 and 'value="mine" form="review-form">' in r.text  # nothing is picked for them
     with pytest.raises(UserError):
-        review.verify(rfx.data_root, "pa", doc, form, "desktop")
+        review_save.verify(rfx.data_root, "pa", doc, form, "desktop")
     r = page.post(url, data=form | {"whose": "other"}, headers=POST)
-    assert r.headers["location"] == f"{url}/not-mine" and not review.verified_path(rfx.data_root, "pa", doc).exists()
+    assert r.headers["location"] == f"{url}/not-mine" and not review_files.verified_path(rfx.data_root, "pa", doc).exists()
     assert page.post(url, data=form | {"whose": "mine"}, headers=POST).status_code == 303
-    assert review.verified_path(rfx.data_root, "pa", doc).exists()
-    kept = json.loads(review.staging_path(rfx.data_root, "pa", doc).read_text(encoding="utf-8"))
+    assert review_files.verified_path(rfx.data_root, "pa", doc).exists()
+    kept = json.loads(review_files.staging_path(rfx.data_root, "pa", doc).read_text(encoding="utf-8"))
     assert whose_paper.asks(rfx.data_root, "pa", kept) is None  # opened again for a correction, it doesn't ask again

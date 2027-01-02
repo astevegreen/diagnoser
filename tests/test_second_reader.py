@@ -13,8 +13,9 @@ from types import SimpleNamespace
 import pytest
 
 from diagnoser import (
-    cli, date_settle, events, extract, inventory, keystore, reading_testset, review, rowkey, sending, setup_papers,
-    setup_people, setup_reading, setup_reading_test, textdoc, transcribe, trust,
+    cli, date_settle, events, extract, inventory, keystore, reading_testset, review_form, review_mask,
+    review_preview, review_save, review_screen, rowkey, sending, setup_papers, setup_people, setup_reading,
+    setup_reading_test, textdoc, transcribe, trust,
 )
 from diagnoser.config import ConfigError, MachineConfig, same_model
 from diagnoser.contract import PROMPT_VERSION
@@ -725,13 +726,13 @@ def _page(fx) -> str:
 
 
 def _screen(fx) -> dict:
-    return review.screen(fx.data_root, "pa", _doc(fx), cfg=fx.cfg)
+    return review_screen.screen(fx.data_root, "pa", _doc(fx), cfg=fx.cfg)
 
 
 def _reopen(fx) -> None:
     """Open the document from its verified file alone."""
     (fx.data_root / "staging" / "pa" / f"{_doc(fx)}.json").unlink()
-    review.reopen(fx.data_root, "pa", _doc(fx), "desktop")
+    review_save.reopen(fx.data_root, "pa", _doc(fx), "desktop")
 
 
 def test_a_row_the_models_read_differently_is_shown_with_both_values(lab):
@@ -793,7 +794,7 @@ def test_nothing_is_said_when_there_is_nothing_to_compare(lab, second):
 
 def test_verifying_keeps_the_first_models_value_and_drops_the_comparison(lab):
     _read(lab, _model(lab, _changed(row=(0, {"value": "19"})), SECOND))
-    event = review.verify(lab.data_root, "pa", _doc(lab), {}, "desktop")
+    event = review_save.verify(lab.data_root, "pa", _doc(lab), {}, "desktop")
     rec = _verified(lab)
     assert rec["lab_results"][0]["value_num"] == 91 and "reading" not in rec and "19 mg" not in json.dumps(rec)
     assert event["unchecked_rows"] == 1  # Ferritin alone: the conflict was a warning
@@ -823,11 +824,11 @@ def test_what_the_second_model_read_is_masked_like_the_row(lab):
     spath = lab.data_root / "staging" / "pa" / f"{_doc(lab)}.json"
     spath.write_text(json.dumps(_staging(lab) | {"checks": checks}), encoding="utf-8")
     counted = _loaded(lab)
-    review.mask_and_rescrub(lab.data_root, "pa", "Zebulon", "names", "desktop")
+    review_mask.mask_and_rescrub(lab.data_root, "pa", "Zebulon", "names", "desktop")
     assert _loaded(lab) == counted == [FERRITIN] and not _verified(lab).get("verified_at")  # masking checks no value
     assert "Glucose 19" in _screen(lab)["labs"][0]["checks"][0]
     assert "Zebulon" not in json.dumps(_staging(lab)["checks"]) and "Zebulon" not in json.dumps(_verified(lab))
-    seen = review._project_verified_for_ai(_verified(lab), "pa", _doc(lab), {}, None, Scrubber.from_identities(lab.data_root / "private" / "identities.json"))
+    seen = review_preview._project_verified_for_ai(_verified(lab), "pa", _doc(lab), {}, None, Scrubber.from_identities(lab.data_root / "private" / "identities.json"))
     assert "19" not in json.dumps(seen.get("lab_results"))
 
 
@@ -847,10 +848,10 @@ def test_masking_a_row_away_leaves_an_automatic_reading_one(lab, opened):
     _read(lab, _model(lab, reply, SECOND), first=_model(lab, first))
     assert _loaded(lab) == [GLUCOSE]
     if opened:
-        review.reopen(lab.data_root, "pa", _doc(lab), "desktop")
+        review_save.reopen(lab.data_root, "pa", _doc(lab), "desktop")
     keys = rowkey.keys(_verified(lab), "lab_results")
-    review.save_draft(lab.data_root, "pa", _doc(lab), {"lab-2-flag": "H"})
-    review.mask_and_rescrub(lab.data_root, "pa", "Zebulon", "names", "desktop")
+    review_form.save_draft(lab.data_root, "pa", _doc(lab), {"lab-2-flag": "H"})
+    review_mask.mask_and_rescrub(lab.data_root, "pa", "Zebulon", "names", "desktop")
     rec = _verified(lab)
     assert [r["analyte_raw"] for r in rec["lab_results"]] == ["Glucose", "Ferritin"] and not rec.get("verified_at")
     assert rec["reading"]["second_reader_agreed"] == [["lab_results", 0]]
@@ -858,7 +859,7 @@ def test_masking_a_row_away_leaves_an_automatic_reading_one(lab, opened):
     assert _loaded(lab) == [GLUCOSE]
     glucose, ferritin = _screen(lab)["labs"]  # the rows Review shows stand where the file has them, conflict and draft included
     assert glucose["checks"] == [] and "Ferritin 54" in ferritin["checks"][0] and ferritin["values"]["flag"] == "H"
-    review.verify(lab.data_root, "pa", _doc(lab), {}, "desktop")
+    review_save.verify(lab.data_root, "pa", _doc(lab), {}, "desktop")
     done = _verified(lab)
     history = rowkey.lineage([ev for _who, ev in events.read(lab.data_root, (rowkey.REVISED,), "pa")])[_doc(lab)]
     traced = [rowkey.trace(k, "lab_results", history, rowkey.stamp(done)) for k in keys]
@@ -927,7 +928,7 @@ def test_what_the_second_model_read_turns_with_the_documents_dates(either):
     seen = _screen(either)
     assert {r["values"]["collected_at"] for r in seen["labs"]} == {"2025-03-05"}
     assert all(r["checks"][0].endswith("collected on 5 Apr 2025") for r in seen["labs"]) and seen["second_notes"] == ["the document's date as 5 Apr 2025"]
-    review.apply_date_order(either.data_root, "pa", _doc(either), {"date_order": DAY}, MONTH)
+    review_form.apply_date_order(either.data_root, "pa", _doc(either), {"date_order": DAY}, MONTH)
     assert all(r["checks"][0].endswith("collected on 4 May 2025") for r in _screen(either)["labs"])
 
 
@@ -961,7 +962,7 @@ def test_a_row_masked_away_from_the_second_reading_loses_its_date_too(either):
     reply = _dated("05/04/2025")
     reply["lab_results"].append({"page": 1, "analyte": "Zebulon", "value": "7", "unit": "mg/dL", "collected_at": "05/04/2025"})
     _both(either, reply)
-    review.mask_and_rescrub(either.data_root, "pa", "Zebulon", "names", "desktop")
+    review_mask.mask_and_rescrub(either.data_root, "pa", "Zebulon", "names", "desktop")
     for staging in (_staging(either), date_order.reread(_staging(either), DAY)):
         [row] = next(c for c in staging["checks"] if c["kind"] == trust.SECOND_ALSO)["second"]["lab_results"]
         assert not {"analyte_raw", "collected_at", "date_read"} & set(row)
@@ -980,8 +981,8 @@ def test_masking_a_row_away_moves_the_dates_read_once(either, opened):
         first["lab_results"].insert(n, {"page": 1, "analyte": name, "value": "7", "unit": "mg/dL", "ref_range": "1-9", "collected_at": "05/03/2025"})
     _both(either, first, first)
     if opened:
-        review.reopen(either.data_root, "pa", _doc(either), "desktop")
+        review_save.reopen(either.data_root, "pa", _doc(either), "desktop")
     before = [r["i"] for r in _staging(either)["date_reads"] if r["table"] == "lab_results"]
-    review.mask_and_rescrub(either.data_root, "pa", "Zebulon", "names", "desktop")
+    review_mask.mask_and_rescrub(either.data_root, "pa", "Zebulon", "names", "desktop")
     after = [r["i"] for r in _staging(either)["date_reads"] if r["table"] == "lab_results"]
     assert (before, after) == ([0, 1, 2, 3], [0, 1, 2])
