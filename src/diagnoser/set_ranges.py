@@ -53,7 +53,6 @@ import dataclasses
 import json
 import math
 import re
-import secrets
 import sqlite3
 import tomllib
 from collections.abc import Collection, Iterable, Mapping
@@ -440,16 +439,11 @@ TEXT_MAX = 200  # a citation's body or document
 VALUE_MAX = 64  # a pregnancy or menopause value
 URL_MAX = 500
 _DRAFT_ID = re.compile(r"rd-(\d{1,7}-\d)-[a-z0-9]+(?:-[a-z0-9]+)*")  # range_drafts.Draft's id
-_OWN_ID = re.compile(r"rg-[0-9a-f]{8,32}")  # a range the owner made (`new_range_id`)
+_OWN_ID = re.compile(r"rg-[0-9a-f]{8,32}")  # a range the owner made, not taken from a draft
 _RANGE_ID_MAX = 96
 _HASH = re.compile(r"[0-9a-f]{16,64}")
 _EVENT_ID = re.compile(r"ev-[0-9a-f]{4,32}")
 _URL = re.compile(r"https?://\S+")
-
-
-def new_range_id() -> str:
-    """An id for a range the owner makes, not taken from a draft."""
-    return f"rg-{secrets.token_hex(8)}"
 
 
 def check_range_id(range_id: Any) -> str:

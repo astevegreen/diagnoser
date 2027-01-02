@@ -56,10 +56,6 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "share-check": ("M6", "check the copy you would share for personal strings (your own terminal only); details are on the page"),
 }
 
-# The commands behind the encryption check, and the ones the agent-settings gate covers too (PLAN §4.5).
-READ_COMMANDS = ("query", "doc", "context", "label", "brief", "map", "source", "regimen", "literature", "record-differential", "clarify")
-REAL_DATA_COMMANDS = ("extract", "import", *READ_COMMANDS)
-
 
 class _Out:
     def __init__(self, labels: dict[str, str]):
@@ -393,7 +389,7 @@ def run_all_imports(cfg, on_step=None, check_cancel=None, cache_db: Path | None 
             check_cancel(i)
         try:
             run.reports[step.key] = step.run(cfg)
-        except Exception as exc:  # noqa: BLE001 - isolation is the point; only the class name is reported
+        except Exception as exc:  # isolation is the point; only the class name is reported
             run.failed[step.key] = type(exc).__name__
             if isinstance(exc, UserError) and run.refused is None:
                 run.refused = exc

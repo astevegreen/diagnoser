@@ -624,7 +624,7 @@ def test_no_command_reaches_the_marks_or_the_request():
 
     src = Path(diagnoser.__file__).parent
     users = {p.relative_to(src).as_posix() for p in src.rglob("*.py") if re.search(r"\bmissing_records\b", p.read_text(encoding="utf-8"))}
-    assert users == {"untraced.py", "serve/missing.py", "serve/app.py"}
+    assert users == {"untraced.py", "serve/missing.py"}
 
 
 def test_a_mark_pins_no_row_by_position():

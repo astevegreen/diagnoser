@@ -95,7 +95,7 @@ def look(cfg, entries: list[inventory.Entry], known: dict[str, whose_paper.Perso
             continue
         try:
             found = _look(_lines(path, e), known)
-        except Exception:  # noqa: BLE001 - a file no reader can open: the page that lists it says so, and this only helps
+        except Exception:  # a file no reader can open: the page that lists it says so, and this only helps
             found = Peek()
         _seen[key] = (found,)
         while len(_seen) > KEEP:

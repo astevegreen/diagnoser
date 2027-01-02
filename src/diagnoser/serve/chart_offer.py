@@ -29,7 +29,7 @@ def after_verify(state, cfg, raw: str, here: str = "/review") -> dict | None:
             rows = trends.not_charted(conn, m.group(1), suggested, normalize.load_map(cfg.data_root), doc_id=m.group(2)) if suggested else []
         finally:
             conn.close()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         state.log(exc)
         return None
     used = {r["suggestion"]["key"] for r in rows if r["suggestion"]}

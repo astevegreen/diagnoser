@@ -13,7 +13,7 @@ The words typed in the search box stay out of addresses and logs (search.py).
 A request that fails shows one fixed text, with the same headers; its traceback goes to `.local/logs/`
 and nothing to the console, because it can hold a path or a file name.
 
-Owner-only actions live here, never in the CLI:
+Owner-only actions live on the pages (the files of `serve/`), never in the CLI:
 - confirming the agent data settings (the settings gate), and revoking that confirmation;
 - M1.0: assigning a profile to each document in a raw root that mixes people;
 - M1: reviewing and verifying staged documents (review.py), one per screen;
@@ -22,7 +22,7 @@ Owner-only actions live here, never in the CLI:
 - M1: dropping or restoring one row of a verified document (rowdrop.py);
 - M1: the de-dup override, on the Duplicates page (dedup.py);
 - M1: closing or dismissing a follow-up on the trends page (followups.py);
-- marking a report the records mention but don't hold, and drafting a request for it (missing_records.py);
+- marking a report the records mention but don't hold, and drafting a request for it (serve/missing.py);
 - M1: confirming, changing, taking out or rejecting LOINC map entries, and saving the suggested codes together (mappings.py).
 - M2a: the medication log: adding, starting, changing a dose, stopping, and confirming the current list (medications.py),
   and answering the reconciliation queue (reconcile.py), confirming an agent's proposal among them;

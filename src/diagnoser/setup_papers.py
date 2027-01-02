@@ -86,10 +86,6 @@ class ExtractPreview:
         """The papers whose reply was paid for and couldn't be used: only the page's own button sends them again."""
         return self.skipped.get(UNUSABLE, 0)
 
-    @property
-    def total_skipped(self) -> int:
-        return self.unmapped_csv + sum(self.skipped.values())
-
 
 SEND_AGAIN = "again"  # the batch of papers whose reply couldn't be used, sent only by its own button on New papers
 UNUSABLE = "the AI reader answered, but its answer couldn't be used"

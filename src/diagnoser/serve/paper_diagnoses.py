@@ -31,7 +31,7 @@ def waits(state, cfg, profile: str, doc_id: str) -> bool:
     raises: the paper is saved by then, and is found again from Issues."""
     try:
         found = paper_diagnoses.step(cfg.data_root, profile, doc_id)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         state.log(exc)
         return False
     return found is not None and bool(found.paper.waiting or found.paper.gone)
@@ -121,7 +121,7 @@ def router(state) -> APIRouter:
             return Response(review.found_crop_png(cfg, doc_id, _row(line, n), alone=True), media_type="image/png")
         except UserError as exc:
             return PlainTextResponse(str(exc), status_code=404)
-        except Exception as exc:  # noqa: BLE001  a locked or damaged file: MuPDF's errors derive straight from Exception
+        except Exception as exc:  # a locked or damaged file: MuPDF's errors derive straight from Exception
             state.log(exc)
             return PlainTextResponse("This crop can't be shown: its file couldn't be read.", status_code=404)
 

@@ -126,20 +126,6 @@ def _unmatched_tabular_counts(cfg: MachineConfig, inv: inventory.Inventory, owne
     return unmatched, pending
 
 
-def _verified_count(root: Path) -> int:
-    vroot = root / "verified"
-    if not vroot.is_dir():
-        return 0
-    total = 0
-    for prof_dir in vroot.iterdir():
-        if not prof_dir.is_dir() or layout.is_junk(prof_dir.name):
-            continue
-        for f in prof_dir.iterdir():
-            if f.is_file() and f.suffix == ".json" and not layout.is_junk(f.name):
-                total += 1
-    return total
-
-
 def _cache_ready(cache_db: Path) -> bool:
     conn = trends.open_cache(cache_db)
     if conn is None:

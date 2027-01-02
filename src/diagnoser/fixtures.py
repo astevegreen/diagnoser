@@ -556,7 +556,6 @@ GENOME_VARIANT_COLUMNS = [
     "gene_primary", "clndn", "mc", "rsid_clinvar", "gt", "zygosity", "filter", "qual", "dp", "gq", "ad_ref", "ad_alt",
     "ab", "mq", "qc_tier", "qc_notes",
 ]
-GENOME_PRS_KEYS = ["sample", "reference_metadata", "ancestry", "scores"]
 GENOME_CROSSCHECK_COLUMNS = [
     "gene", "card_diplotype", "card_phenotype", "pharmcat_diplotype", "pharmcat_phenotype", "pharmcat_activity_score",
     "pharmcat_missing_positions", "note", "status",

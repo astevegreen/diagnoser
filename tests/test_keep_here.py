@@ -165,7 +165,7 @@ def test_a_paper_kept_after_the_first_look_isnt_sent_for_the_second(home):
     assert len(home.fake.calls) == 1
 
 
-def test_a_paper_kept_after_the_first_model_isnt_sent_to_the_second(lab):  # noqa: F811
+def test_a_paper_kept_after_the_first_model_isnt_sent_to_the_second(lab):
     sending.set_authors(lab.data_root, {_doc(lab): "provider"})
     first, second = _model(lab), _model(lab, model=SECOND)
     answer = first.transcribe
@@ -174,7 +174,7 @@ def test_a_paper_kept_after_the_first_model_isnt_sent_to_the_second(lab):  # noq
     assert len(first.calls) == 1 and second.calls == []
 
 
-def test_neither_model_gets_a_kept_paper_and_no_estimate_counts_it(lab):  # noqa: F811
+def test_neither_model_gets_a_kept_paper_and_no_estimate_counts_it(lab):
     sending.keep_here(lab.data_root, [_doc(lab)], True)
     plan = extract.dry_run(lab.cfg, transcribe.DEFAULT_MODEL, [_doc(lab)])
     assert (plan.pages, plan.second_pages) == (0, 0)
@@ -208,7 +208,7 @@ def test_a_paper_whose_answer_couldnt_be_used_isnt_sent_again_once_kept(home, mo
 
 
 @pytest.fixture
-def long(home, monkeypatch):  # noqa: F811
+def long(home, monkeypatch):
     monkeypatch.setattr(textdoc, "MAX_LINES", 100)
     return home
 
