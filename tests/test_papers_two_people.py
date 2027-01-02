@@ -17,7 +17,7 @@ from pathlib import Path
 import pymupdf
 import pytest
 
-from diagnoser import brief, events, evidence, extract, inventory, not_mine, paths, rebuild, review, sending, trust
+from diagnoser import brief, events, evidence, extract, inventory, not_mine, paths, rebuild, review, review_save, sending, trust
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
 from diagnoser.inventory import sha256_file
@@ -276,7 +276,7 @@ class Papers:
         m.setattr(paths, "atomic_write_bytes", on(paths.atomic_write_bytes))
         m.setattr(Path, "unlink", on(Path.unlink))
         append = on(events.append)
-        for module in (events, review, not_mine):
+        for module in (events, review, review_save, not_mine):
             m.setattr(module, "append" if module is events else "append_event", append)
 
 

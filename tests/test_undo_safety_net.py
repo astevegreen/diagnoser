@@ -10,7 +10,7 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, inventory, issues, redflags, review
+from diagnoser import events, inventory, issues, redflags, review, review_save
 from diagnoser.errors import UserError
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
@@ -70,7 +70,7 @@ def test_restore_rolls_back_when_the_event_cant_be_written(fx, monkeypatch):
     def full_disk(*_a, **_k):
         raise OSError("disk full")
 
-    monkeypatch.setattr(review, "append_event", full_disk)
+    monkeypatch.setattr(review_save, "append_event", full_disk)
     with pytest.raises(OSError):
         review.restore(fx.data_root, "pa", doc, "desktop")
     assert review.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8") == before
