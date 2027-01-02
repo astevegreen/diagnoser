@@ -443,3 +443,14 @@ def dismissed_items(root: Path, limit: int = DISMISSED_SHOWN) -> list[dict]:
         })
     out.sort(key=lambda d: (d["dismissed_at"], d["profile"], d["doc_id"]), reverse=True)
     return out[:limit]
+
+
+def _whose(root: Path, profile: str, staging: dict, draft: dict) -> dict | None:
+    """The notice that a paper may be somebody else's, or None. `said`: "mine" when that was picked on a page that wasn't saved."""
+    from diagnoser import not_mine
+
+    if (found := whose_paper.asks(root, profile, staging)) is None:
+        return None
+    names = not_mine.household(root)
+    me = names.get(profile, profile)
+    return {"me": me, "several": len(names) > 1, "says": whose_paper.words(found, me, names), "said": draft.get("whose", "")}
