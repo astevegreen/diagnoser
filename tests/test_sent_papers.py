@@ -112,13 +112,13 @@ def test_the_second_look_and_the_second_model_are_entries_of_their_own(home):
     assert [e["reading"] for e in log(home.root)] == ["first", "second_look"] and len(home.fake.calls) == 2
 
 
-def test_the_second_model_is_named(lab):  # noqa: F811
+def test_the_second_model_is_named(lab):
     sending.set_authors(lab.data_root, {_doc(lab): "provider"})
     _read(lab, _model(lab, model=SECOND))
     assert [(e["reading"], e["model"]) for e in log(lab.data_root)] == [("first", FIRST), ("second_model", SECOND)]
 
 
-def test_a_second_model_that_cant_be_written_down_isnt_asked_and_the_first_reading_stands(lab, monkeypatch):  # noqa: F811
+def test_a_second_model_that_cant_be_written_down_isnt_asked_and_the_first_reading_stands(lab, monkeypatch):
     append = events.append
 
     def second_fails(root, profile, machine, ev):

@@ -31,7 +31,7 @@ def after_verify(state, cfg, raw: str) -> dict | None:
         return None
     try:
         paper = lab_marks.paper(cfg.data_root, m.group(1), m.group(2), auto_read=_auto(cfg))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         state.log(exc)
         return None
     return paper and {"paper": paper, "href": results(m.group(1), paper.doc_id), "profile": m.group(1)}
@@ -48,7 +48,7 @@ def home(state, cfg, profile: str, undo: str = "") -> dict | None:
     try:
         marks = lab_marks.load(cfg.data_root, profile, auto_read=_auto(cfg))
         gone = lab_marks.undoable(cfg.data_root, profile, undo, marks) if undo else []
-    except Exception as exc:  # noqa: BLE001 - Home still opens, and says this part couldn't be read
+    except Exception as exc:  # Home still opens, and says this part couldn't be read
         state.log(exc)
         return {"papers": [], "more": 0, "unread": True, "undo": ""}
     if not marks.waiting and not marks.unread and not gone:

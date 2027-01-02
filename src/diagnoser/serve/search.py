@@ -479,7 +479,7 @@ def _attempt(state, answer: Answer, what: str, step, reason: str = "it couldn't 
     """`step()`, or None with `what` listed as not searched."""
     try:
         return step()
-    except Exception as exc:  # noqa: BLE001 - a source that fails must be named, never read as no match
+    except Exception as exc:  # a source that fails must be named, never read as no match
         if not isinstance(exc, (UserError, OSError, sqlite3.Error)):
             _log(state, exc)
         answer.problems.append(f"{what}: {reason}")
@@ -623,7 +623,7 @@ def router(state) -> APIRouter:
     async def search(request: Request):
         try:
             return answer_page(request, await request.form())
-        except Exception as exc:  # noqa: BLE001 - app.py would log the error with its text, which may quote the words
+        except Exception as exc:  # app.py would log the error with its text, which may quote the words
             _log(state, exc)
             return _closed(request, 500, "The search couldn't finish", (
                 "Nothing can be said about what your records hold: this is not \"nothing found\". "

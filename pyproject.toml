@@ -70,7 +70,7 @@ filterwarnings = [
 line-length = 240
 
 [tool.ruff.lint]
-select = ["E", "F", "B"]
+select = ["E", "F", "B", "RUF100"]  # RUF100: a `noqa` that silences nothing
 
 [tool.ruff.lint.per-file-ignores]
 # These imports have to come after the patch above them (see `_append_known`).

@@ -323,9 +323,6 @@ class Inventory:
         whole = self.whole_of(doc_id)
         return [self.entries[d] for d in dict.fromkeys(d for d, _, _ in whole.parts) if d in self.entries] if whole else []
 
-    def by_hash(self, sha256: str) -> Entry | None:
-        return self.entries.get(doc_id_for(sha256))
-
 
 # ---- profiles ------------------------------------------------------------------
 
