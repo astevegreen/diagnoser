@@ -76,7 +76,7 @@ WRITES = [LIST, f"staging {WAITS}.json", f"staging {REOPENED}.json", f"verified 
 # Faults of `mask_and_rescrub`, not of this test: a verified file is written before the two that go with it, and masking again
 # passes it over, since it holds the word no more.
 NO_ENTRY = "the log never says what the rows became, so a result taken out by hand counts again"
-NOT_TOLD = "the correction that was open is refused, and the earlier version isn't kept"
+NOT_TOLD = "verifying the correction that was open is refused"
 FAULTS = {("off", 3): NO_ENTRY, ("off", 5): f"{NO_ENTRY}; {NOT_TOLD}", ("off", 6): NOT_TOLD, ("held", 7): NOT_TOLD}
 
 
