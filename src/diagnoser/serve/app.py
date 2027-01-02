@@ -39,28 +39,22 @@ real names may appear (PLAN §4.2).
 
 from __future__ import annotations
 
-import re
-import secrets
 import sqlite3
 import threading
-import tomllib
-from datetime import datetime, timezone
-from urllib.parse import parse_qs, urlsplit
 
-from fastapi import FastAPI, Form, Request
+from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import gates, skipped, verifylock
-from diagnoser.config import ConfigError
+from diagnoser import skipped, verifylock
 from diagnoser.errors import GateRefused, UserError
-from diagnoser.layout import check_layout
 from diagnoser.serve import paper_meds
 from diagnoser.serve import chart_offer
 from diagnoser.serve import lab_marks as marks_page
 from diagnoser.serve import paper_diagnoses as dx_page
 from diagnoser.serve import tour as _tour
-from diagnoser.serve import inventory_page, issues_phone, medicines_page, source_pages, trends_page, upkeep
-from diagnoser.serve.inventory_page import inventory_model
+from diagnoser.serve import home_page, inventory_page, issues_phone, medicines_page, settings_page, source_pages, trends_page, upkeep
+from diagnoser.serve.home_page import page_model  # noqa: F401
+from diagnoser.serve.inventory_page import inventory_model  # noqa: F401
 from diagnoser.serve.medicines_page import _maybe_start_bg_med_lookup
 from diagnoser.serve.messages import _UNDOABLE, MESSAGES
 from diagnoser.serve.nav import (  # noqa: F401
@@ -71,32 +65,6 @@ from diagnoser.serve.page_base import (  # noqa: F401
     PROFILE_COOKIE, SCRIPT_CSP, TEXT_COOKIE, THEME_COOKIE, THEMES, TOKEN_TTL_SECONDS, ServeState, _auto_rebuild, _closed, _enhance_integrity, _env,
     _has_checkin, _load, _logs_hint, _profiles, _refilled, _refresh_form, _render, _resolve_profile, _set_profile_cookie, _text_size, _theme, _undo_doc,
 )
-
-
-def page_model(state: ServeState) -> dict:
-    ctx = state.ctx
-    try:
-        cfg, cfg_error = ctx.load(), None
-    except ConfigError as exc:
-        cfg, cfg_error = None, str(exc)
-    model: dict = {
-        "mode": state.mode, "cfg": cfg, "cfg_error": cfg_error, "enc": None, "layout": None, "profiles": [], "inv": None,
-        "review_waiting": 0, "setup": None,
-    }
-    if cfg is not None:
-        model["enc"] = gates.encryption_status(ctx, cfg)
-        if cfg.data_root:
-            model["layout"] = check_layout(cfg.data_root)
-            model["profiles"] = _profiles(cfg.data_root)
-            model["inv"] = inventory_model(cfg, listings=False)
-            from diagnoser import review, setup_page
-
-            try:
-                model["review_waiting"] = len(review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)))
-                model["setup"] = setup_page.build_checklist(state, cfg)
-            except (UserError, OSError):
-                pass  # Home's first block (loose_ends.py) names what couldn't be checked
-    return model
 
 
 def create_app(state: ServeState) -> FastAPI:
@@ -206,280 +174,9 @@ def create_app(state: ServeState) -> FastAPI:
             threading.Timer(0.2, state.shutdown).start()
         return _closed(request, 200, "Stopped", "Diagnoser has stopped. You can close this window.")
 
-    @app.post("/profile/switch")
-    async def switch_profile(request: Request):
-        form = await request.form()
-        profile = str(form.get("profile") or "")
-        raw_next = str(form.get("next") or "/")
-        cfg = _load(state)
-        tokens = [t for t, _ in _profiles(cfg.data_root)] if cfg is not None and cfg.data_root else []
-        if profile not in tokens:
-            return RedirectResponse("/", status_code=303)
-        target = _safe_switch_target(raw_next, profile)
-        resp = RedirectResponse(target, status_code=303)
-        _set_profile_cookie(resp, profile)
-        return resp
-
-    async def keep_look(request: Request, cookie: str, field: str, allowed) -> RedirectResponse:
-        """A look-only pick, kept in a cookie, then back to the same page. A value not in `allowed` clears it."""
-        form = await request.form()
-        value = str(form.get(field) or "")
-        raw_next = str(form.get("next") or "/")
-        try:
-            cfg = _load(state)
-            tokens = [t for t, _ in _profiles(cfg.data_root)] if cfg is not None and cfg.data_root else []
-        except (ConfigError, OSError, tomllib.TOMLDecodeError, ValueError, AttributeError):
-            tokens = []
-        try:
-            asked = (parse_qs(urlsplit(raw_next).query).get("profile") or [""])[0]
-        except ValueError:  # a malformed path such as "//[x"; _safe_switch_target sends it home
-            asked = ""
-        profile = _resolve_profile(request, tokens, asked)
-        target = _safe_switch_target(raw_next, profile)
-        resp = RedirectResponse(target if profile else target.split("?", 1)[0], status_code=303)
-        if value in allowed:
-            resp.set_cookie(cookie, value, max_age=400 * 24 * 3600, httponly=True, samesite="strict", path="/")
-        else:
-            resp.delete_cookie(cookie, path="/", httponly=True, samesite="strict")
-        return resp
-
-    @app.post("/settings/theme")
-    async def set_theme(request: Request):
-        """Appearance only: a cookie the page reads for its colour scheme. No data, config or profile changes."""
-        return await keep_look(request, THEME_COOKIE, "theme", THEMES)
-
-    @app.post("/settings/text-size")
-    async def set_text_size(request: Request):
-        """Text size only: a cookie the page reads. No data, config or profile changes."""
-        from diagnoser import trends
-
-        return await keep_look(request, TEXT_COOKIE, "size", trends.TEXT_SCALES)
-
-    def _render_home(
-        request: Request,
-        msg: str = "",
-        profile: str = "",
-        *,
-        status: int = 200,
-        home_note: dict | None = None,
-        home_note_error: str | None = None,
-        home_note_typed: dict | None = None,
-        undo: str = "",
-    ):
-        from diagnoser import genome
-        from diagnoser.serve import dashboard, loose_ends
-
-        model = page_model(state)
-        cfg = model.get("cfg")
-        tokens = [t for t, _ in model["profiles"]]
-        active = _resolve_profile(request, tokens, profile)
-        try:
-            samples = genome.samples(cfg.data_root) if cfg is not None and cfg.data_root else {}
-        except (OSError, ValueError, AttributeError):
-            samples = {}
-        dash = dashboard.build_model(state, cfg, active, inv=model.get("inv"))
-        loose = None
-        if cfg is not None and not model.get("cfg_error"):
-            enc = model.get("enc")
-            blocked = not cfg.agent_settings.settled or bool(enc and cfg.portable and not enc.ok)
-            loose = loose_ends.build(state, cfg, active, upkeep.reading(state, cfg, fresh=True), blocked)
-        of_a_note = msg in ("checkin_logged", "note_issue_started")
-        saved_here = of_a_note and cfg is not None and bool(cfg.data_root) and _has_checkin(cfg.data_root, active, undo)
-        resp = _render(
-            "index.html",
-            status,
-            message=MESSAGES.get(msg) if saved_here or not of_a_note else None,
-            home_notice=state.pop_home_notice(),
-            rebuild_notice=state.pop_rebuild_notice(),
-            msg_key=msg,
-            genome_samples=samples,
-            dash=dash,
-            loose=loose,
-            marks=marks_page.home(state, cfg, active, undo if msg == "marks_seen" else "") if not model.get("cfg_error") else None,
-            home_note=home_note,
-            home_note_error=home_note_error,
-            home_note_typed=home_note_typed,
-            undo_checkin=undo if msg == "checkin_logged" and saved_here else "",
-            tour_offer=_tour.offer(state, request, active),
-            active_profile=active,
-            nav=build_nav_context(state, request, cfg, active),
-            **model,
-        )
-        if profile and profile in tokens:
-            _set_profile_cookie(resp, profile)
-        return resp
-
-    @app.get("/")
-    async def index(request: Request, msg: str = "", profile: str = "", undo: str = ""):
-        return _render_home(request, msg=msg, profile=profile, undo=undo)
-
-    @app.post("/home/scan-papers")
-    def home_scan_papers(back: str = Form("")):
-        """Add new papers, on Home and Review: look in the papers folders, then on to the page that shows what was found."""
-        from diagnoser import inventory, setup_page
-
-        here = "/review" if back == "review" else "/"
-
-        cfg = _load(state)
-        if cfg is None or cfg.data_root is None:
-            return RedirectResponse("/?msg=noconfig", status_code=303)
-        if not state.run_lock.acquire(blocking=False):
-            state.set_home_notice("warn", "Another setup task is already running. Wait a moment and try again.")
-            return RedirectResponse(here, status_code=303)
-        try:
-            setup_page.run_inventory_action(state, cfg)
-            preview = setup_page.preview_extract(cfg)
-            inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
-            owners = inventory.root_owners(cfg.data_root)
-            waiting_author = setup_page.waiting_for_owner(cfg.data_root, inv)
-            if preview.total_ready > 0 or preview.unmapped_csv > 0 or waiting_author > 0 or preview.refused:
-                return RedirectResponse("/setup/run/extract", status_code=303)
-            if inventory.unowned_folders(inv, owners):
-                return RedirectResponse("/inventory#whose-folder", status_code=303)
-            if inventory.needs_profile(inv, owners):
-                return RedirectResponse("/inventory#assign", status_code=303)
-            if inventory.undecided_pictures(inv):  # a photo of a paper is read only once the owner says it is one
-                return RedirectResponse("/inventory#pictures", status_code=303)
-            state.set_home_notice(*setup_page.nothing_new(state.ctx, cfg, preview))
-            return RedirectResponse(here, status_code=303)
-        except GateRefused as exc:
-            plain, _ = setup_page.explain_error(
-                state.ctx, cfg, str(exc), action="inventory", status_code=403, is_fixtures=(state.mode == "fixtures"),
-            )
-            state.set_home_notice("fail", plain)
-            return RedirectResponse(here, status_code=303)
-        except UserError as exc:
-            plain, _ = setup_page.explain_error(
-                state.ctx, cfg, str(exc), action="inventory", status_code=422, is_fixtures=(state.mode == "fixtures"),
-            )
-            state.set_home_notice("warn", plain)
-            return RedirectResponse(here, status_code=303)
-        except Exception as exc:
-            state.log(exc)
-            state.set_home_notice("fail", "Couldn't check your folders for new papers. Try again from Setup.")
-            return RedirectResponse(here, status_code=303)
-        finally:
-            state.run_lock.release()
-
-    @app.post("/home/quick-note/{profile}")
-    async def home_quick_note(profile: str, request: Request):
-        from diagnoser import issues, phone_queue, safety_rules
-
-        cfg = _load(state)
-        if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
-            return RedirectResponse("/", status_code=303)
-        form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
-        action = form.get("action")
-
-        def draft(text: str, form_id: str) -> dict | None:
-            """The note read into a check-in's fields; None when the files it is read against can't be read."""
-            try:
-                return phone_queue.draft_quick_note(cfg.data_root, profile, text) | {"form_id": form_id}
-            except (UserError, OSError):
-                return None
-
-        if action == "draft":
-            text = " ".join((form.get("note") or "").split())
-            if not text:
-                return _render_home(request, profile=profile, status=422, home_note_error="Type a quick note first")
-            draft_model = draft(text, secrets.token_hex(8))
-            if draft_model is None:
-                return _render_home(
-                    request,
-                    profile=profile,
-                    status=422,
-                    home_note_error="your files couldn't be read; your note is still below, so try again",
-                    home_note_typed={"notes": text},
-                )
-            return _render_home(request, profile=profile, status=200, home_note=draft_model)
-        if action == "confirm":
-            form_id = form.get("form_id") or ""
-            try:
-                book = issues.load(cfg.data_root, profile)
-                issue_id = str(form.get("issue_id") or "")
-                if issue_id == "new":
-                    saved = issues.note_on_a_new_issue(cfg.data_root, profile, form, cfg.machine_id,
-                                                       form_id if re.fullmatch(r"[0-9a-f]{16}", form_id) else secrets.token_hex(8))
-                    _auto_rebuild(state, cfg)
-                    return RedirectResponse(f"/?profile={profile}&msg=note_issue_started&undo={saved}#home-quick-note", status_code=303)
-                if (profile, issue_id) not in book.issues:
-                    raise UserError("pick the issue this note is about")
-                sent = {"form_id": form_id} if re.fullmatch(r"[0-9a-f]{16}", form_id) else {}
-                checkin = issues.checkin_event(cfg.data_root, issue_id, form, None, **sent)
-                checkin_id = issues.already_logged(cfg.data_root, profile, book, checkin)
-                if checkin_id is None:
-                    issues._write(cfg.data_root, book, profile, cfg.machine_id, [], checkin)
-                    checkin_id = checkin["id"]
-            except (UserError, OSError) as exc:
-                reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be read or written; try again"
-                return _render_home(
-                    request,
-                    profile=profile,
-                    status=422,
-                    home_note=draft(form.get("notes") or "", form_id),
-                    home_note_error=reason,
-                    # `ticked`: the warning-sign boxes' own words, for when there is no draft to show them ticked in
-                    home_note_typed=form | {"ticked": safety_rules.labels(k for k in safety_rules.SIGNS if form.get(safety_rules.SIGN_FIELD + k))},
-                )
-            _auto_rebuild(state, cfg)
-            return RedirectResponse(f"/?profile={profile}&msg=checkin_logged&undo={checkin_id}#home-quick-note", status_code=303)
-        return RedirectResponse(f"/?profile={profile}#home-quick-note", status_code=303)
-
-    @app.post("/settings/profile")
-    async def save_profile_settings(request: Request):
-        from diagnoser import genome
-
-        cfg = _load(state)
-        if cfg is None or not cfg.data_root:
-            return RedirectResponse("/", status_code=303)
-        form = await request.form()
-        profile = str(form.get("profile") or "")
-        sample = str(form.get("genome_sample") or "")
-        try:
-            genome.set_sample(cfg.data_root, profile, sample)
-        except UserError as exc:
-            return _closed(request, 422, "Not saved", f"{exc}.")
-        return RedirectResponse("/?msg=profile_saved", status_code=303)
-
-    @app.post("/settings/agent-data")
-    async def confirm_agent_data(request: Request):
-        form = await request.form()
-        cfg = _load(state)
-        if cfg is None:
-            return RedirectResponse("/?msg=noconfig", status_code=303)
-        if form.get("claude_training_off") != "on" or form.get("antigravity_telemetry_off") != "on":
-            return RedirectResponse("/?msg=both", status_code=303)
-        cfg.agent_settings.claude_training_off = True
-        cfg.agent_settings.antigravity_telemetry_off = True
-        cfg.agent_settings.confirmed_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-        cfg.agent_settings.not_used = False
-        state.ctx.save(cfg)
-        return RedirectResponse("/?msg=confirmed", status_code=303)
-
-    @app.post("/settings/agent-data/not-used")
-    async def agent_data_not_used():
-        cfg = _load(state)
-        if cfg is None:
-            return RedirectResponse("/?msg=noconfig", status_code=303)
-        cfg.agent_settings.claude_training_off = False
-        cfg.agent_settings.antigravity_telemetry_off = False
-        cfg.agent_settings.confirmed_at = None
-        cfg.agent_settings.not_used = True
-        state.ctx.save(cfg)
-        return RedirectResponse("/?msg=agent_not_used", status_code=303)
-
-    @app.post("/settings/agent-data/revoke")
-    async def revoke_agent_data():
-        cfg = _load(state)
-        if cfg is None:
-            return RedirectResponse("/?msg=noconfig", status_code=303)
-        cfg.agent_settings.claude_training_off = False
-        cfg.agent_settings.antigravity_telemetry_off = False
-        cfg.agent_settings.confirmed_at = None
-        cfg.agent_settings.not_used = False
-        state.ctx.save(cfg)
-        return RedirectResponse("/?msg=revoked", status_code=303)
-
+    app.include_router(settings_page.router(state))
+    app.include_router(home_page.router(state))
+    app.include_router(settings_page.saves_router(state))
     app.include_router(inventory_page.router(state))
 
     @app.get("/review")
