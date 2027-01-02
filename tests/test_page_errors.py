@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from diagnoser import inventory
 from diagnoser.fixtures import stage_review_demo
-from diagnoser.serve import app as app_module
+from diagnoser.serve import home_page
 from diagnoser.serve import launcher
 from diagnoser.serve import page_base
 from diagnoser.serve.app import CSP, ServeState, create_app
@@ -52,7 +52,7 @@ def _has_all(headers):
 
 
 def test_a_failing_page_gives_a_fixed_text_the_headers_and_a_log(fx, monkeypatch, capfd):
-    monkeypatch.setattr(app_module, "page_model", _fail)
+    monkeypatch.setattr(home_page, "page_model", _fail)
     _, client = _client(fx)
     r = client.get("/")
     assert r.status_code == 500 and _has_all(r.headers)
@@ -62,7 +62,7 @@ def test_a_failing_page_gives_a_fixed_text_the_headers_and_a_log(fx, monkeypatch
 
 
 def test_a_failing_page_still_answers_when_the_log_cannot_be_written(fx, monkeypatch, capfd):
-    monkeypatch.setattr(app_module, "page_model", _fail)
+    monkeypatch.setattr(home_page, "page_model", _fail)
     monkeypatch.setattr(page_base, "log_exception", _fail)
     _, client = _client(fx)
     r = client.get("/")
@@ -74,7 +74,7 @@ def test_a_file_name_that_is_not_unicode_is_logged_too(fx, monkeypatch, capfd):
     def fail(*args, **kwargs):
         raise PermissionError(13, "locked", PLANTED + chr(0xD800))
 
-    monkeypatch.setattr(app_module, "page_model", fail)
+    monkeypatch.setattr(home_page, "page_model", fail)
     _, client = _client(fx)
     r = client.get("/")
     assert r.status_code == 500 and _has_all(r.headers) and _silent(capfd)
@@ -132,7 +132,7 @@ def _serve(fx, opener, **kw):
 
 
 def test_the_real_server_prints_nothing_when_a_page_or_a_later_window_fails(fx, monkeypatch, capfd):
-    monkeypatch.setattr(app_module, "page_model", _fail)
+    monkeypatch.setattr(home_page, "page_model", _fail)
     calls = []
 
     def opener(url):

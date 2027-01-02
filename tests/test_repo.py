@@ -167,8 +167,8 @@ def test_setup_links_in_templates_and_flash_texts_name_a_real_step():
     assert 'id="update-database"' in templates and '#step-import_rebuild">Update database' not in templates
     texts = [p.read_text(encoding="utf-8") for p in sorted((here / "serve" / "templates").glob("*.html"))]
     texts += [t for _, t in app_messages.values()]
-    texts += [(here / "serve" / f).read_text(encoding="utf-8") for f in ("app.py", "inventory_page.py", "issues_phone.py", "medicines_page.py", "messages.py", "nav.py",
-                                                                      "page_base.py", "source_pages.py", "trends_page.py")]
+    texts += [(here / "serve" / f).read_text(encoding="utf-8") for f in ("app.py", "home_page.py", "inventory_page.py", "issues_phone.py", "medicines_page.py", "messages.py", "nav.py",
+                                                                      "page_base.py", "settings_page.py", "source_pages.py", "trends_page.py")]
     linked = {m for t in texts for m in re.findall(r"/setup#step-([a-z_]+)", t)}
     assert linked and linked <= ids, linked - ids
 
