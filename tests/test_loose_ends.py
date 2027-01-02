@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import setup_page
-from diagnoser import backup, events, followups, issues, medications, rebuild, reconcile, regimen, review, safety_drafts, safety_rules, spotcheck, trends
+from diagnoser import backup, events, followups, issues, medications, rebuild, reconcile, regimen, review, review_queue, safety_drafts, safety_rules, spotcheck, trends
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import loose_ends, upkeep
 from diagnoser.serve.app import ServeState, create_app
@@ -161,6 +161,8 @@ def _fail(*_a, **_k):
 def test_each_source_that_fails_on_its_own_is_named(clean, monkeypatch, target, name, line):
     """The block alone: some of these would also stop the older cards below it."""
     monkeypatch.setattr(target, name, _fail)
+    if target is review:  # the count beside it reads the queue in its own module
+        monkeypatch.setattr(review_queue, name, _fail)
     block = _build(clean)
     assert line in block.unchecked
     assert not block.clear and not block.tasks
@@ -176,6 +178,8 @@ def test_a_file_held_by_drive_leaves_home_open_and_named(clean, monkeypatch, tar
         raise PermissionError("held")
 
     monkeypatch.setattr(target, held)
+    if target == "diagnoser.review.queue":  # the count beside it reads the queue in its own module
+        monkeypatch.setattr(review_queue, "queue", held)
     text = _block(clean)
     assert line in text.split("Couldn't check:", 1)[1]
     assert not text.startswith("Nothing waiting to be done today")
