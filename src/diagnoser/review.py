@@ -79,7 +79,6 @@ import sqlite3
 import tomllib
 import unicodedata
 from collections.abc import Iterable
-from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, measured_fields, parse_range, signed_number, to_number
@@ -96,266 +95,21 @@ from diagnoser.records import AUTHORED_KINDS, AUTHORS, HAPPENED, check_document
 from diagnoser.regimen import CONTEXTS as _CONTEXTS
 from diagnoser.regimen import POSITIONAL_KEYS as _POSITIONAL_KEYS
 from diagnoser.scrub import FIELDS as SCRUB_FIELDS, MASK, Scrubber, load_identities, name_parts
-
-LAB_FIELDS = ("analyte_raw", "value_raw", "unit_raw", "ref_text", "flag", "collected_at")
-DOC_FIELDS = ("doc_type", "doc_date", "authored_by")
-# table -> (form prefix, heading, the fields the owner confirms). A form key is `<prefix>-<row>-<field>`.
-OTHER_TABLES: dict[str, tuple[str, str, tuple[str, ...]]] = {
-    "measurements": ("meas", "Measurements", ("name", "value_raw", "unit_raw", "site", "method", "measured_at", "ref_text", "flag", "section", "kind", "setting", "position")),
-    "conditions": ("cond", "Conditions", ("label", "icd10", "status", "onset")),
-    "allergies": ("allergy", "Allergies", ("substance", "certainty", "reaction", "severity", "basis")),
-    "imaging_studies": ("img", "Imaging studies", ("modality", "region", "impression", "incidental")),
-    "notes": ("note", "Notes", ("section", "text")),
-    "follow_ups": ("fu", "Follow-ups", ("text", "due_by")),
-    "med_mentions": ("med", "Medications named", ("name_raw", "dose_raw", "sig_raw", "context")),
-    "immunizations": ("imm", "Vaccinations", ("vaccine", "status", "given_at", "dose", "manufacturer", "site", "given_where", "cvx")),
-    "procedures": ("proc", "Procedures", ("name", "status", "done_at", "site", "side", "findings", "outcome", "specimen", "diagnosis", "grade", "margin",
-                                          "code", "code_system")),
-    "family_history": ("fam", "Family history", ("relation", "condition", "status", "onset_age", "death_age", "detail")),
-    "questionnaires": ("quest", "Questionnaires", ("instrument", "subscale", "score_raw", "score_max", "severity", "answered_at")),
-    "cultures": ("cult", "Cultures", ("organism", "growth", "result", "test", "specimen", "collected_at", "isolate")),
-    "susceptibilities": ("susc", "Antibiotics tested", ("organism", "antibiotic", "value_raw", "unit_raw", "result", "method", "specimen", "collected_at", "isolate")),
-    "symptoms": ("symp", "Symptoms", ("title", "body_site", "status", "onset", "ended", "course", "triggers", "relief", "treatment_tried", "detail")),
-    "ideas": ("idea", "Ideas, not facts", ("label", "kind", "raised_by", "ruled_out_by", "detail")),
-}
-FIELD_LABELS = {
-    "label": "Condition", "icd10": "ICD-10", "status": "Status", "onset": "Onset", "substance": "Substance",
-    "reaction": "Reaction", "severity": "Severity", "basis": "Basis", "modality": "Modality",
-    "region": "Region", "impression": "Impression", "incidental": "Incidental finding", "section": "Section",
-    "text": "Text", "due_by": "Due by",
-    "name": "Measure", "value_raw": "Value", "unit_raw": "Unit", "site": "Region or organ", "method": "Device or method",
-    "measured_at": "Measured on", "ref_text": "Range", "flag": "Flag", "kind": "Kind",
-    "name_raw": "Medication", "dose_raw": "Dose", "sig_raw": "How taken", "context": "Where named",
-    "setting": "Taken at", "position": "Position",
-    "vaccine": "Vaccine", "given_at": "Given on", "dose": "Dose number", "manufacturer": "Manufacturer", "given_where": "Given at", "cvx": "CVX code",
-    "done_at": "Done on", "side": "Side", "findings": "Findings", "outcome": "Outcome", "specimen": "Specimen", "diagnosis": "Pathology diagnosis",
-    "grade": "Grade", "margin": "Margin", "code": "Code", "code_system": "Code system",
-    "relation": "Relative", "condition": "Illness", "onset_age": "Age when it began", "death_age": "Age at death, if from this", "detail": "Detail",
-    "instrument": "Questionnaire", "subscale": "Part, if not the total", "score_raw": "Score", "score_max": "Out of, if printed", "answered_at": "Filled in on",
-    "organism": "Organism", "growth": "Amount grown", "result": "Result in words", "test": "Culture", "collected_at": "Collected on", "isolate": "Isolate number",
-    "antibiotic": "Antibiotic",
-    "certainty": "How sure", "title": "Symptom", "body_site": "Where in the body", "ended": "Ended", "course": "How it has gone",
-    "triggers": "What brings it on", "relief": "What eases it", "treatment_tried": "What was tried",
-    "raised_by": "Raised by", "ruled_out_by": "Ruled out by",
-}
-# Where a table's column needs other words than the same column elsewhere.
-_OWN_LABELS = {"procedures": {"name": "Procedure", "site": "Body site"}, "immunizations": {"site": "Body site"}, "family_history": {"status": "Has it"},
-               "questionnaires": {"severity": "Severity, only if printed"},
-               "susceptibilities": {"value_raw": "MIC or zone", "result": "S, I, R, SDD or NS", "method": "Method"},
-               "symptoms": {"status": "Now", "onset": "Began"}, "ideas": {"label": "Idea", "kind": "What it is", "detail": "Reason given"}}
-LONG_FIELDS = frozenset({"impression", "incidental", "text", "findings", "diagnosis"})
-_REQUIRED = {"conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text", "med_mentions": "name_raw", "measurements": "name",
-             "immunizations": "vaccine", "procedures": "name", "family_history": "condition", "questionnaires": "instrument", "susceptibilities": "antibiotic",
-             "symptoms": "title", "ideas": "label"}
-# table -> field -> (what an empty choice says, the choices). A field that can't be empty says "pick one".
-_PICK = "pick one"
-CHOICES: dict[str, dict[str, tuple[str, tuple[tuple[str, str], ...]]]] = {
-    "allergies": {"certainty": ("Stated", ((ideas.SUSPECTED, "Not confirmed"),))},
-    "symptoms": {"status": (_PICK, tuple(ideas.STATUS_LABELS.items()))},
-    "ideas": {"kind": (_PICK, tuple(ideas.KIND_LABELS.items())), "raised_by": (_PICK, tuple(ideas.PEOPLE_LABELS.items())),
-              "ruled_out_by": ("Nobody", tuple(ideas.PEOPLE_LABELS.items()))},
-}
-# The owner's word on a condition, `cond-<row>-said`: a clinician diagnosed it, or it is an idea.
-SAID, DIAGNOSED, AN_IDEA = "said", "clinician", "idea"
-SAID_LABELS = ((DIAGNOSED, "A clinician diagnosed this"), (AN_IDEA, "Nobody has: move it to Ideas"))
-_BASIS = ("test", "clinician", "self")
-DOC_TYPES: tuple[tuple[str, str], ...] = (
-    ("lab_report", "Lab report"),
-    ("lab_panel", "Lab panel"),
-    ("visit_note", "Visit note"),
-    ("imaging_report", "Imaging report"),
-    ("body_scan", "Body scan"),
-    ("microbiome_report", "Microbiome report"),
-    ("referral", "Referral"),
-    ("letter", "Letter"),
-    ("personal_note", "Personal note"),
-    ("lab_export", "Lab export"),
-    ("fhir_bundle", "FHIR bundle"),
-    ("other", "Other"),
+from diagnoser import review_words
+from diagnoser.review_words import (  # noqa: F401
+    ADD_BLANK, ADD_MAX, ADDED, _ADDED_NAMES, AN_IDEA, _ANY_PARTIAL, _BASIS, CHECK_LABELS, CHOICES, _CODED, _CONTEXT_CODES, CONTEXT_LABELS, _DATE,
+    _DATED, _DAY_FIELDS, DIAGNOSED, DOC_CHECK_LABELS, DOC_FIELDS, _DOC_TYPE_CODES, DOC_TYPES, EMPTIED, EVENT_TEXT, _fact_key, FIELD_LABELS, FILLED,
+    FOLDED, _FROM_LINE, KIND_LABELS, LAB_FIELDS, labels, _LISTED, LONG_FIELDS, MEASURED_TEXT, _META, NONE_PRINTED, _ORDER_KEYS, OTHER_TABLES,
+    PAGE_DPI, _PARTIAL_DATES, _PICK, _real_date, REOPENED, _REQUIRED, _ROW_MARKS, SAID, SAID_LABELS, _SCORED, SETTING_LABELS, STATUS_LABELS,
+    _tables, _text, THOUGHT_TEXT, _WHEN,
 )
-_DOC_TYPE_CODES = frozenset(k for k, _ in DOC_TYPES)
-KIND_LABELS: tuple[tuple[str, str], ...] = tuple((k, measurements.title(k)) for k in measurements.KINDS)
-SETTING_LABELS: tuple[tuple[str, str], ...] = (("clinic", "A clinic"), ("home", "Home"))
-# Whether a vaccination or a procedure happened, in the words of every page. Only the first of each did. For a relative,
-# whether they have the illness.
-STATUS_LABELS: dict[str, tuple[tuple[str, str], ...]] = {
-    "immunizations": (("given", "Given"), ("not_given", "Not given")),
-    "procedures": (("done", "Done"), ("planned", "Planned, not done yet"), ("not_done", "Not done")),
-    "family_history": tuple(family.STATUS_LABELS.items()),
-}
-# A row the owner adds by hand, for something the reading missed or a report verified before its table existed: form keys
-# `<prefix>-<n>-<field>`, with `at` for its page or line. Verify puts them after the rows that were read.
-ADDED = {"lab_results": "labadd", "measurements": "measadd", "immunizations": "immadd", "procedures": "procadd", "family_history": "famadd",
-         "questionnaires": "questadd", "cultures": "cultadd", "susceptibilities": "suscadd"}
-FILLED = "from_line"  # on an added row that the button beside an unread line made: that line's key
-EMPTIED = "emptied"  # on such a row, the boxes that masking emptied (`_empty_pieces`)
-NONE_PRINTED = "none_printed"  # the person's tick that the paper has nothing for an emptied unit or range
-_ROW_MARKS = (FILLED, EMPTIED, NONE_PRINTED)  # posted with a row, and no part of it
-_FROM_LINE = {"name": "name", "analyte_raw": "test", "value_raw": "value", "unit_raw": "unit", "ref_text": "range"}  # the boxes that button fills in from the line's own words
-_ADDED_NAMES = {"lab_results": "lab result", "measurements": "measurement", "immunizations": "vaccination", "procedures": "procedure", "family_history": "family history row",
-                "questionnaires": "questionnaire score", "cultures": "culture", "susceptibilities": "antibiotic result"}
-_SCORED = ("questionnaires", "cultures", "susceptibilities")
-_LISTED = (*HAPPENED, "family_history", *_SCORED)  # the tables whose add forms are drawn alike (`_event_adds`)
-_CODED = ("cvx", "code", "code_system")  # from a FHIR export only: never typed
-ADD_BLANK = 4  # empty rows offered under the filled ones; a saved draft offers this many more
-ADD_MAX = 200
-CONTEXT_LABELS: tuple[tuple[str, str], ...] = (
-    ("med_list", "Medication list"),
-    ("started", "Started"),
-    ("stopped", "Stopped"),
-    ("prescribed", "Prescribed"),
-    ("allergy", "Allergy"),
+from diagnoser.review_files import (  # noqa: F401
+    _author, _author_checks, check_page, _draft, _drawn_from, dump, is_reopened_current, is_staged, kept_revisions, load, _load_for,
+    _norm_compare_val, _now, open_reading, _read_verified, record_hash, RecordChanged, _staging_from_verified, staging_path, take_author,
+    UNREADABLE_STAGING, unseen_checks, verified_path, _wrote,
 )
-_CONTEXT_CODES = frozenset(_CONTEXTS)
-PAGE_DPI = 110
-REOPENED = "reopened"
-_ORDER_KEYS = ("date_order", "date_order_said")  # the order the page gave the dates in, and "on" once the person picked it
-_META = ("revision", "machine", "verified_at", "reading", "not_checked", "answered")
-# The tables whose rows Review may fold away when nothing is doubtful about them: only numbers, which the checks read
-# against the page. A row of any other table is always shown, since no check says its words are right.
-FOLDED = ("lab_results", "measurements")
-_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-# A collection time may carry the time of day, as a FHIR export gives it: `2025-03-14T08:10:00Z`.
-_WHEN = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?")
 
-CHECK_LABELS = {
-    "page_has_no_words": "nothing could be read on this page to check against",
-    "test_name_not_on_page": "the test name isn't on the page",
-    "test_name_not_on_lines": "the test name isn't on those lines",
-    "value_is_ref_bound": "the value is a reference-range bound, not the result",
-    "value_from_other_row": "the value sits on another test's row",
-    "value_from_other_line": "the value sits on another line",
-    "value_not_on_row": "the value isn't on this test's row",
-    "value_not_first_on_row": "the value is on this test's row but isn't the first result after its name",
-    "value_not_next_to_name": "the value isn't the first result after the test name",
-    "unit_not_on_row": "the unit isn't on this test's row",
-    "unit_left_out": "the paper seems to print a unit here, but none was read",
-    "unit_differs_from_range": "the unit differs from the range's printed unit, so the flag wasn't checked",
-    medicine_lines.NUMBER: "Check this against the paper: a number, a strength or a time read here isn't printed beside this medicine",
-    medicine_lines.NAME: "Check this against the paper: this medicine's name isn't printed there as it was read",
-    medicine_lines.STATUS: "Check this against the paper: whether this was started, stopped, changed or continued isn't what is printed beside it",
-    medicine_lines.NO_NEAR: medicine_lines.says_no_near({}),  # with its word and its line, where they can be shown
-    "text_not_on_lines": "the text doesn't match those lines",
-    "line_not_in_document": "the cited line isn't in the document",
-    "value_from_other_column": "the value stands under another measure's heading",
-    "also_a_lab_result": "this result is also among the lab results; keep it in one place",
-    "value_not_a_number": "the value has digits but isn't a number under this mapping's decimal mark",
-    "bad_collection_date": "the collection date is in the future or before the birth year",
-    "date_unread": "the date can't be read as year, month and day (it may be printed in the other order); type it as YYYY-MM-DD",
-    "engines_disagree": "the local OCR reads a different value on this row",
-    "passes_disagree": "the second reading of this poor page differs",
-    "second_model_differs": "the second model read this row differently",
-    "second_model_missed": "the second model didn't find this row on the page",
-    left_out.RANGE_DIFFERS: "the range printed on this test's line isn't the one read here; check the range",
-    "flag_disagrees": "the printed flag disagrees with the range",
-    "out_of_range": "outside the range with no printed flag",
-    "name_not_on_page": "the name isn't on the page",
-    "may_not_have_happened": "the page has words beside this that may say it didn't happen; check the status",
-    "date_not_printed": "this date isn't printed with that much detail; keep only the year or the month if that is all there is",
-    "collection_date_not_printed": "this collection date isn't printed on the document; check the page",
-    "date_from_other_column": "this value sits under a different date column on the page; check the date",
-    "date_left_out": "a date was read for something that didn't happen, so it was left out",
-    "date_ahead": "the date is in the future; something planned isn't done",
-    "event_date_unread": "the date can't be read; type it as YYYY-MM-DD, YYYY-MM or YYYY, with the detail that is printed",
-    "relation_unread": "the relative couldn't be read from the page, so it says only relative; type the relation, as mother",
-    "age_left_out": "what was read as an age is a date or a year, so it was left out; type the age if the page prints one",
-    "may_be_absent": "the page has a \"no\" beside this illness; check whether the relative has it",
-    "may_be_present": "nothing on the page beside this illness says no; check whether the relative has it",
-    "may_be_relatives": "the page names this beside a relative; if it isn't the person's own illness, tick Drop and add it to the family history",
-    "allergy_only_tested": "a skin test tested this, and no line was found that calls it an allergy; a positive skin test isn't an allergy, so look in the document and tick Drop only if it doesn't say the person is allergic",
-    "belongs_in_labs": "this reads as an allergy blood test or a urea breath test, which are lab results; tick Drop if the lab results have it",
-    "belongs_in_measurements": "this reads as a skin test or a hydrogen or methane breath test; tick Drop and add it to the measurements if it isn't there",
-    "value_not_on_lines": "the value isn't on those lines",
-    "one_answer": "this reads as the answer to one question, and those aren't kept; tick Drop",
-    "same_antibiotic_twice": "this antibiotic is given twice for this organism; check whether one belongs to another organism",
-    "printed_more_often": "the page shows more results for this antibiotic than were read; check that each organism has its own",
-    "max_not_printed": "this highest possible score isn't printed; clear it unless the document gives it",
-    "score_over_max": "the score is above the highest possible score beside it",
-    "severity_not_printed": "these severity words aren't printed; clear them unless the document gives them",
-    "severity_from_key": "these severity words stand only in a key of score bands; keep them only if the document gives them as the result",
-    "organism_not_on_page": "the organism isn't on the page",
-    "organism_not_sure": "the page doesn't plainly show this antibiotic under this organism; check which organism the value stands under",
-    "says_nothing": "nothing was read beside the name; type what the page says or tick Drop",
-    ideas.CONDITION_DOUBT: "the words beside this say it may be only possible or suspected; if no clinician diagnosed it, move it to Ideas",
-    ideas.ALLERGY_DOUBT: "the words beside this say the allergy may be only suspected; if so, set How sure to Not confirmed",
-    ideas.WHO_DIAGNOSED: "a clinic didn't write this document, so say who diagnosed this",
-    ideas.AI_SUGGESTION: "the AI may only have suggested this; tick Drop unless it is something you told it",
-    ideas.NO_SPEAKERS: "the text doesn't show who said what, so this may be the AI's words and not yours; tick Drop unless it is right",
-    "identity_in_row": "a name or ID was read on this row, so it was blanked; tick Drop",
-}
-
-
-# What Review says once, above the rows, for a check about the whole document. They reach it only from a verified
-# file (`_staging_from_verified`), which keeps that they were raised but not the names or the dates.
-DOC_CHECK_LABELS = {
-    "wrong_person": "This document may print another person's name and not this one's. Check that it is in the right person's folder before verifying.",
-    date_order.UNSURE: "This document's dates could be read month first or day first, and nothing settled which. Check each date.",
-    "multiple_candidate_dates": "This document prints several dates. Check that each row has its collection date.",
-}
-
-
-# The date field of a table that verify refuses unless it is a real day.
-_DAY_FIELDS = {"lab_results": "collected_at", "follow_ups": "due_by", "measurements": "measured_at",
-               "immunizations": "given_at", "procedures": "done_at",
-               "questionnaires": "answered_at", "cultures": "collected_at", "susceptibilities": "collected_at"}
-# The tables whose rows open with the document's date when the page prints none of their own.
-_DATED = {t: _DAY_FIELDS[t] for t in ("lab_results", "measurements", *_SCORED)}
-# table -> its date that may be a year or a month alone; the screen offers a date box and a text box for it.
-_PARTIAL_DATES = {"conditions": "onset"} | {t: day for t, (day, _) in HAPPENED.items()}
-# Every field that holds a date, for a page that only shows the row (`shown`).
-_SHOWN_AS_DATES = {*_DAY_FIELDS.values(), *_PARTIAL_DATES.values(), "onset", "ended"}
-# The same for every table: a symptom has two such dates, and no add form.
-_ANY_PARTIAL = {t: (day,) for t, day in _PARTIAL_DATES.items()} | {"symptoms": ("onset", "ended")}
-
-
-def staging_path(root: Path, profile: str, doc_id: str) -> Path:
-    return root / "staging" / profile / f"{doc_id}.json"
-
-
-def verified_path(root: Path, profile: str, doc_id: str) -> Path:
-    return root / "verified" / profile / f"{doc_id}.json"
-
-
-def is_reopened_current(root: Path, profile: str, doc_id: str, staging: dict | None = None) -> bool:
-    """Whether `staging` holds a current reopen mark (its `from_revision` matches or exceeds the verified file's)."""
-    if staging is None:
-        try:
-            staging = json.loads(staging_path(root, profile, doc_id).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return False
-    if not isinstance(staging, dict) or staging.get("status") != REOPENED:
-        return False
-    vpath = verified_path(root, profile, doc_id)
-    if not vpath.exists():
-        return True
-    try:
-        current = _read_verified(vpath, doc_id)
-    except UserError:
-        return False
-    rev = current.get("revision", 1)
-    mark = staging.get("reopened")
-    opened = mark.get("from_revision") if isinstance(mark, dict) else None
-    return isinstance(rev, int) and isinstance(opened, int) and not isinstance(opened, bool) and opened >= rev
-
-
-def open_reading(staging: dict) -> dict | None:
-    """What a staging file says of the results read from its local note (note_reading.py), while they wait for the owner."""
-    reading = staging.get("reading") if isinstance(staging, dict) else None
-    ok = isinstance(reading, dict) and isinstance(reading.get("before"), dict) and staging.get("status") in ("staged", REOPENED)
-    return reading if ok else None
-
-
-def dump(staging: dict) -> str:
-    return json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
-
-
-def kept_revisions(staging: dict, current: dict) -> list[dict]:
-    """The staging file's earlier revisions with the one in force among them."""
-    earlier = staging.get("revisions")
-    kept = [r for r in earlier if isinstance(r, dict)] if isinstance(earlier, list) else []
-    if not any(r.get("revision", 1) == current.get("revision", 1) for r in kept):
-        kept.append(current)
-    return sorted(kept, key=lambda r: r.get("revision", 1))
+shown = review_words.shown  # re-exported like the names above; `screen` has a loop variable of this name, which the lint refuses for an imported one
 
 
 _KIND_BADGES = {
@@ -898,101 +652,6 @@ def allow_again(root: Path, ids: Iterable[str], machine: str, *, now: str | None
     return "lab_still_stopped" if any((lab, model) in stopped for _profile, lab, model in lifts) else "lab_allowed"
 
 
-def _staging_from_verified(root: Path, profile: str, doc_id: str) -> dict | None:
-    """What Review opens for a document read automatically whose staging file is gone, or holds no record: its verified
-    record, with the warnings kept there. None for any other document.
-
-    Nothing is written until the person saves a draft, verifies or dismisses it."""
-    from diagnoser import trust
-
-    try:
-        text = verified_path(root, profile, doc_id).read_text(encoding="utf-8")
-        rec = json.loads(text) if '"reading"' in text else None  # most verified files aren't one: skip the parse
-    except (OSError, ValueError):
-        return None
-    if not isinstance(rec, dict) or not trust.is_auto_read_doc(rec):
-        return None
-    try:  # one that holds only what was paid for keeps it
-        kept = json.loads(staging_path(root, profile, doc_id).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        kept = None
-    reading = rec["reading"]
-    return (kept if isinstance(kept, dict) else {}) | {
-        "doc_id": doc_id, "profile": profile, "status": "auto_read",
-        "record": {k: v for k, v in rec.items() if k not in _META},
-        "checks": [c for c in reading.get("checks") or [] if isinstance(c, dict) and "kind" in c],
-        # The verified file keeps which pages had an unread row, not how many.
-        "unread_rows": [{"page": p} for p in reading.get("unread_pages") or []],
-    }
-
-
-# A document read automatically whose staging file is there and can't be read: it may be half synced, so it is left alone.
-UNREADABLE_STAGING = ("This report was read automatically, and its file in the staging folder can't be opened: it may still be "
-                      "syncing. Wait until Google Drive has finished, then reload. If it stays like this, the file is damaged: "
-                      "move it out of the staging folder, and the report opens here from what was read.")
-
-
-def load(root: Path, profile: str, doc_id: str) -> dict:
-    path = staging_path(root, profile, doc_id)
-    try:
-        staging = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    except (OSError, ValueError):
-        if _staging_from_verified(root, profile, doc_id) is not None:
-            raise UserError(UNREADABLE_STAGING) from None
-        raise UserError(f"document {doc_id} isn't staged") from None
-    if "record" not in staging:
-        staging = _staging_from_verified(root, profile, doc_id)
-        if staging is None:
-            raise UserError(f"document {doc_id} isn't staged")
-    if staging.get("status") == "verified":
-        raise UserError(f"document {doc_id} is already verified")
-    if staging.get("status") == "skipped":
-        raise UserError(f"document {doc_id} was dismissed")
-    return staging
-
-
-def is_staged(root: Path, profile: str, doc_id: str) -> bool:
-    return staging_path(root, profile, doc_id).exists()
-
-
-def record_hash(record: dict) -> str:
-    return hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
-
-
-def _drawn_from(staging: dict) -> str:
-    """What a page says it was drawn from: the record, and how often masking emptied boxes or hid lines of this document."""
-    return record_hash(staging["record"]) + (f".{staging['masked']}" if staging.get("masked") else "")
-
-
-class RecordChanged(UserError):
-    """A page's form was drawn from another record than the one staged now. Its fields name rows by position, so they may
-    stand for other rows."""
-
-    def __init__(self):
-        super().__init__("This document changed since you opened this page, so nothing was written. What you typed is still below, "
-                         "to copy into the document as it is now")
-
-
-def _load_for(root: Path, profile: str, doc_id: str, form: dict[str, str]) -> dict:
-    """The staging file a form is about, for whatever goes by its rows. The page's forms say which record they were drawn
-    from, and the route puts an empty `drawn_from` in one that doesn't. Judged on the very read that is used."""
-    staging = load(root, profile, doc_id)
-    if "drawn_from" in form and form["drawn_from"] != _drawn_from(staging):
-        raise RecordChanged()
-    return staging
-
-
-def check_page(root: Path, profile: str, doc_id: str, form: dict[str, str]) -> None:
-    """Raise `RecordChanged` for an outdated page before anything is written. A document that can't be opened now passes:
-    the action says why, and judges the page itself on the read it uses."""
-    try:
-        _load_for(root, profile, doc_id, form)
-    except RecordChanged:
-        raise
-    except UserError:
-        pass
-
-
 def refused_screen(root: Path, profile: str, doc_id: str, form: dict[str, str]) -> dict:
     """What a page refused by `RecordChanged` shows: the fields as typed, and in words what they can't hold. On a page
     from before a masking, the boxes that may hold a piece of a listed text are emptied here too: all that a button filled
@@ -1102,54 +761,6 @@ def _unread_dates(record: dict) -> int:
     )
 
 
-def _draft(staging: dict) -> dict:
-    """The saved draft, if it was made on this reading of the document."""
-    review = staging.get("review") or {}
-    return review.get("draft", {}) if review.get("record") == record_hash(staging["record"]) else {}
-
-
-def _author(root: Path, doc_id: str, staging: dict) -> str | None:
-    """Who wrote a document, as Review offers it when no draft says: the owner's word on the New papers page, which can be
-    newer than what was staged, else the record's. A document verified before goes by its record."""
-    try:
-        entry = Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id)
-    except (UserError, OSError):
-        entry = None
-    return _wrote(staging, entry)
-
-
-def _wrote(staging: dict, entry) -> str | None:
-    """`_author`, from the document's inventory entry."""
-    rec = staging["record"]
-    if staging.get("status") != REOPENED and rec.get("source_kind") in AUTHORED_KINDS and entry is not None and entry.author in AUTHORS:
-        return entry.author
-    return rec.get("authored_by")
-
-
-def _author_checks(staging: dict, author: str | None) -> list[dict]:
-    """The checks that follow from who wrote the document (ideas.py). None on a correction of one verified as personal:
-    the owner answered them then."""
-    rec = staging["record"]
-    if rec.get("source_kind") not in AUTHORED_KINDS:
-        return []
-    if staging.get("status") == REOPENED and open_reading(staging) is None and rec.get("authored_by") in PERSONAL:
-        return []
-    return ideas.author_checks(rec, author, staging.get("speaker_marks"))
-
-
-def take_author(root: Path, doc_id: str, author: str | None) -> None:
-    """The owner just said on the New papers page who wrote a document: a draft saved on Review before that takes it over."""
-    for path in (root / "staging").glob(f"*/{doc_id}.json"):
-        try:
-            staging = json.loads(path.read_text(encoding="utf-8"))
-        except ValueError:  # Review says so when it is opened
-            continue
-        if "record" not in staging or not (draft := _draft(staging)) or draft.get("authored_by") in (None, author):
-            continue
-        staging["review"]["draft"] = {k: v for k, v in draft.items() if k != "authored_by"} | ({"authored_by": author} if author else {})
-        atomic_write_text(path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
-
-
 def source_lines(cfg, doc_id: str, expected_sha256: str | None = None) -> tuple[list[str] | None, str | None]:
     """A text document's numbered lines, read per request after the hash check; else (None, reason)."""
     got, reason, _ = source_document(cfg, doc_id, expected_sha256)
@@ -1224,10 +835,6 @@ def _count_redacted_in_record(record: dict) -> int:
                     if isinstance(val, str):
                         count += val.count(MASK)
     return count
-
-
-def _fact_key(text: str | None) -> str:
-    return " ".join(re.sub(r"[^\w\s]+", " ", unicodedata.normalize("NFC", text or "").casefold()).split())
 
 
 def known_fact_decisions(root: Path, profile: str, *, exclude_doc: str | None = None) -> tuple[dict[str, str], dict[str, str]]:
@@ -1638,28 +1245,10 @@ def _focus(labs: list[dict], others: list[dict]) -> str | None:
     return None
 
 
-def labels(table: str) -> dict[str, str]:
-    """The words for a table's fields on the owner's pages."""
-    return FIELD_LABELS | _OWN_LABELS.get(table, {})
-
-
-def shown(table: str, field: str, value) -> str:
-    """A field's value as the owner's pages print it: a choice in its words, and a date with the month as a word."""
-    if field in _SHOWN_AS_DATES:
-        return day_words(str(value or ""))
-    _, choices = CHOICES.get(table, {}).get(field, ("", ()))
-    return dict(choices).get(value) or str(value or "")
-
-
 def ruled_out(root: Path, profile: str, doc_id: str) -> bool:
     """Whether a verified document has an idea its Rows page offers for the Ruled out list."""
     rec = _read_verified(verified_path(root, profile, doc_id), doc_id)
     return any(i.get("ruled_out_by") in ideas.RULES_OUT for i in rec.get("ideas") or [])
-
-
-def _tables() -> dict[str, tuple[str, tuple[str, ...]]]:
-    """Every table on the screen: table -> (form prefix, fields)."""
-    return {"lab_results": ("lab", LAB_FIELDS)} | {t: (p, fs) for t, (p, _h, fs) in OTHER_TABLES.items()}
 
 
 def _can_add(record: dict) -> bool:
@@ -2050,25 +1639,8 @@ def save_draft(root: Path, profile: str, doc_id: str, form: dict[str, str], now:
     atomic_write_text(path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
 
 
-MEASURED_TEXT = ("section", "site", "method", "ref_text", "value_text", "position")  # a measurement's free text, scrubbed as it is read
-# The free text of a vaccination, a procedure, a relative's illness, a questionnaire, a culture and an antibiotic, scrubbed the same way.
-EVENT_TEXT = {t: tuple(f for f in OTHER_TABLES[t][2] if f not in ("status", "score_max", _DATED.get(t), *_CODED)) for t in _LISTED}
-THOUGHT_TEXT = {t: tuple(f for f in OTHER_TABLES[t][2] if f not in CHOICES[t]) for t in ("symptoms", "ideas")}  # and of a symptom and an idea
 _VALUE_COLS = ("comparator", "value_num", "value_text")
 _RANGE_COLS = ("ref_low", "ref_high")
-
-
-def _real_date(text: str) -> bool:
-    """A date (and time) that matched its pattern and is on the calendar and the clock."""
-    try:
-        datetime.fromisoformat(text)
-    except ValueError:
-        return False
-    return True
-
-
-def _text(v) -> str:
-    return "" if v is None else str(v).strip()
 
 
 def _lab_from_form(lab: dict, form: dict[str, str], i: int, where: str | None = None) -> dict | None:
@@ -2631,24 +2203,6 @@ def _dates_again(root: Path, profile: str, cfg, *, dismissed: bool = False) -> N
         pass  # they keep the order they were read in, which their pages say
 
 
-def _read_verified(path: Path, doc_id: str) -> dict:
-    try:
-        rec = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise UserError(f"document {doc_id} isn't verified") from None
-    if not isinstance(rec, dict):
-        raise UserError(f"document {doc_id} isn't verified")
-    return rec
-
-
-def unseen_checks(rec: dict) -> list[dict]:
-    """The warnings on a verified file's rows that nobody has answered: a document read automatically has them."""
-    from diagnoser import trust
-
-    checks = rec["reading"].get("checks") or [] if trust.is_auto_read_doc(rec) else []
-    return [c for c in checks if isinstance(c, dict) and ("table" in c and "index" in c or c.get("kind") in trust.SECOND_NO_ROW)]
-
-
 def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None = None) -> dict:
     """Send a verified document back through the screen for a correction. Returns the event.
 
@@ -2835,11 +2389,6 @@ def dismissed_items(root: Path, limit: int = DISMISSED_SHOWN) -> list[dict]:
         })
     out.sort(key=lambda d: (d["dismissed_at"], d["profile"], d["doc_id"]), reverse=True)
     return out[:limit]
-
-
-def _norm_compare_val(val, is_date: bool = False) -> str:
-    text = " ".join(str(val or "").split())
-    return normalize_valid_compact_date(text) or "" if is_date else text
 
 
 def _is_numeric_row(table: str, row: dict) -> bool:
@@ -3800,5 +3349,3 @@ def ai_preview(data_root: Path, cache_db: Path, profile: str, doc_id: str) -> di
     }
 
 
-def _now() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
