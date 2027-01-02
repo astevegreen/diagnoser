@@ -16,6 +16,7 @@ from diagnoser import safety_rules as sf
 from diagnoser.dates import day_words
 from diagnoser.safety_drafts import DRAFTS, draft_hash
 from diagnoser.serve import app as serve_app
+from diagnoser.serve import issues_phone
 from diagnoser.serve.app import CSP, ServeState, create_app
 
 PORT = 54395
@@ -29,6 +30,7 @@ SRC = Path(sf.__file__).parent
 def rebuilds(monkeypatch):
     calls = []
     monkeypatch.setattr(serve_app, "_auto_rebuild", lambda state, cfg: calls.append(cfg))
+    monkeypatch.setattr(issues_phone, "_auto_rebuild", lambda state, cfg: calls.append(cfg))
     return calls
 
 
