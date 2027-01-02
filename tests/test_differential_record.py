@@ -20,6 +20,8 @@ from diagnoser.rebuild import dump_hash
 
 WEST, EAST = timezone(timedelta(hours=-5)), timezone(timedelta(hours=9))  # pinned local zones, either side of UTC
 
+pytestmark = pytest.mark.usefixtures("steady_day")
+
 
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
@@ -433,7 +435,7 @@ def test_an_output_built_on_other_records_is_refused(dx):
     refused(dx, out, "context_hash")
 
 
-@pytest.mark.parametrize("as_of", [None, "soon", ago(3), ago(-1)])
+@pytest.mark.parametrize("as_of", [None, "soon", ago(3), ago(-1)], ids=["none", "no date", "too old", "ahead"])
 def test_an_old_or_undated_context_is_refused(dx, as_of):
     refused(dx, submission(bundle(dx)) | {"as_of": as_of}, "as_of|days old")
 

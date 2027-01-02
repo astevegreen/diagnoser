@@ -4,16 +4,19 @@ import json
 import socket
 import sqlite3
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
 from conftest import confirm_settings
 from test_brief import _profiles
 from dx_scenario import ISSUE, TODAY, add_item, ago, change_person, confirm_list, exclude, judge_rows, put, rebuild, scenario, stamp
+from steady_clock import date
 
 from diagnoser import cli, events, evidence, issues, redflags, regimen, signals
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.fixtures import EMAIL, MRN, OWNER, SSN
+
+pytestmark = pytest.mark.usefixtures("steady_day")
 
 
 @pytest.fixture(autouse=True)
@@ -65,7 +68,7 @@ def test_an_item_added_but_not_started_is_in(dx):
     assert [i["not_started"] for i in bundle(dx)["medications"]] == [False, False, True]
 
 
-@pytest.mark.parametrize("start,stop", [(ago(-1), None), (ago(-400), None), (ago(50), None)])
+@pytest.mark.parametrize("start,stop", [(ago(-1), None), (ago(-400), None), (ago(50), None)], ids=["ahead", "a year ahead", "after the onset"])
 def test_an_item_active_now_is_in_even_when_dated_ahead_or_started_after_the_onset(dx, start, stop):
     add_item(dx, "it-000000a4", "Newfakol", start, stop, prescriber="Dr Unlisted Person")
     rebuild(dx)
@@ -83,13 +86,13 @@ def _days_from(day: str, n: int) -> str:
 
 
 @pytest.mark.parametrize("start,stop,inside", [
-    (ago(800), FIRST, True),                     # stopped on the window's first day
-    (ago(800), _days_from(FIRST, -1), False),    # stopped the day before it
-    (ago(100), ago(20), True),                   # started on the onset day, stopped since
-    (ago(99), ago(20), False),                   # started the day after the onset, stopped since
-    (ago(800), ago(700), False),                 # over long before the window
-    (ago(30), ago(-30), True),                   # active today
-    (ago(30), TODAY, False),                     # began after the onset and stopped today: not active now
+    pytest.param(ago(800), FIRST, True, id="stopped on the window's first day"),
+    pytest.param(ago(800), _days_from(FIRST, -1), False, id="stopped the day before it"),
+    pytest.param(ago(100), ago(20), True, id="started on the onset day, stopped since"),
+    pytest.param(ago(99), ago(20), False, id="started the day after the onset, stopped since"),
+    pytest.param(ago(800), ago(700), False, id="over long before the window"),
+    pytest.param(ago(30), ago(-30), True, id="active today"),
+    pytest.param(ago(30), TODAY, False, id="began after the onset and stopped today: not active now"),
 ])
 def test_the_medication_window_is_a_year_before_the_onset_through_it_plus_what_is_active(dx, start, stop, inside):
     add_item(dx, "it-000000a4", "Newfakol", start, stop)
@@ -99,7 +102,7 @@ def test_the_medication_window_is_a_year_before_the_onset_through_it_plus_what_i
     assert (b["medications_from"], b["medications_through"]) == (FIRST, ago(100))
 
 
-@pytest.mark.parametrize("start,changed,inside", [(ago(800), FIRST, True), (ago(99), ago(60), False)])
+@pytest.mark.parametrize("start,changed,inside", [(ago(800), FIRST, True), (ago(99), ago(60), False)], ids=["inside", "after"])
 def test_a_dose_change_counts_only_inside_the_window(dx, start, changed, inside):
     """Changed on the window's first day: in. Started and changed after the onset, stopped since: out."""
     add_item(dx, "it-000000a4", "Newfakol", start)
@@ -112,7 +115,7 @@ def test_a_dose_change_counts_only_inside_the_window(dx, start, changed, inside)
         assert [p.get("dose_amount") for p in items["Newfakol"]["periods"]] == [1, 2]
 
 
-@pytest.mark.parametrize("last, active", [(ago(-10), True), (ago(1), False)])
+@pytest.mark.parametrize("last, active", [(ago(-10), True), (ago(1), False)], ids=["still planned", "ended"])
 def test_a_planned_course_is_active_only_inside_its_dates_and_carries_them(dx, last, active):
     """Started after the onset: in while today is inside its planned dates; once they have ended, it is out like a stop."""
     add_item(dx, "it-000000a4", "Newfakol", ago(30))

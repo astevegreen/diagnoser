@@ -1,14 +1,14 @@
 """A synthetic issue with everything a differential reads: shared by the context, record and page tests."""
 
 import tomllib
-from datetime import date, datetime, timedelta, timezone
+from datetime import timedelta, timezone
 
 from diagnoser import events, issues, labels, regimen, set_ranges
 from diagnoser import differentials as dx
 from diagnoser.rebuild import run_rebuild
+from steady_clock import TODAY, date, datetime
 
 ISSUE = "is-00aa11bb"
-TODAY = date.today().isoformat()
 
 
 def ago(days: int) -> str:

@@ -3,15 +3,18 @@ date ranges they expect to take it, and it counts as current only inside them (P
 
 import json
 import sqlite3
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from steady_clock import date
 
 from diagnoser import brief, events, medications, phone, regimen, trends
 from diagnoser.dates import day_words
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve.app import ServeState, create_app
+
+pytestmark = pytest.mark.usefixtures("steady_day")
 
 P = "pa"
 SHOT, PILL, OTHER = "it-00000000000000e1", "it-00000000000000e2", "it-00000000000000e3"

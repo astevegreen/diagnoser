@@ -6,10 +6,10 @@ from __future__ import annotations
 import html
 import re
 import sqlite3
-from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
+from steady_clock import TODAY
 
 from diagnoser import events, issues, medications, rebuild, reconcile, regimen, safety_drafts
 from diagnoser import safety_rules as sf
@@ -20,7 +20,8 @@ PORT = 8779
 ORIGIN = f"http://127.0.0.1:{PORT}"
 MET, FAM = "it-00000000000000a1", "it-00000000000000a2"
 ISSUE = "is-00000000000000a1"
-TODAY = date.today().isoformat()
+
+pytestmark = pytest.mark.usefixtures("steady_day")
 
 
 def _client(fx):
