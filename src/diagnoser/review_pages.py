@@ -1,6 +1,4 @@
-"""The pictures on the review screen: a document's pages, and the part of a page where a row is printed.
-
-Split from review.py, which re-exports those that something uses."""
+"""The pictures on the review screen: a document's pages, and the part of a page where a row is printed."""
 
 from __future__ import annotations
 

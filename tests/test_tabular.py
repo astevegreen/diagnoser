@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 from starlette.testclient import TestClient
 
-from diagnoser import brief, extract, inventory, rebuild, review, sources
+from diagnoser import brief, extract, inventory, rebuild, review_save, review_screen, sources
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER
 from diagnoser.guard.precommit import path_reason
@@ -153,7 +153,7 @@ def test_propose_preview_confirm_extract_review_and_brief_appendix(fx):
     assert 'name="lab-0-value_raw"' not in r_resp.text
 
     # Verify and rebuild
-    review.verify(fx.data_root, "pa", doc_id, {}, "desktop")
+    review_save.verify(fx.data_root, "pa", doc_id, {}, "desktop")
     rebuild.run_rebuild(fx.ctx, fx.cfg)
 
     # Brief appendix renders mapped columns only, never raw CSV cells
@@ -193,11 +193,11 @@ def test_second_clean_tabular_file_gets_10_row_spot_check(fx):
     rep = extract.run_extract(fx.cfg, FakeTranscriber({}), [d1, d2])
     assert rep.tabular_staged == 2
 
-    s1 = review.screen(fx.data_root, "pa", d1, cfg=fx.cfg)
+    s1 = review_screen.screen(fx.data_root, "pa", d1, cfg=fx.cfg)
     assert s1["tabular_full"] is True and len(s1["labs"]) == 15
-    review.verify(fx.data_root, "pa", d1, {}, "desktop")
+    review_save.verify(fx.data_root, "pa", d1, {}, "desktop")
 
-    s2 = review.screen(fx.data_root, "pa", d2, cfg=fx.cfg)
+    s2 = review_screen.screen(fx.data_root, "pa", d2, cfg=fx.cfg)
     assert s2["tabular_full"] is False and len(s2["labs"]) == 10
 
 
@@ -273,12 +273,12 @@ def test_bad_collection_date_cp1252_inbox_notice_reject_and_cli(fx, monkeypatch)
     inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
     d1, d2 = sha256_file(first)[:16], sha256_file(second)[:16]
     extract.run_extract(fx.cfg, FakeTranscriber({}), [d1, d2])
-    review.verify(fx.data_root, "pa", d1, {}, "desktop")
+    review_save.verify(fx.data_root, "pa", d1, {}, "desktop")
 
     staged2 = json.loads((fx.data_root / "staging" / "pa" / f"{d2}.json").read_text(encoding="utf-8"))
     assert staged2["encoding"] == "cp1252"
     assert any(c["kind"] == "bad_collection_date" for c in staged2["checks"])
-    assert review.screen(fx.data_root, "pa", d2, cfg=fx.cfg)["tabular_full"] is True
+    assert review_screen.screen(fx.data_root, "pa", d2, cfg=fx.cfg)["tabular_full"] is True
 
     # CLI `source headers` on an unmatched file in raw root
     unmatched = fx.cfg.raw_roots["pa1"] / "labs" / "other.csv"

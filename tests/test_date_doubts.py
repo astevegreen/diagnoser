@@ -13,7 +13,8 @@ from conftest import confirm_settings
 from fastapi.testclient import TestClient
 
 from diagnoser import (
-    cli, date_order, extract, rebuild, review, setup_actions, setup_papers, setup_reading, skipped, trust,
+    cli, date_order, extract, rebuild, review_files, review_form, review_queue, review_rulings, review_save,
+    review_trust, rowkey, setup_actions, setup_papers, setup_reading, skipped, trust,
 )
 from diagnoser.date_order import DAY_FIRST, LAB, MONTH_FIRST, NEVER, PERSON, SETTING, UNSET
 from diagnoser.serve.app import create_app
@@ -49,7 +50,7 @@ def taught(reports):  # noqa: F811
 
 def _listed(r) -> dict[str, str]:
     """The reason the queue page gives for each report whose dates are in doubt."""
-    return {i["doc_id"]: i["date_doubt"].partition(", so month and day")[0] for i in review.queue_items(r.root, auto_read=True) if i["date_doubt"]}
+    return {i["doc_id"]: i["date_doubt"].partition(", so month and day")[0] for i in review_queue.queue_items(r.root, auto_read=True) if i["date_doubt"]}
 
 
 def _why(reason: str) -> str:
@@ -100,9 +101,9 @@ def test_a_waiting_report_that_proves_the_other_order_brings_it_back_until_dismi
     proving = taught.add("03/14/2025")
     assert taught.verified(proving) is None and _listed(taught) == {taught.doc: _why(LAB)}
     assert _loaded(taught, taught.doc) == 0
-    review.dismiss(taught.root, "pa", proving, "desktop")
+    review_save.dismiss(taught.root, "pa", proving, "desktop")
     assert _listed(taught) == {} and _loaded(taught, taught.doc) == 2
-    review.restore(taught.root, "pa", proving, "desktop")
+    review_save.restore(taught.root, "pa", proving, "desktop")
     assert _listed(taught) == {taught.doc: _why(LAB)}
 
 
@@ -115,7 +116,7 @@ def test_a_verified_report_that_proves_the_other_order_brings_it_back(auto):
 
 
 def test_an_order_that_only_ruled_the_other_out_is_doubted_by_the_lab(auto):
-    path, target = review.staging_path(auto.root, "pa", auto.doc), review.verified_path(auto.root, "pa", auto.doc)
+    path, target = review_files.staging_path(auto.root, "pa", auto.doc), review_files.verified_path(auto.root, "pa", auto.doc)
     staging = auto.staged(auto.doc)
     staging["date_order"] |= {"ruled_out": [MONTH_FIRST], "basis": "ruled_out"}
     path.write_text(json.dumps(staging), encoding="utf-8")
@@ -169,11 +170,11 @@ def test_a_report_with_no_date_to_read_both_ways_is_never_listed(auto):
 
 def test_one_whose_rows_a_person_confirmed_isnt_listed_and_keeps_them(auto):
     rec = auto.verified(auto.doc)
-    keys = review.rowkey.keys(rec, "lab_results")
-    review.confirm_row(auto.root, "pa", auto.doc, "lab_results", keys[0], "desktop")
+    keys = rowkey.keys(rec, "lab_results")
+    review_rulings.confirm_row(auto.root, "pa", auto.doc, "lab_results", keys[0], "desktop")
     auto.setting(MONTH_FIRST)
     assert set(_listed(auto)) == {auto.doc} and _loaded(auto, auto.doc) == 1
-    review.confirm_row(auto.root, "pa", auto.doc, "lab_results", keys[1], "desktop")
+    review_rulings.confirm_row(auto.root, "pa", auto.doc, "lab_results", keys[1], "desktop")
     assert _listed(auto) == {} and _loaded(auto, auto.doc) == 2
 
 
@@ -195,7 +196,7 @@ def test_verifying_it_settles_it_either_way(auto, order, days):
 
 
 def test_one_open_for_a_correction_says_so_too(auto):
-    review.reopen(auto.root, "pa", auto.doc, "desktop")
+    review_save.reopen(auto.root, "pa", auto.doc, "desktop")
     assert _listed(auto) == {}
     auto.setting(MONTH_FIRST)
     m = auto.screen(auto.doc)
@@ -204,9 +205,9 @@ def test_one_open_for_a_correction_says_so_too(auto):
 
 def test_one_dismissed_and_restored_waits_with_its_order_worked_out_again(auto):
     auto.setting(None)
-    review.dismiss(auto.root, "pa", auto.doc, "desktop")
+    review_save.dismiss(auto.root, "pa", auto.doc, "desktop")
     assert _listed(auto) == {} and auto.verified(auto.doc) is None
-    review.restore(auto.root, "pa", auto.doc, "desktop")
+    review_save.restore(auto.root, "pa", auto.doc, "desktop")
     fact = auto.staged(auto.doc)["date_order"]
     assert (fact["basis"], fact["hold"]) == ("unset", True) and auto.screen(auto.doc)["date_order"]["unsure"]
 
@@ -216,16 +217,16 @@ def test_one_dismissed_and_restored_waits_with_its_order_worked_out_again(auto):
 
 @pytest.mark.parametrize("left", [None, "{", "{}", '{"date_order": {"proof": []}}'])
 def test_a_lost_staging_file_doesnt_hide_it(auto, left):
-    path = review.staging_path(auto.root, "pa", auto.doc)
+    path = review_files.staging_path(auto.root, "pa", auto.doc)
     path.unlink() if left is None else path.write_text(left, encoding="utf-8")
-    assert review.dates_in_doubt(auto.root) == {}
+    assert review_trust.dates_in_doubt(auto.root) == {}
     auto.setting(MONTH_FIRST)
-    assert review.dates_in_doubt(auto.root) == {auto.doc: SETTING}
+    assert review_trust.dates_in_doubt(auto.root) == {auto.doc: SETTING}
 
 
 def test_without_a_staging_file_a_day_past_the_12th_is_in_no_doubt(auto):
     rec = json.loads(json.dumps(auto.verified(auto.doc)).replace("2025-03-05", "2025-03-25"))
-    review.staging_path(auto.root, "pa", auto.doc).unlink()
+    review_files.staging_path(auto.root, "pa", auto.doc).unlink()
     auto.setting(MONTH_FIRST)
     assert date_order.doubted(auto.root, {auto.doc: ("pa", rec)}) == {}
 
@@ -237,7 +238,7 @@ def test_one_read_before_the_order_was_kept_was_read_month_first(auto, printed, 
     staging.pop("date_order")
     for r in staging["date_reads"]:
         r["printed"] = printed
-    review.staging_path(auto.root, "pa", auto.doc).write_text(json.dumps(staging), encoding="utf-8")
+    review_files.staging_path(auto.root, "pa", auto.doc).write_text(json.dumps(staging), encoding="utf-8")
     for order in (MONTH_FIRST, DAY_FIRST, None):
         auto.setting(order)
         assert date_order.doubted(auto.root, {auto.doc: ("pa", rec)}) == ({auto.doc: expected[order]} if order in expected else {})
@@ -339,7 +340,7 @@ def test_the_command_says_to_update_the_database(taught, run_adds, run, monkeypa
 
 @pytest.mark.parametrize("left", [b"", b"\0" * 40, b"[]", None])
 def test_a_waiting_file_that_cant_be_read_is_said_by_the_update_and_on_review(taught, run, left):
-    path = review.staging_path(taught.root, "pa", taught.add("03/14/2025"))
+    path = review_files.staging_path(taught.root, "pa", taught.add("03/14/2025"))
     whole, place = path.read_bytes(), f"staging/pa/{path.name}"
     path.write_bytes(whole[:-40] if left is None else left)
     confirm_settings(taught.fx)
@@ -356,9 +357,9 @@ def test_a_waiting_file_that_cant_be_read_is_said_by_the_update_and_on_review(ta
 
 def test_review_says_it_before_any_update_and_not_of_a_verified_report(taught):
     client = _client(taught)
-    review.staging_path(taught.root, "pa", taught.doc).write_text("{", encoding="utf-8")
+    review_files.staging_path(taught.root, "pa", taught.doc).write_text("{", encoding="utf-8")
     assert "that can't be read, so they aren't in its list" not in unescape(client.get("/review").text)
-    path = review.staging_path(taught.root, "pa", taught.add("03/14/2025"))
+    path = review_files.staging_path(taught.root, "pa", taught.add("03/14/2025"))
     path.write_text("{", encoding="utf-8")
     assert "that can't be read, so they aren't in its list" in unescape(client.get("/review").text)
 
@@ -368,10 +369,10 @@ def test_review_says_it_before_any_update_and_not_of_a_verified_report(taught):
 
 def test_a_draft_dismissed_and_restored_keeps_its_warning(auto):
     auto.setting(MONTH_FIRST)
-    review.save_draft(auto.root, "pa", auto.doc, auto.form(auto.doc, **{"lab-0-value_raw": "92"}))
+    review_form.save_draft(auto.root, "pa", auto.doc, auto.form(auto.doc, **{"lab-0-value_raw": "92"}))
     draft = auto.staged(auto.doc)["review"]
-    review.dismiss(auto.root, "pa", auto.doc, "desktop")
-    review.restore(auto.root, "pa", auto.doc, "desktop")
+    review_save.dismiss(auto.root, "pa", auto.doc, "desktop")
+    review_save.restore(auto.root, "pa", auto.doc, "desktop")
     before = _files(auto)
     assert auto.staged(auto.doc)["review"] == draft and _listed(auto) == {auto.doc: _why(SETTING)}
     m = auto.screen(auto.doc)
@@ -385,20 +386,20 @@ def test_a_draft_dismissed_and_restored_keeps_its_warning(auto):
 def test_a_draft_that_says_the_order_isnt_doubted(auto):
     auto.setting(MONTH_FIRST)
     auto.switch(auto.doc, DAY_FIRST)
-    review.dismiss(auto.root, "pa", auto.doc, "desktop")
-    review.restore(auto.root, "pa", auto.doc, "desktop")
+    review_save.dismiss(auto.root, "pa", auto.doc, "desktop")
+    review_save.restore(auto.root, "pa", auto.doc, "desktop")
     assert _listed(auto) == {} and auto.screen(auto.doc)["doc_checks"] == []
 
 
 def test_a_draft_whose_file_holds_a_persons_order_isnt_doubted(auto):
     auto.setting(MONTH_FIRST)
-    review.save_draft(auto.root, "pa", auto.doc, auto.form(auto.doc))
-    review.dismiss(auto.root, "pa", auto.doc, "desktop")
-    review.restore(auto.root, "pa", auto.doc, "desktop")
+    review_form.save_draft(auto.root, "pa", auto.doc, auto.form(auto.doc))
+    review_save.dismiss(auto.root, "pa", auto.doc, "desktop")
+    review_save.restore(auto.root, "pa", auto.doc, "desktop")
     assert _listed(auto) == {auto.doc: _why(SETTING)}
     staging = auto.staged(auto.doc)
     staging["date_order"]["basis"] = PERSON
-    review.staging_path(auto.root, "pa", auto.doc).write_text(json.dumps(staging), encoding="utf-8")
+    review_files.staging_path(auto.root, "pa", auto.doc).write_text(json.dumps(staging), encoding="utf-8")
     assert _listed(auto) == {}
 
 
@@ -406,7 +407,7 @@ def test_a_draft_whose_file_holds_a_persons_order_isnt_doubted(auto):
 
 
 def _flag_first(r, doc):
-    path = review.staging_path(r.root, "pa", doc)
+    path = review_files.staging_path(r.root, "pa", doc)
     checks = [{"table": "lab_results", "index": 0, "page": 1, "kind": "value_not_on_row"}]
     path.write_text(json.dumps(r.staged(doc) | {"checks": checks}), encoding="utf-8")
 
@@ -428,11 +429,11 @@ def test_no_row_of_a_report_held_for_its_order_is_folded(reports):  # noqa: F811
 
 
 def test_no_row_is_folded_when_only_the_verified_file_says_it_was_held(auto):
-    target = review.verified_path(auto.root, "pa", auto.doc)
+    target = review_files.verified_path(auto.root, "pa", auto.doc)
     rec = auto.verified(auto.doc)
     rec["reading"]["checks"] = [{"kind": date_order.UNSURE}, {"table": "lab_results", "index": 0, "page": 1, "kind": "value_not_on_row"}]
     target.write_text(json.dumps(rec), encoding="utf-8")
-    review.staging_path(auto.root, "pa", auto.doc).unlink()
+    review_files.staging_path(auto.root, "pa", auto.doc).unlink()
     m = auto.screen(auto.doc)
     assert m["folded"] == {} and m["flagged"] == 1
 
@@ -440,8 +441,8 @@ def test_no_row_is_folded_when_only_the_verified_file_says_it_was_held(auto):
 def test_an_open_correction_carries_no_counts_of_the_automatic_reading(auto):
     _flag_first(auto, auto.doc)
     auto.setting(MONTH_FIRST)
-    item, = review.queue_items(auto.root, auto_read=True)
+    item, = review_queue.queue_items(auto.root, auto_read=True)
     assert (item["auto_read_held"], item["reopened"]) == (2, False)
-    review.reopen(auto.root, "pa", auto.doc, "desktop")
-    item, = review.queue_items(auto.root, auto_read=True)
+    review_save.reopen(auto.root, "pa", auto.doc, "desktop")
+    item, = review_queue.queue_items(auto.root, auto_read=True)
     assert (item["auto_read_held"], item["auto_read_promoted"], item["reopened"]) == (0, 0, True) and item["date_doubt"]

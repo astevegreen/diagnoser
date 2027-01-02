@@ -6,7 +6,9 @@ import sqlite3
 import pytest
 from starlette.testclient import TestClient
 
-from diagnoser import brief, followups, genome, rebuild, reconcile, review, rowdrop
+from diagnoser import (
+    brief, followups, genome, rebuild, reconcile, review_files, review_queue, review_save, rowdrop_page,
+)
 from diagnoser.errors import UserError
 from diagnoser.serve import home_page
 from diagnoser.serve.app import create_app
@@ -45,20 +47,20 @@ def test_stale_reopen_mark_is_not_queued_or_blocking_rows(fx):
     rec["revision"] = 2
     vpath.write_text(json.dumps(rec), encoding="utf-8")
 
-    spath = review.staging_path(fx.data_root, "pa", doc_id)
+    spath = review_files.staging_path(fx.data_root, "pa", doc_id)
     spath.parent.mkdir(parents=True, exist_ok=True)
     spath.write_text(json.dumps({"doc_id": doc_id, "record": rec, "status": "reopened", "reopened": {"from_revision": 1}}), encoding="utf-8")
 
-    assert not review.is_reopened_current(fx.data_root, "pa", doc_id)
-    assert ("pa", doc_id) not in review.queue(fx.data_root)
-    assert not rowdrop._reopened(fx.data_root, "pa", doc_id)
-    ev = review.reopen(fx.data_root, "pa", doc_id, "desktop")
+    assert not review_files.is_reopened_current(fx.data_root, "pa", doc_id)
+    assert ("pa", doc_id) not in review_queue.queue(fx.data_root)
+    assert not rowdrop_page._reopened(fx.data_root, "pa", doc_id)
+    ev = review_save.reopen(fx.data_root, "pa", doc_id, "desktop")
     assert ev["revision"] == 2
 
 
 def test_review_save_preserves_typed_values_when_staging_unreadable(fx):
     doc_id = "0123456789abcdef"
-    spath = review.staging_path(fx.data_root, "pa", doc_id)
+    spath = review_files.staging_path(fx.data_root, "pa", doc_id)
     spath.parent.mkdir(parents=True, exist_ok=True)
     spath.write_text("{corrupt json", encoding="utf-8")
 

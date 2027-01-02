@@ -10,7 +10,10 @@ from conftest import confirm_settings
 from dx_scenario import ISSUE, TODAY, rebuild, scenario
 from test_measurements import POST, _client, _form, _page, _save, _text, _verified
 
-from diagnoser import contract, cultures, differential_record, evidence, extract, fhir, followups, inventory, measurements, possibilities, records, review, trends
+from diagnoser import (
+    contract, cultures, differential_record, evidence, extract, fhir, followups, inventory, measurements,
+    possibilities, records, review_save, review_screen, trends,
+)
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, _digital_pdf, fhir_bundle, write_demo_scores_and_cultures
 from diagnoser.inventory import sha256_file
@@ -151,10 +154,10 @@ def test_a_culture_report_is_read_and_staged(staged):
 
 def test_rows_can_be_corrected_dropped_and_added(staged):
     fx, doc_id = staged
-    form = _form(review.screen(fx.data_root, "pa", doc_id)) | {
+    form = _form(review_screen.screen(fx.data_root, "pa", doc_id)) | {
         "cult-1-growth": "10,000 CFU/mL", "susc-1-value_raw": "4", "suscadd-0-at": "1", "suscadd-0-organism": FAEC, "suscadd-0-antibiotic": "Vancomycin", "suscadd-0-result": "S",
         "cultadd-0-at": "1", "cultadd-0-test": "Blood culture", "cultadd-0-result": "No growth after 5 days"}
-    review.verify(fx.data_root, "pa", doc_id, form, "desktop")
+    review_save.verify(fx.data_root, "pa", doc_id, form, "desktop")
     rec = _verified(fx, doc_id)
     assert [(c.get("organism"), c.get("growth"), c.get("result"), c["collected_at"]) for c in rec["cultures"]] == [
         (COLI, ">100,000 CFU/mL", None, "2024-04-22"), (FAEC, "10,000 CFU/mL", None, "2024-04-22"), (None, None, "No growth after 5 days", "2024-04-22")]
@@ -171,7 +174,7 @@ def test_rows_can_be_corrected_dropped_and_added(staged):
 def test_a_row_that_says_too_little_is_refused(staged, change, words):
     fx, doc_id = staged
     with pytest.raises(UserError, match=words):
-        review.verify(fx.data_root, "pa", doc_id, _form(review.screen(fx.data_root, "pa", doc_id)) | change, "desktop")
+        review_save.verify(fx.data_root, "pa", doc_id, _form(review_screen.screen(fx.data_root, "pa", doc_id)) | change, "desktop")
 
 
 @pytest.mark.parametrize("tables", [{"cultures": [{"page": 1, "test": "Urine culture"}]}, {"susceptibilities": [{"page": 1, "antibiotic": "Ampicillin", "result": "S"}]},

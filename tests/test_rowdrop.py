@@ -6,7 +6,9 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, review, rowdrop, rowkey, verifylock
+from diagnoser import (
+    events, review_files, review_save, review_screen, review_words, rowdrop, rowdrop_page, rowkey, verifylock,
+)
 from diagnoser.errors import UserError
 from diagnoser.fixtures import write_demo_history
 from diagnoser.rebuild import dump_hash, run_rebuild
@@ -47,7 +49,7 @@ def _labs(fx, doc_id):
 
 def _post(fx, doc_id, action, table="lab_results", row=0, profile="pa", headers=POST):
     try:  # the row's own name, as the page sends it
-        key = rowkey.keys(json.loads(review.verified_path(fx.data_root, "pa", doc_id).read_text(encoding="utf-8")), table)[row]
+        key = rowkey.keys(json.loads(review_files.verified_path(fx.data_root, "pa", doc_id).read_text(encoding="utf-8")), table)[row]
     except IndexError:
         key = "none"
     return _client(fx).post(f"/review/{profile}/{doc_id}/rows", data={"action": action, "table": table, "row": str(row), "row_key": key}, headers=headers)
@@ -58,7 +60,7 @@ def _decide(fx, event):
 
 
 def test_a_dropped_row_leaves_the_cache_on_rebuild_and_a_restore_brings_it_back(dfx):
-    before = review.verified_path(dfx.data_root, "pa", D1).read_text(encoding="utf-8")
+    before = review_files.verified_path(dfx.data_root, "pa", D1).read_text(encoding="utf-8")
     r = _post(dfx, D1, "drop", row=1)
     assert r.status_code == 303 and r.headers["location"] == f"/review/pa/{D1}/rows?msg=row_dropped"
     (ev,) = _drops(dfx)
@@ -70,7 +72,7 @@ def test_a_dropped_row_leaves_the_cache_on_rebuild_and_a_restore_brings_it_back(
     assert "takes effect at the next" in done and "stay on their rows" in done
     run_rebuild(dfx.ctx, dfx.cfg)
     assert _labs(dfx, D1) == ["Hemoglobin A1c", "TSH"]
-    assert review.verified_path(dfx.data_root, "pa", D1).read_text(encoding="utf-8") == before  # the file keeps the row
+    assert review_files.verified_path(dfx.data_root, "pa", D1).read_text(encoding="utf-8") == before  # the file keeps the row
     first = dump_hash(dfx.ctx.cache_db)
     run_rebuild(dfx.ctx, dfx.cfg)
     assert dump_hash(dfx.ctx.cache_db) == first
@@ -94,7 +96,7 @@ def test_another_profiles_row_is_refused(dfx):
     assert r.status_code == 303 and r.headers["location"] == "/trends"
     assert _drops(dfx, "pb") == [] and _drops(dfx) == []
     with pytest.raises(UserError, match="isn't verified"):
-        rowdrop.act(dfx.data_root, "pb", D1, {"action": "drop", "table": "lab_results", "row": "0"}, "desktop")
+        rowdrop_page.act(dfx.data_root, "pb", D1, {"action": "drop", "table": "lab_results", "row": "0"}, "desktop")
     # An event in another profile's folder that names this document drops nothing.
     events.append(dfx.data_root, "pb", "desktop", events.new(rowdrop.KIND, doc_id=D1, table="lab_results", row=0, status="dropped"))
     run_rebuild(dfx.ctx, dfx.cfg)
@@ -119,7 +121,7 @@ def test_a_drop_needs_the_right_origin(dfx, headers):
 ])
 def test_a_row_the_page_didnt_list_is_refused(dfx, form):
     with pytest.raises(UserError, match="isn't one the page listed"):
-        rowdrop.act(dfx.data_root, "pa", D1, form, "desktop")
+        rowdrop_page.act(dfx.data_root, "pa", D1, form, "desktop")
     assert _drops(dfx) == []
 
 
@@ -155,17 +157,17 @@ def test_a_drop_at_or_before_a_decisions_row_is_refused(dfx):
     _decide(dfx, {"kind": "dedup_override", "decision": "separate", "a": {"doc_id": D1, "row": 1}, "b": {"doc_id": D3, "row": 1}})
     for row in (0, 1):
         with pytest.raises(UserError) as err:
-            rowdrop.act(dfx.data_root, "pa", D1, {"action": "drop", "table": "lab_results", "row": str(row)}, "desktop")
+            rowdrop_page.act(dfx.data_root, "pa", D1, {"action": "drop", "table": "lab_results", "row": str(row)}, "desktop")
         assert "1 de-dup decision(s)" in str(err.value) and "lab results row(s) 2 by position" in str(err.value)
-    assert rowdrop.act(dfx.data_root, "pa", D1, {"action": "drop", "table": "lab_results", "row": "2"}, "desktop") == "row_dropped"
-    assert rowdrop.act(dfx.data_root, "pa", D1, {"action": "restore", "table": "lab_results", "row": "2"}, "desktop") == "row_restored"
+    assert rowdrop_page.act(dfx.data_root, "pa", D1, {"action": "drop", "table": "lab_results", "row": "2"}, "desktop") == "row_dropped"
+    assert rowdrop_page.act(dfx.data_root, "pa", D1, {"action": "restore", "table": "lab_results", "row": "2"}, "desktop") == "row_restored"
 
 
 def test_a_closed_follow_up_cannot_be_dropped(dfx):
     _decide(dfx, {"kind": "follow_up_closed", "doc_id": D3, "row": 0, "status": "dismissed"})
     with pytest.raises(UserError, match="1 follow-up closure"):
-        rowdrop.act(dfx.data_root, "pa", D3, {"action": "drop", "table": "follow_ups", "row": "0"}, "desktop")
-    assert rowdrop.act(dfx.data_root, "pa", D3, {"action": "drop", "table": "lab_results", "row": "0"}, "desktop") == "row_dropped"
+        rowdrop_page.act(dfx.data_root, "pa", D3, {"action": "drop", "table": "follow_ups", "row": "0"}, "desktop")
+    assert rowdrop_page.act(dfx.data_root, "pa", D3, {"action": "drop", "table": "lab_results", "row": "0"}, "desktop") == "row_dropped"
 
 
 def test_a_decision_made_after_a_drop_keeps_its_row(dfx):
@@ -174,27 +176,27 @@ def test_a_decision_made_after_a_drop_keeps_its_row(dfx):
     _decide(dfx, {"kind": rowdrop.KIND, "doc_id": D1, "table": "lab_results", "row": 0, "status": "dropped"})  # by position
     run_rebuild(dfx.ctx, dfx.cfg)
     _decide(dfx, {"kind": "dedup_override", "decision": "separate", "a": {"doc_id": D1, "row": 1}, "b": {"doc_id": D3, "row": 2}})
-    assert review.pinned_rows(dfx.data_root, "pa", D1) == {"lab_results": {0: [rowdrop.KIND], 2: ["dedup_override"]}}
+    assert review_save.pinned_rows(dfx.data_root, "pa", D1) == {"lab_results": {0: [rowdrop.KIND], 2: ["dedup_override"]}}
     with pytest.raises(UserError, match="restoring lab results row 1 would move .* row\\(s\\) 3 by position"):
-        rowdrop.act(dfx.data_root, "pa", D1, {"action": "restore", "table": "lab_results", "row": "0"}, "desktop")
-    review.reopen(dfx.data_root, "pa", D1, "desktop")
-    m = review.screen(dfx.data_root, "pa", D1)
+        rowdrop_page.act(dfx.data_root, "pa", D1, {"action": "restore", "table": "lab_results", "row": "0"}, "desktop")
+    review_save.reopen(dfx.data_root, "pa", D1, "desktop")
+    m = review_screen.screen(dfx.data_root, "pa", D1)
     assert [lab["page_dropped"] for lab in m["labs"]] == [True, False, False]
     assert "Dropped on the Rows page" in _client(dfx).get(f"/review/pa/{D1}").text
-    form = {f: m["doc"][f] for f in review.DOC_FIELDS}
+    form = {f: m["doc"][f] for f in review_words.DOC_FIELDS}
     for lab in m["labs"]:
         form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
     with pytest.raises(UserError, match="1 dropped row"):
-        review.verify(dfx.data_root, "pa", D1, form | {"lab-1-drop": "on"}, "desktop")
-    review.verify(dfx.data_root, "pa", D1, form | {"lab-2-value_raw": "1.9"}, "desktop")  # a value fix keeps every row
+        review_save.verify(dfx.data_root, "pa", D1, form | {"lab-1-drop": "on"}, "desktop")
+    review_save.verify(dfx.data_root, "pa", D1, form | {"lab-2-value_raw": "1.9"}, "desktop")  # a value fix keeps every row
     run_rebuild(dfx.ctx, dfx.cfg)
     assert _labs(dfx, D1) == ["LDL cholesterol", "TSH"]
 
 
 def test_a_document_open_for_a_correction_refuses_a_drop(dfx):
-    review.reopen(dfx.data_root, "pa", D1, "desktop")
+    review_save.reopen(dfx.data_root, "pa", D1, "desktop")
     with pytest.raises(UserError, match="open for a correction"):
-        rowdrop.act(dfx.data_root, "pa", D1, {"action": "drop", "table": "lab_results", "row": "2"}, "desktop")
+        rowdrop_page.act(dfx.data_root, "pa", D1, {"action": "drop", "table": "lab_results", "row": "2"}, "desktop")
     page = _client(dfx).get(f"/review/pa/{D1}/rows").text
     assert "open for a correction" in page and 'value="drop"' not in page
 

@@ -7,7 +7,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from diagnoser import agent_scrub, extract, inventory, issues, keystore, layout, medications, normalize, pages, review, sources, trends
+from diagnoser import (
+    agent_scrub, extract, inventory, issues, keystore, layout, medications, normalize, pages, review_queue, sources,
+    trends,
+)
 from diagnoser.config import MachineConfig
 from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
@@ -384,7 +387,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     ))
 
     # 7. Extract & review records
-    counts = review.progress_counts(root, auto_read=cfg.auto_read_digital_labs)
+    counts = review_queue.progress_counts(root, auto_read=cfg.auto_read_digital_labs)
     staged_count = counts["waiting"]
     verified_count = counts["verified"]
     # Dismissing every extracted record is a finished review too.

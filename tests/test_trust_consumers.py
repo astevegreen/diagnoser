@@ -369,7 +369,7 @@ def test_brief_auto_read_never_masks_confirmed_abnormal_and_hidden_empties_pendi
 
 
 def test_reject_row_validation_sample_search_hover_setup_and_measurements_followup(fx, monkeypatch):
-    from diagnoser import gates, review, review_pages, setup_page
+    from diagnoser import events, gates, review_pages, setup_page
     from diagnoser.serve import search
 
     root = fx.data_root
@@ -399,7 +399,7 @@ def test_reject_row_validation_sample_search_hover_setup_and_measurements_follow
     ]
     _write_json(root / "verified" / "pa" / f"{auto_id}.json", vrec)
     # Add a silent-error counter event to verify setup_page.silent_error_summary and /setup rendering
-    review.append_event(
+    events.append(
         root,
         "pa",
         "desktop",
@@ -454,7 +454,7 @@ def test_reject_row_validation_sample_search_hover_setup_and_measurements_follow
     assert 'id="auto-read"' in r_setup.text
     assert "5" in r_setup.text
 
-    # 5. review.sample_items renders on /review when a doc is sampled
+    # 5. review_queue.sample_items renders on /review when a doc is sampled
     rk0 = rowkey.keys(vrec, "lab_results")[0]
     monkeypatch.setattr(trust, "sample_rows", lambda did, rec, tiers: [("lab_results", 0, rk0)] if did == auto_id else [])
     r_rev = client.get("/review")
@@ -523,7 +523,7 @@ def test_reject_row_validation_sample_search_hover_setup_and_measurements_follow
 
 def test_row_crop_png_reads_auto_read_verified_doc(fx):
     import pymupdf
-    from diagnoser import inventory, review
+    from diagnoser import inventory, review_pages
     from diagnoser.inventory import Entry, Inventory, sha256_file
 
     root = fx.data_root
@@ -562,7 +562,7 @@ def test_row_crop_png_reads_auto_read_verified_doc(fx):
     fx.ctx.save(cfg)
     inventory.write(cfg, inv)
 
-    png = review.row_crop_png(cfg, root, "pa", auto_id, "lab_results", 0)
+    png = review_pages.row_crop_png(cfg, root, "pa", auto_id, "lab_results", 0)
     assert png.startswith(b"\x89PNG")
 
     # Even with staging removed, GET /review/{profile}/{doc_id}/crop/... serves the auto-read verified crop

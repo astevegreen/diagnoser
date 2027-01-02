@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import drawn
-from diagnoser import inventory, review, verifylock
+from diagnoser import inventory, review_files, review_screen, review_words, verifylock
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
 from diagnoser.serve.app import create_app
@@ -116,12 +116,12 @@ def test_a_failed_reopen_leaves_no_lock(rfx):
 def test_the_warning_never_blocks_a_verify(rfx):
     doc, c = _doc(rfx), _client(rfx)
     verifylock.hold(rfx.data_root, "laptop")
-    m = review.screen(rfx.data_root, "pa", doc)
-    form = {"drawn_from": m["drawn_from"]} | {f: m["doc"][f] for f in review.DOC_FIELDS}
+    m = review_screen.screen(rfx.data_root, "pa", doc)
+    form = {"drawn_from": m["drawn_from"]} | {f: m["doc"][f] for f in review_words.DOC_FIELDS}
     for lab in m["labs"]:
         form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
     verifylock.hold(rfx.data_root, "laptop")  # the other machine touches it again
     r = c.post(f"/review/pa/{doc}", data=form | {"lab-0-value_raw": "31", "lab-1-value_raw": "44", "action": "verify"}, headers=POST)
     assert r.status_code == 303 and r.headers["location"] == f"/review/next?msg=verified&charts=pa/{doc}"
-    assert review.verified_path(rfx.data_root, "pa", doc).exists()
+    assert review_files.verified_path(rfx.data_root, "pa", doc).exists()
     assert json.loads(verifylock.lock_path(rfx.data_root).read_text(encoding="utf-8"))["machine"] == rfx.cfg.machine_id

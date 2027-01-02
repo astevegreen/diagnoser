@@ -21,16 +21,19 @@ def router(state: ServeState) -> APIRouter:
 
     @r.get("/review")
     async def review_queue_page(request: Request, msg: str = "", undo: str = "", ruled: str = "", marks: str = "", charts: str = ""):
-        from diagnoser import note_reading, review
+        from diagnoser import (
+            note_reading, review_queue,
+            review_save,
+        )
 
         cfg = _load(state)
         auto_read = bool(cfg.auto_read_digital_labs) if cfg is not None else False
-        items = review.queue_items(cfg.data_root, auto_read=auto_read) if cfg is not None and cfg.data_root else []
-        dismissed = review.dismissed_items(cfg.data_root) if cfg is not None and cfg.data_root else []
+        items = review_queue.queue_items(cfg.data_root, auto_read=auto_read) if cfg is not None and cfg.data_root else []
+        dismissed = review_save.dismissed_items(cfg.data_root) if cfg is not None and cfg.data_root else []
         local_notes = note_reading.verified_notes(cfg.data_root) if cfg is not None and cfg.data_root else []
-        sample_rows = review.sample_items(cfg.data_root, auto_read=auto_read, cfg=cfg) if cfg is not None and cfg.data_root else []
+        sample_rows = review_queue.sample_items(cfg.data_root, auto_read=auto_read, cfg=cfg) if cfg is not None and cfg.data_root else []
         progress = (
-            review.progress_counts(cfg.data_root, auto_read=auto_read)
+            review_queue.progress_counts(cfg.data_root, auto_read=auto_read)
             if cfg is not None and cfg.data_root
             else {"verified": 0, "waiting": 0, "total": 0, "skipped": 0}
         )
@@ -83,10 +86,12 @@ def router(state: ServeState) -> APIRouter:
 
     @r.get("/review/next")
     async def review_next(msg: str = "", undo: str = "", ruled: str = "", marks: str = "", charts: str = ""):
-        from diagnoser import review
+        from diagnoser import (
+            review_queue,
+        )
 
         cfg = _load(state)
-        q = review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)) if cfg is not None and cfg.data_root else []
+        q = review_queue.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)) if cfg is not None and cfg.data_root else []
         suffix = f"?msg={msg}" if msg in MESSAGES else ""
         if suffix and msg in _UNDOABLE and _undo_doc(undo):
             suffix += f"&undo={undo}"
@@ -102,13 +107,15 @@ def router(state: ServeState) -> APIRouter:
 
     @r.get("/review/{profile}/{doc_id}")
     async def review_doc(request: Request, profile: str, doc_id: str, msg: str = "", undo: str = "", ruled: str = "", marks: str = "", charts: str = "", view: str = ""):
-        from diagnoser import review, setup_reading
+        from diagnoser import (
+            review_screen, setup_reading,
+        )
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
             return RedirectResponse("/review", status_code=303)
         try:
-            model = review.screen(cfg.data_root, profile, doc_id, cfg=cfg)
+            model = review_screen.screen(cfg.data_root, profile, doc_id, cfg=cfg)
         except UserError:
             return RedirectResponse("/review", status_code=303)
         lock = verifylock.other(cfg.data_root, cfg.machine_id)  # only read: a GET writes nothing, a save or verify takes it
@@ -131,7 +138,10 @@ def router(state: ServeState) -> APIRouter:
 
     @r.post("/review/{profile}/{doc_id}")
     async def review_save(profile: str, doc_id: str, request: Request):
-        from diagnoser import date_settle, review, sending
+        from diagnoser import (
+            date_settle, review_files, review_form, review_mask, review_queue,
+            review_save, review_screen, sending,
+        )
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
@@ -139,10 +149,10 @@ def router(state: ServeState) -> APIRouter:
         form = {k: v for k, v in (await request.form(max_fields=MAX_FIELDS)).multi_items() if isinstance(v, str)}
         form.setdefault("drawn_from", "")  # a form that doesn't say which record it was drawn from is refused too
 
-        def refused(exc: review.RecordChanged):
+        def refused(exc: review_files.RecordChanged):
             return _render(
                 "review.html", 409, mode=state.mode, message=None, error=str(exc), error_prefix="Not saved: ", lock=None,
-                nav=build_nav_context(state, request, cfg, profile), **review.refused_screen(cfg.data_root, profile, doc_id, form),
+                nav=build_nav_context(state, request, cfg, profile), **review_mask.refused_screen(cfg.data_root, profile, doc_id, form),
             )
 
         action = form.get("action")
@@ -150,16 +160,16 @@ def router(state: ServeState) -> APIRouter:
         show_all = action == "draft_all"
         if action != "dismiss":  # that names no row and saves nothing typed
             try:
-                review.check_page(cfg.data_root, profile, doc_id, form)
-            except review.RecordChanged as exc:
+                review_files.check_page(cfg.data_root, profile, doc_id, form)
+            except review_files.RecordChanged as exc:
                 return refused(exc)
         verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
             if action == "verify" and form.get("whose") == "other":
-                review.save_draft(cfg.data_root, profile, doc_id, form)
+                review_form.save_draft(cfg.data_root, profile, doc_id, form)
                 return RedirectResponse(f"/review/{profile}/{doc_id}/not-mine", status_code=303)
             if action == "verify":
-                ev = review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id, cfg=cfg)
+                ev = review_save.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id, cfg=cfg)
                 try:  # the author the owner just confirmed is the one a later send goes by
                     sending.keep_author(cfg.data_root, doc_id, form.get("authored_by"))
                 except (UserError, OSError) as exc:
@@ -170,11 +180,11 @@ def router(state: ServeState) -> APIRouter:
                     target = f"{paper_meds.path(profile, doc_id)}?msg={'paper_verified' if msg_key == 'verified' else msg_key}"
                 elif dx_page.waits(state, cfg, profile, doc_id):  # then the diagnoses it names, beside the person's issues
                     target = f"{dx_page.path(profile, doc_id)}?msg={'dx_verified' if msg_key == 'verified' else msg_key}"
-                elif review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)):
+                elif review_queue.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)):
                     target = f"/review/next?msg={msg_key}"
                 else:
                     target = f"/review?msg={msg_key}"
-                if review.ruled_out(cfg.data_root, profile, doc_id):
+                if review_screen.ruled_out(cfg.data_root, profile, doc_id):
                     target += f"&ruled={profile}/{doc_id}"
                 if marks_page.after_verify(state, cfg, f"{profile}/{doc_id}"):
                     target += f"&marks={profile}/{doc_id}"
@@ -182,35 +192,35 @@ def router(state: ServeState) -> APIRouter:
                     target += f"&charts={profile}/{doc_id}"
                 return RedirectResponse(target, status_code=303)
             if action == "dismiss":
-                review.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""))
+                review_save.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""))
                 _auto_rebuild(state, cfg)
-                target = "/review/next" if review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)) else "/review"
+                target = "/review/next" if review_queue.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)) else "/review"
                 return RedirectResponse(f"{target}?msg=dismissed&undo={profile}/{doc_id}", status_code=303)
             if action == "apply_date":
-                review.apply_candidate_date(cfg.data_root, profile, doc_id, form, form.get("picked_doc_date", ""))
+                review_form.apply_candidate_date(cfg.data_root, profile, doc_id, form, form.get("picked_doc_date", ""))
                 return RedirectResponse(f"/review/{profile}/{doc_id}?msg=date_applied", status_code=303)
             if action and action.startswith("add_line-"):
-                table = review.add_line(cfg.data_root, profile, doc_id, form, action.removeprefix("add_line-"))
+                table = review_form.add_line(cfg.data_root, profile, doc_id, form, action.removeprefix("add_line-"))
                 return RedirectResponse(f"/review/{profile}/{doc_id}?msg=line_added#add-{table}", status_code=303)
             if action in ("read_month_first", "read_day_first"):
                 order = action.removeprefix("read_")
-                if review.said_only_the_order(cfg.data_root, profile, doc_id, form) and date_settle.switch(cfg.data_root, profile, doc_id, order, cfg):
+                if review_form.said_only_the_order(cfg.data_root, profile, doc_id, form) and date_settle.switch(cfg.data_root, profile, doc_id, order, cfg):
                     _auto_rebuild(state, cfg)
-                    waiting = review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))
+                    waiting = review_queue.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))
                     if (profile, doc_id) in waiting:  # some of its rows still need a person
                         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=order_auto_read_part", status_code=303)
                     return RedirectResponse(f"/review{'/next' if waiting else ''}?msg=order_auto_read", status_code=303)
-                review.apply_date_order(cfg.data_root, profile, doc_id, form, order)
+                review_form.apply_date_order(cfg.data_root, profile, doc_id, form, order)
                 return RedirectResponse(f"/review/{profile}/{doc_id}?msg=order_applied", status_code=303)
-            review.save_draft(cfg.data_root, profile, doc_id, form)
+            review_form.save_draft(cfg.data_root, profile, doc_id, form)
             if (term := form.get("term", "").strip()) and action in ("draft", "draft_all", "draft_doubtful"):
                 # Enter in "Text to mask" presses the review form's Save draft: keep the text there, and mask nothing yet.
                 return _render(
                     "review.html", 200, mode=state.mode, lock=None, mask_term=term, mask_field=form.get("field", ""), show_all=show_all,
                     message=("ok", "Draft saved. Nothing is masked yet: press Mask this everywhere to add the text in its box to the privacy list."),
-                    nav=build_nav_context(state, request, cfg, profile), **review.screen(cfg.data_root, profile, doc_id, cfg=cfg),
+                    nav=build_nav_context(state, request, cfg, profile), **review_screen.screen(cfg.data_root, profile, doc_id, cfg=cfg),
                 )
-        except review.RecordChanged as exc:
+        except review_files.RecordChanged as exc:
             return refused(exc)
         except (UserError, OSError) as exc:
             # Keep what was typed, and show the screen again with the reason (rendered here, never put in a URL).
@@ -218,16 +228,16 @@ def router(state: ServeState) -> APIRouter:
             reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
             try:
                 try:
-                    review.save_draft(cfg.data_root, profile, doc_id, form)
-                    model = review.screen(cfg.data_root, profile, doc_id, cfg=cfg)
+                    review_form.save_draft(cfg.data_root, profile, doc_id, form)
+                    model = review_screen.screen(cfg.data_root, profile, doc_id, cfg=cfg)
                 except OSError:
                     reason += ". The draft couldn't be saved: what you typed is only in the fields below, so keep this page open until a save works"
-                    model = review.screen(cfg.data_root, profile, doc_id, typed=form, cfg=cfg)
-            except review.RecordChanged as exc2:
+                    model = review_screen.screen(cfg.data_root, profile, doc_id, typed=form, cfg=cfg)
+            except review_files.RecordChanged as exc2:
                 return refused(exc2)
             except UserError:
                 reason += ". The staging file couldn't be read: what you typed is only in the fields below, so keep this page open until a save works"
-                model = review.fallback_screen(profile, doc_id, form)
+                model = review_screen.fallback_screen(profile, doc_id, form)
             return _render(
                 "review.html",
                 422,
@@ -245,7 +255,9 @@ def router(state: ServeState) -> APIRouter:
 
     @r.post("/review/{profile}/{doc_id}/reextract")
     async def review_reextract(profile: str, doc_id: str, request: Request):
-        from diagnoser import review, setup_reading
+        from diagnoser import (
+            review_screen, setup_reading,
+        )
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
@@ -268,7 +280,7 @@ def router(state: ServeState) -> APIRouter:
         if error is None:
             return RedirectResponse(f"/review/{profile}/{doc_id}?msg=reextracted", status_code=303)
         try:
-            model = review.screen(cfg.data_root, profile, doc_id, cfg=cfg)
+            model = review_screen.screen(cfg.data_root, profile, doc_id, cfg=cfg)
         except UserError:
             return RedirectResponse("/review", status_code=303)
         return _render(
@@ -278,7 +290,9 @@ def router(state: ServeState) -> APIRouter:
 
     @r.post("/review/{profile}/{doc_id}/mask")
     async def review_mask(profile: str, doc_id: str, request: Request):
-        from diagnoser import review
+        from diagnoser import (
+            review_files, review_form, review_mask, review_screen,
+        )
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
@@ -289,8 +303,8 @@ def router(state: ServeState) -> APIRouter:
         field = form.get("field", "")
         rows_sent = form.get("action") == "mask"  # the review form's button: what was typed in the rows comes with it
         try:
-            review.check_page(cfg.data_root, profile, doc_id, form)
-        except review.RecordChanged as exc:
+            review_files.check_page(cfg.data_root, profile, doc_id, form)
+        except review_files.RecordChanged as exc:
             return _render(
                 "review.html", 409, mode=state.mode, message=None, error_prefix="Not masked: ", lock=None, mask_term=term, mask_field=field,
                 error=f"{exc}. Nothing was masked either: open the document as it is now, then type the text to mask again"
@@ -299,21 +313,21 @@ def router(state: ServeState) -> APIRouter:
                 "with your text still in the box: press Mask this everywhere again. Fields you had changed and not saved aren't "
                 "shown; your browser's Back button may still have them",
                 nav=build_nav_context(state, request, cfg, profile),
-                **(review.refused_screen(cfg.data_root, profile, doc_id, form) if rows_sent else review.screen(cfg.data_root, profile, doc_id, cfg=cfg)),
+                **(review_mask.refused_screen(cfg.data_root, profile, doc_id, form) if rows_sent else review_screen.screen(cfg.data_root, profile, doc_id, cfg=cfg)),
             )
         verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
             if rows_sent:  # kept as a draft first, so the masking below reaches what was typed by the same rules as the rest
                 try:
-                    review.save_draft(cfg.data_root, profile, doc_id, form)
+                    review_form.save_draft(cfg.data_root, profile, doc_id, form)
                 except OSError as exc:  # nothing is masked yet, so what was typed can be shown again as it was
                     state.log(exc)
                     return _render(
                         "review.html", 422, mode=state.mode, message=None, lock=None, error_prefix="Not masked: ",
                         error="a file couldn't be written; what you typed is only in the fields below, so keep this page open and try again",
-                        nav=build_nav_context(state, request, cfg, profile), **review.screen(cfg.data_root, profile, doc_id, typed=form, cfg=cfg),
+                        nav=build_nav_context(state, request, cfg, profile), **review_screen.screen(cfg.data_root, profile, doc_id, typed=form, cfg=cfg),
                     )
-            res = review.mask_and_rescrub(cfg.data_root, profile, term, field, cfg.machine_id)
+            res = review_mask.mask_and_rescrub(cfg.data_root, profile, term, field, cfg.machine_id)
         except (UserError, OSError) as exc:
             if isinstance(exc, OSError):
                 state.log(exc)
@@ -325,7 +339,7 @@ def router(state: ServeState) -> APIRouter:
                 rebuild_notice = None
             reason = str(exc) if isinstance(exc, UserError) else "the privacy list or a record couldn't be updated; try again"
             try:
-                model = review.screen(cfg.data_root, profile, doc_id, cfg=cfg)
+                model = review_screen.screen(cfg.data_root, profile, doc_id, cfg=cfg)
             except UserError:
                 return _closed(request, 422, "Not updated", reason)
             return _render(
@@ -350,19 +364,21 @@ def router(state: ServeState) -> APIRouter:
                 state.set_rebuild_notice("ok", counts_msg)
         else:
             state.set_rebuild_notice("ok", counts_msg)
-        if note := review.emptied_note(res["emptied"]):
+        if note := review_mask.emptied_note(res["emptied"]):
             state.add_rebuild_notice("warn", note)
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=masked_saved", status_code=303)
 
     @r.get("/review/{profile}/{doc_id}/ai-view")
     async def review_ai_view(request: Request, profile: str, doc_id: str):
-        from diagnoser import review
+        from diagnoser import (
+            review_preview,
+        )
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            model = review.ai_preview(cfg.data_root, state.ctx.cache_db, profile, doc_id)
+            model = review_preview.ai_preview(cfg.data_root, state.ctx.cache_db, profile, doc_id)
         except FileNotFoundError:
             return PlainTextResponse("Not found.", status_code=404)
         return _render(
@@ -374,7 +390,9 @@ def router(state: ServeState) -> APIRouter:
 
     @r.post("/review/{profile}/{doc_id}/dismiss")
     async def review_dismiss(profile: str, doc_id: str, request: Request):
-        from diagnoser import review
+        from diagnoser import (
+            review_queue, review_save,
+        )
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
@@ -382,13 +400,13 @@ def router(state: ServeState) -> APIRouter:
         form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
         verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
-            review.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""))
+            review_save.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""))
         except (UserError, OSError) as exc:
             if isinstance(exc, OSError):
                 state.log(exc)
             reason = str(exc) if isinstance(exc, UserError) else "the staging file couldn't be updated; try again"
-            items = review.queue_items(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))
-            progress = review.progress_counts(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))
+            items = review_queue.queue_items(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))
+            progress = review_queue.progress_counts(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))
             tpl = "review_queue.html" if items else "review_done.html"
             return _render(
                 tpl,
@@ -408,21 +426,23 @@ def router(state: ServeState) -> APIRouter:
     @r.post("/trust/{profile}/confirm-row")
     async def trust_confirm_row(profile: str, request: Request):
         import re as _re
-        from diagnoser import review
+        from diagnoser import (
+            layout, review_rulings,
+        )
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
             return RedirectResponse("/review", status_code=303)
         form = await request.form()
         doc_id = str(form.get("doc_id") or "")
-        if not _re.fullmatch(review.DOC_ID, doc_id):
+        if not _re.fullmatch(layout.DOC_ID, doc_id):
             return _closed(request, 422, "Not confirmed", "Invalid document id.")
         table = str(form.get("table") or "")
         rk = str(form.get("row_key") or "")
         source = str(form.get("source") or "sample")
         return_to = str(form.get("return_to") or "review")
         try:
-            review.confirm_row(cfg.data_root, profile, doc_id, table, rk, cfg.machine_id, source=source)
+            review_rulings.confirm_row(cfg.data_root, profile, doc_id, table, rk, cfg.machine_id, source=source)
         except (UserError, OSError) as exc:
             if isinstance(exc, OSError):
                 state.log(exc)
@@ -436,21 +456,24 @@ def router(state: ServeState) -> APIRouter:
     @r.post("/trust/{profile}/reject-row")
     async def trust_reject_row(profile: str, request: Request):
         import re as _re
-        from diagnoser import review, verifylock
+        from diagnoser import (
+            layout, review_rulings,
+            verifylock,
+        )
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
             return RedirectResponse("/review", status_code=303)
         form = await request.form()
         doc_id = str(form.get("doc_id") or "")
-        if not _re.fullmatch(review.DOC_ID, doc_id):
+        if not _re.fullmatch(layout.DOC_ID, doc_id):
             return _closed(request, 422, "Not saved", "Invalid document id.")
         table = str(form.get("table") or "")
         rk = str(form.get("row_key") or "")
         reason_in = str(form.get("reason") or "")
         return_to = str(form.get("return_to") or "review")
         try:
-            event = review.reject_row(cfg.data_root, profile, doc_id, table, rk, cfg.machine_id, reason=reason_in)
+            event = review_rulings.reject_row(cfg.data_root, profile, doc_id, table, rk, cfg.machine_id, reason=reason_in)
         except (UserError, OSError) as exc:
             if "already open" in str(exc):
                 return RedirectResponse(f"/review/{profile}/{doc_id}", status_code=303)

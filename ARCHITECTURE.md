@@ -133,13 +133,13 @@ All in `src/diagnoser/`. Each layer may use the ones above it in this table.
 | Layer | What it does | For example |
 |---|---|---|
 | Foundations | Paths, dates, settings, folders, the log, versions, scrubbing | `paths`, `dates`, `layout`, `events`, `versioning`, `scrub` |
-| Papers and records | From a paper to checked rows | `inventory`, `extract`, `transcribe`, `review`, `records`, `rowkey`, `trust` |
+| Papers and records | From a paper to checked rows | `inventory`, `extract`, `transcribe`, `review_*`, `records`, `rowkey`, `trust` |
 | The person's data | Medicines, problems, allergies, ranges, warnings, lookups | `regimen`, `issues`, `allergy_log`, `set_ranges`, `safety_rules`, `rxnorm` |
 | The database | Built from everything above | `rebuild` |
 | What comes out | The brief, charts, evidence for an AI, agents' queries | `brief`, `trends`, `evidence`, `query`, `differential_record` |
 | The page and commands | What people and agents use | `serve/`, `setup_page` and the `setup_*` modules split from it, `cli`, `doctor`, `backup` |
 
-**7.1 New code points one way.** A layer doesn't import one below it in the table, not even inside a function. *Today* older code does: three groups of modules import each other in a circle (90, 51 and 3 modules), held apart by imports inside functions. `inventory` also takes a class from `serve/`. Don't add to these: `tests/test_import_direction.py` lists them, and the list may only get shorter.
+**7.1 New code points one way.** A layer doesn't import one below it in the table, not even inside a function. *Today* older code does: three groups of modules import each other in a circle (82, 51 and 3 modules), held apart by imports inside functions. `inventory` also takes a class from `serve/`. Don't add to these: `tests/test_import_direction.py` lists them, and the list may only get shorter.
 
 **7.2 `diagnoser/__init__.py` stays light.** The guard loads it each time an agent uses a tool.
 

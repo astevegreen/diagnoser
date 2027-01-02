@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from diagnoser import events, extract, inventory, issues, rebuild, regimen, review, setup_add_person
+from diagnoser import (
+    events, extract, inventory, issues, rebuild, regimen, review_save, review_screen, review_words, setup_add_person,
+)
 from diagnoser.transcribe import FakeTranscriber
 from playtest import desk, doctors, needs, practice, regulars, run, signals, tester
 from playtest.people import PEOPLE, age, called, system_prompt, visit_prompt
@@ -357,8 +359,8 @@ def test_a_note_is_followed_into_the_medication_list_the_issues_and_the_follow_u
     _read_all(world)
     for key in ("linda_pressure", "linda_cough"):
         doc = world.notes()["papers"][key]["sha"][:16]
-        model = review.screen(world.data_root, token, doc)
-        review.verify(world.data_root, token, doc, {f: model["doc"][f] for f in review.DOC_FIELDS}, "desktop")
+        model = review_screen.screen(world.data_root, token, doc)
+        review_save.verify(world.data_root, token, doc, {f: model["doc"][f] for f in review_words.DOC_FIELDS}, "desktop")
 
     def log(kind, **given):
         events.append(world.data_root, token, "desktop", events.new(kind, **given))

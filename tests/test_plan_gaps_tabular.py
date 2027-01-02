@@ -15,7 +15,9 @@ from html.parser import HTMLParser
 from fastapi.testclient import TestClient
 
 from conftest import drawn
-from diagnoser import dedup, extract, fhir, inventory, review, sources, trends
+from diagnoser import (
+    dedup, extract, fhir, inventory, review_files, review_save, review_screen, review_words, sources, trends,
+)
 from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve.app import create_app
@@ -92,16 +94,16 @@ def test_a_reopened_tabular_document_gets_the_full_screen(fx):
     first = _lab_file(fx, "first.csv", _clean_rows(15, 0))
     later = _lab_file(fx, "later.csv", _clean_rows(15, 100))
     _extract(fx, first, later)
-    review.verify(fx.data_root, "pa", first, {}, "desktop")  # the mapping now has a verified file
+    review_save.verify(fx.data_root, "pa", first, {}, "desktop")  # the mapping now has a verified file
 
-    before = review.screen(fx.data_root, "pa", later, cfg=fx.cfg)
+    before = review_screen.screen(fx.data_root, "pa", later, cfg=fx.cfg)
     assert (before["tabular_full"], len(before["labs"])) == (False, 10)  # a later clean file: the spot check
-    review.verify(fx.data_root, "pa", later, {}, "desktop")
+    review_save.verify(fx.data_root, "pa", later, {}, "desktop")
 
     client = _client(fx)
     r = client.post(f"/review/pa/{later}/reopen", headers=POST)
     assert r.status_code == 303 and r.headers["location"] == f"/review/pa/{later}?msg=reopened"
-    after = review.screen(fx.data_root, "pa", later, cfg=fx.cfg)
+    after = review_screen.screen(fx.data_root, "pa", later, cfg=fx.cfg)
     assert (after["tabular_full"], len(after["labs"])) == (True, 15)
     page = client.get(f"/review/pa/{later}").text
     assert "Full table review" in page and "10-row spot check" not in page
@@ -111,7 +113,7 @@ def test_a_reopened_tabular_document_gets_the_full_screen(fx):
 
     r = client.post(f"/review/pa/{later}", data={"action": "verify", "lab-14-drop": "on"} | drawn(fx.data_root, later), headers=POST)
     assert r.status_code == 303 and "msg=revised" in r.headers["location"], r.text
-    rec = json.loads(review.verified_path(fx.data_root, "pa", later).read_text(encoding="utf-8"))
+    rec = json.loads(review_files.verified_path(fx.data_root, "pa", later).read_text(encoding="utf-8"))
     assert (rec["revision"], len(rec["lab_results"])) == (2, 14)
 
 
@@ -121,7 +123,7 @@ ROWS = 5000
 
 
 def test_a_5000_row_file_verifies_within_the_form_field_limit(fx):
-    assert ROWS * len(review.LAB_FIELDS) > MAX_FIELDS  # an input per value would not fit; one per row must
+    assert ROWS * len(review_words.LAB_FIELDS) > MAX_FIELDS  # an input per value would not fit; one per row must
     _confirm(fx)
     doc = _lab_file(fx, "cumulative.csv", _clean_rows(ROWS, 0))
     _extract(fx, doc)
@@ -141,13 +143,13 @@ def test_a_5000_row_file_verifies_within_the_form_field_limit(fx):
     assert len(form) == ROWS
     r = client.post(f"/review/pa/{doc}", data=form | drawn(fx.data_root, doc), headers=POST)
     assert r.status_code == 303 and "msg=draft" in r.headers["location"], r.text
-    saved = review.screen(fx.data_root, "pa", doc, cfg=fx.cfg)["labs"]
+    saved = review_screen.screen(fx.data_root, "pa", doc, cfg=fx.cfg)["labs"]
     assert [lab["i"] for lab in saved if not lab["drop"]] == [0]
 
     # Verify with every Drop unticked again: all 5,000 rows are verified.
     r = client.post(f"/review/pa/{doc}", data={"action": "verify"} | drawn(fx.data_root, doc), headers=POST)
     assert r.status_code == 303 and "msg=verified" in r.headers["location"], r.text
-    rec = json.loads(review.verified_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
+    rec = json.loads(review_files.verified_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
     assert len(rec["lab_results"]) == ROWS
     assert rec["lab_results"][-1]["line"] == ROWS + 1
 
@@ -165,7 +167,7 @@ def test_the_same_draw_in_a_vendor_pdf_fhir_and_a_mapped_csv_is_counted_once_wit
         "LDL cholesterol,112,mg/dL,0-100,H,2025-03-14",
     ])
     _extract(fx, csv_doc)
-    review.verify(fx.data_root, "pa", csv_doc, {}, "desktop")
+    review_save.verify(fx.data_root, "pa", csv_doc, {}, "desktop")
     run_rebuild(fx.ctx, fx.cfg)
     vendor = sha256_file(fx.files["digital"])[:16]
 

@@ -15,17 +15,15 @@ CLOSES_A_CIRCLE = {
     "brief_agent": ["brief"],
     "cli": ["serve.launcher"],
     "date_order": ["trust"],
-    "date_settle": ["review"],
     "doclines": ["docx_lines", "html_lines"],
     "doctor": ["backup"],
-    "extract": ["date_settle", "review", "sources"],
+    "extract": ["date_settle", "sources"],
     "fhir": ["older_imports"],
     "inventory": ["long_texts", "not_mine"],
     "issues": ["evidence", "paper_diagnoses", "symptom_links"],
     "literature": ["differential_record", "evidence"],
     "medications": ["brief", "evidence", "issues", "paper_medicines", "phone"],
     "normalize": ["lab_names"],
-    "note_reading": ["review"],
     "older_imports": ["allergy_log"],
     "pages": ["textdoc"],
     "paper_medicines": ["paper_diagnoses"],
@@ -33,13 +31,9 @@ CLOSES_A_CIRCLE = {
     "reconcile": ["paper_medicines"],
     "records": ["trust"],
     "reminders": ["phone"],
-    "review_mask": ["not_mine"],
-    "review_preview": ["query"],
     "review_queue": ["not_mine"],
-    "review_save": ["not_mine", "paper_diagnoses", "paper_medicines"],
-    "rowdrop": ["possibilities", "review", "symptom_links"],
+    "review_save": ["not_mine"],
     "safety_rules": ["issues", "medications"],
-    "sending": ["review"],
     "serve.paper_meds": ["serve.paper_diagnoses"],
     "set_ranges": ["rebuild"],
     "trends": ["followups"],
@@ -125,7 +119,7 @@ def test_the_list_of_circles_only_shrinks():
     kept = _without_listed(graph)
     gone = [f"{n} -> {m}" for n, ms in CLOSES_A_CIRCLE.items() for m in ms if m not in graph.get(n, ()) or not _reaches(kept, m, n)]
     assert not gone, f"these no longer close a circle; take them out of CLOSES_A_CIRCLE: {gone}"
-    assert sum(map(len, CLOSES_A_CIRCLE.values())) == 48, "the list may only get shorter; when it does, lower this number with it"
+    assert sum(map(len, CLOSES_A_CIRCLE.values())) == 37, "the list may only get shorter; when it does, lower this number with it"
 
 
 def test_nothing_below_the_page_imports_it():

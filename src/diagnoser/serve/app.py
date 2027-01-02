@@ -16,10 +16,10 @@ and nothing to the console, because it can hold a path or a file name.
 Owner-only actions live on the pages (the files of `serve/`), never in the CLI:
 - confirming the agent data settings (the settings gate), and revoking that confirmation;
 - M1.0: assigning a profile to each document in a raw root that mixes people;
-- M1: reviewing and verifying staged documents (review.py), one per screen;
+- M1: reviewing and verifying staged documents (the `review_*.py` modules), one per screen;
 - M1: the spot check of FHIR imports (spotcheck.py);
 - M1: reading results out of a document kept as a local note (results.py);
-- M1: dropping or restoring one row of a verified document (rowdrop.py);
+- M1: dropping or restoring one row of a verified document (rowdrop_page.py);
 - M1: the de-dup override, on the Duplicates page (dedup.py);
 - M1: closing or dismissing a follow-up on the trends page (followups.py);
 - marking a report the records mention but don't hold, and drafting a request for it (serve/missing.py);

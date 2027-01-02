@@ -209,7 +209,7 @@ def _lines(doc_id: str, rec: dict, gone: set[int]) -> list[Line]:
 
 def marked(kept: dict) -> list[dict]:
     """The doubts about a diagnosis that a staging file holds: [{"line": its id, "kind"}], with no text of the paper. A correction starts
-    with no checks, so `review.reopen` keeps these as `diagnosis_marks`, as it does a medicine's (`paper_medicines.marked`)."""
+    with no checks, so `review_save.reopen` keeps these as `diagnosis_marks`, as it does a medicine's (`paper_medicines.marked`)."""
     rows, checks, earlier = (kept.get("record") or {}).get(TABLE), kept.get("checks"), kept.get("diagnosis_marks")
     out = [{"line": m["line"], "kind": m["kind"]} for m in (earlier if isinstance(earlier, list) else [])
            if isinstance(m, dict) and isinstance(m.get("line"), str) and isinstance(m.get("kind"), str)]
@@ -229,16 +229,16 @@ def here(said: str) -> str:
 
 def _add_marks(root: Path, profile: str, paper: Paper) -> None:
     """Put beside each line what Review doubted about those very words."""
-    from diagnoser import review
+    from diagnoser import review_files, review_words
 
-    path = review.staging_path(root, profile, paper.doc_id)
+    path = review_files.staging_path(root, profile, paper.doc_id)
     try:
         at = path.stat()
         found = _marked_file(path, at.st_mtime_ns, at.st_size)
     except OSError:
         return
     for lid, kind in found:
-        said = here(review.CHECK_LABELS.get(kind, kind.replace("_", " ")))
+        said = here(review_words.CHECK_LABELS.get(kind, kind.replace("_", " ")))
         for x in paper.lines:
             if x.id == lid and said not in x.marks:
                 x.marks.append(said)

@@ -11,7 +11,10 @@ from datetime import date
 import pytest
 from starlette.testclient import TestClient
 
-from diagnoser import date_order, extract, inventory, records, review, rowkey, setup_people, trust
+from diagnoser import (
+    date_order, extract, inventory, records, review_files, review_form, review_mask, review_save, review_screen,
+    review_words, rowkey, setup_people, trust,
+)
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.date_order import DAY_FIRST, MONTH_FIRST, Decision, decide, evidence
 from diagnoser.dates import read_event_date, read_printed_date
@@ -292,19 +295,19 @@ class Reports:
         return sha[:16]
 
     def staged(self, doc):
-        return json.loads(review.staging_path(self.root, "pa", doc).read_text(encoding="utf-8"))
+        return json.loads(review_files.staging_path(self.root, "pa", doc).read_text(encoding="utf-8"))
 
     def verified(self, doc):
-        path = review.verified_path(self.root, "pa", doc)
+        path = review_files.verified_path(self.root, "pa", doc)
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
     def screen(self, doc):
-        return review.screen(self.root, "pa", doc, cfg=self.fx.cfg)
+        return review_screen.screen(self.root, "pa", doc, cfg=self.fx.cfg)
 
     def form(self, doc, **typed):
         """What the page posts: the fields as shown, and the order it says they are in."""
         m = self.screen(doc)
-        form = {"drawn_from": m["drawn_from"]} | {f: m["doc"][f] for f in review.DOC_FIELDS} | {"authored_by": "provider"}
+        form = {"drawn_from": m["drawn_from"]} | {f: m["doc"][f] for f in review_words.DOC_FIELDS} | {"authored_by": "provider"}
         form |= {f"lab-{lab['i']}-{f}": v for lab in m["labs"] for f, v in lab["values"].items()}
         form |= {f"folded-{t}": f["rows"] for t, f in m["folded"].items()}
         if m["date_order"]:
@@ -312,11 +315,11 @@ class Reports:
         return form | typed
 
     def verify(self, doc, **typed):
-        review.verify(self.root, "pa", doc, self.form(doc, **typed), "desktop")
+        review_save.verify(self.root, "pa", doc, self.form(doc, **typed), "desktop")
         return self.verified(doc)
 
     def switch(self, doc, order, **typed):
-        review.apply_date_order(self.root, "pa", doc, self.form(doc, **typed), order)
+        review_form.apply_date_order(self.root, "pa", doc, self.form(doc, **typed), order)
 
 
 @pytest.fixture
@@ -406,7 +409,7 @@ def test_dates_retyped_one_by_one_teach_the_order_too(reports):
 
 def test_verifying_beside_rows_nobody_checked_teaches_nothing(reports):
     doc = reports.add()
-    spath = review.staging_path(reports.root, "pa", doc)
+    spath = review_files.staging_path(reports.root, "pa", doc)
     staging = reports.staged(doc)
     staging["checks"] = [{"table": "lab_results", "index": 0, "page": 1, "kind": "value_not_on_row"}]
     spath.write_text(json.dumps(staging), encoding="utf-8")
@@ -424,29 +427,29 @@ def test_a_page_from_before_its_dates_came_into_doubt_verifies_nothing(reports):
     doc = reports.add()
     staging = reports.staged(doc)
     staging["checks"] = [{"table": "lab_results", "index": 0, "page": 1, "kind": "value_not_on_row"}]
-    review.staging_path(reports.root, "pa", doc).write_text(json.dumps(staging), encoding="utf-8")
-    review.save_draft(reports.root, "pa", doc, reports.form(doc))
+    review_files.staging_path(reports.root, "pa", doc).write_text(json.dumps(staging), encoding="utf-8")
+    review_form.save_draft(reports.root, "pa", doc, reports.form(doc))
     form = reports.form(doc)
     assert form["folded-lab_results"] == "1"  # nothing is in doubt yet, so the row that raised no warning is folded
     reports.verify(reports.add("03/14/2025"))  # the lab prints the month first after all
     with pytest.raises(UserError, match="nothing was verified"):
-        review.verify(reports.root, "pa", doc, form, "desktop", cfg=reports.fx.cfg)
+        review_save.verify(reports.root, "pa", doc, form, "desktop", cfg=reports.fx.cfg)
     assert reports.verified(doc) is None
     # Ticked as checked, or with the order answered, the same post goes through.
-    review.verify(reports.root, "pa", doc, form | {"checked-lab_results": "on"}, "desktop", cfg=reports.fx.cfg)
+    review_save.verify(reports.root, "pa", doc, form | {"checked-lab_results": "on"}, "desktop", cfg=reports.fx.cfg)
     assert not reports.verified(doc).get("not_checked")
 
 
 def test_rows_nobody_checked_go_through_once_a_person_gave_the_order(reports):
     doc = reports.add()
-    review.verify(reports.root, "pa", doc, reports.form(doc, date_order_said="on", **{"folded-lab_results": "1"}), "desktop")
+    review_save.verify(reports.root, "pa", doc, reports.form(doc, date_order_said="on", **{"folded-lab_results": "1"}), "desktop")
     assert reports.verified(doc)["not_checked"] == {"lab_results": [1]}
 
 
 def test_a_page_that_said_nothing_of_the_order_confirms_nothing(reports):
     doc = reports.add()
     form = {k: v for k, v in reports.form(doc).items() if not k.startswith("date_order")}
-    review.verify(reports.root, "pa", doc, form, "desktop")
+    review_save.verify(reports.root, "pa", doc, form, "desktop")
     assert reports.verified(doc)["date_order_basis"] == "unset"
 
 
@@ -476,7 +479,7 @@ def test_a_checked_report_that_disproves_the_labs_order_ends_what_the_lab_taught
     second = reports.add("03/14/2025")  # one reading only, and against the lab's order
     assert reports.staged(second)["date_order"]["basis"] == "conflict" and reports.verified(second) is None
     if folded:  # a row nobody checked takes nothing from what the page itself proves
-        path = review.staging_path(reports.root, "pa", second)
+        path = review_files.staging_path(reports.root, "pa", second)
         checks = [{"table": "lab_results", "index": 0, "page": 1, "kind": "value_not_on_row"}]
         path.write_text(json.dumps(reports.staged(second) | {"checks": checks}), encoding="utf-8")
     rec = reports.verify(second)  # and no button pressed
@@ -498,7 +501,7 @@ def test_a_waiting_report_that_disproves_the_labs_order_holds_the_ones_after_it(
     assert (fact["order"], fact["basis"], fact["hold"]) == (DAY_FIRST, "conflict", True)
     for doc in (proving, other):
         assert reports.verified(held) is None
-        review.dismiss(reports.root, "pa", doc, "desktop")
+        review_save.dismiss(reports.root, "pa", doc, "desktop")
     fact = reports.staged(held)["date_order"]  # nothing doubts it any more, but a dismissal can be undone, so it waits
     assert (fact["basis"], fact["hold"]) == ("lab", False) and reports.verified(held) is None
     assert reports.verified(reports.add("08/04/2025"))["date_order_basis"] == "lab"  # a dismissed one says nothing
@@ -510,7 +513,7 @@ def doubted(reports):
     first = reports.add()
     reports.switch(first, DAY_FIRST)
     reports.verify(first)
-    return review.staging_path(reports.root, "pa", reports.add("03/14/2025"))
+    return review_files.staging_path(reports.root, "pa", reports.add("03/14/2025"))
 
 
 def test_a_dismissal_that_is_undone_has_read_nothing(reports, doubted):
@@ -578,7 +581,7 @@ def test_a_waiting_report_against_the_setting_holds_too_and_teaches_nothing(repo
     assert reports.staged(proving)["date_order"]["basis"] == "proof" and reports.verified(proving) is None
     held, elsewhere = reports.add("06/04/2025"), reports.add("06/04/2025", lab="Lab B")
     assert reports.staged(held)["date_order"]["basis"] == "conflict" and reports.staged(elsewhere)["date_order"]["basis"] == "setting"
-    review.verify(reports.root, "pa", proving, reports.form(proving), "desktop", cfg=reports.fx.cfg)
+    review_save.verify(reports.root, "pa", proving, reports.form(proving), "desktop", cfg=reports.fx.cfg)
     rec = reports.verified(held)  # now a person has checked it, and the lab's order is known
     assert (rec["doc_date"], rec["date_order_basis"]) == ("2025-06-04", "lab")
 
@@ -603,7 +606,7 @@ def test_a_conflict_whose_dates_were_typed_over_confirms_nothing(reports):
 def test_a_changed_setting_works_out_only_the_waiting_documents_again(reports):
     done = reports.verify(reports.add())
     drafted, waiting = reports.add(lab="Lab B"), reports.add(lab="Lab C")
-    review.save_draft(reports.root, "pa", drafted, reports.form(drafted))
+    review_form.save_draft(reports.root, "pa", drafted, reports.form(drafted))
     kept = reports.staged(drafted)
     form = {"display_name": "Person", "date_order": DAY_FIRST}
     setup_people.save_profile(reports.root, "pa", form)
@@ -623,7 +626,7 @@ def test_a_changed_setting_works_out_only_the_waiting_documents_again(reports):
 def test_a_correction_can_switch_the_order_and_keeps_every_row(reports):
     doc = reports.add()
     before = reports.verify(doc)
-    review.reopen(reports.root, "pa", doc, "desktop")
+    review_save.reopen(reports.root, "pa", doc, "desktop")
     reports.switch(doc, DAY_FIRST)
     after = reports.verify(doc)
     assert _day(before) == MAY and _day(after) == MARCH
@@ -635,9 +638,9 @@ def test_a_correction_can_switch_the_order_and_keeps_every_row(reports):
 
 def test_a_correction_of_something_else_leaves_the_order_alone(reports):
     doc = reports.add()
-    review.apply_date_order(reports.root, "pa", doc, reports.form(doc), DAY_FIRST)
+    review_form.apply_date_order(reports.root, "pa", doc, reports.form(doc), DAY_FIRST)
     reports.verify(doc)
-    review.reopen(reports.root, "pa", doc, "desktop")
+    review_save.reopen(reports.root, "pa", doc, "desktop")
     after = reports.verify(doc, **{"lab-0-value_raw": "92"})
     assert _day(after) == MARCH and (after["date_order"], after["date_order_basis"]) == (DAY_FIRST, "person")
 
@@ -647,7 +650,7 @@ def test_a_correction_shows_how_a_switched_document_was_read_and_can_take_it_bac
     reports.switch(doc, DAY_FIRST)
     reports.verify(doc)
     key = trust.lab_key({"facility": "Synth Lab"})
-    review.reopen(reports.root, "pa", doc, "desktop")
+    review_save.reopen(reports.root, "pa", doc, "desktop")
     m = reports.screen(doc)
     assert m["date_order"]["examples"] == [{"printed": "05/03/2025", "now": "2025-03-05", "other": "2025-05-03"}] and not m["date_order"]["apart"]
     assert (m["doc_date_read"], m["doc_date_how"]) == ("05/03/2025", ", day first, as a person said for this document")
@@ -666,14 +669,14 @@ def _two_dates(reports):
     for r in staging["date_reads"]:
         if r["i"] == 1:
             r |= {"printed": "06/03/2025", "iso": "2025-06-03"}
-    review.staging_path(reports.root, "pa", doc).write_text(json.dumps(staging), encoding="utf-8")
+    review_files.staging_path(reports.root, "pa", doc).write_text(json.dumps(staging), encoding="utf-8")
     return doc
 
 
 def test_a_correction_turns_every_row_after_one_was_dropped(reports):
     doc = _two_dates(reports)
     reports.verify(doc, **{"lab-0-drop": "on"})
-    review.reopen(reports.root, "pa", doc, "desktop")
+    review_save.reopen(reports.root, "pa", doc, "desktop")
     assert reports.screen(doc)["labs"][0]["date_read"] == "06/03/2025"
     reports.switch(doc, DAY_FIRST)
     assert _day(reports.verify(doc)) == ("2025-03-05", {"2025-03-06"})
@@ -682,9 +685,9 @@ def test_a_correction_turns_every_row_after_one_was_dropped(reports):
 def test_a_row_that_masking_takes_out_leaves_the_other_dates_in_step(reports):
     doc = _two_dates(reports)
     reports.verify(doc, **{"lab-0-unit_raw": "Zorblatt Quimby"})
-    review.mask_and_rescrub(reports.root, "pa", "Zorblatt Quimby", "names", "desktop")
+    review_mask.mask_and_rescrub(reports.root, "pa", "Zorblatt Quimby", "names", "desktop")
     assert len(reports.verified(doc)["lab_results"]) == 1
-    review.reopen(reports.root, "pa", doc, "desktop")
+    review_save.reopen(reports.root, "pa", doc, "desktop")
     assert reports.screen(doc)["date_order"]["apart"] == 0
     reports.switch(doc, DAY_FIRST)
     assert _day(reports.verify(doc)) == ("2025-03-05", {"2025-03-06"})
@@ -694,9 +697,9 @@ def test_a_correction_of_an_older_file_says_which_dates_the_button_may_leave(rep
     doc = _two_dates(reports)
     old = reports.staged(doc)["date_reads"]
     reports.verify(doc, **{"lab-0-drop": "on"})
-    path = review.staging_path(reports.root, "pa", doc)
+    path = review_files.staging_path(reports.root, "pa", doc)
     path.write_text(json.dumps(reports.staged(doc) | {"date_reads": old}), encoding="utf-8")  # as saved before rows were followed
-    review.reopen(reports.root, "pa", doc, "desktop")
+    review_save.reopen(reports.root, "pa", doc, "desktop")
     assert reports.screen(doc)["date_order"]["apart"] == 2
 
 
@@ -763,7 +766,7 @@ def test_the_page_says_what_an_answer_does_only_where_it_does_it(reports):
     assert said(first)
     typed = {f: "2025-07-01" for f in ("doc_date", "lab-0-collected_at", "lab-1-collected_at")}
     reports.verify(first, **typed)
-    review.reopen(reports.root, "pa", first, "desktop")
+    review_save.reopen(reports.root, "pa", first, "desktop")
     assert not said(first)  # no date still stands as it was read, so verifying confirms nothing
     proved = reports.add("14/03/2025", also=["Sent: 03/14/2025"])
     assert not said(proved)

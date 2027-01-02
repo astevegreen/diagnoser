@@ -65,12 +65,12 @@ def router(state) -> APIRouter:
         return cfg, found
 
     def page(request: Request, cfg, profile: str, step, name: str, status: int = 200, exc: Exception | None = None, **ctx):
-        from diagnoser import review
+        from diagnoser import review_queue
 
         others = [p for p in step.papers if p.waiting and p.doc_id != step.paper.doc_id]
         return _render(
             name, status, mode=state.mode, profile=profile, step=step, paper=step.paper, home=path(profile, step.paper.doc_id),
-            queue=len(review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))),
+            queue=len(review_queue.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))),
             others=others, others_href=path(profile, others[0].doc_id) if others else "", locked=bool(step.files_skipped),
             files_said=events.files_said(step.files_skipped) if step.files_skipped else "", nav=build_nav_context(state, request, cfg, profile),
             # An OSError's text can hold a path, so it gets a fixed message.
@@ -111,7 +111,7 @@ def router(state) -> APIRouter:
 
     @r.get("/review/{profile}/{doc_id}/diagnoses/{line_id}/page/{n}.png")
     async def diagnosis_crop(profile: str, doc_id: str, line_id: str, n: int):
-        from diagnoser import review
+        from diagnoser import review_pages
 
         cfg, step = opened(profile, doc_id)
         if cfg is None:
@@ -120,7 +120,7 @@ def router(state) -> APIRouter:
             line = step.line(line_id)
             if n not in line.pages:
                 return PlainTextResponse("Not found.", status_code=404)
-            return Response(review.found_crop_png(cfg, doc_id, _row(line, n), alone=True), media_type="image/png")
+            return Response(review_pages.found_crop_png(cfg, doc_id, _row(line, n), alone=True), media_type="image/png")
         except UserError as exc:
             return PlainTextResponse(str(exc), status_code=404)
         except Exception as exc:  # a locked or damaged file: MuPDF's errors derive straight from Exception

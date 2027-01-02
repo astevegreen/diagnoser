@@ -270,14 +270,14 @@ def router(state: ServeState) -> APIRouter:
     @r.get("/inventory/picture/{doc_id}.png")
     async def inventory_picture(doc_id: str):
         """A picture's first page, redrawn from its pixels on this computer, so the owner can tell what it is."""
-        from diagnoser import inventory, pages, review
+        from diagnoser import inventory, pages, review_pages
 
         cfg = _load(state)
         try:
             entry = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json").entries.get(doc_id) if cfg and cfg.data_root else None
             if entry is None or entry.kind != pages.IMAGE:
                 return PlainTextResponse("Not found.", status_code=404)
-            png = review.page_png(cfg, doc_id, 1)
+            png = review_pages.page_png(cfg, doc_id, 1)
         except UserError as exc:
             return PlainTextResponse(f"This picture can't be shown: {exc}.", status_code=404)
         except Exception as exc:

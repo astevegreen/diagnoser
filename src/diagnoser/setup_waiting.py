@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from diagnoser import extract, inventory, pages, review, sending, sources, textdoc
+from diagnoser import extract, inventory, pages, review_queue, sending, sources, textdoc
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.paths import is_within
@@ -168,7 +168,7 @@ def _not_opened(gone: list[str]) -> str:
 
 def _others(cfg: MachineConfig, preview: ExtractPreview) -> list[str]:
     out = []
-    if waiting := len(review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))):
+    if waiting := len(review_queue.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))):
         out.append(f"{waiting} paper(s) read earlier {'is' if waiting == 1 else 'are'} ready for your review.")
     if held := preview.unmapped_csv + sum(n for why, n in preview.skipped.items() if why not in _SETTLED and why != UNUSABLE):
         out.append(f"{held} other file(s) there can't be read as they are: see why they wait.")

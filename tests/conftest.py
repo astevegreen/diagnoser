@@ -312,6 +312,6 @@ def pytest_collection_modifyitems(config, items):
 
 def drawn(root, doc_id: str, profile: str = "pa") -> dict[str, str]:
     """What Review's forms post beside the fields: which record the page was drawn from."""
-    from diagnoser import review
+    from diagnoser import review_files
 
-    return {"drawn_from": review.record_hash(review.load(root, profile, doc_id)["record"])}
+    return {"drawn_from": review_files.record_hash(review_files.load(root, profile, doc_id)["record"])}

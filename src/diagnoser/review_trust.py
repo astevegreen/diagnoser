@@ -1,6 +1,4 @@
-"""How a paper's rows were checked, as the pages say it: by a person, read automatically, or waiting in Review.
-
-Split from review.py, which re-exports those that something uses."""
+"""How a paper's rows were checked, as the pages say it: by a person, read automatically, or waiting in Review."""
 
 from __future__ import annotations
 

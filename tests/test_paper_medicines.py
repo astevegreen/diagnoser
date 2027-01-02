@@ -876,10 +876,10 @@ def test_home_has_a_calm_line_that_leads_there(home):
 
 
 def test_verify_leads_to_the_step_only_when_a_line_waits(home, monkeypatch):
-    from diagnoser import review
+    from diagnoser import review_files, review_save
 
-    monkeypatch.setattr(review, "verify", lambda *a, **k: {"revision": 1})
-    monkeypatch.setattr(review, "check_page", lambda *a, **k: None)
+    monkeypatch.setattr(review_save, "verify", lambda *a, **k: {"revision": 1})
+    monkeypatch.setattr(review_files, "check_page", lambda *a, **k: None)
     line, c = _one(home), _client(home)
     r = _post(c, f"/review/pa/{PAPER}", action="verify")
     assert r.headers["location"] == f"/review/pa/{PAPER}/medicines?msg=paper_verified"
@@ -1084,10 +1084,10 @@ def test_a_change_from_words_a_correction_took_away_is_still_mentioned(home):
 
 @pytest.mark.parametrize("put_right", [False, True])
 def test_verify_leads_to_a_change_whose_line_is_gone_until_it_is_looked_at(home, monkeypatch, put_right):
-    from diagnoser import review
+    from diagnoser import review_files, review_save
 
-    monkeypatch.setattr(review, "verify", lambda *a, **k: {"revision": 2})
-    monkeypatch.setattr(review, "check_page", lambda *a, **k: None)
+    monkeypatch.setattr(review_save, "verify", lambda *a, **k: {"revision": 2})
+    monkeypatch.setattr(review_files, "check_page", lambda *a, **k: None)
     _item(home, MET, "Metformin")
     line, c = _one(home), _client(home)
     _answer(c, line, **_dose("1000"))
@@ -1144,17 +1144,17 @@ def test_a_row_dropped_since_the_database_was_made_takes_no_answer_either(home):
 
 
 def test_correcting_a_paper_keeps_the_marks_on_the_lines_nobody_touched(home):
-    from diagnoser import review
+    from diagnoser import review_save
 
     row = {"page": 1, "name_raw": "Metformin", "dose_raw": "1000 mg", "sig_raw": "twice a day", "context": "med_list"}
     _mark(home, "name_not_on_page", {"name_raw": "Dropped"}, row, index=1)
     _line, c = _one(home), _client(home)
-    review.reopen(home.data_root, "pa", PAPER, "desktop")
+    review_save.reopen(home.data_root, "pa", PAPER, "desktop")
     for _ in range(2):  # and after a second correction
         assert "the name isn't on the page" in _text(_page(c))
         staged = home.data_root / "staging" / "pa" / f"{PAPER}.json"
         staged.write_text(json.dumps(json.loads(staged.read_text(encoding="utf-8")) | {"status": "verified"}), encoding="utf-8")
-        review.reopen(home.data_root, "pa", PAPER, "desktop")
+        review_save.reopen(home.data_root, "pa", PAPER, "desktop")
     assert "etformin" not in json.dumps(json.loads(staged.read_text(encoding="utf-8"))["medicine_marks"])
     _corrected(home, row | {"dose_raw": "100 mg"})
     assert "Marked on Review" not in _page(c)  # these words were put right
@@ -1731,13 +1731,13 @@ def test_a_save_cut_short_and_taken_back_leaves_the_line_open_to_any_answer(home
 
 
 def test_a_paper_taken_out_takes_its_lines_along_and_brings_them_back_as_they_were(home):
-    from diagnoser import not_mine, review
+    from diagnoser import not_mine, review_files
 
     row = {"page": 1, "name_raw": "Metformin", "dose_raw": "1000 mg", "sig_raw": "twice a day", "context": "med_list"}
     _item(home, MET, "Metformin")
     _mark(home, "name_not_on_page", {"name_raw": "Dropped"}, row, index=1)
     _write(home, PAPER, row, {"name_raw": "Lisinopril", "dose_raw": "10 mg", "context": "med_list"})
-    kept = review.staging_path(home.data_root, "pa", PAPER)
+    kept = review_files.staging_path(home.data_root, "pa", PAPER)
     kept.write_text(json.dumps(json.loads(kept.read_text(encoding="utf-8")) | {"unread_medicines": [{"page": 1, "about": "medicine"}]}), encoding="utf-8")
     c = _client(_build(home))
     _press(c, _step(home).paper.lines[0], "listed", MET)
@@ -1748,7 +1748,7 @@ def test_a_paper_taken_out_takes_its_lines_along_and_brings_them_back_as_they_we
     _build(home)
     assert _step(home) is None and medications.page_model(home.data_root, "pa", cache_db=home.ctx.cache_db)["from_papers"] == 0
     # Whoever it is filed under checks it anew: what was doubted about the words is still said, and no line is said to be hidden there.
-    theirs = json.loads(review.staging_path(home.data_root, "pb", PAPER).read_text(encoding="utf-8"))
+    theirs = json.loads(review_files.staging_path(home.data_root, "pb", PAPER).read_text(encoding="utf-8"))
     assert list(paper_medicines.marks(home.data_root, "pb", PAPER)) == [before.lines[0].id] and "unread_medicines" not in theirs
 
     not_mine.put_back(home.data_root, "pa", PAPER, "desktop")

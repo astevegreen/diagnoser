@@ -22,8 +22,8 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 
 from diagnoser import (
-    cli, extract, gates, inventory, keystore, long_texts, note_reading, review, sending, sent_papers,
-    setup_checklist, setup_fixes, setup_reading, setup_waiting, transcribe, verifylock,
+    cli, extract, gates, inventory, keystore, long_texts, note_reading, review_files, review_trust, sending,
+    sent_papers, setup_checklist, setup_fixes, setup_reading, setup_waiting, transcribe, verifylock,
 )
 from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE
@@ -45,7 +45,7 @@ def read_note(state, cfg, note: note_reading.Held, transcriber, *, on_progress=N
 
 def _read_note(state, cfg, note: note_reading.Held, transcriber, *, on_progress, cancel) -> str:
     reading = note_reading.Reading(cfg, note, still_wanted=lambda: cancel is None or not cancel.is_set())
-    doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
+    doubted = review_trust.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
     rep = extract.run_extract(
         cfg, transcriber, [note.doc_id], on_error=lambda exc: log_exception(state.ctx.logs_dir, exc),
         on_progress=on_progress, cancel=cancel, reading=reading,
@@ -119,7 +119,7 @@ def router(state) -> APIRouter:
                 state.log(exc)
                 blocked = "the original file couldn't be read"
             model["blocked"] = setup_fixes.redact_message(state.ctx, cfg, blocked)
-            model["reading_open"] = review.open_reading(note_reading._staging(cfg.data_root, profile, doc_id) or {}) is not None
+            model["reading_open"] = review_files.open_reading(note_reading._staging(cfg.data_root, profile, doc_id) or {}) is not None
             note = note_reading.held(cfg.data_root, profile, doc_id)
             model["asks_whose"] = note is not None and note_reading.asks_whose(cfg.data_root, note)
         low, high = extract.PAGE_COST_USD

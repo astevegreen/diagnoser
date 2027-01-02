@@ -10,7 +10,10 @@ import re
 import pytest
 from starlette.testclient import TestClient
 
-from diagnoser import extract, inventory, medicine_lines, rebuild, review, trust
+from diagnoser import (
+    extract, inventory, medicine_lines, rebuild, review_files, review_mask, review_save, review_screen, review_words,
+    trust,
+)
 from diagnoser.inventory import sha256_file
 from diagnoser.medicine_lines import ALLERGY, MEDICINE, NAME, NO_NEAR, NUMBER, STATUS
 from diagnoser.ocr import Word
@@ -728,7 +731,7 @@ class Paper:
         return self.staged()
 
     def staged(self):
-        return json.loads(review.staging_path(self.root, "pa", self.doc).read_text(encoding="utf-8"))
+        return json.loads(review_files.staging_path(self.root, "pa", self.doc).read_text(encoding="utf-8"))
 
     def client(self):
         return TestClient(create_app(ServeState(ctx=self.fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
@@ -737,8 +740,8 @@ class Paper:
         return " ".join(html.unescape(self.client().get(f"/review/pa/{self.doc}").text).split())
 
     def verify(self):
-        m = review.screen(self.root, "pa", self.doc, cfg=self.fx.cfg)
-        form = {"drawn_from": m["drawn_from"], "authored_by": "provider", "action": "verify"} | {f: m["doc"][f] for f in review.DOC_FIELDS}
+        m = review_screen.screen(self.root, "pa", self.doc, cfg=self.fx.cfg)
+        form = {"drawn_from": m["drawn_from"], "authored_by": "provider", "action": "verify"} | {f: m["doc"][f] for f in review_words.DOC_FIELDS}
         for group in m["others"]:
             form |= {f"{group['prefix']}-{r['i']}-{f}": v for r in group["rows"] for f, v in r["values"].items()}
         return self.client().post(f"/review/pa/{self.doc}", data=form, headers={"origin": ORIGIN})
@@ -786,7 +789,7 @@ def test_the_caution_stands_once_below_the_quoted_lines_and_comes_back_on_a_corr
     page = paper.shown()
     assert page.count(CAUTION) == 1 and page.index('id="unread-medicines"') < page.index(CAUTION) < page.index('value="verify"')
     assert paper.verify().status_code == 303
-    review.reopen(paper.root, "pa", paper.doc, "desktop")
+    review_save.reopen(paper.root, "pa", paper.doc, "desktop")
     assert paper.shown().count(CAUTION) == 1
 
 
@@ -820,11 +823,11 @@ def test_a_strength_read_wrong_is_not_called_a_missing_name_in_the_medicine_step
 def test_the_marks_change_nothing_and_dont_block_verify(paper):
     paper.read()
     assert paper.verify().status_code == 303
-    rec = json.loads(review.verified_path(paper.root, "pa", paper.doc).read_text(encoding="utf-8"))
+    rec = json.loads(review_files.verified_path(paper.root, "pa", paper.doc).read_text(encoding="utf-8"))
     assert [m["name_raw"] for m in rec["med_mentions"]] == [m["name_raw"] for m in READ] and not rec.get("allergies")
     assert paper.staged()["unread_medicines"] == [{"page": 1, "about": "allergy"}]  # that one was missing, without its text
     assert "contrast" not in json.dumps(rec)
-    review.reopen(paper.root, "pa", paper.doc, "desktop")
+    review_save.reopen(paper.root, "pa", paper.doc, "desktop")
     assert 'id="unread-medicines"' not in paper.shown()  # the person who verified it had seen it
 
 
@@ -886,7 +889,7 @@ def test_review_quotes_the_line_that_has_a_no_near_an_allergy_and_says_a_stop_th
 def test_the_line_beside_an_allergy_is_masked_and_gone_once_verified(paper):
     paper.read(["Visit note", "No allergy to penicillin, says Zorblatt-Quimby"], [], [_allergy("penicillin")])
     assert "Zorblatt" in json.dumps(paper.staged()["allergy_lines"])
-    review.mask_and_rescrub(paper.root, "pa", "Zorblatt-Quimby", "names", "desktop")
+    review_mask.mask_and_rescrub(paper.root, "pa", "Zorblatt-Quimby", "names", "desktop")
     assert paper.staged()["allergy_lines"] == [{"table": "allergies", "index": 0}]
     page = paper.shown()
     assert "Zorblatt" not in page and 'The paper\'s line has a word such as "no" near this. Compare it with the paper' in page
@@ -910,7 +913,7 @@ def test_the_line_beside_an_allergy_follows_its_row_when_an_earlier_one_goes():
 def test_a_text_listed_later_takes_the_line_off_the_page(paper):
     paper.read(printed=[*PRINTED, "Latex, says Zorblatt-Quimby"])
     assert "Zorblatt" in json.dumps(paper.staged()["unread_medicines"])
-    review.mask_and_rescrub(paper.root, "pa", "Zorblatt-Quimby", "names", "desktop")
+    review_mask.mask_and_rescrub(paper.root, "pa", "Zorblatt-Quimby", "names", "desktop")
     assert paper.staged()["unread_medicines"] == [{"page": 1, "about": "allergy", "line": "Iodinated contrast - hives", "missing": ""}, {"page": 1, "about": "allergy"}]
     page = paper.shown()
     assert "Zorblatt" not in page and "A line with a name or an ID in it, so it isn't shown here. Look at the page." in page
@@ -918,7 +921,7 @@ def test_a_text_listed_later_takes_the_line_off_the_page(paper):
 
 def test_a_document_read_before_this_has_no_marks_and_still_opens(paper):
     paper.read()
-    path = review.staging_path(paper.root, "pa", paper.doc)
+    path = review_files.staging_path(paper.root, "pa", paper.doc)
     staged = {k: v for k, v in paper.staged().items() if k not in ("unread_medicines", "unchecked_medicine_pages")}
     path.write_text(json.dumps(staged | {"checks": []}), encoding="utf-8")
     page = paper.shown()

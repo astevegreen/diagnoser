@@ -1,6 +1,4 @@
-"""A person's word on a single row: right, wrong, and letting a lab stopped by a wrong value be read automatically again.
-
-Split from review.py, which re-exports those that something uses."""
+"""A person's word on a single row: right, wrong, and letting a lab stopped by a wrong value be read automatically again."""
 
 from __future__ import annotations
 

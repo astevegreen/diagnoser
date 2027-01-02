@@ -10,7 +10,8 @@ import pytest
 from test_sending import POST, Home
 
 from diagnoser import (
-    brief, extract, inventory, long_texts, review, sending, setup_actions, setup_waiting, textdoc, transcribe,
+    brief, extract, inventory, long_texts, review_queue, review_save, review_screen, sending, setup_actions,
+    setup_waiting, textdoc, transcribe,
 )
 from diagnoser.fixtures import OWNER
 from diagnoser.text_parts import Known, digest, head_of, split
@@ -231,7 +232,7 @@ def test_a_part_already_read_stays_and_the_one_in_its_place_says_so(home):
     old = parts(home)
     sending.set_authors(home.root, dict.fromkeys([e.doc_id for e in old], "provider"))
     assert home.run(old[1].doc_id).staged == 1
-    review.verify(home.root, "pa", old[1].doc_id, {"doc_type": "other", "authored_by": "provider"}, "desktop")
+    review_save.verify(home.root, "pa", old[1].doc_id, {"doc_type": "other", "authored_by": "provider"}, "desktop")
     text[old[1].part.line] = "question edited"
     save(home, text)
     now = parts(home)
@@ -271,7 +272,7 @@ def test_a_part_is_refused_once_its_file_changed(home):
     sending.set_authors(home.root, {first: "provider"})
     save(home, chat(36), scan=False)
     assert home.run(first).skipped == {"file changed since the inventory; run the inventory again": 1} and home.fake.calls == []
-    assert review.source_document(home.fx.cfg, first)[0] is None
+    assert review_screen.source_document(home.fx.cfg, first)[0] is None
 
 
 # ---- each part passes every gate -------------------------------------------------------
@@ -289,7 +290,7 @@ def test_each_part_needs_an_author_a_look_and_its_own_approval(home):
     assert rep.staged == 1 and rep.skipped == {sending.NOT_APPROVED: 3}
     (request,) = home.fake.calls
     assert request.text == textdoc.numbered(list(out.lines)) and request.text.lstrip().startswith("1")
-    m = review.screen(home.root, "pa", ids[1], cfg=home.fx.cfg)
+    m = review_screen.screen(home.root, "pa", ids[1], cfg=home.fx.cfg)
     e = home.entry(ids[1])
     assert m["text_lines"] == chat(35)[e.part.line - 1:e.part.line_end]
     page = home.client().get(f"/review/pa/{ids[1]}").text
@@ -323,7 +324,7 @@ def test_parts_of_one_text_are_not_called_copies_of_each_other(home):
     ids = [e.doc_id for e in parts(home)]
     sending.set_authors(home.root, dict.fromkeys(ids, "provider"))
     assert home.run(*ids).staged == 4
-    items = [i for i in review.queue_items(home.root) if i["doc_id"] in ids]
+    items = [i for i in review_queue.queue_items(home.root) if i["doc_id"] in ids]
     assert len(items) == 4 and not any(v for i in items for k, v in i.items() if "dup" in k)
     assert {i["filename"] for i in items} == {f"chat.md (part {n} of 4)" for n in range(1, 5)}
 

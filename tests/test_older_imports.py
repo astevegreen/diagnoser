@@ -13,7 +13,10 @@ from fastapi.testclient import TestClient
 from test_brief_allergies import DAY, NKA, NOT_CONFIRMED, ORIGIN, PORT, POST, _act, _printed
 from test_review import _full_form
 
-from diagnoser import allergy_log, brief, brief_agent, events, evidence, fhir, issues, older_imports, review, rowdrop, rowkey
+from diagnoser import (
+    allergy_log, brief, brief_agent, events, evidence, fhir, issues, older_imports, review_save, review_screen,
+    rowdrop, rowkey,
+)
 from diagnoser.errors import UserError
 from diagnoser.fixtures import fhir_bundle
 from diagnoser.medications import _stamps
@@ -90,8 +93,8 @@ def _restore(fx, path, row=0):
 
 
 def _correct(fx, path, **changes):
-    review.reopen(fx.data_root, "pa", path.stem, "desktop")
-    review.verify(fx.data_root, "pa", path.stem, _full_form(review.screen(fx.data_root, "pa", path.stem), **changes), "desktop")
+    review_save.reopen(fx.data_root, "pa", path.stem, "desktop")
+    review_save.verify(fx.data_root, "pa", path.stem, _full_form(review_screen.screen(fx.data_root, "pa", path.stem), **changes), "desktop")
 
 
 def test_a_fresh_import_has_nothing_to_settle(fx):

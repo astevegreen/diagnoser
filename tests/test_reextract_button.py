@@ -2,7 +2,7 @@
 
 from fastapi.testclient import TestClient
 
-from diagnoser import extract, gates, inventory, review, setup_reading, sources
+from diagnoser import extract, gates, inventory, review_files, review_form, setup_reading, sources
 from diagnoser.errors import GateRefused
 from diagnoser.inventory import sha256_file
 from diagnoser.serve.app import create_app
@@ -48,7 +48,7 @@ def _stage(fx, *doc_ids, text_as_note=False):
 
 
 def _units(fx, doc_id) -> list[str]:
-    return [r.get("unit_raw") for r in review.load(fx.data_root, "pa", doc_id)["record"]["lab_results"]]
+    return [r.get("unit_raw") for r in review_files.load(fx.data_root, "pa", doc_id)["record"]["lab_results"]]
 
 
 def test_button_shows_for_staged_table_and_text_note_only(fx):
@@ -104,7 +104,7 @@ def test_post_refuses_a_document_that_would_need_a_paid_extract(fx, tmp_path):
     doc.save(p)
     inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
     pdf = sha256_file(p)[:16]
-    _stage_pdf = review.staging_path(fx.data_root, "pa", pdf)
+    _stage_pdf = review_files.staging_path(fx.data_root, "pa", pdf)
     _stage_pdf.parent.mkdir(parents=True, exist_ok=True)
     _stage_pdf.write_text(
         '{"status": "staged", "record": {"source_kind": "digital", "extractor_version": "p1+m", "lab_results": []}}',
@@ -127,7 +127,7 @@ def test_post_honours_the_run_lock(fx):
     table = _table(fx)
     _stage(fx, table)
     state, client = _client(fx)
-    before = review.load(fx.data_root, "pa", table)
+    before = review_files.load(fx.data_root, "pa", table)
     _map(fx, SPEC | {"unit": "Ref Range"})
     assert state.run_lock.acquire(blocking=False)
     try:
@@ -135,7 +135,7 @@ def test_post_honours_the_run_lock(fx):
     finally:
         state.run_lock.release()
     assert r.status_code == 409 and "already running" in r.text
-    assert review.load(fx.data_root, "pa", table)["record"] == before["record"]
+    assert review_files.load(fx.data_root, "pa", table)["record"] == before["record"]
 
 
 def test_post_honours_the_encryption_gate(fx, monkeypatch):
@@ -160,7 +160,7 @@ def test_a_saved_draft_is_announced_as_set_aside(fx):
     _stage(fx, table)
     _, client = _client(fx)
     assert "saved draft aside" not in client.get(f"/review/pa/{table}").text
-    review.save_draft(fx.data_root, "pa", table, {"doc_type": "lab_export"})
+    review_form.save_draft(fx.data_root, "pa", table, {"doc_type": "lab_export"})
     assert "Re-extracting sets your saved draft aside." in client.get(f"/review/pa/{table}").text
 
 

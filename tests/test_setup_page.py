@@ -16,8 +16,8 @@ from conftest import drawn
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
 from diagnoser import (
-    evidence, inventory, issues, keystore, medications, rebuild, review, scrub, setup_checklist, setup_page,
-    setup_people,
+    evidence, inventory, issues, keystore, medications, rebuild, review_files, review_queue, review_save, scrub,
+    setup_checklist, setup_page, setup_people,
 )
 from diagnoser.errors import UserError
 from diagnoser.serve.app import create_app
@@ -236,14 +236,14 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
         }),
         encoding="utf-8",
     )
-    assert not review.queue(root)
+    assert not review_queue.queue(root)
     s5 = setup_checklist.build_checklist(state, cfg)
     assert by_id(s5)["extract_review"].done
 
     # Records waiting for review don't hold Setup on step 7: the next step moves on, and Review is the first button
     first, second = vdir / "1111111111111111.json", vdir / "2222222222222222.json"
     second.write_text(first.read_text(encoding="utf-8").replace("1111111111111111", "2222222222222222"), encoding="utf-8")
-    review.reopen(root, "pa", "2222222222222222", cfg.machine_id)
+    review_save.reopen(root, "pa", "2222222222222222", cfg.machine_id)
     waiting = setup_checklist.build_checklist(state, cfg)
     step = by_id(waiting)["extract_review"]
     assert not step.done and [b.label for b in step.buttons] == ["Review records", "Read new papers"]
@@ -262,7 +262,7 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     none_verified = setup_checklist.build_checklist(state, cfg).next_step
     assert none_verified.id == "extract_review" and "Verify at least one, or dismiss them all" in none_verified.status_text
     # Every record dismissed, none verified: that review is finished too
-    staged = review.staging_path(root, "pa", "2222222222222222")
+    staged = review_files.staging_path(root, "pa", "2222222222222222")
     staged_text = staged.read_text(encoding="utf-8")
     second_text = second.read_text(encoding="utf-8")
     second.unlink()
@@ -280,7 +280,7 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
         issues.act(root, "pa", {"action": "create", "title": "Elbow ache"}, cfg.machine_id)
         rebuild.run_rebuild(fx.ctx, cfg)
         assert setup_checklist.build_checklist(state, cfg).next_step.id == "extract_review"
-    review.staging_path(root, "pa", "2222222222222222").unlink()
+    review_files.staging_path(root, "pa", "2222222222222222").unlink()
 
     # Complete step 8: rebuild cache (with empty inbox)
     rebuild.run_rebuild(fx.ctx, cfg)
@@ -361,7 +361,7 @@ def test_stale_setup_tab_cannot_drop_a_name_masked_from_review(fx, fake_keyring)
     stage_review_demo(fx)
     doc = sha256_file(fx.files["letterhead"])[:16]
     term = "Xyzzymask99"
-    spath = review.staging_path(fx.data_root, "pa", doc)
+    spath = review_files.staging_path(fx.data_root, "pa", doc)
     st = json.loads(spath.read_text(encoding="utf-8"))
     st["record"]["notes"] = [{"page": 1, "section": "Note", "text": f"Ref {term}"}]
     spath.write_text(json.dumps(st, indent=2), encoding="utf-8")

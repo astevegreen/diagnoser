@@ -50,7 +50,7 @@ LAB_ALLOWED = "auto_read_allowed"  # the owner lets a lab and model that a wrong
 EVENT_KINDS = (ROW_CONFIRMED, ROW_REJECTED, LAB_ALLOWED)
 
 # What a second model read otherwise, as checks. `second` holds its own rows (or document fields) in the record's shape, for
-# Review to show: never applied by itself, and masked like the record (`review._scrub_seconds`).
+# Review to show: never applied by itself, and masked like the record (`review_mask._scrub_seconds`).
 SECOND_DIFFERS = "second_model_differs"  # it read this row, and not alike
 SECOND_MISSED = "second_model_missed"  # it didn't find this row
 SECOND_ALSO = "second_model_also"  # it found a row the first model didn't: on no row of the record

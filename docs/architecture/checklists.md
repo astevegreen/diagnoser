@@ -19,7 +19,7 @@ A new table of facts read from papers, in `records.RECORD_COLUMNS`.
 7. **Dates.** A row without a date of its own must not borrow the paper's. See `date_order.FIELDS`. No general test.
 8. **Could a row date a pregnancy,** in a number or in its text? Then it belongs in `measurements.WITHHELD_TABLES`. Withheld rows load last, so that the numbering shows no gap. Say which in `tests/test_record_tables.py`.
 9. **What agents may read:** `query.READABLE`, `DOC_TABLES`, `ROWS_LEFT_OUT` and `NOT_SHOWN`, then the evidence in `evidence.py` and what a possibility may cite (`differential_record.KIND_TABLES`). Decide each one. A table left out by accident means an agent reasons without it. `tests/test_record_tables.py` fails until each is decided there.
-10. **Review:** `review.OTHER_TABLES`, the field labels and choices, the form for adding a row, and the words that find its place on the page. `tests/test_review.py`
+10. **Review:** `review_words.OTHER_TABLES`, the field labels and choices, the form for adding a row, and the words that find its place on the page. `tests/test_review.py`
 11. **Search and Trends:** `serve/search.py`, and the "not charted" counts in `trends.py`. Without them, "nothing found" is false. Search: `tests/test_record_tables.py`, `tests/test_search.py`. The counts: no test.
 12. **Code that reads every table:** the allergy question (`allergy_words.py`), trust (`trust.py`), dropped rows (`rowdrop.py`), missing records and the brief. A link to another row names that row by its key, never by its position.
 13. **An invented example** in `fixtures.py`, so the demo and the tests hold one. `tests/test_rebuild.py`

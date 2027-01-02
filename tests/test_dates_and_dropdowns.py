@@ -10,7 +10,10 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import dates, extract, inventory, issues, medications, rebuild, review
+from diagnoser import (
+    dates, errors, extract, inventory, issues, medications, rebuild, review_files, review_save, review_screen,
+    review_words,
+)
 from diagnoser.inventory import sha256_file
 from diagnoser.serve.app import create_app
 from diagnoser.serve.page_base import ServeState
@@ -223,7 +226,7 @@ def test_extract_text_document_and_text_as_note_detect_compact_dates_safely(fx):
     assert rec_text["doc_date"] == "2025-04-12"
 
 
-# ---- review.py & review.html ------------------------------------------------------------------
+# ---- the review form & review.html ------------------------------------------------------------------
 
 
 def _stage_doc(fx, doc_id: str, record: dict) -> None:
@@ -318,8 +321,8 @@ def test_review_verify_compact_dates_and_condition_onset_partial_preservation(fx
         "fu-0-text": "Repeat TSH",
         "fu-0-due_by": "20251001",
     }
-    review.verify(fx.data_root, "pa", doc, form, "desktop")
-    verified = json.loads(review.verified_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
+    review_save.verify(fx.data_root, "pa", doc, form, "desktop")
+    verified = json.loads(review_files.verified_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
     assert verified["doc_date"] == "2025-03-15"
     assert verified["lab_results"][0]["collected_at"] == "2025-03-14"
     assert verified["conditions"][0]["onset"] == "childhood"
@@ -336,8 +339,8 @@ def test_review_partial_post_does_not_wipe_omitted_condition_onset(fx):
         "doc_date": "2025-03-14",
         "conditions": [{"label": "Asthma", "onset": "childhood"}],
     })
-    review.verify(fx.data_root, "pa", doc, {"cond-0-label": "Asthma"}, "desktop")
-    verified = json.loads(review.verified_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
+    review_save.verify(fx.data_root, "pa", doc, {"cond-0-label": "Asthma"}, "desktop")
+    verified = json.loads(review_files.verified_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
     assert verified["conditions"][0]["onset"] == "childhood"
 
 
@@ -351,16 +354,16 @@ def test_review_rejects_invalid_compact_dates(fx):
         "lab_results": [{"analyte_raw": "TSH", "value_raw": "2.1"}],
         "follow_ups": [{"text": "Repeat TSH", "due_by": "2025-09-01"}],
     })
-    with pytest.raises(review.UserError, match="isn't a real date"):
-        review.verify(fx.data_root, "pa", doc, {"doc_date": "20250230"}, "desktop")
-    with pytest.raises(review.UserError, match="isn't a real date"):
-        review.verify(fx.data_root, "pa", doc, {"lab-0-analyte_raw": "TSH", "lab-0-value_raw": "2.1", "lab-0-collected_at": "20250230"}, "desktop")
-    with pytest.raises(review.UserError, match="isn't a real date"):
-        review.verify(fx.data_root, "pa", doc, {"fu-0-text": "Repeat TSH", "fu-0-due_by": "20250230"}, "desktop")
+    with pytest.raises(errors.UserError, match="isn't a real date"):
+        review_save.verify(fx.data_root, "pa", doc, {"doc_date": "20250230"}, "desktop")
+    with pytest.raises(errors.UserError, match="isn't a real date"):
+        review_save.verify(fx.data_root, "pa", doc, {"lab-0-analyte_raw": "TSH", "lab-0-value_raw": "2.1", "lab-0-collected_at": "20250230"}, "desktop")
+    with pytest.raises(errors.UserError, match="isn't a real date"):
+        review_save.verify(fx.data_root, "pa", doc, {"fu-0-text": "Repeat TSH", "fu-0-due_by": "20250230"}, "desktop")
 
 
 def test_review_fallback_screen_handles_paired_onset(fx):
-    model = review.fallback_screen("pa", "a" * 16, {
+    model = review_screen.fallback_screen("pa", "a" * 16, {
         "doc_type": "other",
         "doc_date": "2025-03-14",
         "cond-0-label": "Asthma",
@@ -369,7 +372,7 @@ def test_review_fallback_screen_handles_paired_onset(fx):
         "cond-0-onset_was_partial": "2020-06",
     })
     assert model["others"][0]["rows"][0]["values"]["onset"] == "2020-06"
-    assert model["doc_types"] == review.DOC_TYPES
+    assert model["doc_types"] == review_words.DOC_TYPES
 
 
 # ---- medications.py & medications.html --------------------------------------------------------

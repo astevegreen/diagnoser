@@ -10,7 +10,9 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, inventory, issues, redflags, review, review_save
+from diagnoser import (
+    events, inventory, issues, redflags, review_files, review_form, review_mask, review_queue, review_save,
+)
 from diagnoser.errors import UserError
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
@@ -38,21 +40,21 @@ def _staged(fx):
 
 def test_restore_puts_a_dismissed_document_back_with_its_draft(fx):
     doc = _staged(fx)
-    review.save_draft(fx.data_root, "pa", doc, {"doc_type": "other"})
-    review.dismiss(fx.data_root, "pa", doc, "desktop", now="2026-12-06T12:00:00Z")
-    assert ("pa", doc) not in review.queue(fx.data_root)
-    listed = review.dismissed_items(fx.data_root)
+    review_form.save_draft(fx.data_root, "pa", doc, {"doc_type": "other"})
+    review_save.dismiss(fx.data_root, "pa", doc, "desktop", now="2026-12-06T12:00:00Z")
+    assert ("pa", doc) not in review_queue.queue(fx.data_root)
+    listed = review_save.dismissed_items(fx.data_root)
     assert [(d["profile"], d["doc_id"]) for d in listed] == [("pa", doc)]
     assert listed[0]["dismissed_at"] == "2026-12-06T12:00:00Z"
 
-    ev = review.restore(fx.data_root, "pa", doc, "desktop", now="2026-12-06T12:05:00Z")
+    ev = review_save.restore(fx.data_root, "pa", doc, "desktop", now="2026-12-06T12:05:00Z")
     assert ev["kind"] == "document_restored" and ev["doc_id"] == doc
-    st = json.loads(review.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
+    st = json.loads(review_files.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
     assert st["status"] == "staged"
     assert not any(k.startswith("dismissed_") for k in st)
     assert st["review"]  # the draft is back
-    assert ("pa", doc) in review.queue(fx.data_root)
-    assert review.dismissed_items(fx.data_root) == []
+    assert ("pa", doc) in review_queue.queue(fx.data_root)
+    assert review_save.dismissed_items(fx.data_root) == []
     kinds = [e["kind"] for _p, e in events.read(fx.data_root, ("document_dismissed", "document_restored"))]
     assert kinds == ["document_dismissed", "document_restored"]
 
@@ -60,21 +62,21 @@ def test_restore_puts_a_dismissed_document_back_with_its_draft(fx):
 def test_restore_refuses_a_document_that_is_not_dismissed(fx):
     doc = _staged(fx)
     with pytest.raises(UserError, match="isn't dismissed"):
-        review.restore(fx.data_root, "pa", doc, "desktop")
+        review_save.restore(fx.data_root, "pa", doc, "desktop")
 
 
 def test_restore_rolls_back_when_the_event_cant_be_written(fx, monkeypatch):
     doc = _staged(fx)
-    review.dismiss(fx.data_root, "pa", doc, "desktop")
-    before = review.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8")
+    review_save.dismiss(fx.data_root, "pa", doc, "desktop")
+    before = review_files.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8")
 
     def full_disk(*_a, **_k):
         raise OSError("disk full")
 
     monkeypatch.setattr(review_save, "append_event", full_disk)
     with pytest.raises(OSError):
-        review.restore(fx.data_root, "pa", doc, "desktop")
-    assert review.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8") == before
+        review_save.restore(fx.data_root, "pa", doc, "desktop")
+    assert review_files.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8") == before
 
 
 def test_the_dismissed_banner_offers_undo_and_the_list_offers_restore(fx):
@@ -94,7 +96,7 @@ def test_the_dismissed_banner_offers_undo_and_the_list_offers_restore(fx):
     r2 = c.post(f"/review/pa/{doc}/restore", headers=POST)
     assert r2.status_code == 303 and r2.headers["location"] == f"/review/pa/{doc}?msg=restored"
     assert "back in the review queue" in c.get(r2.headers["location"]).text
-    assert ("pa", doc) in review.queue(fx.data_root)
+    assert ("pa", doc) in review_queue.queue(fx.data_root)
 
     again = c.post(f"/review/pa/{doc}/restore", headers=POST)
     assert again.status_code == 422 and "isn't dismissed" in unescape(again.text)
@@ -213,14 +215,14 @@ def test_an_empty_checkin_date_is_today():
 
 def test_a_term_masked_while_dismissed_is_gone_from_the_restored_draft(fx):
     doc = _staged(fx)
-    review.save_draft(fx.data_root, "pa", doc, {"doc_type": "other", "authored_by": "Dr Zoravex"})
-    assert "Zoravex" in review.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8")
-    review.dismiss(fx.data_root, "pa", doc, "desktop")
-    review.mask_and_rescrub(fx.data_root, "pa", "Zoravex", "names", "desktop")
-    review.restore(fx.data_root, "pa", doc, "desktop")
-    st = json.loads(review.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
+    review_form.save_draft(fx.data_root, "pa", doc, {"doc_type": "other", "authored_by": "Dr Zoravex"})
+    assert "Zoravex" in review_files.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8")
+    review_save.dismiss(fx.data_root, "pa", doc, "desktop")
+    review_mask.mask_and_rescrub(fx.data_root, "pa", "Zoravex", "names", "desktop")
+    review_save.restore(fx.data_root, "pa", doc, "desktop")
+    st = json.loads(review_files.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
     assert "Zoravex" not in json.dumps(st["review"]["draft"])
-    assert st["review"]["record"] == review.record_hash(st["record"])
+    assert st["review"]["record"] == review_files.record_hash(st["record"])
 
 
 def test_a_removed_checkin_takes_its_red_flag_hit_and_brings_it_back(fx, monkeypatch):

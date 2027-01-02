@@ -37,7 +37,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from diagnoser import events, review, whose_paper
+from diagnoser import events, review_files, review_words, whose_paper
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners, sha256_file
 from diagnoser.layout import DOC_ID, PROFILE, is_junk
@@ -48,7 +48,7 @@ from diagnoser.scrub import Scrubber
 
 KINDS = (TEXT, DIGITAL, SCAN, SCAN_TEXT, "mixed")  # the kinds of document that can be kept as notes, and that Gemini can read
 READ, SET_ASIDE = "document_note_read", "document_reading_set_aside"  # event kinds: an audit trail, they change nothing
-_TABLES = ("lab_results", *review.OTHER_TABLES)
+_TABLES = ("lab_results", *review_words.OTHER_TABLES)
 _CONFIRMED = ("doc_type", "doc_date")  # the fields the review screen offers, beside the author
 UNSET_TYPE = "other"  # what every local note is staged as, so it says nothing about the document
 
@@ -77,17 +77,17 @@ class Held:
     @property
     def mark(self) -> tuple:
         """Says whether the note changed while it was being read (a draft saved meanwhile doesn't count)."""
-        return self.status, self.revision, review.record_hash(self.record)
+        return self.status, self.revision, review_files.record_hash(self.record)
 
     @property
     def drafted_author(self) -> str | None:
         """Who wrote it, as a draft saved on Review says."""
-        return review._draft(self.staging).get("authored_by") or None if self.status != "verified" else None
+        return review_files._draft(self.staging).get("authored_by") or None if self.status != "verified" else None
 
 
 def _staging(root: Path, profile: str, doc_id: str) -> dict | None:
     """The staging file, {} when there is none, None when it can't be read."""
-    path = review.staging_path(root, profile, doc_id)
+    path = review_files.staging_path(root, profile, doc_id)
     try:
         data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     except (OSError, ValueError):
@@ -102,18 +102,18 @@ def held(root: Path, profile: str, doc_id: str) -> Held | None:
     staging = _staging(root, profile, doc_id)
     if staging is None:
         return None
-    target = review.verified_path(root, profile, doc_id)
+    target = review_files.verified_path(root, profile, doc_id)
     if target.exists():
         try:
-            current = review._read_verified(target, doc_id)
+            current = review_files._read_verified(target, doc_id)
         except UserError:
             return None
-        reopened = review.is_reopened_current(root, profile, doc_id, staging)
-        if not is_note(current) or (reopened and review.open_reading(staging)):
+        reopened = review_files.is_reopened_current(root, profile, doc_id, staging)
+        if not is_note(current) or (reopened and review_files.open_reading(staging)):
             return None
-        record = {k: v for k, v in current.items() if k not in review._META}
+        record = {k: v for k, v in current.items() if k not in review_words._META}
         return Held(profile, doc_id, "reopened" if reopened else "verified", current.get("revision", 1), record, staging)
-    if staging.get("status") != "staged" or review.open_reading(staging) or not is_note(staging.get("record")):
+    if staging.get("status") != "staged" or review_files.open_reading(staging) or not is_note(staging.get("record")):
         return None
     return Held(profile, doc_id, "staged", None, staging["record"], staging)
 
@@ -121,7 +121,7 @@ def held(root: Path, profile: str, doc_id: str) -> Held | None:
 def asks_whose(root: Path, note: Held) -> bool:
     """Whether nobody has said yet that the paper is this person's. An answer saved in the draft counts; one that a person
     verified is theirs."""
-    if note.status == "verified" or review._draft(note.staging).get("whose") == whose_paper.MINE:
+    if note.status == "verified" or review_files._draft(note.staging).get("whose") == whose_paper.MINE:
         return False
     return whose_paper.asks(root, note.profile, note.staging) is not None
 
@@ -135,7 +135,7 @@ def require(root: Path, profile: str, doc_id: str) -> Held:
                             "If it's yours, pick Yes, it's mine, press Save draft or Verify, then come back here")
         return note
     staging = _staging(root, profile, doc_id) or {}
-    if review.open_reading(staging):
+    if review_files.open_reading(staging):
         raise UserError("the results of this document are already read and wait on Review; verify them, or set the reading aside there")
     if staging.get("status") == "skipped":
         raise UserError("this document was dismissed; restore it on Review first")
@@ -169,7 +169,7 @@ def source(cfg, profile: str, doc_id: str):
 
 def check_identities(root: Path, note: Held) -> None:
     """Refuse before anything is sent when the note itself couldn't be staged: Gemini would be paid for nothing."""
-    text = json.dumps([note.record, review._draft(note.staging) if note.status != "verified" else {}], ensure_ascii=False)
+    text = json.dumps([note.record, review_files._draft(note.staging) if note.status != "verified" else {}], ensure_ascii=False)
     if left := Scrubber.from_identities(root / "private" / "identities.json").survivors(text):
         raise UserError(f"an identifier is in the note ({', '.join(left)}); open it on Review and mask it first")
 
@@ -183,7 +183,7 @@ class Reading:
 
     def __init__(self, cfg, note: Held, now: str | None = None, still_wanted: Callable[[], bool] | None = None):
         self.root, self.machine, self.note = cfg.data_root, cfg.machine_id, note
-        self.now = now or review._now()
+        self.now = now or review_files._now()
         self.still_wanted = still_wanted or (lambda: True)
 
     def onto(self, record: dict, checks: list[dict], extra: dict) -> dict:
@@ -216,7 +216,7 @@ class Reading:
 def _combined(root: Path, note: Held, read: dict, checks: list[dict], extra: dict, machine: str, now: str) -> dict:
     """The staging file with the reading on it: the note's rows first, in their places, then the rows read."""
     old = note.staging
-    draft = review._draft(old) if note.status != "verified" else {}
+    draft = review_files._draft(old) if note.status != "verified" else {}
     seen = note.status != "staged" or bool(draft)  # the owner has confirmed or typed the note's own fields
     record = dict(read)
     for f in ("facility", "clinician"):
@@ -263,24 +263,24 @@ def _combined(root: Path, note: Held, read: dict, checks: list[dict], extra: dic
     if reads:
         out["date_reads"] = reads
     if draft:
-        out["review"] = {**old["review"], "draft": draft, "record": review.record_hash(record)}
+        out["review"] = {**old["review"], "draft": draft, "record": review_files.record_hash(record)}
     if note.status != "staged":
-        current = review._read_verified(review.verified_path(root, note.profile, note.doc_id), note.doc_id)
-        out |= {"status": review.REOPENED, "reopened": {"from_revision": note.revision, "at": now, "machine": machine},
-                "revisions": review.kept_revisions(old, current)}
+        current = review_files._read_verified(review_files.verified_path(root, note.profile, note.doc_id), note.doc_id)
+        out |= {"status": review_words.REOPENED, "reopened": {"from_revision": note.revision, "at": now, "machine": machine},
+                "revisions": review_files.kept_revisions(old, current)}
     return out
 
 
 def _put_back(root: Path, profile: str, doc_id: str) -> dict:
     """Write the staging file as it was before the reading, with the transcripts kept. Returns the one it replaced."""
     staging = _staging(root, profile, doc_id)
-    reading = review.open_reading(staging or {})
+    reading = review_files.open_reading(staging or {})
     if reading is None:
         raise UserError("no reading of a note is open on this document; reload the page")
     before = dict(reading["before"])
     if "transcripts" in staging:
         before["transcripts"] = staging["transcripts"]
-    atomic_write_text(review.staging_path(root, profile, doc_id), review.dump(before))
+    atomic_write_text(review_files.staging_path(root, profile, doc_id), review_files.dump(before))
     return staging
 
 
@@ -290,7 +290,7 @@ def set_aside(root: Path, profile: str, doc_id: str, machine: str, now: str | No
     try:
         events.append(root, profile, machine, events.new(SET_ASIDE, now, doc_id=doc_id))
     except OSError:
-        atomic_write_text(review.staging_path(root, profile, doc_id), review.dump(staging))
+        atomic_write_text(review_files.staging_path(root, profile, doc_id), review_files.dump(staging))
         raise
     note = held(root, profile, doc_id)
     return note.status if note is not None else "verified"

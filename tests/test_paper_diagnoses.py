@@ -7,7 +7,10 @@ import sqlite3
 
 import pytest
 
-from diagnoser import events, issues, not_mine, paper_diagnoses, rebuild, review, review_pages, rowdrop, rowkey
+from diagnoser import (
+    events, issues, not_mine, paper_diagnoses, rebuild, review_files, review_pages, review_save, review_screen,
+    review_words, rowdrop, rowkey,
+)
 from test_paper_medicines import OTHER, PAPER, THIRD, _build, _client, _events, _pdf, _post, _text, home  # noqa: F401 - the fixture
 from test_review import _form, _id, rfx  # noqa: F401 - the fixture
 
@@ -104,12 +107,12 @@ def test_a_page_that_says_the_words_twice_is_shown_whole(home):  # noqa: F811
 def test_the_picture_reaches_the_heading_of_a_short_list(home):  # noqa: F811
     _pdf(home, PAPER, "Family history", "Father: gout", "Mother: diabetes")  # 60 points apart
     spec = ("conditions", 0, 1, {"label": "Diabetes"})
-    tight, tall = (review.row_crop_boxes(home.ctx.load(), PAPER, [spec], alone)[("conditions", 0)] for alone in (False, True))
+    tight, tall = (review_pages.row_crop_boxes(home.ctx.load(), PAPER, [spec], alone)[("conditions", 0)] for alone in (False, True))
     assert tight[1] > 90 > tall[1] and tight[3] == tall[3]
 
 
 def test_a_notes_line_is_shown_with_the_lines_around_it(home, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(review, "source_lines", lambda cfg, doc_id: (["Dear doctor", "Family history of:", *["none known"] * 7, "gout", "", "Yours"], None))
+    monkeypatch.setattr(review_screen, "source_lines", lambda cfg, doc_id: (["Dear doctor", "Family history of:", *["none known"] * 7, "gout", "", "Yours"], None))
     _write(home, PAPER, {"label": "Gout", "page": None, "line": 10, "line_end": 10}, kind="text", pages=None, lines=12)
     page = _page(_client(home))
     assert "2  Family history of:" in page and "10  gout" in page and "1  Dear doctor" not in page and "?do=add" in page
@@ -171,18 +174,18 @@ def test_a_photo_is_in_sight_only_while_it_can_be_drawn(home):  # noqa: F811
     entry.path, entry.kind, entry.format, entry.sha256 = path.name, "image", "png", sha256_file(path)
     at.write_text(inv.to_json(), encoding="utf-8")
     cfg = home.ctx.load()
-    assert review.pages_shown(cfg, PAPER, [1, 2]) == {1} and review.page_png(cfg, PAPER, 1)
+    assert review_pages.pages_shown(cfg, PAPER, [1, 2]) == {1} and review_pages.page_png(cfg, PAPER, 1)
     path.write_bytes(path.read_bytes()[:40])
-    assert review.pages_shown(cfg, PAPER, [1]) == set()
+    assert review_pages.pages_shown(cfg, PAPER, [1]) == set()
     entry.sha256 = sha256_file(path)
     at.write_text(inv.to_json(), encoding="utf-8")
-    assert review.pages_shown(cfg, PAPER, [1]) == set()
+    assert review_pages.pages_shown(cfg, PAPER, [1]) == set()
 
 
 def test_a_paper_with_many_lines_is_read_a_fixed_number_of_times(home, monkeypatch):  # noqa: F811
     _pdf(home, PAPER, *(f"Finding {n}" for n in range(10)))
     _write(home, PAPER, *({"label": f"Finding {n}"} for n in range(10)))
-    opened, real = [], review._open_checked_pdf
+    opened, real = [], review_pages._open_checked_pdf
     monkeypatch.setattr(review_pages, "_open_checked_pdf", lambda *a: opened.append(1) or real(*a))
     assert _page(_client(home)).count("?do=add") == 10 and len(opened) == 2
 
@@ -202,11 +205,11 @@ def test_a_doubt_from_review_and_a_line_nobody_checked_are_said(letter):
     staged.parent.mkdir(parents=True, exist_ok=True)
     staged.write_text(json.dumps({"status": "verified", "record": {"conditions": [{"label": "Dropped"}, DIAB]},
                                   "checks": [{"table": "conditions", "index": 1, "kind": "may_be_relatives"}]}), encoding="utf-8")
-    review.reopen(letter.data_root, "pa", PAPER, "desktop")  # a correction starts without the checks, and the doubt stays
+    review_save.reopen(letter.data_root, "pa", PAPER, "desktop")  # a correction starts without the checks, and the doubt stays
     kept = json.loads(staged.read_text(encoding="utf-8"))
     assert kept["checks"] == [] and kept["diagnosis_marks"] == [{"line": _lid(DIAB), "kind": "may_be_relatives"}]
     a, b = _step(letter).paper.lines
-    assert a.marks == [paper_diagnoses.here(review.CHECK_LABELS["may_be_relatives"])] and b.marks == [paper_diagnoses.NOT_CHECKED]
+    assert a.marks == [paper_diagnoses.here(review_words.CHECK_LABELS["may_be_relatives"])] and b.marks == [paper_diagnoses.NOT_CHECKED]
     page = _page(_client(letter))
     assert page.count("Marked on Review") == 2
 
@@ -446,7 +449,7 @@ def test_the_answers_follow_the_words_through_a_correction_and_a_drop(letter):
     c = _client(letter)
     _add(c, DIAB)
     _post(c, _url(ASTH), do="leave")
-    review.reopen(letter.data_root, "pa", PAPER, "desktop")
+    review_save.reopen(letter.data_root, "pa", PAPER, "desktop")
     assert _states(letter) == ["add", "leave"]
     rec = _write(letter, PAPER, {"label": "Gout"}, ASTH, DIAB, revision=2, facility="Elsewhere")  # another order, one more line
     assert _states(letter) == ["waiting", "leave", "add"]
@@ -500,8 +503,8 @@ def test_an_answer_on_another_letter_doesnt_end_the_reminder_on_this_one(letter)
 
 def test_a_paper_filed_under_the_other_person_waits_for_them_and_comes_back_answered(rfx):  # noqa: F811
     root, doc = rfx.data_root, _id(rfx, "letterhead")
-    review.verify(root, "pa", doc, _form(review.screen(root, "pa", doc)), "desktop")
-    path = review.verified_path(root, "pa", doc)
+    review_save.verify(root, "pa", doc, _form(review_screen.screen(root, "pa", doc)), "desktop")
+    path = review_files.verified_path(root, "pa", doc)
     path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | {"conditions": [{"page": 1, **DIAB}, {"page": 1, **ASTH}]}), encoding="utf-8")
     paper_diagnoses.answer(root, "pa", "desktop", doc, _lid(DIAB), {"do": "add", "title": "Type 2 diabetes", "over": "0"})
     paper_diagnoses.answer(root, "pa", "desktop", doc, _lid(ASTH), {"do": "leave"})
@@ -510,26 +513,26 @@ def test_a_paper_filed_under_the_other_person_waits_for_them_and_comes_back_answ
     not_mine.put_back(root, "pa", doc, "desktop")
     assert _states(rfx, doc) == ["add", "leave"]
     not_mine.take_out(root, "pa", doc, "desktop", to="pb")
-    review.verify(root, "pb", doc, _form(review.screen(root, "pb", doc)), "desktop")
+    review_save.verify(root, "pb", doc, _form(review_screen.screen(root, "pb", doc)), "desktop")
     assert _states(rfx, doc, "pb") == ["waiting", "waiting"] and paper_diagnoses.step(root, "pa", doc) is None
     assert "Type 2 diabetes" not in _titles(rfx, "pb")
     not_mine.take_out(root, "pb", doc, "desktop", to="pa")
-    review.verify(root, "pa", doc, _form(review.screen(root, "pa", doc)), "desktop")
+    review_save.verify(root, "pa", doc, _form(review_screen.screen(root, "pa", doc)), "desktop")
     assert _states(rfx, doc) == ["add", "leave"]
 
 
 def test_a_doubted_diagnosis_keeps_its_mark_with_the_next_person(rfx):  # noqa: F811
     root, doc = rfx.data_root, _id(rfx, "letterhead")
-    review.verify(root, "pa", doc, _form(review.screen(root, "pa", doc)), "desktop")
-    vp, sp = review.verified_path(root, "pa", doc), review.staging_path(root, "pa", doc)
+    review_save.verify(root, "pa", doc, _form(review_screen.screen(root, "pa", doc)), "desktop")
+    vp, sp = review_files.verified_path(root, "pa", doc), review_files.staging_path(root, "pa", doc)
     kept = json.loads(sp.read_text(encoding="utf-8"))
     kept["record"]["conditions"], kept["checks"] = [DIAB], [{"table": "conditions", "index": 0, "page": 1, "kind": "may_be_relatives"}]
     sp.write_text(json.dumps(kept), encoding="utf-8")
     vp.write_text(json.dumps(json.loads(vp.read_text(encoding="utf-8")) | {"conditions": [{"page": 1, **DIAB}]}), encoding="utf-8")
-    said = [paper_diagnoses.here(review.CHECK_LABELS["may_be_relatives"])]
+    said = [paper_diagnoses.here(review_words.CHECK_LABELS["may_be_relatives"])]
     assert paper_diagnoses.step(root, "pa", doc).paper.lines[0].marks == said
     not_mine.take_out(root, "pa", doc, "desktop", to="pb")
-    review.verify(root, "pb", doc, _form(review.screen(root, "pb", doc)), "desktop")
+    review_save.verify(root, "pb", doc, _form(review_screen.screen(root, "pb", doc)), "desktop")
     assert paper_diagnoses.step(root, "pb", doc).paper.lines[0].marks == said
 
 
@@ -557,8 +560,8 @@ def test_an_event_file_that_cant_be_opened_holds_every_answer_back(letter, monke
 
 
 def _verify(c, monkeypatch, doc_id=PAPER):
-    monkeypatch.setattr(review, "verify", lambda *a, **k: {"revision": 1})
-    monkeypatch.setattr(review, "check_page", lambda *a, **k: None)
+    monkeypatch.setattr(review_save, "verify", lambda *a, **k: {"revision": 1})
+    monkeypatch.setattr(review_files, "check_page", lambda *a, **k: None)
     return _post(c, f"/review/pa/{doc_id}", action="verify").headers["location"]
 
 

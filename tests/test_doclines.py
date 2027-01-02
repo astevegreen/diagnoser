@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from diagnoser import doclines, docx_lines, extract, html_lines, inventory, pages, review, textdoc
+from diagnoser import doclines, docx_lines, extract, html_lines, inventory, pages, review_screen, textdoc
 from diagnoser.contract import TEXT_PROMPT_VERSION
 from diagnoser.errors import UserError
 from diagnoser.fixtures import ADDRESS, EMAIL, OWNER, PHONE
@@ -467,7 +467,7 @@ def test_the_whole_way_to_review(doc):
     s = _staged(doc)
     assert s["converter"] == doc.version and s["checks"] == []
     assert s["record"]["extractor_version"] == f"{TEXT_PROMPT_VERSION}+{doc.version}+fake" and s["record"]["lab_results"][0]["value_num"] == 2.1
-    page = review.screen(doc.fx.data_root, "pa", doc.doc_id, cfg=doc.fx.cfg)
+    page = review_screen.screen(doc.fx.data_root, "pa", doc.doc_id, cfg=doc.fx.cfg)
     assert page["text_lines"][2] == "TSH | 2.1 mIU/L | 0.4-4.0" and page["rendered_markdown"] is None
     assert page["converted"]["left_out"] == ("1 tracked deletion" if doc.fmt == "docx" else "1 hidden passage")
     # Read again, the kept reply answers: nothing is sent.

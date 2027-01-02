@@ -1138,7 +1138,7 @@ Repeat the lipid panel in six months.
 
 def write_demo_note(fx: Fixture) -> str:
     """A text report taken in as a local note and verified, so the page offers "Read results from this". Returns its doc_id."""
-    from diagnoser import extract, inventory, review, sending
+    from diagnoser import extract, inventory, review_save, sending
 
     path = fx.cfg.raw_roots["pa1"] / DEMO_NOTE
     path.write_text(_DEMO_NOTE_TEXT, encoding="utf-8", newline="\n")
@@ -1146,7 +1146,7 @@ def write_demo_note(fx: Fixture) -> str:
     doc_id = inventory.sha256_file(path)[:16]
     sending.set_authors(fx.data_root, {doc_id: "provider"})
     extract.run_extract(fx.cfg, None, [doc_id], text_as_note=True)
-    review.verify(fx.data_root, "pa", doc_id, {"doc_type": "letter", "doc_date": "2024-10-05", "authored_by": "provider"},
+    review_save.verify(fx.data_root, "pa", doc_id, {"doc_type": "letter", "doc_date": "2024-10-05", "authored_by": "provider"},
                   "desktop", now="2024-10-06T09:00:00Z")
     return doc_id
 
@@ -1187,10 +1187,10 @@ _DEMO_OLD_NOTE_ROWS = {
 
 def write_demo_old_note(fx: Fixture) -> str:
     """An older note of the same person, read and verified: a symptom that is over and in no issue yet. Returns the doc_id."""
-    from diagnoser import review
+    from diagnoser import review_save
 
     doc_id = _read_own_note(fx, DEMO_OLD_NOTE, _DEMO_OLD_NOTE_TEXT, _DEMO_OLD_NOTE_ROWS)
-    review.verify(fx.data_root, "pa", doc_id, {"doc_type": "other", "doc_date": "2019-09-01", "authored_by": "self"}, "desktop", now="2024-10-06T09:05:00Z")
+    review_save.verify(fx.data_root, "pa", doc_id, {"doc_type": "other", "doc_date": "2019-09-01", "authored_by": "self"}, "desktop", now="2024-10-06T09:05:00Z")
     return doc_id
 
 

@@ -11,8 +11,11 @@ from conftest import confirm_settings
 from dx_scenario import ISSUE, TODAY, rebuild, scenario
 from test_measurements import FETAL_ROWS, POST, _client, _form, _page, _row, _save, _text, _verified
 
-from diagnoser import (contract, differential_record, evidence, extract, fhir, followups, inventory, issue_timeline, issues, measurements, missing_records,
-                       possibilities, query, records, review, rowkey, trends)
+from diagnoser import (
+    contract, differential_record, evidence, extract, fhir, followups, inventory, issue_timeline, issues,
+    measurements, missing_records, possibilities, query, records, review_files, review_record, review_save,
+    review_screen, rowkey, trends,
+)
 from diagnoser.checks import check_event_lines, check_events, check_measurements
 from diagnoser.dates import date_precision, is_ahead, read_event_date
 from diagnoser.errors import UserError
@@ -202,24 +205,24 @@ def test_what_the_check_says_of_a_pressure_and_of_the_rows_after_it_stays_with_t
 
 def test_the_screen_shows_each_status_and_keeps_a_year_a_year(staged):
     fx, doc_id = staged
-    model = review.screen(fx.data_root, "pa", doc_id)
+    model = review_screen.screen(fx.data_root, "pa", doc_id)
     rows = {g["table"]: [r["values"] for r in g["rows"]] for g in model["others"]}
     assert [r["given_at"] for r in rows["immunizations"]] == ["2019", ""] and [r["status"] for r in rows["procedures"]] == ["done", "planned"]
     html = _client(fx).get(f"/review/pa/{doc_id}").text
     assert "Vaccinations" in html and 'name="imm-0-given_at_partial"' in html and "2019-01-01" not in html
-    review.verify(fx.data_root, "pa", doc_id, _form(model), "desktop")
+    review_save.verify(fx.data_root, "pa", doc_id, _form(model), "desktop")
     rec = _verified(fx, doc_id)
     assert rec["immunizations"][0]["given_at"] == "2019" and "given_at" not in rec["immunizations"][1] and len(rec["measurements"]) == 3
 
 
 def test_rows_can_be_corrected_dropped_and_added(staged):
     fx, doc_id = staged
-    form = _form(review.screen(fx.data_root, "pa", doc_id)) | {
+    form = _form(review_screen.screen(fx.data_root, "pa", doc_id)) | {
         "imm-1-drop": "on", "proc-1-status": "not_done",
         "immadd-0-at": "1", "immadd-0-vaccine": "Hepatitis B", "immadd-0-status": "given", "immadd-0-given_at_partial": "2010-05",
         "procadd-0-at": "1", "procadd-0-name": "Skin biopsy", "procadd-0-status": "planned",
         "measadd-0-at": "1", "measadd-0-kind": "vital_sign", "measadd-0-name": "BP", "measadd-0-value_raw": "118/74", "measadd-0-setting": "home"}
-    review.verify(fx.data_root, "pa", doc_id, form, "desktop")
+    review_save.verify(fx.data_root, "pa", doc_id, form, "desktop")
     rec = _verified(fx, doc_id)
     assert [(r["vaccine"], r.get("given_at")) for r in rec["immunizations"]] == [("Tdap", "2019"), ("Hepatitis B", "2010-05")]
     assert [(r["name"], r["status"]) for r in rec["procedures"]] == [("Appendectomy", "done"), ("Colonoscopy", "not_done"), ("Skin biopsy", "planned")]
@@ -231,12 +234,12 @@ def test_rows_can_be_corrected_dropped_and_added(staged):
 
 def test_a_row_marked_home_gives_back_the_date_the_screen_offered(staged):
     fx, doc_id = staged
-    form = _form(review.screen(fx.data_root, "pa", doc_id))
+    form = _form(review_screen.screen(fx.data_root, "pa", doc_id))
     assert form["meas-2-measured_at"] == "2024-04-22"
-    s = review.load(fx.data_root, "pa", doc_id)
+    s = review_files.load(fx.data_root, "pa", doc_id)
 
     def dates(**change):
-        rec = review.verified_record(s, form | {k.replace("_", "-", 2): v for k, v in change.items()}, "desktop", "2024-05-01T00:00:00Z")
+        rec = review_record.verified_record(s, form | {k.replace("_", "-", 2): v for k, v in change.items()}, "desktop", "2024-05-01T00:00:00Z")
         return [m.get("measured_at") for m in rec["measurements"]]
 
     assert dates() == ["2024-04-22"] * 3
@@ -251,11 +254,11 @@ def test_a_row_marked_home_gives_back_the_date_the_screen_offered(staged):
 ])
 def test_a_bad_row_is_refused(staged, change, words):
     fx, doc_id = staged
-    form = _form(review.screen(fx.data_root, "pa", doc_id))
+    form = _form(review_screen.screen(fx.data_root, "pa", doc_id))
     form |= {f"{k}_partial": form.pop(k) for k in ("imm-0-given_at", "proc-0-done_at")}
     with pytest.raises(UserError, match=words) as exc:
-        review.verify(fx.data_root, "pa", doc_id, form | change, "desktop")
-    assert OWNER not in str(exc.value) and not review.verified_path(fx.data_root, "pa", doc_id).exists()
+        review_save.verify(fx.data_root, "pa", doc_id, form | change, "desktop")
+    assert OWNER not in str(exc.value) and not review_files.verified_path(fx.data_root, "pa", doc_id).exists()
 
 
 # ---- old files, row keys and old caches --------------------------------------------------------------------------

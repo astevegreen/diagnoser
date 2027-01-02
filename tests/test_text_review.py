@@ -6,7 +6,9 @@ from types import SimpleNamespace
 import pytest
 from starlette.testclient import TestClient
 
-from diagnoser import brief, events, evidence, extract, inventory, query, rebuild, review, trends
+from diagnoser import (
+    brief, events, evidence, extract, inventory, query, rebuild, review_form, review_save, review_screen, trends,
+)
 from diagnoser.errors import UserError
 from diagnoser.inventory import sha256_file
 from diagnoser.pdflib import pymupdf
@@ -84,14 +86,14 @@ def test_text_review_screen_warns_when_file_missing_or_changed(staged_text):
 def test_text_review_draft_and_verify_require_authored_by(staged_text):
     root = staged_text.fx.data_root
     doc_id = staged_text.doc_id
-    review.save_draft(root, "pa", doc_id, {"authored_by": "self"})
-    screen = review.screen(root, "pa", doc_id, cfg=staged_text.fx.cfg)
+    review_form.save_draft(root, "pa", doc_id, {"authored_by": "self"})
+    screen = review_screen.screen(root, "pa", doc_id, cfg=staged_text.fx.cfg)
     assert screen["doc"]["authored_by"] == "self"
 
     with pytest.raises(UserError, match="who wrote"):
-        review.verify(root, "pa", doc_id, {"authored_by": ""}, "desktop")
+        review_save.verify(root, "pa", doc_id, {"authored_by": ""}, "desktop")
 
-    review.verify(root, "pa", doc_id, {"authored_by": "self", "allergy-0-basis": "test"}, "desktop")
+    review_save.verify(root, "pa", doc_id, {"authored_by": "self", "allergy-0-basis": "test"}, "desktop")
     verified = json.loads((root / "verified" / "pa" / f"{doc_id}.json").read_text(encoding="utf-8"))
     assert verified["authored_by"] == "self"
     assert verified["allergies"][0]["basis"] == "self"
@@ -100,7 +102,7 @@ def test_text_review_draft_and_verify_require_authored_by(staged_text):
 def test_provider_keeps_picked_self_basis_on_fresh_text_document(staged_text):
     root = staged_text.fx.data_root
     doc_id = staged_text.doc_id
-    review.verify(root, "pa", doc_id, {"authored_by": "provider", "allergy-0-basis": "self"}, "desktop")
+    review_save.verify(root, "pa", doc_id, {"authored_by": "provider", "allergy-0-basis": "self"}, "desktop")
     verified = json.loads((root / "verified" / "pa" / f"{doc_id}.json").read_text(encoding="utf-8"))
     assert verified["authored_by"] == "provider"
     assert verified["allergies"][0]["basis"] == "self"
@@ -109,9 +111,9 @@ def test_provider_keeps_picked_self_basis_on_fresh_text_document(staged_text):
 def test_reopen_text_from_self_to_provider_resets_self_basis_to_clinician(staged_text):
     root = staged_text.fx.data_root
     doc_id = staged_text.doc_id
-    review.verify(root, "pa", doc_id, {"authored_by": "self"}, "desktop")
-    review.reopen(root, "pa", doc_id, "desktop")
-    review.verify(root, "pa", doc_id, {"authored_by": "provider", "allergy-0-basis": "self"}, "desktop")
+    review_save.verify(root, "pa", doc_id, {"authored_by": "self"}, "desktop")
+    review_save.reopen(root, "pa", doc_id, "desktop")
+    review_save.verify(root, "pa", doc_id, {"authored_by": "provider", "allergy-0-basis": "self"}, "desktop")
     verified = json.loads((root / "verified" / "pa" / f"{doc_id}.json").read_text(encoding="utf-8"))
     assert verified["authored_by"] == "provider"
     assert verified["allergies"][0]["basis"] == "clinician"
@@ -121,7 +123,7 @@ def test_self_text_marked_in_doc_query_context_trends_and_brief(staged_text):
     fx = staged_text.fx
     root = fx.data_root
     doc_id = staged_text.doc_id
-    review.verify(root, "pa", doc_id, {"authored_by": "self", "lab-0-collected_at": "2026-09-15"}, "desktop")
+    review_save.verify(root, "pa", doc_id, {"authored_by": "self", "lab-0-collected_at": "2026-09-15"}, "desktop")
     events.append(root, "pa", "desktop", {
         "id": "ev-0000000000000001", "ts": "2026-01-01T00:00:00Z",
         "kind": "issue_reported", "issue_id": "is-00000001", "issue": "Left zindle pain",

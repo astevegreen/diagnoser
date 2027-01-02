@@ -1,6 +1,4 @@
-"""One row of the review form: what the person typed becomes the row that is saved, or the reason it can't be.
-
-Split from review.py."""
+"""One row of the review form: what the person typed becomes the row that is saved, or the reason it can't be."""
 
 from __future__ import annotations
 

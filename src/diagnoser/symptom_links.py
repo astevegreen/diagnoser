@@ -17,7 +17,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from diagnoser import events, ideas, issues, review, rowdrop, rowkey
+from diagnoser import events, ideas, issues, review_words, rowdrop, rowkey
 from diagnoser.dates import date_precision, read_event_date
 from diagnoser.errors import UserError
 from diagnoser.place import place
@@ -73,7 +73,7 @@ def _date(value, day_first: bool) -> str:
 
 def _start(item: dict, day_first: bool) -> dict:
     """What "Start an issue from this" is filled in with: the row's own words, for the owner to change."""
-    labels, ended, status = review.labels(TABLE), _date(item.get("ended"), day_first), item.get("status")
+    labels, ended, status = review_words.labels(TABLE), _date(item.get("ended"), day_first), item.get("status")
     noted = "; ".join(f"{labels[k]}: {item[k]}" for k in _NOTED if item.get(k))
     over = status == ideas.RESOLVED or bool(ended and status != ideas.ACTIVE)
     return {

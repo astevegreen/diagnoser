@@ -8,7 +8,10 @@ from dx_scenario import ISSUE, TODAY, rebuild, scenario
 from test_fhir import _loinc
 from test_measurements import POST, _client, _form, _page, _row, _save, _text, _verified
 
-from diagnoser import contract, evidence, extract, fhir, followups, inventory, measurements, missing_records, review, test_numbers, textdoc, trends
+from diagnoser import (
+    contract, evidence, extract, fhir, followups, inventory, measurements, missing_records, review_files,
+    review_save, review_screen, review_words, test_numbers, textdoc, trends,
+)
 from diagnoser.checks import check_homes, check_measurements, check_skin_allergies, printed_lines
 from diagnoser.fixtures import _digital_pdf, write_demo_tests
 from diagnoser.inventory import sha256_file
@@ -47,7 +50,7 @@ def test_the_two_schemas_and_the_labels_know_every_kind():
     assert set(LESS_COMMON) < set(measurements.TESTS) and all(k.endswith("_test") for k in LESS_COMMON)
     assert contract.validate({"doc_type": "other", "measurements": [{"page": 1, "kind": k, "name": "x", "value": "1"} for k in LESS_COMMON]})
     assert contract.validate_text({"doc_type": "other", "measurements": [{"line": 1, "kind": k, "name": "x", "value": "1"} for k in LESS_COMMON]})
-    assert dict(review.KIND_LABELS)[EEG] == measurements.title(EEG) == "EEG" and measurements.title(SKIN) == "Allergy skin test"
+    assert dict(review_words.KIND_LABELS)[EEG] == measurements.title(EEG) == "EEG" and measurements.title(SKIN) == "Allergy skin test"
 
 
 @pytest.mark.parametrize("prompt", [contract.PROMPT, contract.TEXT_PROMPT])
@@ -134,7 +137,7 @@ def test_an_allergy_that_is_only_a_skin_tests_result_is_marked(lines, substance,
 
 
 def test_every_new_check_has_words_on_the_review_page():
-    assert {"allergy_only_tested", "belongs_in_labs", "belongs_in_measurements"} <= set(review.CHECK_LABELS)
+    assert {"allergy_only_tested", "belongs_in_labs", "belongs_in_measurements"} <= set(review_words.CHECK_LABELS)
 
 
 SKIN_TEXT = ["Synthetic Allergy Clinic", "Date: 04/22/2024", "Skin prick test", *PANEL, "Impression: Synthetic sensitization, no advice given."]
@@ -157,13 +160,13 @@ def staged(fx):
 
 def test_a_skin_test_is_read_reviewed_and_makes_no_allergy(staged):
     fx, doc_id = staged
-    s = json.loads(review.staging_path(fx.data_root, "pa", doc_id).read_text(encoding="utf-8"))
+    s = json.loads(review_files.staging_path(fx.data_root, "pa", doc_id).read_text(encoding="utf-8"))
     assert [(c["table"], c["kind"]) for c in s["checks"]] == [("allergies", "allergy_only_tested")]  # the one the reply made up
-    model = review.screen(fx.data_root, "pa", doc_id)
+    model = review_screen.screen(fx.data_root, "pa", doc_id)
     allergy = next(g["prefix"] for g in model["others"] if g["table"] == "allergies")
     page = _text(_client(fx).get(f"/review/pa/{doc_id}").text)
     assert "a positive skin test isn't an allergy" in page and "Allergy skin test" in page
-    review.verify(fx.data_root, "pa", doc_id, _form(model) | {f"{allergy}-0-drop": "on", "measadd-0-at": "1", "measadd-0-name": "Dust mite", "measadd-0-value_raw": "1+",
+    review_save.verify(fx.data_root, "pa", doc_id, _form(model) | {f"{allergy}-0-drop": "on", "measadd-0-at": "1", "measadd-0-name": "Dust mite", "measadd-0-value_raw": "1+",
                                                               "measadd-0-kind": SKIN, "measadd-0-section": "prick"}, "desktop")
     rec = _verified(fx, doc_id)
     assert not rec.get("allergies") and [(r["name"], r["value_raw"]) for r in rec["measurements"]][2:] == [("Cat hair", "2+"), ("Penicillin", "7"), ("Dust mite", "1+")]

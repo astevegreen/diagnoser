@@ -1,6 +1,4 @@
-"""The record a verify saves, built from the reading and the form.
-
-Split from review.py, which re-exports those that something uses."""
+"""The record a verify saves, built from the reading and the form."""
 
 from __future__ import annotations
 

@@ -25,7 +25,11 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request
 
-from diagnoser import address, diaries, docname, events, home_readings, ideas, inventory, issues, measurements, medications, pages, phone_queue, questionnaires, rebuild, review, rowkey, safety_rules, trends, trust, versioning
+from diagnoser import (
+    address, diaries, docname, events, home_readings, ideas, inventory, issues, measurements, medications, pages,
+    phone_queue, questionnaires, rebuild, review_queue, review_words, rowkey, safety_rules, trends, trust,
+    versioning,
+)
 from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
 from diagnoser.place import place
@@ -295,7 +299,7 @@ def _measurements(conn, profile: str, find: _Finder) -> None:
             detail_parts.append(said)
         find.add("measurements", _join(r["name"], f"({r['site']})" if r["site"] else ""), [
             ("Value", shown), ("Method", r["method"]), ("Section", r["section"]), ("Control", "skin test control" if control else ""),
-            ("Taken at", dict(review.SETTING_LABELS).get(r.get("setting"))), ("Position", r.get("position")), ("Printed range", r["ref_text"]), ("Flag", r["flag"]),
+            ("Taken at", dict(review_words.SETTING_LABELS).get(r.get("setting"))), ("Position", r.get("position")), ("Printed range", r["ref_text"]), ("Flag", r["flag"]),
             ("Kind", measurements.KIND_LABELS.get(r["kind"], r["kind"])),
         ], detail=", ".join(detail_parts), **at)
 
@@ -303,7 +307,7 @@ def _measurements(conn, profile: str, find: _Finder) -> None:
 def _typed_readings(log: home_readings.Log, profile: str, find: _Finder) -> None:
     for r in log.readings.values():
         find.add("measurements", r.sign.label, [
-            ("Value", r.value), ("Method", r.device), ("Body site", r.site), ("Taken at", dict(review.SETTING_LABELS)["home"]), ("Position", r.position), ("Meal or bedtime", r.context),
+            ("Value", r.value), ("Method", r.device), ("Body site", r.site), ("Taken at", dict(review_words.SETTING_LABELS)["home"]), ("Position", r.position), ("Meal or bedtime", r.context),
             ("Kind", measurements.KIND_LABELS[measurements.VITAL]),
         ], detail=r.value, date=r.taken_at[:10], source="typed on Trends", href=f"/trends?profile={profile}#{r.id}")
 
@@ -318,7 +322,7 @@ def _event(r: dict, table: str, profile: str) -> tuple[str, dict]:
     """(its status in words, its date and link) of a vaccination or procedure: always with the status, and with no date
     unless the record gives one, since the document's would read as the day it was done."""
     when, happened = HAPPENED[table]
-    status = dict(review.STATUS_LABELS[table])[r["status"]]
+    status = dict(review_words.STATUS_LABELS[table])[r["status"]]
     if r["status"] == happened and not r[when]:
         status += ", date not printed"
     return status, _at(profile, table, r) | {"date": r[when] or ""}
@@ -344,7 +348,7 @@ def _procedures(conn, profile: str, find: _Finder) -> None:
 
 def _family(conn, profile: str, find: _Finder) -> None:
     for r in _rows(conn, "family_history", profile):
-        status = dict(review.STATUS_LABELS["family_history"])[r["status"]]
+        status = dict(review_words.STATUS_LABELS["family_history"])[r["status"]]
         find.add("family_history", f"{r['relation'].capitalize()}: {r['condition']}", [
             ("Status", status), ("Age when it began", r["onset_age"]), ("Age at death, from this", r["death_age"]), ("Detail", r["detail"]),
         ], detail=status, **_at(profile, "family_history", r))
@@ -456,7 +460,7 @@ def _not_read_in(root: Path, profile: str) -> tuple[int, int]:
     owners = inventory.root_owners(root)
     folder = root / "verified" / profile
     read_in = {p.stem for p in folder.iterdir() if p.suffix == ".json"} if folder.exists() else set()
-    mine, nobody = {doc_id for who, doc_id in review.queue(root) if who == profile}, 0
+    mine, nobody = {doc_id for who, doc_id in review_queue.queue(root) if who == profile}, 0
     for doc_id, e in inv.entries.items():
         if pages.is_web_asset(e.kind, e.format):
             continue
@@ -576,7 +580,7 @@ def run(state, root: Path | None, profile: str, pats: list[re.Pattern], today: s
             answer.problems.append("Diaries: some saved entries can't be read by this version")
 
     left = _attempt(state, answer, "Documents not read in yet", lambda: _not_read_in(root, profile), "they couldn't be counted")
-    # `review.queue`, which the count uses, leaves out a staged file it can't read.
+    # `review_queue.queue`, which the count uses, leaves out a staged file it can't read.
     if _attempt(state, answer, "Documents waiting for review", lambda: upkeep._unreadable_staging(root)):
         answer.problems.append("Documents waiting for review: some files can't be read")
     if left and left[0]:

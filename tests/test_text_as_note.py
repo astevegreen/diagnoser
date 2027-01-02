@@ -9,7 +9,7 @@ import types
 from conftest import pressed
 from fastapi.testclient import TestClient
 
-from diagnoser import cli, extract, fixtures, inventory, keystore, rebuild, review
+from diagnoser import cli, extract, fixtures, inventory, keystore, rebuild, review_save
 from diagnoser.serve.app import create_app
 from diagnoser.serve.page_base import ServeState
 
@@ -77,7 +77,7 @@ def test_text_as_note_stages_scrubbed_note_without_gemini_and_rebuilds(fx):
     assert "[redacted]" in note["text"]
 
     # Verify on the review path and rebuild into SQLite
-    review.verify(
+    review_save.verify(
         fx.data_root, "pa", doc_id,
         {"doc_type": "personal_note", "doc_date": "2026-02-01", "authored_by": "self"},
         machine="desktop",

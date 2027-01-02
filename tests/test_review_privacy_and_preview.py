@@ -11,7 +11,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import drawn
-from diagnoser import events, extract, inventory, rebuild, review, rowdrop, rowkey
+from diagnoser import (
+    events, extract, inventory, rebuild, review_files, review_form, review_mask, review_queue, review_save,
+    review_screen, rowdrop, rowdrop_page, rowkey,
+)
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, demo_fixtures, stage_review_demo
 from diagnoser.inventory import sha256_file
@@ -55,7 +58,7 @@ def _events(fx, profile="pa"):
 
 
 def _write_verified(fx, profile: str, doc_id: str, extra: dict | None = None):
-    path = review.verified_path(fx.data_root, profile, doc_id)
+    path = review_files.verified_path(fx.data_root, profile, doc_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     rec = {
         "doc_id": doc_id,
@@ -72,7 +75,7 @@ def _write_verified(fx, profile: str, doc_id: str, extra: dict | None = None):
 
 
 def _stage_custom(fx, profile: str, doc_id: str, record: dict, *, status: str = "staged", checks=None):
-    path = review.staging_path(fx.data_root, profile, doc_id)
+    path = review_files.staging_path(fx.data_root, profile, doc_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "doc_id": doc_id,
@@ -182,17 +185,17 @@ def test_review_screen_highlights_redacted_pills_and_preserves_raw_padding(fx):
 
 def test_mask_and_rescrub_validates_inputs(fx):
     with pytest.raises(UserError, match="Invalid profile"):
-        review.mask_and_rescrub(fx.data_root, "../bad", "Zoravex", "names", "desktop")
+        review_mask.mask_and_rescrub(fx.data_root, "../bad", "Zoravex", "names", "desktop")
     with pytest.raises(UserError, match="isn't configured"):
-        review.mask_and_rescrub(fx.data_root, "zz", "Zoravex", "names", "desktop")
+        review_mask.mask_and_rescrub(fx.data_root, "zz", "Zoravex", "names", "desktop")
     with pytest.raises(UserError, match="kind of detail"):
-        review.mask_and_rescrub(fx.data_root, "pa", "Zoravex", "secrets", "desktop")
+        review_mask.mask_and_rescrub(fx.data_root, "pa", "Zoravex", "secrets", "desktop")
     with pytest.raises(UserError, match="at least 2 characters"):
-        review.mask_and_rescrub(fx.data_root, "pa", " x ", "names", "desktop")
+        review_mask.mask_and_rescrub(fx.data_root, "pa", " x ", "names", "desktop")
     with pytest.raises(UserError, match="already redacted"):
-        review.mask_and_rescrub(fx.data_root, "pa", "[redacted]", "names", "desktop")
+        review_mask.mask_and_rescrub(fx.data_root, "pa", "[redacted]", "names", "desktop")
     with pytest.raises(UserError, match="one line"):
-        review.mask_and_rescrub(fx.data_root, "pa", "line1\nline2", "names", "desktop")
+        review_mask.mask_and_rescrub(fx.data_root, "pa", "line1\nline2", "names", "desktop")
 
 
 def test_mask_and_rescrub_updates_staged_draft_and_verified_docs_with_rowkey_lineage(fx):
@@ -218,7 +221,7 @@ def test_mask_and_rescrub_updates_staged_draft_and_verified_docs_with_rowkey_lin
             ],
         },
     )
-    review.save_draft(
+    review_form.save_draft(
         fx.data_root,
         "pa",
         doc_staged,
@@ -249,7 +252,7 @@ def test_mask_and_rescrub_updates_staged_draft_and_verified_docs_with_rowkey_lin
         },
     )
     # Record a row_key-based drop on row 2 (TSH) before masking drops row 1
-    before_ver = json.loads(review.verified_path(fx.data_root, "pa", doc_ver).read_text(encoding="utf-8"))
+    before_ver = json.loads(review_files.verified_path(fx.data_root, "pa", doc_ver).read_text(encoding="utf-8"))
     tsh_key = rowkey.keys(before_ver, "lab_results")[2]
     events.append(
         fx.data_root,
@@ -267,30 +270,30 @@ def test_mask_and_rescrub_updates_staged_draft_and_verified_docs_with_rowkey_lin
             "conditions": [{"page": 1, "label": f"History of {alias} exposure", "status": "active"}],
         },
     )
-    review.reopen(fx.data_root, "pb", doc_reopen, "desktop")
+    review_save.reopen(fx.data_root, "pb", doc_reopen, "desktop")
 
-    res = review.mask_and_rescrub(fx.data_root, "pa", alias, "names", "desktop", now="2026-12-07T12:00:00Z")
+    res = review_mask.mask_and_rescrub(fx.data_root, "pa", alias, "names", "desktop", now="2026-12-07T12:00:00Z")
     assert res == {"staged_updated": 2, "verified_updated": 2, "emptied": []}
 
     # identities.json updated & deduplicated
     ids = json.loads((fx.data_root / "private" / "identities.json").read_text(encoding="utf-8"))
     assert alias in ids["profiles"]["pa"]["names"]
-    res_dup = review.mask_and_rescrub(fx.data_root, "pa", f"  {alias}  ", "names", "desktop")
+    res_dup = review_mask.mask_and_rescrub(fx.data_root, "pa", f"  {alias}  ", "names", "desktop")
     assert res_dup == {"staged_updated": 0, "verified_updated": 0, "emptied": []}
 
     # Staged doc & active draft preserved with updated record hash and blanked lab row 0
-    st = json.loads(review.staging_path(fx.data_root, "pa", doc_staged).read_text(encoding="utf-8"))
+    st = json.loads(review_files.staging_path(fx.data_root, "pa", doc_staged).read_text(encoding="utf-8"))
     assert st["record"]["facility"] == "[redacted] Clinic"
     assert st["record"]["notes"][0]["text"] == "Follow up with [redacted] next month."
     assert "analyte_raw" not in st["record"]["lab_results"][0]
     assert any(c["kind"] == "identity_in_row" and c["index"] == 0 for c in st["checks"])
-    assert st["review"]["record"] == review.record_hash(st["record"])
+    assert st["review"]["record"] == review_files.record_hash(st["record"])
     assert st["review"]["draft"]["note-0-text"] == "Draft note mentioning [redacted]."
     assert st["review"]["draft"]["lab-0-analyte_raw"] == ""
-    assert review.screen(fx.data_root, "pa", doc_staged)["has_draft"] is True
+    assert review_screen.screen(fx.data_root, "pa", doc_staged)["has_draft"] is True
 
     # Verified doc bumped to rev 2, dropped offending lab row 1, kept valid schema, and traced TSH drop!
-    after_ver = json.loads(review.verified_path(fx.data_root, "pa", doc_ver).read_text(encoding="utf-8"))
+    after_ver = json.loads(review_files.verified_path(fx.data_root, "pa", doc_ver).read_text(encoding="utf-8"))
     assert after_ver["revision"] == 2
     assert after_ver["facility"] == "[redacted] Hospital"
     assert after_ver["notes"][0]["text"] == "Signed by [redacted]."
@@ -303,12 +306,12 @@ def test_mask_and_rescrub_updates_staged_draft_and_verified_docs_with_rowkey_lin
     assert rowdrop.dropped(fx.data_root, "pa", doc_ver) == {"lab_results": {1}}  # TSH shifted from index 2 to 1
 
     # Reopened staging file stayed synced so verify works cleanly
-    st_reopen = json.loads(review.staging_path(fx.data_root, "pb", doc_reopen).read_text(encoding="utf-8"))
+    st_reopen = json.loads(review_files.staging_path(fx.data_root, "pb", doc_reopen).read_text(encoding="utf-8"))
     assert st_reopen["reopened"]["from_revision"] == 2
     assert len(st_reopen["revisions"]) == 1 and st_reopen["revisions"][0]["revision"] == 1
     assert st_reopen["record"]["conditions"][0]["label"] == "History of [redacted] exposure"
-    review.verify(fx.data_root, "pb", doc_reopen, {"cond-0-label": "History of [redacted] exposure"}, "desktop")
-    assert json.loads(review.verified_path(fx.data_root, "pb", doc_reopen).read_text(encoding="utf-8"))["revision"] == 3
+    review_save.verify(fx.data_root, "pb", doc_reopen, {"cond-0-label": "History of [redacted] exposure"}, "desktop")
+    assert json.loads(review_files.verified_path(fx.data_root, "pb", doc_reopen).read_text(encoding="utf-8"))["revision"] == 3
 
 
 def test_mask_and_rescrub_blocks_auto_drop_when_verified_lab_row_is_pinned(fx):
@@ -332,15 +335,15 @@ def test_mask_and_rescrub_blocks_auto_drop_when_verified_lab_row_is_pinned(fx):
         "desktop",
         events.new("dedup_override", decision="separate", a={"doc_id": doc_pinned, "row": 1}, b={"doc_id": "e" * 16, "row": 0}),
     )
-    before = review.verified_path(fx.data_root, "pa", doc_pinned).read_text(encoding="utf-8")
+    before = review_files.verified_path(fx.data_root, "pa", doc_pinned).read_text(encoding="utf-8")
 
     with pytest.raises(UserError, match=r"by position.*Reopen the record to correct it manually"):
-        review.mask_and_rescrub(fx.data_root, "pa", alias, "names", "desktop")
+        review_mask.mask_and_rescrub(fx.data_root, "pa", alias, "names", "desktop")
 
     # identities.json WAS saved, while the pinned verified file stayed unchanged
     ids = json.loads((fx.data_root / "private" / "identities.json").read_text(encoding="utf-8"))
     assert alias in ids["profiles"]["pa"]["names"]
-    assert review.verified_path(fx.data_root, "pa", doc_pinned).read_text(encoding="utf-8") == before
+    assert review_files.verified_path(fx.data_root, "pa", doc_pinned).read_text(encoding="utf-8") == before
 
 
 def test_mask_and_rescrub_reopened_doc_with_active_draft_remaps_lab_rows_and_preserves_page_dropped_lineage(fx):
@@ -358,10 +361,10 @@ def test_mask_and_rescrub_reopened_doc_with_active_draft_remaps_lab_rows_and_pre
         },
     )
     # Row-key drop on row 1 (TSH) before reopening
-    assert rowdrop.act(fx.data_root, "pa", doc_id, {"action": "drop", "table": "lab_results", "row": "1"}, "desktop") == "row_dropped"
-    review.reopen(fx.data_root, "pa", doc_id, "desktop")
+    assert rowdrop_page.act(fx.data_root, "pa", doc_id, {"action": "drop", "table": "lab_results", "row": "1"}, "desktop") == "row_dropped"
+    review_save.reopen(fx.data_root, "pa", doc_id, "desktop")
     # Save an active draft touching row 0 and row 1
-    review.save_draft(
+    review_form.save_draft(
         fx.data_root,
         "pa",
         doc_id,
@@ -376,11 +379,11 @@ def test_mask_and_rescrub_reopened_doc_with_active_draft_remaps_lab_rows_and_pre
         },
     )
 
-    res = review.mask_and_rescrub(fx.data_root, "pa", alias, "names", "desktop")
+    res = review_mask.mask_and_rescrub(fx.data_root, "pa", alias, "names", "desktop")
     assert res["verified_updated"] == 1
 
     # Screen keeps active draft remapped to index 0 and page_dropped aligned on TSH
-    scr = review.screen(fx.data_root, "pa", doc_id)
+    scr = review_screen.screen(fx.data_root, "pa", doc_id)
     assert scr["has_draft"] is True
     assert len(scr["labs"]) == 1
     assert scr["labs"][0]["values"]["analyte_raw"] == "TSH"
@@ -389,7 +392,7 @@ def test_mask_and_rescrub_reopened_doc_with_active_draft_remaps_lab_rows_and_pre
     assert rowdrop.dropped(fx.data_root, "pa", doc_id) == {"lab_results": {0}}
 
     # Verifying the reopened doc preserves revision lineage and row_dropped on TSH
-    review.verify(
+    review_save.verify(
         fx.data_root,
         "pa",
         doc_id,
@@ -402,7 +405,7 @@ def test_mask_and_rescrub_reopened_doc_with_active_draft_remaps_lab_rows_and_pre
         },
         "desktop",
     )
-    ver = json.loads(review.verified_path(fx.data_root, "pa", doc_id).read_text(encoding="utf-8"))
+    ver = json.loads(review_files.verified_path(fx.data_root, "pa", doc_id).read_text(encoding="utf-8"))
     assert ver["revision"] == 3
     assert rowdrop.dropped(fx.data_root, "pa", doc_id) == {"lab_results": {0}}
 
@@ -442,8 +445,8 @@ def test_post_mask_auto_rebuilds_unpinned_verified_doc_even_when_another_doc_hit
     assert "Reopen the record to correct it manually" in r.text
     assert alias not in r.text
     # doc_b was left unchanged, while doc_a was updated and the database has it
-    assert json.loads(review.verified_path(fx.data_root, "pa", doc_b).read_text(encoding="utf-8"))["revision"] == 1
-    assert json.loads(review.verified_path(fx.data_root, "pa", doc_a).read_text(encoding="utf-8"))["notes"][0]["text"] == "Unpinned [redacted]"
+    assert json.loads(review_files.verified_path(fx.data_root, "pa", doc_b).read_text(encoding="utf-8"))["revision"] == 1
+    assert json.loads(review_files.verified_path(fx.data_root, "pa", doc_a).read_text(encoding="utf-8"))["notes"][0]["text"] == "Unpinned [redacted]"
     assert _query_one(fx.ctx.cache_db, "SELECT text FROM notes WHERE doc_id = ?", (doc_a,)) == ("Unpinned [redacted]",)
 
 
@@ -454,7 +457,7 @@ def test_post_mask_route_security_auto_rebuild_and_zero_term_leak(fx):
     secret_term = "Xyzzymask99"
 
     # Put secret_term in a staged note on doc1 and in a verified doc note
-    spath = review.staging_path(fx.data_root, "pa", doc1)
+    spath = review_files.staging_path(fx.data_root, "pa", doc1)
     st = json.loads(spath.read_text(encoding="utf-8"))
     st["record"]["notes"] = [{"page": 1, "section": "Note", "text": f"Ref {secret_term}"}]
     spath.write_text(json.dumps(st, indent=2), encoding="utf-8")
@@ -525,7 +528,7 @@ def test_post_mask_keeps_what_was_typed_in_the_rows_masked_by_the_same_rules(fx)
     r = c.post(f"/review/pa/{doc}/mask", data=typed | {"action": "mask", "term": term, "field": "names"} | drawn(fx.data_root, doc), headers=POST)
     assert r.status_code == 303
     assert term not in r.headers["location"]
-    draft = review.load(fx.data_root, "pa", doc)["review"]["draft"]
+    draft = review_files.load(fx.data_root, "pa", doc)["review"]["draft"]
     assert draft["lab-0-value_raw"] == "5.4"  # the typing is kept
     assert draft["note-0-text"] == "Call [redacted] about the results."  # and masked like a saved draft
     assert draft["lab-1-analyte_raw"] == "[redacted] TSH" and not any(term in v for v in draft.values() if isinstance(v, str))
@@ -543,12 +546,12 @@ def test_post_mask_from_an_outdated_page_masks_nothing_and_shows_the_typing(fx, 
     r = c.post(f"/review/pa/{doc}/mask", data=typed | {"drawn_from": "0" * 64}, headers=POST)
     assert r.status_code == 409 and "Nothing was masked either" in r.text and 'value="5.7"' in r.text
     assert (fx.data_root / "private" / "identities.json").read_text(encoding="utf-8") == ids
-    assert "review" not in review.load(fx.data_root, "pa", doc)
+    assert "review" not in review_files.load(fx.data_root, "pa", doc)
 
     # A draft that can't be written: nothing is masked, and the typing is shown again.
     def fail(*a, **k):
         raise OSError("disk")
-    monkeypatch.setattr(review, "save_draft", fail)
+    monkeypatch.setattr(review_form, "save_draft", fail)
     r = c.post(f"/review/pa/{doc}/mask", data=typed | drawn(fx.data_root, doc), headers=POST)
     assert r.status_code == 422 and "a file couldn't be written" in unescape(r.text) and 'value="5.7"' in r.text
     assert (fx.data_root / "private" / "identities.json").read_text(encoding="utf-8") == ids
@@ -566,7 +569,7 @@ def test_ai_preview_hides_sensitive_fields_drops_rows_and_handles_corrupt_cache(
     )
     # Pick a verified doc from fx (digital) and enrich it with facility, clinician, follow-up reason, and profile name
     doc_id = next(p.stem for p in (fx.data_root / "verified" / "pa").glob("*.json") if not p.name.startswith("._"))
-    vpath = review.verified_path(fx.data_root, "pa", doc_id)
+    vpath = review_files.verified_path(fx.data_root, "pa", doc_id)
     rec = json.loads(vpath.read_text(encoding="utf-8"))
     rec["facility"] = "Hidden Clinic"
     rec["clinician"] = "Dr. Secret"
@@ -575,7 +578,7 @@ def test_ai_preview_hides_sensitive_fields_drops_rows_and_handles_corrupt_cache(
     vpath.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
 
     # Drop row 1 (LDL cholesterol) via rowdrop BEFORE rebuilding -> cache is absent/stale
-    rowdrop.act(fx.data_root, "pa", doc_id, {"action": "drop", "table": "lab_results", "row": "1"}, "desktop")
+    rowdrop_page.act(fx.data_root, "pa", doc_id, {"action": "drop", "table": "lab_results", "row": "1"}, "desktop")
 
     _, c = _client(fx)
 
@@ -617,7 +620,7 @@ def test_ai_preview_hides_sensitive_fields_drops_rows_and_handles_corrupt_cache(
 
     assert f'href="/review/pa/{doc_id}/ai-view"' in c.get("/trends?profile=pa").text
     assert f'href="/review/pa/{doc_id}/ai-view"' in c.get(f"/review/pa/{doc_id}/rows").text
-    review.reopen(fx.data_root, "pa", doc_id, "desktop")
+    review_save.reopen(fx.data_root, "pa", doc_id, "desktop")
     assert f'href="/review/pa/{doc_id}/ai-view"' in c.get(f"/review/pa/{doc_id}").text
 
 
@@ -643,7 +646,7 @@ def test_fixtures_smoke_check_review_privacy_and_ai_view(tmp_path):
 
     q_page = c.get("/review")
     assert q_page.status_code == 200
-    doc_staged = review.queue(fx.data_root)[0]
+    doc_staged = review_queue.queue(fx.data_root)[0]
     rev_page = c.get(f"/review/{doc_staged[0]}/{doc_staged[1]}")
     assert rev_page.status_code == 200
     assert 'class="mask-box"' in rev_page.text

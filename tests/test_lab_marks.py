@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from diagnoser import events, lab_marks, not_mine, review, rowdrop, rowkey
+from diagnoser import events, lab_marks, not_mine, review_save, review_screen, review_trust, rowdrop, rowkey
 from test_auto_read_lifecycle import _auto_pair, _lab, _qualify, _reviewed_seed
 from test_review import POST, _client, _form, _id, rfx  # noqa: F401 - the fixture
 
@@ -127,7 +127,7 @@ def test_an_automatically_read_result_counts_once_nothing_holds_it(bare):
     doc = "00000000aaaabbbb"
     held = _lab("Glucose", 120.0) | {"flag": "H"}
     _auto_pair(root, doc, labs=[_lab("Sodium", 150.0, low=136.0, high=145.0) | {"flag": "H"}, held | {"ref_low": None, "ref_high": None}])
-    tiers = review.row_marks(root, "pa", doc, json.loads((root / "verified" / "pa" / f"{doc}.json").read_text(encoding="utf-8")), auto_read=True)
+    tiers = review_trust.row_marks(root, "pa", doc, json.loads((root / "verified" / "pa" / f"{doc}.json").read_text(encoding="utf-8")), auto_read=True)
     assert [m == "Waiting in Review" for m in tiers["lab_results"]] == [False, True]
     assert _texts(bare) == [(doc, SAID_ONE)]
     assert lab_marks.load(root, "pa", auto_read=False).papers == ()  # with automatic reading off, all of it waits in Review
@@ -140,7 +140,7 @@ def _checked(fx, *flags):
     """The demo's letterhead panel checked on the page with these marks on its first results; (its id, where Verify led)."""
     doc = _id(fx, "letterhead")
     c = _client(fx)
-    form = _form(review.screen(fx.data_root, "pa", doc)) | {f"lab-{i}-flag": f for i, f in enumerate(flags)}
+    form = _form(review_screen.screen(fx.data_root, "pa", doc)) | {f"lab-{i}-flag": f for i, f in enumerate(flags)}
     r = c.post(f"/review/pa/{doc}", data=form | {"action": "verify"}, headers=POST)
     assert r.status_code == 303, r.text
     return doc, c, r.headers["location"]
@@ -175,9 +175,9 @@ def test_after_verify_nothing_is_said_when_the_lab_marked_nothing(rfx):  # noqa:
 def test_the_mark_a_person_corrected_is_the_one_that_counts(rfx):  # noqa: F811
     doc, c, _to = _checked(rfx, "H", "H")
     root = rfx.data_root
-    review.reopen(root, "pa", doc, "desktop")
+    review_save.reopen(root, "pa", doc, "desktop")
     assert dict(_texts(rfx))[doc] == SAID.format(2)  # what was checked stands until the correction is saved
-    model = review.screen(root, "pa", doc)
+    model = review_screen.screen(root, "pa", doc)
     r = c.post(f"/review/pa/{doc}", data=_form(model) | {"lab-0-flag": "", "action": "verify"}, headers=POST)
     assert f"marks=pa/{doc}" in r.headers["location"] and SAID_ONE in _block(_follow(c, r.headers["location"]))
     assert dict(_texts(rfx))[doc] == SAID_ONE
@@ -285,10 +285,10 @@ def test_a_paper_that_isnt_theirs_leaves_with_its_line_and_waits_for_the_other_p
     lab_marks.see(root, "pa", "desktop", [p.shown for p in _marks(rfx).papers if p.doc_id == doc], auto_read=True)
     not_mine.take_out(root, "pa", doc, "desktop", to="pb")
     assert doc not in [p.doc_id for p in (*_marks(rfx).papers, *_marks(rfx, "pb").papers)]
-    review.verify(root, "pb", doc, _form(review.screen(root, "pb", doc)), "desktop")
+    review_save.verify(root, "pb", doc, _form(review_screen.screen(root, "pb", doc)), "desktop")
     assert doc in dict(_texts(rfx, "pb")) and doc not in [p.doc_id for p in _marks(rfx).papers]
     not_mine.take_out(root, "pb", doc, "desktop", to="pa")
-    review.verify(root, "pa", doc, _form(review.screen(root, "pa", doc)), "desktop")
+    review_save.verify(root, "pa", doc, _form(review_screen.screen(root, "pa", doc)), "desktop")
     assert doc in [p.doc_id for p in _marks(rfx).settled]  # they had seen these very marks
 
 

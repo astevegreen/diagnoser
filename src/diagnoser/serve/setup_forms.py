@@ -6,8 +6,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
 from diagnoser import (
-    date_settle, extract, gates, review, setup_add_person, setup_fixes, setup_page, setup_people, setup_reading_test,
-    transcribe,
+    date_settle, extract, gates, review_rulings, review_trust, setup_add_person, setup_fixes, setup_page,
+    setup_people, setup_reading_test, transcribe,
 )
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.serve import refill
@@ -52,7 +52,7 @@ def forms_router(state, load, _page) -> APIRouter:
         raw = await request.form()
         form = {k: v for k, v in raw.items() if isinstance(v, str)}
         profile = form.get("profile", "")
-        doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
+        doubted = review_trust.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
         try:
             read: list[str] = []
             ranges_inputs_changed = setup_people.save_profile(cfg.data_root, profile, form, cfg, read)
@@ -67,8 +67,8 @@ def forms_router(state, load, _page) -> APIRouter:
         if read:
             many = len(read) != 1
             notes.append(f"{len(read)} report{'s' if many else ''} that waited only for the order of {'their' if many else 'its'} dates {'were' if many else 'was'} read automatically")
-        now_doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
-        if note := review.doubts_note(doubted, now_doubted):
+        now_doubted = review_trust.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
+        if note := review_trust.doubts_note(doubted, now_doubted):
             notes.append(note)
         if notes:
             state.set_setup_notice("warn" if note else "ok", f"{'. '.join(notes)}.")
@@ -176,7 +176,7 @@ def forms_router(state, load, _page) -> APIRouter:
             return RedirectResponse("/setup?msg=noconfig", status_code=303)
         ids = [v for v in (await request.form()).getlist("stop") if isinstance(v, str)]
         try:
-            msg = review.allow_again(cfg.data_root, ids, cfg.machine_id)
+            msg = review_rulings.allow_again(cfg.data_root, ids, cfg.machine_id)
         except OSError as exc:
             state.log(exc)
             return _page(request, 500, error="Not saved: a file couldn't be written. Try again.", active_section="auto_read")

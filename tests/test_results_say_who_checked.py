@@ -15,8 +15,10 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
-from diagnoser import (body_scans, brief, dedup, evidence, followups, home_readings, issue_timeline, issues, microbiome, query, review, scrub, skin_tests, test_numbers,
-                       trends, trust, vital_signs)
+from diagnoser import (
+    body_scans, brief, dedup, evidence, followups, home_readings, issue_timeline, issues, microbiome, query,
+    review_trust, scrub, skin_tests, test_numbers, trends, trust, vital_signs,
+)
 from diagnoser.fixtures_tracking import ISSUE, write_demo_tracking
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve import search
@@ -217,7 +219,7 @@ def test_the_rows_page_says_how_each_row_arrived(shelf):
     rows = {"lab_results": [{"page": 1, "analyte_raw": "Glucose", "value_raw": "88"}]}
     checked = {"verified_at": "2026-03-15T10:00:00Z", "source_kind": "digital"}
     for rec, said in ((rows, ["Imported"]), (rows | checked | {"source_kind": "tabular"}, ["Imported"]), (rows | checked, None)):
-        assert review.row_marks(shelf.data_root, "pa", DOC, rec, auto_read=False).get("lab_results") == said
+        assert review_trust.row_marks(shelf.data_root, "pa", DOC, rec, auto_read=False).get("lab_results") == said
 
 
 def test_a_papers_pages_never_call_an_imported_one_verified(shelf):

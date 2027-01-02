@@ -11,17 +11,7 @@ import os
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from diagnoser import (
-    backup,
-    date_order,
-    inventory,
-    keystore,
-    layout,
-    review,
-    scrub,
-    set_ranges,
-    transcribe,
-)
+from diagnoser import backup, date_order, inventory, keystore, layout, review_rulings, scrub, set_ranges, transcribe
 from diagnoser.config import (
     ConfigError, Context, MachineConfig, validate_exclude_pattern,
 )
@@ -360,7 +350,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
         "qualified_models": _load_qualified_models(root),
         "second_model": second_model_view(cfg),
         "reading_test": reading_test_model(root, transcribe.second_model(cfg)),
-        "stopped_labs": review.stopped_labs(root),
+        "stopped_labs": review_rulings.stopped_labs(root),
         "active_section": active_section,
     }
 

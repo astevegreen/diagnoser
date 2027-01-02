@@ -161,7 +161,7 @@ _KEPT = ""  # what `_decide` says when the run that checked the document again k
 
 
 def _decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None, why: list[str], *, redone: bool) -> bool:
-    from diagnoser import extract, review, trust, whose_paper
+    from diagnoser import extract, review_files, trust, whose_paper
     from diagnoser.contract import PROMPT_VERSION
     from diagnoser.errors import UserError
     from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -173,7 +173,7 @@ def _decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None, wh
     if not getattr(cfg, "auto_read_digital_labs", False):
         why.append(AUTO_READ_OFF)
         return False
-    if review.open_reading(now):  # results read from a local note: the owner always checks those (note_reading.py)
+    if review_files.open_reading(now):  # results read from a local note: the owner always checks those (note_reading.py)
         return False
     if whose_paper.question(now) or now.get("filed_by_hand") or not now.get(whose_paper.CHECKED):
         return False  # it may be somebody else's, a person moved it here, or it was read before names were compared: a person looks

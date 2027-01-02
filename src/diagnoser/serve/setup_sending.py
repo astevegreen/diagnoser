@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import extract, inventory, long_texts, review, sending, setup_fixes, setup_waiting
+from diagnoser import extract, inventory, long_texts, review_queue, sending, setup_fixes, setup_waiting
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.records import AUTHORS
@@ -304,7 +304,7 @@ def sending_router(state, render, load, messages: dict[str, tuple[str, str]]) ->
     def _to_review(cfg) -> tuple[str, str] | None:
         """Where a finished run sends the owner: the first paper to check, when one waits."""
         try:
-            waiting = review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))
+            waiting = review_queue.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))
         except (UserError, OSError):
             return None
         return ("/review/next", "Next: check what was read") if waiting else None

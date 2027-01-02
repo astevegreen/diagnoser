@@ -12,7 +12,7 @@ import pytest
 from conftest import confirm_settings
 from fastapi.testclient import TestClient
 
-from diagnoser import cli, events, followups, missing_records, panel_drafts, review, rowkey, trends, untraced
+from diagnoser import cli, events, followups, missing_records, panel_drafts, review_save, rowkey, trends, untraced
 from diagnoser.fixtures import OWNER
 from diagnoser.rebuild import SCHEMA, dump_hash, run_rebuild
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
@@ -629,7 +629,7 @@ def test_no_command_reaches_the_marks_or_the_request():
 
 
 def test_a_mark_pins_no_row_by_position():
-    assert missing_records.MARKED not in review.PIN_KINDS  # a mark never names a row by position
+    assert missing_records.MARKED not in review_save.PIN_KINDS  # a mark never names a row by position
 
 
 # ---- body scans -------------------------------------------------------------------------------------------------

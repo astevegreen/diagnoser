@@ -11,7 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import (
-    cli, extract, gates, keystore, reading_testset, rebuild, review, rowkey, setup_reading_test, transcribe, trust,
+    cli, events, extract, gates, keystore, reading_testset, rebuild, review_rulings, rowkey, setup_reading_test,
+    transcribe, trust,
 )
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import GateRefused
@@ -67,18 +68,18 @@ def test_a_stopped_lab_is_listed_and_can_be_allowed_again(afx):
     root = afx.data_root
     _state, client = _client(afx)
     assert _tiers(afx, DOC) == _tiers(afx, OTHER) == {trust.AUTO_READ}
-    assert review.stopped_labs(root) == [] and "Stopped after a wrong value" not in client.get("/setup").text
+    assert review_rulings.stopped_labs(root) == [] and "Stopped after a wrong value" not in client.get("/setup").text
 
     _wrong(client, afx, DOC)
     assert trust.AUTO_READ not in _tiers(afx, OTHER)
-    [stop] = review.stopped_labs(root)
+    [stop] = review_rulings.stopped_labs(root)
     assert (stop["lab"], stop["model"], stop["waiting"]) == ("SynthLab", MODEL, [("pa", DOC)]) and len(stop["ids"]) == 1
     page = client.get("/setup").text
     assert "Stopped after a wrong value" in page and "1 stopped" in page and f'href="/review/pa/{DOC}"' in page
     assert f'name="stop" value="{stop["ids"][0]}"' in page
 
     assert _allow(client, stop["ids"]) == "/setup?msg=lab_allowed#auto-read"
-    assert review.stopped_labs(root) == []
+    assert review_rulings.stopped_labs(root) == []
     assert _tiers(afx, OTHER) == {trust.AUTO_READ}  # the database was updated too
     assert trust.AUTO_READ not in _tiers(afx, DOC)  # the document with the wrong value still waits for a person
     assert "Allowed again" in client.get("/setup?msg=lab_allowed").text
@@ -87,25 +88,25 @@ def test_a_stopped_lab_is_listed_and_can_be_allowed_again(afx):
 def test_a_later_wrong_value_stops_the_lab_again(afx):
     _state, client = _client(afx)
     _wrong(client, afx, DOC)
-    [first] = review.stopped_labs(afx.data_root)
+    [first] = review_rulings.stopped_labs(afx.data_root)
     _allow(client, first["ids"])
     _wrong(client, afx, OTHER)
-    [again] = review.stopped_labs(afx.data_root)
+    [again] = review_rulings.stopped_labs(afx.data_root)
     assert again["ids"] != first["ids"] and again["waiting"] == [("pa", OTHER)]
     assert _allow(client, first["ids"]) == "/setup?msg=lab_not_stopped#auto-read"  # a page loaded before the second one
-    assert [s["ids"] for s in review.stopped_labs(afx.data_root)] == [again["ids"]]
+    assert [s["ids"] for s in review_rulings.stopped_labs(afx.data_root)] == [again["ids"]]
 
 
 def test_a_wrong_value_the_page_didnt_show_still_stops_the_lab(afx):
     """Two wrong values, one found after the page was loaded: allowing the first leaves the second in force."""
     _state, client = _client(afx)
     _wrong(client, afx, DOC)
-    [shown] = review.stopped_labs(afx.data_root)
-    review.reject_row(afx.data_root, "pa", OTHER, "lab_results", rowkey.keys(
+    [shown] = review_rulings.stopped_labs(afx.data_root)
+    review_rulings.reject_row(afx.data_root, "pa", OTHER, "lab_results", rowkey.keys(
         json.loads((afx.data_root / "verified" / "pa" / f"{OTHER}.json").read_text(encoding="utf-8")), "lab_results")[0], "laptop")
     location = _allow(client, shown["ids"])
     assert location == "/setup?msg=lab_still_stopped#auto-read" and "still stopped" in client.get(location).text
-    [left] = review.stopped_labs(afx.data_root)
+    [left] = review_rulings.stopped_labs(afx.data_root)
     assert left["waiting"] == [("pa", OTHER)] and trust.AUTO_READ not in _tiers(afx, OTHER)
 
 
@@ -126,31 +127,31 @@ def test_a_damaged_id_doesnt_break_setup(afx):
     _state, client = _client(afx)
     append = {"id": ["ev-1"], "ts": "2026-01-01T00:00:00Z", "kind": trust.ROW_REJECTED, "doc_id": DOC, "table": "lab_results", "row_key": "x",
               "lab_key": "synthlab", "model": MODEL}
-    review.append_event(afx.data_root, "pa", "desktop", append)
+    events.append(afx.data_root, "pa", "desktop", append)
     assert "1 stopped" in client.get("/setup").text
-    assert _allow(client, review.stopped_labs(afx.data_root)[0]["ids"]) == "/setup?msg=lab_not_stopped#auto-read"
+    assert _allow(client, review_rulings.stopped_labs(afx.data_root)[0]["ids"]) == "/setup?msg=lab_not_stopped#auto-read"
 
 
 def test_allowing_a_lab_is_for_the_page_only(afx):
     _state, client = _client(afx)
     _wrong(client, afx, DOC)
-    ids = review.stopped_labs(afx.data_root)[0]["ids"]
+    ids = review_rulings.stopped_labs(afx.data_root)[0]["ids"]
     assert client.post("/setup/auto-read/allow", data={"stop": ids}).status_code == 403  # no Origin
     stranger = TestClient(create_app(ServeState(ctx=afx.ctx, port=PORT, mode="real")), base_url=ORIGIN, follow_redirects=False)
     assert stranger.post("/setup/auto-read/allow", data={"stop": ids}, headers=POST).status_code in (401, 403)
-    assert len(review.stopped_labs(afx.data_root)) == 1
+    assert len(review_rulings.stopped_labs(afx.data_root)) == 1
 
 
 def test_a_save_while_another_task_runs_says_the_database_is_behind(afx):
     state, client = _client(afx)
     _wrong(client, afx, DOC)
-    ids = review.stopped_labs(afx.data_root)[0]["ids"]
+    ids = review_rulings.stopped_labs(afx.data_root)[0]["ids"]
     assert state.run_lock.acquire(blocking=False)
     try:
         location = _allow(client, ids)
     finally:
         state.run_lock.release()
-    assert "another task is running" in client.get(location.split("#")[0]).text and review.stopped_labs(afx.data_root) == []
+    assert "another task is running" in client.get(location.split("#")[0]).text and review_rulings.stopped_labs(afx.data_root) == []
 
 
 # ---- the reading test ---------------------------------------------------------------------
