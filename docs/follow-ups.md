@@ -589,7 +589,11 @@ What the record and the brief say:
   - On the preview: while tests wait for the question about charts, it names them, says that related normal results may be missing until that is answered, and links to it.
   - On the sheet: one line under the lab table with the number of other checked results within the lab's printed range. Those with no range, or that the app can't judge, have their own lines there already and stay out of this number (`brief._unjudged`).
   - The words on the sheet, agreed by the owner on 1 Jan 2027: "Not listed: 6 other checked results within the lab's range.", with the real number. Ready to build.
-- [ ] **The brief prints the latest check-in under each issue** (finding 11, Briefs, 1 tester): its day, its description and the warning signs that were ticked, also without a 0-10 rating. An older check-in with a ticked sign is printed with its day too. A box that wasn't ticked is never printed as a "no" ([decision 11](decisions/README.md)). It stays short, since the brief aims at one page, and says so when something is left out. Today `brief._issues` takes only the ratings. Ready to build once the owner agrees the words on the brief (medical wording). Which older ones print: 1. only the newest with a ticked sign; 2. every one with a ticked sign from the last months, a number the owner sets. Decided 1 Jan 2027, the owner: option 2, the last 3 months.
+- [ ] **The brief prints the latest check-in under each issue** (finding 11, Briefs, 1 tester): its day, its description and the warning signs that were ticked, also without a 0-10 rating. An older check-in with a ticked sign is printed with its day too. A box that wasn't ticked is never printed as a "no" ([decision 11](decisions/README.md)). It stays short, since the brief aims at one page, and says so when something is left out. Today `brief._issues` takes only the ratings. Ready to build. Which older ones print: 1. only the newest with a ticked sign; 2. every one with a ticked sign from the last months, a number the owner sets. Decided 1 Jan 2027, the owner: option 2, the last 3 months. The words, agreed by the owner on 1 Jan 2027 (the days, descriptions and numbers are examples):
+  - The latest: "Latest check-in, 1 Jan 2027: tight or pressing. Warning signs ticked: Chest pain, tightness or discomfort."
+  - The latest with nothing ticked: "Latest check-in, 1 Jan 2027: tight or pressing." It doesn't mention warning signs, because an empty box is not a "no".
+  - An older one with a ticked sign, from the last 3 months: "Earlier, 12 Nov 2026: sharp. Warning signs ticked: Chest pain, tightness or discomfort."
+  - When some don't fit: "+2 earlier check-ins with a ticked warning sign in the last 3 months, not shown."
 
 Questions people can answer:
 
@@ -605,9 +609,12 @@ Setup and New papers:
 
 New, or taken away:
 
-- [ ] **A one-page sheet for the family** (idea 19, a new feature): each checked result with its everyday name, the lab's range, the lab's own high or low mark, and questions for the doctor. It adds no judgement of its own. Ready to build once the owner agrees the words of the fixed questions (medical wording):
+- [ ] **A one-page sheet for the family** (idea 19, a new feature): each checked result with its everyday name, the lab's range, the lab's own high or low mark, and questions for the doctor. It adds no judgement of its own. Ready to build:
   - **Which results:** 1. those of the papers the person picks (recommended: people wanted to hand over what one visit said); 2. the newest of every test. Decided 1 Jan 2027, the owner: option 1.
-  - **Where the questions come from** (medical): 1. only what the person types; 2. also fixed questions, in words the owner agrees. Decided 1 Jan 2027, the owner: option 2. The words aren't agreed yet.
+  - **Where the questions come from** (medical): 1. only what the person types; 2. also fixed questions, in words the owner agrees. Decided 1 Jan 2027, the owner: option 2. The words, agreed by the owner on 1 Jan 2027:
+    - Under the results, only when the lab marked one high or low: "What could explain the results the lab marked high or low?" and "Does any of these need to be tested again, and when?"
+    - At the bottom, always: "Is there anything here we should do something about now?" and "What should make us call you sooner?"
+    - Below those, only when the person typed any: "Our own questions:" and then what they typed.
 - [ ] **Everything saved counts at once, without "Update database"** (idea 22). Ready to build.
   - **It replaces an earlier decision.** [Decision 1](decisions/README.md) makes the files the record and the database a copy built from them, which is why the person is asked to update it. The owner's yes of 1 Jan 2027 replaces that decision as far as the updating is left to the person. The build adds an entry to `docs/decisions/` that says so, and takes the step out of ARCHITECTURE 1.2.
   - **What has to stay:** the files are still the record and the database can still be thrown away (ARCHITECTURE 4.1 and 4.2). The brief and the evidence for an AI still refuse when the database is behind (4.4), and an unexpected file or the encryption check can still stop an update (4.7, `gates.check_encryption`). The page then says what is wrong and what to do, and that the save itself is safe.
