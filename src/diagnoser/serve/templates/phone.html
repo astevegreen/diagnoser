@@ -15,7 +15,7 @@
 {% if not profile %}
 <section><p class="banner warn">No profile yet. <a href="/setup#add-person">Add a person on Setup</a>, then come back to this page.</p></section>
 {% else %}
-{% if diary %}<p class="banner warn">{{ diary | length }} diary entr{{ "y" if diary | length == 1 else "ies" }} from the phone can't be saved as sent. <a href="/diaries?profile={{ profile }}&amp;diary={{ diary[0].key }}#diary-held">Check {{ "it" if diary | length == 1 else "them" }} on Diaries</a>.</p>{% endif %}
+{% if diary %}<p class="banner warn">{{ diary | length }} diary entr{{ "y" if diary | length == 1 else "ies" }} from the phone can't be saved as sent. <a href="/diaries?profile={{ profile }}&amp;diary={{ address_code("diary", diary[0].key) }}#diary-held">Check {{ "it" if diary | length == 1 else "them" }} on Diaries</a>.</p>{% endif %}
 <section id="notes">
   <h2>Quick notes{% if notes %}: {{ notes | length }} waiting{% endif %}</h2>
   {% if notes %}
@@ -26,7 +26,7 @@
   {% set t = typed if typed is defined and typed and typed.action == "note_confirm" and typed.note == n.id else none %}
   {% set issue = t.issue_id if t else n.draft.issue_id %}
   <div class="maprow">
-    <p><strong>{{ n.text }}</strong> <span class="muted">sent {{ n.day }}</span></p>
+    <p><strong>{{ n.text }}</strong> <span class="muted">sent {{ n.day | day_words }}</span></p>
     {% if note_issues %}
     <form method="post" action="/phone/{{ profile }}">
       <input type="hidden" name="action" value="note_confirm"><input type="hidden" name="note" value="{{ n.id }}">

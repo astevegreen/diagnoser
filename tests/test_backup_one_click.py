@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 import shutil
+import time
 from html import unescape
 
 import pytest
@@ -10,7 +12,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import backup, setup_page
 from diagnoser.config import MachineConfig
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 54341
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -120,7 +123,8 @@ def test_a_folder_a_backup_would_refuse_is_not_saved(keyed, tmp_path):
     for bad in (str(fx.data_root / "exports"), str(tmp_path / "NotThere"), "relative", ""):
         r = client.post("/setup/backup/folder", data={"backup_dest": bad}, headers=POST)
         assert r.status_code == 422 and fx.ctx.load().backup_destination is None
-        assert "NotThere" not in r.text and str(tmp_path) not in r.text
+        outside = re.sub(r'<input[^>]*id="backup-dest"[^>]*>', "", r.text)  # what was typed stays in its box, and nowhere else
+        assert "NotThere" not in outside and str(tmp_path) not in outside
     assert client.get("/setup/backup/folder").headers["location"] == "/setup#backup"
 
 
@@ -129,3 +133,39 @@ def test_the_check_button_is_a_plain_post_not_a_backup_task():
 
     js = (Path(setup_page.__file__).parent / "serve" / "static" / "enhance.js").read_text(encoding="utf-8")
     assert js.index('event.submitter.hasAttribute("formaction")') < js.index("handleAsyncTaskForm(form);")
+
+
+def test_a_backup_with_a_stuck_file_never_looks_complete_on_the_page(keyed, tmp_path):
+    fx, client = keyed
+    (fx.data_root / "inbox" / "Quillon b.json").write_text("{", encoding="utf-8")
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    r = client.post("/setup/run/backup", data={"backup_dest": str(dest)}, headers=POST)
+    assert r.status_code == 303 and list(dest.iterdir())
+    page = unescape(client.get("/setup").text)
+    assert '<p class="banner warn" role="status">Not everything was imported: 1 file(s)' in page
+    assert '<p class="banner warn">Last backed up on' in page and '<p class="banner ok">Last backed up on' not in page
+    assert "<strong>Quillon b.json</strong>: It is damaged" in page
+    home = unescape(client.get("/").text)
+    assert "Not everything was imported: 1 file(s) are in that backup" in home
+
+    # Another computer has only the shared count, so it says where the names are.
+    (fx.ctx.local / "backup_status.json").unlink()
+    page = unescape(client.get("/setup").text)
+    assert "Not everything was imported" in page and "Quillon b" not in page and "names them and says why" in page
+
+
+def test_the_backup_task_ends_with_a_warning_when_a_file_was_stuck(keyed, tmp_path):
+    fx, client = keyed
+    (fx.data_root / "inbox" / "broken.json").write_text("{", encoding="utf-8")
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    r = client.post("/setup/tasks/backup", data={"backup_dest": str(dest)}, headers=POST | {"Accept": "application/json"})
+    assert r.status_code == 202, r.text
+    for _ in range(600):
+        got = client.get(r.json()["status_url"]).json()
+        if got["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert (got["status"], got["level"]) == ("completed", "warn") and "Not everything was imported" in got["message"]
+    assert 'class="banner warn"' in client.get(r.json()["status_url"].removesuffix("/status")).text

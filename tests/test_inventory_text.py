@@ -221,7 +221,8 @@ def test_a_text_document_shows_lines_not_pages(tfx):
 
 
 def test_the_page_shows_lines_and_formats(tfx):
-    from diagnoser.serve.app import ServeState, create_app
+    from diagnoser.serve.app import create_app
+    from diagnoser.serve.page_base import ServeState
 
     _scan(tfx)
     origin = "http://127.0.0.1:54323"

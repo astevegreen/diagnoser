@@ -23,7 +23,8 @@ LEFT_OUT = ("labs", "possibilities", "questions", "open_loops")
 
 
 def card_router(state, render, load) -> APIRouter:
-    from diagnoser.serve.app import SCRIPT_CSP, _profiles, _resolve_profile, _set_profile_cookie, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _profiles, _resolve_profile, _set_profile_cookie, SCRIPT_CSP
     from diagnoser.serve.briefs import preview_js
 
     router = APIRouter()

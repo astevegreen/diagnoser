@@ -8,6 +8,7 @@ from html import unescape
 from zoneinfo import ZoneInfo
 
 import pytest
+from addresses import at
 from fastapi.testclient import TestClient
 
 from conftest import confirm_settings
@@ -18,7 +19,8 @@ from diagnoser.fixtures import OWNER, write_demo_visit
 from diagnoser.measurements import split_pressure
 from diagnoser.rebuild import run_rebuild
 from diagnoser.scrub import Scrubber
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from dx_scenario import ISSUE, TODAY, rebuild, scenario
 
 PORT = 54393
@@ -67,7 +69,7 @@ def charts(fx):
     """`charts(rows of one document, rows of another...)` -> the model for pa."""
 
     def make(*docs):
-        for doc_id, rows in zip((A, B), docs):
+        for doc_id, rows in zip((A, B), docs, strict=False):
             _save(fx, doc_id, *rows)
         run_rebuild(fx.ctx, fx.cfg)
         return _model(fx)
@@ -262,8 +264,8 @@ def test_a_typed_reading_shows_at_once_beside_the_documents_home_readings(fx):
         ("Left arm, Seated, Synthetic cuff", [128]), ("", [118, 128])]
     assert [[p.value for p in s.points[0]] for s in by_key["blood-pressure-clinic"].series] == [[140]]
     text = _text(_section(c))
-    assert "2024-05-02 07:30 Blood pressure 128/82 mmHg Left arm, Seated, Synthetic cuff" in text and "2024-05-02 07:45" in text
-    chart = c.get("/trends/pa/vital/blood-pressure-home.html")
+    assert "2 May 2024 07:30 Blood pressure 128/82 mmHg Left arm, Seated, Synthetic cuff" in text and "2 May 2024 07:45" in text
+    chart = c.get(at("/trends/pa/vital/blood-pressure-home.html"))
     assert chart.status_code == 200 and "typed on the page" in chart.text
     assert "'unsafe-inline'" not in chart.headers["content-security-policy"].split("style-src")[0]
 
@@ -335,14 +337,14 @@ def test_issues_that_cannot_be_read_still_leave_the_reading_saved(fx, monkeypatc
 
 
 def test_a_typed_reading_needs_no_rebuild_and_no_cache(fx, monkeypatch):
-    monkeypatch.setattr("diagnoser.serve.app._auto_rebuild", lambda *a: None)
+    monkeypatch.setattr("diagnoser.serve.trends_page._auto_rebuild", lambda *a: None)
     c = _client(fx)
     assert not fx.ctx.cache_db.exists() and "Add a home reading" in _section(c)
     assert _post(c, WEIGHT).status_code == 303
     text = _text(_section(c))
-    assert "77.66 kg (171.2 lb)" in text and "2024-05-02 07:30 Weight 171.2 lb" in text
-    assert c.get("/trends/pa/vital/weight-home.html").status_code == 200 and not fx.ctx.cache_db.exists()
-    assert "171.2" not in c.get("/trends?profile=pb").text and c.get("/trends/pb/vital/weight-home.html").status_code == 404
+    assert "77.66 kg (171.2 lb)" in text and "2 May 2024 07:30 Weight 171.2 lb" in text
+    assert c.get(at("/trends/pa/vital/weight-home.html")).status_code == 200 and not fx.ctx.cache_db.exists()
+    assert "171.2" not in c.get("/trends?profile=pb").text and c.get(at("/trends/pb/vital/weight-home.html")).status_code == 404
 
 
 @pytest.mark.parametrize("form, words", [
@@ -422,7 +424,7 @@ def test_a_reading_can_be_removed_and_brought_back(fx):
     r = _post(c, {"action": "remove", "reading_id": reading_id, "sign": "blood-pressure"})
     page = c.get(r.headers["location"]).text
     assert "Reading removed" in page and "Bring it back" in page and 'id="typed-readings"' not in _section(c) and _model(fx)["charts"] == []
-    assert c.get("/trends/pa/vital/blood-pressure-home.html").status_code == 404
+    assert c.get(at("/trends/pa/vital/blood-pressure-home.html")).status_code == 404
     assert _post(c, {"action": "remove", "reading_id": reading_id}).status_code == 422
     assert _post(c, {"action": "restore", "reading_id": reading_id}).status_code == 303 and "128/82" in _section(c)
     assert [ev["kind"] for ev in _logged(fx)] == list(home_readings.KINDS)  # the files keep every step
@@ -437,7 +439,7 @@ def test_a_removed_reading_can_be_brought_back_later(fx):
     _post(c, WEIGHT)  # the banner is long gone
     html = _section(c)
     block = html[html.index('id="removed-readings"'):]
-    assert block.startswith('id="removed-readings">') and "2024-05-02 07:30 Blood pressure 128/82 mmHg" in _text(block)  # closed
+    assert block.startswith('id="removed-readings">') and "2 May 2024 07:30 Blood pressure 128/82 mmHg" in _text(block)  # closed
     assert f'name="reading_id" value="{reading_id}"' in block and "Removed readings" not in _section(c, "pb")
     assert _post(c, {"action": "restore", "reading_id": reading_id}).status_code == 303
     assert reading_id in home_readings.load(fx.data_root, "pa").readings and "Removed readings" not in _section(c)
@@ -469,7 +471,7 @@ def test_the_form_has_the_pages_protections(fx):
 def test_each_sign_the_form_offers_can_be_saved(fx):
     c = _client(fx)
     for sign in home_readings.FORM_SIGNS:
-        html = c.get(f"/trends?profile=pa&reading={sign.key}").text
+        html = c.get(at(f"/trends?profile=pa&reading={sign.key}")).text
         assert f'name="sign" value="{sign.key}"' in html and all(u in unescape(html) for u in sign.typed_units)
         form = {"action": "save", "sign": sign.key, "date": "2024-05-02", "time": "07:30", "value": "60", "systolic": "120", "diastolic": "80",
                 "unit": sign.typed_units[-1]}
@@ -681,7 +683,7 @@ def test_a_cache_from_before_the_columns_or_the_table_still_opens(fx):
         for sql in (f"CREATE TABLE m2 AS SELECT {cols} FROM measurements", "DROP TABLE measurements", "ALTER TABLE m2 RENAME TO measurements"):
             conn.execute(sql)
     assert {c.setting for c in _model(fx)["charts"]} == {None}
-    assert _client(fx).get("/trends/pa/vital/pulse-unstated.html").status_code == 200
+    assert _client(fx).get(at("/trends/pa/vital/pulse-unstated.html")).status_code == 200
     with conn:
         conn.execute("DROP TABLE measurements")
     conn.close()
@@ -702,7 +704,7 @@ def test_the_page_lists_the_demo_visit_and_says_nothing_about_the_values(fx):
     assert len(hrefs) == 3 and all(c.get(h).status_code == 200 for h in hrefs)
 
 
-@pytest.mark.parametrize("path", ["/trends/pa/vital/nope.html", "/trends/pa/vital/pulse-home.html", "/trends/zz/vital/pulse-home.html", "/trends/pa/vital/PULSE-home.html"])
+@pytest.mark.parametrize("path", ["/trends/pa/vital/nope.html", at("/trends/pa/vital/pulse-home.html"), at("/trends/zz/vital/pulse-home.html"), at("/trends/pa/vital/PULSE-home.html")])
 def test_an_unknown_chart_is_not_found(fx, path):
     run_rebuild(fx.ctx, fx.cfg)
     assert _client(fx).get(path).status_code == 404
@@ -724,7 +726,7 @@ GLUCOSE = {"action": "save", "sign": "glucose", "value": "96", "unit": "mg/dL", 
 
 def test_a_blood_glucose_keeps_its_unit_and_context_and_each_context_is_a_line(fx):
     c = _client(fx)
-    html = c.get("/trends?profile=pa&reading=glucose").text
+    html = c.get(at("/trends?profile=pa&reading=glucose")).text
     assert all(f"<option>{w}</option>" in html for w in ("mg/dL", "mmol/L", "Fasting", "Before a meal", "After a meal", "Bedtime")) and 'name="site"' not in html
     assert _post(c, GLUCOSE).status_code == 303
     assert _post(c, GLUCOSE | {"value": "7.0", "unit": "mmol/L", "time": "13:00", "context": "After a meal"}).status_code == 303
@@ -739,7 +741,7 @@ def test_a_blood_glucose_keeps_its_unit_and_context_and_each_context_is_a_line(f
     assert [t.name for t in vital_signs.figure(chart).data] == ["After a meal", "Fasting", vital_signs.NO_CONTEXT]
     section = _text(_section(c))
     assert "never joined with a lab's glucose" in section and "7.0 mmol/L After a meal" in section
-    assert c.get("/trends/pa/vital/glucose-home.html").status_code == 200
+    assert c.get(at("/trends/pa/vital/glucose-home.html")).status_code == 200
 
 
 def test_the_glucose_factor_is_the_lab_tables():
@@ -849,7 +851,7 @@ def test_the_same_value_in_another_unit_is_one_point(fx):
 ])
 def test_a_reading_that_may_be_another_is_kept(fx, value, day, more):
     chart = _both(fx, BP | {"site": "Left arm"}, *_bp(value, day=day, **more))["blood-pressure-home"]
-    assert [sum(n) for n in zip(*(c for _d, c in _points(chart)))] == [2, 2]
+    assert [sum(n) for n in zip(*(c for _d, c in _points(chart)), strict=False)] == [2, 2]
 
 
 def test_a_clinic_reading_is_never_joined_to_a_typed_one(fx):

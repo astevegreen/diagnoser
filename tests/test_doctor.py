@@ -61,6 +61,7 @@ def test_inventory_excludes_are_checked(fx):
     assert c.detail == "3 path(s): 1 outside every raw root and the Genome reports, so they do nothing; 2 not on this machine"
 
 
+@pytest.mark.plants_files
 def test_bad_names_fail_with_counts_only(fx):
     (fx.data_root / "private" / "identities (1).json").write_text("{}", encoding="utf-8")
     checks, log = run_doctor(fx.ctx)
@@ -72,7 +73,8 @@ def test_bad_names_fail_with_counts_only(fx):
 
 def test_data_in_git_is_reported(fx):
     repo = fx.ctx.repo
-    git = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
+    def git(*a):
+        return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
     git("init", "-q")
     (repo / "labs.pdf").write_bytes(b"%PDF")
     git("add", "labs.pdf")
@@ -92,6 +94,8 @@ def test_applied_rules_pass(fx, run):
     assert c["Antigravity workspace hook"].status == "ok"
     assert c["Antigravity global hook"].status == "ok"
     assert c["Antigravity CLI rules"].status == "ok"
+    assert c["Claude Code global hook"].status == "ok"
+    assert c["Global hook file"].status == "ok"
 
 
 def test_online_only_files_are_counted(fx, monkeypatch):
@@ -180,3 +184,14 @@ def test_doctor_warns_for_each_profile_without_a_birth_date(fx):
 def test_birth_date_warning_goes_through_redact(fx, monkeypatch):
     monkeypatch.setattr("diagnoser.errors.redact", lambda text, labels=None: "REDACTED")
     assert doctor._check_birth_dates(fx.data_root).detail == "REDACTED"
+
+
+def test_a_backup_holding_a_file_that_wasnt_imported_warns_with_a_count_only(fx):
+    from diagnoser import backup
+
+    cfg = fx.ctx.load()
+    backup.record_backup_status(fx.ctx, cfg, 5, 100)
+    assert "imported" not in _by_title(run_doctor(fx.ctx)[0])["Backup"].detail
+    backup.record_backup_status(fx.ctx, cfg, 5, 100, left=[{"name": "Quillon.json", "why": "x"}])
+    c = _by_title(run_doctor(fx.ctx)[0])["Backup"]
+    assert c.status == "warn" and "1 file(s) in it couldn't be imported" in c.detail and "Quillon" not in c.detail

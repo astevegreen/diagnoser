@@ -13,7 +13,7 @@ from conftest import confirm_settings
 from test_auto_read_lifecycle import _lab, _qualify, _reviewed_seed
 from test_trust_consumers import _client
 
-from diagnoser import brief, evidence, events, extract, inventory, issues, query, rebuild, review, trends, trust
+from diagnoser import brief, evidence, events, extract, inventory, issues, query, rebuild, review, review_save, trends, trust
 from diagnoser.errors import UserError
 from diagnoser.pdflib import pymupdf
 from diagnoser.scrub import Scrubber
@@ -106,7 +106,7 @@ def test_a_draft_a_dismissal_and_a_restore_work_without_a_staging_file(gone, mon
         raise OSError("disk full")
 
     with monkeypatch.context() as m:
-        m.setattr(review, "append_event", full)
+        m.setattr(review_save, "append_event", full)
         with pytest.raises(OSError):
             review.dismiss(root, "pa", DOC, "desktop")
     assert target.exists() and not path.exists()  # as it was

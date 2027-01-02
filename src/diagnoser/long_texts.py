@@ -111,7 +111,7 @@ def _replaces(gone: list[str], old: Entry, new: Entry, fresh: set[str]) -> dict[
 
     kept = {d for d, _, _ in old.parts} & {d for d, _, _ in new.parts}
     before, now = runs(old, set(gone), kept), runs(new, fresh, kept)
-    return {n: o for left, olds in before.items() for n, o in zip(now.get(left, []), olds)}
+    return {n: o for left, olds in before.items() for n, o in zip(now.get(left, []), olds, strict=False)}
 
 
 def settle(cfg, rep, entries: dict[str, Entry], old: Inventory, new_ids: set[str], excluded: Callable[[tuple[str, str]], bool],
@@ -142,6 +142,8 @@ def settle(cfg, rep, entries: dict[str, Entry], old: Inventory, new_ids: set[str
     for e in entries.values():  # a long text that shrank to one document: a copy of its parts, not of the file
         if e.new_copy_of in old.long_texts:
             ids = [d for d, _, _ in old.long_texts[e.new_copy_of].parts]
+            if e.doc_id in new_ids and any(parts[d].kept_as_note for d in ids if d in parts):
+                e.sending = KEEP_NOTE
             e.new_copy_of = next((d for d in ids if is_read(cfg.data_root, d)), None)
     here = [e for e in long.values() if not e.missing]
     placed: set[str] = set()
@@ -175,9 +177,15 @@ def _take_in(rep, e: Entry, fresh: dict[str, Entry], parts: dict[str, Entry], kn
     added = {k: p for k, p in fresh.items() if k not in parts}
     for p in added.values():
         p.author, p.profile = author, profile
-        if e.sending in (KEEP_NOTE, LEAVE_OUT) and p.author in PERSONAL:
+        if e.sending == KEEP_NOTE or e.sending == LEAVE_OUT and p.author in PERSONAL:
             p.sending = e.sending
-    if (earlier := old.long_texts.get(e.new_copy_of or "")) is not None:
+    earlier = old.long_texts.get(e.new_copy_of or "")
+    # A text whose parts the owner keeps here stays here as it grows. A personal one with parts of either kind asks for the new ones.
+    held = {p.kept_as_note for p in [*before, *(parts[d] for d, _, _ in (earlier.parts if earlier else ()) if d in parts)]}
+    if held == {True} or True in held and author not in PERSONAL:
+        for p in added.values():
+            p.sending = KEEP_NOTE
+    if earlier is not None:
         still = {d for x in entries.values() if not x.missing for d, _, _ in x.parts}
         gone = [d for d, _, _ in earlier.parts if d not in still]
         for new, replaced in _replaces(gone, earlier, e, set(added)).items():
@@ -259,6 +267,6 @@ def by_file(authors: dict, inv: Inventory) -> dict:
     folders = [g | {"files": fold(g["files"])} for g in authors["folders"]]
     personal = fold(authors["personal"])
     return authors | {
-        "folders": folders, "decided": fold(authors["decided"]), "personal": personal, "staged": fold(authors["staged"]),
+        "folders": folders, "decided": fold(authors["decided"]), "personal": personal, "staged": fold(authors["staged"]), "kept": fold(authors["kept"]),
         "undecided": sum(len(g["files"]) for g in folders), "to_check": sum(r["state"] in _TO_CHECK for r in personal),
     }

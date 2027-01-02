@@ -161,7 +161,7 @@ def test_the_first_run_chain_from_inventory_to_backup(fx, run, monkeypatch, no_n
     assert code == 0, err
     with closing(sqlite3.connect(fx.ctx.cache_db)) as conn:
         count = lambda sql, *args: conn.execute(sql, args).fetchone()[0]  # noqa: E731
-        for profile, doc in queue:  # every verified document's lab rows are in the cache
+        for _profile, doc in queue:  # every verified document's lab rows are in the cache
             assert count("SELECT COUNT(*) FROM lab_results WHERE doc_id = ?", doc) == expected_labs[doc]
         assert count("SELECT COUNT(*) FROM regimen_items WHERE item_id IN (?, ?)", RX_ITEM, SUPPLEMENT_ITEM) == 2
         assert count("SELECT COUNT(*) FROM issues WHERE issue_id = ?", ISSUE) == 1

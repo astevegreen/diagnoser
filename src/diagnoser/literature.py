@@ -417,7 +417,7 @@ def add_papers(root: Path, profile: str, issue_id: str, text: str | None, machin
 
     have = set(owner_papers(root, profile).get(issue_id, []))
     new = [p for p in parse_pmids(text) if p not in have]
-    for ts, pmid in zip(_stamps(root, profile, len(new), EVENT_KINDS), new):
+    for ts, pmid in zip(_stamps(root, profile, len(new), EVENT_KINDS), new, strict=False):
         events.append(root, profile, machine, events.new(GIVEN, ts, issue_id=issue_id, pmid=pmid))
     return len(new)
 

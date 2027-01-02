@@ -10,10 +10,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import brief, evidence, followups, normalize, possibilities, rebuild, rowkey, trends, trust
+from diagnoser import brief, evidence, followups, possibilities, rebuild, rowkey, trends, trust
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 54344
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -368,7 +369,7 @@ def test_brief_auto_read_never_masks_confirmed_abnormal_and_hidden_empties_pendi
 
 
 def test_reject_row_validation_sample_search_hover_setup_and_measurements_followup(fx, monkeypatch):
-    from diagnoser import review, setup_page
+    from diagnoser import review, review_pages, setup_page
     from diagnoser.serve import search
 
     root = fx.data_root
@@ -461,7 +462,7 @@ def test_reject_row_validation_sample_search_hover_setup_and_measurements_follow
     assert 'id="auto-read-sample"' in r_rev.text
     assert "No picture of this row could be made" in r_rev.text and "/crop/" not in r_rev.text  # there is no file behind it
     with monkeypatch.context() as m:
-        m.setattr(review, "row_crop_boxes", lambda _cfg, _did, rows: {(t, i): (0.0, 0.0, 9.0, 9.0) for t, i, _page, _row in rows})
+        m.setattr(review_pages, "row_crop_boxes", lambda _cfg, _did, rows: {(t, i): (0.0, 0.0, 9.0, 9.0) for t, i, _page, _row in rows})
         assert f'src="/review/pa/{auto_id}/crop/lab_results/0.png"' in client.get("/review").text
 
     # 6. Validation guards on /trust/{profile}/confirm-row and /reject-row

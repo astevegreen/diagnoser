@@ -8,12 +8,13 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import fhir, inventory, review
+from diagnoser import fhir, inventory, review, review_save
 from diagnoser.errors import UserError
 from diagnoser.fixtures import DEMO_RECORDINGS, OWNER, stage_review_demo
 from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import build
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8766
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -142,7 +143,7 @@ def test_posting_saves_a_draft_or_verifies_and_moves_on(rfx):
     assert r.headers["location"] == f"/review/pa/{doc}?msg=draft"
     assert "Draft saved" in c.get(r.headers["location"]).text
     r = c.post(f"/review/pa/{doc}", data=form | {"action": "verify"}, headers=POST)
-    assert r.headers["location"] == "/review/next?msg=verified"
+    assert r.headers["location"] == f"/review/next?msg=verified&charts=pa/{doc}"
     assert c.get("/review/next?msg=verified").headers["location"] == f"/review/pb/{_id(rfx, 'spouse')}?msg=verified"
     assert review.verified_path(rfx.data_root, "pa", doc).exists()
 
@@ -345,12 +346,13 @@ def test_no_verified_file_is_left_without_its_event(rfx, monkeypatch):
     def full_disk(*args):
         raise OSError("disk full")
 
-    monkeypatch.setattr(review, "append_event", full_disk)
+    monkeypatch.setattr(review_save, "append_event", full_disk)
     with pytest.raises(OSError):
         review.verify(rfx.data_root, "pa", doc, _form(review.screen(rfx.data_root, "pa", doc)), "desktop")
     assert not review.verified_path(rfx.data_root, "pa", doc).exists() and review.queue(rfx.data_root)[0] == ("pa", doc)
 
 
+@pytest.mark.plants_files
 def test_a_badly_named_staging_file_stays_out_of_the_queue(rfx):
     (rfx.data_root / "staging" / "pa" / "not-a-doc.json").write_text(json.dumps({"record": {}}), encoding="utf-8")
     assert all(d != "not-a-doc" for _, d in review.queue(rfx.data_root))
@@ -623,7 +625,7 @@ def _lock_staging(monkeypatch):
             raise PermissionError(13, "locked", str(path))
         write(path, text)
 
-    monkeypatch.setattr(review, "atomic_write_text", locked)
+    monkeypatch.setattr(review_save, "atomic_write_text", locked)
 
 
 def test_a_verify_that_cannot_mark_the_staging_file_still_counts(rfx, monkeypatch):
@@ -631,7 +633,7 @@ def test_a_verify_that_cannot_mark_the_staging_file_still_counts(rfx, monkeypatc
     form = _form(review.screen(rfx.data_root, "pa", doc))
     _lock_staging(monkeypatch)
     r = _client(rfx).post(f"/review/pa/{doc}", data=form | {"action": "verify"}, headers=POST)
-    assert r.headers["location"] == "/review/next?msg=verified"
+    assert r.headers["location"] == f"/review/next?msg=verified&charts=pa/{doc}"
     assert ("pa", doc) not in review.queue(rfx.data_root) and _verified(rfx, doc)["revision"] == 1
     assert sum(e["kind"] == "document_verified" for e in _events(rfx, "pa")) == 1
 
@@ -659,7 +661,7 @@ def test_a_failed_event_write_puts_the_earlier_revision_back(vfx, monkeypatch):
     def full_disk(*args):
         raise OSError("disk full")
 
-    monkeypatch.setattr(review, "append_event", full_disk)
+    monkeypatch.setattr(review_save, "append_event", full_disk)
     with pytest.raises(OSError):
         review.verify(vfx.data_root, "pa", doc, _form(m, **{"lab-2-value_raw": "83"}), "desktop")
     assert review.verified_path(vfx.data_root, "pa", doc).read_text(encoding="utf-8") == before
@@ -681,7 +683,7 @@ def test_the_page_reopens_from_the_timeline(vfx):
     again = c.post(f"/review/pa/{doc}/reopen", headers=POST)
     assert again.headers["location"] == f"/review/pa/{doc}"
     done = c.post(f"/review/pa/{doc}", data=_form(review.screen(vfx.data_root, "pa", doc)) | {"action": "verify"}, headers=POST)
-    assert done.headers["location"].endswith("msg=revised")
+    assert done.headers["location"].startswith("/review/next?msg=revised")
     bad = c.post(f"/review/pb/{_id(vfx, 'spouse')}/reopen", headers=POST)
     assert bad.headers["location"] == "/trends?profile=pb&msg=noreopen"
 
@@ -709,7 +711,7 @@ def test_a_failed_event_write_leaves_the_document_closed(vfx, monkeypatch):
     def full_disk(*args):
         raise OSError("disk full")
 
-    monkeypatch.setattr(review, "append_event", full_disk)
+    monkeypatch.setattr(review_save, "append_event", full_disk)
     with pytest.raises(OSError):
         review.reopen(vfx.data_root, "pa", doc, "desktop")
     assert review.staging_path(vfx.data_root, "pa", doc).read_text(encoding="utf-8") == before
@@ -930,9 +932,9 @@ def test_the_review_page_says_where_a_printed_date_was_read_from(fx):
     rep = extract.run_extract(fx.cfg, FakeTranscriber({sha256_file(fx.files["letterhead"]): reply}), [_id(fx, "letterhead")])
     assert rep.staged == 1, rep.problems
     page = _client(fx).get(f"/review/pa/{_id(fx, 'letterhead')}").text
-    assert page.count("Read as 2025-03-14 from 03/14/2025, month first.") == 2  # the document date and the first lab row
-    assert "Read as 2025-03-14T08:15 from 3-14-2025 08:15, month first." in page
-    assert "Read as 2025-09-12 from 09/12/2025, month first, as the document's own dates show." in __import__("html").unescape(page)  # a follow-up's due date
+    assert page.count("Read as 14 Mar 2025 from 03/14/2025, month first.") == 2  # the document date and the first lab row
+    assert "Read as 14 Mar 2025 08:15 from 3-14-2025 08:15, month first." in page
+    assert "Read as 12 Sep 2025 from 09/12/2025, month first, as the document's own dates show." in __import__("html").unescape(page)  # a follow-up's due date
 
 
 def test_review_shows_unread_rows_banner_and_adds_lab_result(ofx):
@@ -1021,6 +1023,7 @@ def test_review_wrong_person_banner_and_candidate_date_prompt(ofx):
     assert 'id="whose-paper"' in html and "Whose paper is this?" in html and "It's someone else's" in html
     assert 'id="candidate-dates"' in html
     assert 'value="2025-03-14"' in html and 'value="2025-03-16"' in html
+    assert "> 14 Mar 2025</label>" in html and "> 16 Mar 2025</label>" in html
 
     # Multi-date column table (distinct row dates > 1) hides the single-question prompt.
     st["record"]["lab_results"][0]["collected_at"] = "2025-03-14"
@@ -1279,10 +1282,10 @@ def test_flagged_rows_only_review_with_crops(fx):
     imgs = re.findall(r"<img [^>]*>", r.text)
     sizes = [re.search(r'width="(\d+)" height="(\d+)"', i) for i in imgs]
     assert len(imgs) == 2 and all(sizes), imgs
-    by_src = {re.search(r'src="([^"]+)"', i)[1]: (int(s[1]), int(s[2])) for i, s in zip(imgs, sizes)}
+    by_src = {re.search(r'src="([^"]+)"', i)[1]: (int(s[1]), int(s[2])) for i, s in zip(imgs, sizes, strict=False)}
     for png, url in ((full_png, f"/review/pa/{doc_id}/page/1.png"), (crop_png, f"/review/pa/{doc_id}/crop/lab_results/1.png")):
         pix = pymupdf.Pixmap(png.content)
-        assert all(abs(a - b) <= 2 for a, b in zip(by_src[url], (pix.width, pix.height))), url
+        assert all(abs(a - b) <= 2 for a, b in zip(by_src[url], (pix.width, pix.height), strict=False)), url
 
     # Invalid index returns 404
     assert c.get(f"/review/pa/{doc_id}/crop/lab_results/99.png").status_code == 404

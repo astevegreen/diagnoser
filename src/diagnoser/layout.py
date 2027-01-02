@@ -21,7 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from diagnoser.paths import is_excluded_path, is_within, nfc
+from diagnoser.paths import is_excluded_path, nfc
 
 MANAGED = (
     "private",

@@ -31,6 +31,7 @@ from diagnoser.layout import PROFILE, iter_files
 # Held from reading the medication log to writing what was decided by it, by the page's saves and the phone's import (which runs beside
 # the page). It holds back this process alone; the other computer writes its own files.
 WRITE = threading.RLock()
+_APPEND = threading.Lock()  # one line at a time: a run writes entries while the page saves, into the same file
 
 
 def now() -> str:
@@ -51,7 +52,7 @@ def append(root: Path, profile: str, machine: str, event: dict) -> Path:
     path = root / "events" / profile / day[:7] / f"{machine}-{day}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     data = (json.dumps(event, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
-    with path.open("a+b") as f:
+    with _APPEND, path.open("a+b") as f:
         end = f.seek(0, os.SEEK_END)
         if end:
             f.seek(end - 1)
@@ -206,7 +207,7 @@ def read(root: Path, kinds: tuple[str, ...] | None, profile: str | None = None) 
     return [(who, ev) for _key, who, ev in read_keyed(root, kinds, profile)]
 
 
-def read_counted(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> tuple[list[tuple[str, dict]], int]:
+def read_counted(root: Path, kinds: tuple[str, ...] | None, profile: str | None = None) -> tuple[list[tuple[str, dict]], int]:
     """As `read`, and how many event files (or folders of them) couldn't be opened. Above 0 the events aren't all there, so
     what is made from them must say so, and must not be taken for the whole log. A count only: never which files."""
     kept, skipped = _read(root, kinds, profile)

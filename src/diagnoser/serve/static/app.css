@@ -151,7 +151,7 @@ img { height: auto; }
 .muted { color: var(--ink-2); }
 .doc-id { font-size: var(--text-sm); }
 .hint { display: block; font-size: var(--text-sm); color: var(--ink-2); line-height: 1.45; }
-.scroll { overflow-x: auto; max-width: 100%; }
+.scroll { position: relative; overflow-x: auto; max-width: 100%; }  /* relative: or hidden text for screen readers in a wide table widens the page */
 .nowrap { white-space: nowrap; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .skip-link {
@@ -551,6 +551,8 @@ th:first-child, td:first-child { padding-inline-start: var(--space-2); }
 th:last-child, td:last-child { padding-inline-end: var(--space-2); }
 td, th { overflow-wrap: break-word; }
 td code, li code, p code, .path { overflow-wrap: anywhere; }
+/* A file's name can break anywhere, so its column would shrink to a few letters on a phone; the table scrolls instead. */
+td:has(> .path) { min-inline-size: 11rem; }
 td.num, th.num { text-align: right; }
 
 /* ---- 10. Disclosures: a chevron that turns and content that slides ----------------------- */
@@ -664,6 +666,17 @@ fieldset.flagged legend { color: var(--warn-fg); }
 .row-crop img { display: block; max-inline-size: 100%; block-size: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
 details.unflagged-rows { margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
 details.unflagged-rows > summary { cursor: pointer; font-weight: 600; color: var(--ink-2); }
+/* One result: its name and value, then the rest in smaller words. Pressing it swaps both lines for its boxes. */
+.result-row { margin: 0; }
+summary.result-line { display: block; margin: 0; padding: var(--space-2) var(--space-1); border-block-end: 1px solid var(--line); font-size: var(--text-ui); overflow-wrap: anywhere; }
+summary.result-line::before, summary.result-line::-webkit-details-marker { display: none; }
+summary.result-line:hover { background: var(--surface-2); }
+.result-row[open] > summary { display: none; }
+.result-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); }
+.result-name { flex: 1 1 7rem; }  /* a long value goes under the name, and never squeezes it */
+.result-top > * { min-inline-size: 0; }
+.result-change { margin-inline-start: auto; color: var(--accent); text-decoration: underline; }
+.result-rest { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); font-size: var(--text-sm); }
 .unread-lines { margin: 0 0 var(--space-2); padding: 0; list-style: none; }
 .word-results { margin: 0; padding: 0; list-style: none; }
 .unread-lines li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-1) 0; overflow-wrap: anywhere; }

@@ -272,7 +272,7 @@ def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[d
     for ev in evs:
         ev.setdefault("save_id", save_id)
     batch = [*evs, *after]
-    for ev, ts in zip(batch, _stamps(root, profile, len(batch))):
+    for ev, ts in zip(batch, _stamps(root, profile, len(batch)), strict=False):
         ev["ts"] = ts
         if ev["kind"] in (regimen.CHANGED, regimen.STOPPED):
             ev["local_date"] = local_day(ts)  # so that every computer reads it as saved on the same day (`regimen.no_later`)
@@ -542,7 +542,7 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         side_effect = form.get("side_effect") == "yes"
         if not side_effect and _cancels_plan(log, item_id, day, precision):
             if (day, precision) != (date.today().isoformat(), "day"):  # a date the person typed would be lost, so it isn't saved
-                raise UserError(f"this medicine's first planned day is {log.open[item_id]['start_date']}, so a stop dated before it "
+                raise UserError(f"this medicine's first planned day is {day_words(log.open[item_id]['start_date'])}, so a stop dated before it "
                                 "can't keep its own date: it is saved without one, as a plan stopped before it began. "
                                 "To stop it that way, leave the date as today's and save again")
             day, precision = None, "unknown"  # the day it was saved (`local_date`) says that it came before the first planned day
@@ -909,6 +909,37 @@ def papers_unsure(root: Path, profile: str, cache_db: Path | None) -> str:
         return UNSURE
 
 
+def papers_said(cfg, profile: str, cache_db: Path | None) -> list[str]:
+    """What Medications says when no medicine line waits for an answer: what the papers were compared on, and how many papers
+    that doesn't cover. It lists the folders, so only that page asks for it."""
+    from diagnoser import paper_medicines, papers_left
+
+    root = cfg.data_root
+    some = any((root / "verified" / profile).glob("*.json"))
+    if not some:
+        out = ["None of your papers has been read and checked yet, so nothing could be compared with your list."]
+    elif unsure := papers_unsure(root, profile, cache_db):
+        out = ["Your papers couldn't all be compared with your list yet. "
+               + ("Press Update database on Setup first." if unsure == UNSURE else f"{unsure[0].upper()}{unsure[1:]}.")]
+    elif not paper_medicines.compared(cache_db, profile):
+        out = ["The papers read and checked so far name no medicine, so nothing could be compared with your list."]
+    else:
+        out = ["Nothing is waiting: every medicine line in the papers read and checked so far is the same as your list, or answered."]
+    left = papers_left.waiting(cfg, profile)
+    if not left["known"]:
+        return [*out, "Whether other papers still wait to be read isn't known here."]
+    def rest(n: int) -> str:
+        return f", so this doesn't cover {'it' if n == 1 else 'them'}." if some else "."
+
+    if n := left["unread"] + left["unchecked"]:
+        out.append(f"{n} {'other ' if some else ''}paper{' still waits' if n == 1 else 's still wait'} to be read and checked{rest(n)}")
+    if n := left["unsorted"] + left["new_files"]:
+        out.append(f"{n} file{'' if n == 1 else 's'} in your folders {'is' if n == 1 else 'are'} new, changed or waiting for an answer from you{rest(n)}")
+    if left["unreachable"]:
+        out.append("A papers folder, or part of it, couldn't be opened, so more papers may be waiting.")
+    return out
+
+
 def page_model(root: Path, profile: str, today: str | None = None, cache_db: Path | None = None) -> dict:
     from diagnoser import paper_medicines, reconcile
     from diagnoser.rxnorm import fold
@@ -986,6 +1017,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         # a question about a paper's medicine line is asked on that paper's page, but for the naming of units that only this page has
         "reconcile": [_row(r, items, log, today) for r in open_rows
                       if r["kind"] not in reconcile.MENTION_KINDS or r.get("units_iu")],
+        "compared": paper_medicines.compared(cache_db, profile),
         "papers": [p for p in named if p.to_answer], "papers_settled": [p for p in named if not p.waiting],
         "papers_not_started": [p for p in named if p.waiting and not p.to_answer],
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),

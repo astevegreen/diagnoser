@@ -8,10 +8,11 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import layout, phone, scrub, setup_page
+from diagnoser import layout, phone, scrub, setup_add_person, setup_page
 from diagnoser.errors import UserError
 from diagnoser.fixtures import SPOUSE_EMAIL
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from test_phone import _drop, _phone_events
 
 PORT = 54361
@@ -126,7 +127,7 @@ def test_a_crlf_file_with_no_can_log_for_gets_one(fx):
 def test_a_failed_privacy_list_says_the_person_was_added(fx, monkeypatch):
     def boom(*_a, **_k):
         raise OSError("disk")
-    monkeypatch.setattr(setup_page, "save_identities", boom)
+    monkeypatch.setattr(setup_add_person, "save_identities", boom)
     client = _client(fx)
     r = client.post("/setup/profiles/add", headers=POST, data={"display_name": "Third Person"})
     assert r.status_code == 422 and "don't add them again" in unescape(r.text)

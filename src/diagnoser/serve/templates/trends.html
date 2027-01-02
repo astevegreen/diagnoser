@@ -29,8 +29,8 @@
 {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
 
-{% if not cache %}
-<section><p class="banner warn">There is no records database yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page.</p></section>
+{% if not cache or (not profile and nav.people in ("nobody", "unread")) %}
+<section>{% include "_no_database.html" %}</section>
 {% if vitals %}{% include "_vitals.html" %}{% endif %}
 {% else %}
 
@@ -62,13 +62,14 @@
   {% else %}
   <p class="muted">Each chart opens on its own page: the values in the standard unit, and the range printed with each result as dashed lines. A copy of one result in several documents is one point.</p>
   {% endif %}
+  {% if tests | selectattr("latest_mark", "equalto", "Imported") | list %}<p class="muted">"Imported" means that the value came in a portal's file or a spreadsheet, and nobody has checked it line by line.</p>{% endif %}
   <div class="scroll">
   <table>
     <tr><th>Test</th><th>Unit</th><th>Results</th><th>From</th><th>To</th><th>Latest</th></tr>
     {% for t in tests %}
     <tr>
-      <td><a href="/trends/{{ profile }}/{{ t.loinc }}.html?view={{ view }}" target="_blank" rel="noopener">{{ t.name }}</a> <span class="muted">{{ t.loinc }}</span></td>
-      <td>{{ t.unit }}</td><td>{{ t.points }}</td><td>{{ t.first }}</td><td>{{ t.last }}</td><td>{{ t.latest }}{{ unchecked(t.latest_mark) }}</td>
+      <td><a href="/trends/{{ profile }}/{{ address_code("lab", t.loinc) }}.html?view={{ view }}" target="_blank" rel="noopener">{{ t.name }}</a> <span class="muted">{{ t.loinc }}</span></td>
+      <td>{{ t.unit }}</td><td>{{ t.points }}</td><td>{{ t.first | day_words }}</td><td>{{ t.last | day_words }}</td><td>{{ t.latest }}{{ how_checked(t.latest_mark) }}</td>
     </tr>
     {% endfor %}
   </table>
@@ -91,9 +92,9 @@
     <tr><th>Measure</th><th>Site</th><th>Method</th><th>Readings</th><th>From</th><th>To</th><th>Latest</th></tr>
     {% for c in scans.charts %}{% for method, points in c.series %}
     <tr>
-      <td><a href="/trends/{{ profile }}/scan/{{ c.key }}.html" target="_blank" rel="noopener">{{ c.metric.label }}</a></td>
+      <td><a href="/trends/{{ profile }}/scan/{{ address_code("scan", c.key) }}.html" target="_blank" rel="noopener">{{ c.metric.label }}</a></td>
       <td>{{ c.site or "not printed" }}</td><td>{{ method or "not printed" }}</td><td>{{ points | length }}</td>
-      <td class="nowrap">{{ points[0].day }}</td><td class="nowrap">{{ points[-1].day }}</td><td class="nowrap">{{ scan_value(points[-1], c.metric) }}{{ unchecked(points[-1].mark) }}</td>
+      <td class="nowrap">{{ points[0].day | day_words }}</td><td class="nowrap">{{ points[-1].day | day_words }}</td><td class="nowrap">{{ scan_value(points[-1], c.metric) }}{{ how_checked(points[-1].mark) }}</td>
     </tr>
     {% endfor %}{% endfor %}
   </table>
@@ -108,7 +109,7 @@
       <tr><th>Printed name</th><th>Site</th><th>Value</th><th>Document</th><th>Why</th></tr>
       {% for r in scans.left_out %}
       <tr>
-        <td>{{ r.name }}</td><td>{{ r.site or "" }}</td><td>{{ r.value_raw or "" }} {{ r.unit_raw or "" }}{{ unchecked(r.mark) }}</td>
+        <td>{{ r.name }}</td><td>{{ r.site or "" }}</td><td>{{ r.value_raw or "" }} {{ r.unit_raw or "" }}{{ how_checked(r.mark) }}</td>
         <td>{{ doc_ref(r.doc_id, r.doc_type, r.doc_date, "/review/" ~ profile ~ "/" ~ r.doc_id ~ "/rows") }}</td><td>{{ r.why }}</td>
       </tr>
       {% endfor %}
@@ -133,7 +134,7 @@
       <tr>
         <td><a href="/trends/{{ profile }}/test/{{ c.key }}.html" target="_blank" rel="noopener">{{ c.name }}</a></td>
         <td>{{ c.site or "" }}</td><td>{{ c.section or "" }}</td><td>{{ method or "not printed" }}</td><td>{{ points | length }}</td>
-        <td class="nowrap">{{ points[0].day }}</td><td class="nowrap">{{ points[-1].day }}</td><td class="nowrap">{{ points[-1].printed }}{{ unchecked(points[-1].mark) }}</td>
+        <td class="nowrap">{{ points[0].day | day_words }}</td><td class="nowrap">{{ points[-1].day | day_words }}</td><td class="nowrap">{{ points[-1].printed }}{{ how_checked(points[-1].mark) }}</td>
       </tr>
       {% endfor %}{% endfor %}
     </table>
@@ -149,7 +150,7 @@
       <tr><th>Printed name</th><th>Site</th><th>Measured under</th><th>Value</th><th>Document</th><th>Why</th></tr>
       {% for r in numbers.left_out %}
       <tr>
-        <td>{{ r.name }}</td><td>{{ r.site or "" }}</td><td>{{ r.section or "" }}</td><td>{{ r.printed }}{{ unchecked(r.mark) }}</td>
+        <td>{{ r.name }}</td><td>{{ r.site or "" }}</td><td>{{ r.section or "" }}</td><td>{{ r.printed }}{{ how_checked(r.mark) }}</td>
         <td>{{ doc_ref(r.doc_id, r.doc_type, r.doc_date, "/review/" ~ profile ~ "/" ~ r.doc_id ~ "/rows") }}</td><td>{{ r.why }}</td>
       </tr>
       {% endfor %}
@@ -172,7 +173,7 @@
     <tr>
       <td><a href="/trends/{{ profile }}/score/{{ c.key }}.html" target="_blank" rel="noopener">{{ c.instrument }}</a></td>
       <td>{{ c.subscale or "" }}</td><td>{{ c.scale }}</td><td>{{ c.points | length }}</td>
-      <td class="nowrap">{{ c.points[0].day }}</td><td class="nowrap">{{ c.points[-1].day }}</td><td class="nowrap">{{ c.points[-1].printed }}</td><td>{{ c.severity or "" }}</td>
+      <td class="nowrap">{{ c.points[0].day | day_words }}</td><td class="nowrap">{{ c.points[-1].day | day_words }}</td><td class="nowrap">{{ c.points[-1].printed }}</td><td>{{ c.severity or "" }}</td>
     </tr>
     {% endfor %}
   </table>
@@ -207,7 +208,7 @@
     <tr><th>Collected</th><th>Culture</th><th>Result</th><th>Antibiotics tested</th><th>Document</th></tr>
     {% for c in cultures %}
     <tr>
-      <td class="nowrap">{% if c.collected_at %}{{ c.collected_at }}{% else %}<span class="muted">not printed</span>{% endif %}</td>
+      <td class="nowrap">{% if c.collected_at %}{{ c.collected_at | day_words }}{% else %}<span class="muted">not printed</span>{% endif %}</td>
       <td>{{ c.test or "" }}{% if c.specimen %} <span class="muted">{{ c.specimen }}</span>{% endif %}</td>
       <td>{% if c.organism %}<strong>{{ c.organism }}</strong>{% if c.isolate %} (isolate {{ c.isolate }}){% endif %}{% endif %}{% if c.growth %} {{ c.growth }}{% endif %}{% if c.result %} {{ c.result }}{% endif %}</td>
       <td>{% if c.antibiotics %}<details class="sub"{% if cultures | length <= 6 %} open{% endif %}><summary>{{ c.antibiotics | length }} against {{ c.organism }}</summary>
@@ -227,13 +228,13 @@
 {% if microbiome and microbiome.reports %}
 <section id="microbiome">
   <h2>Gut microbiome</h2>
-  <p class="muted">A report can hold hundreds of values, so they have <a href="/trends/microbiome?profile={{ profile }}">a page of their own</a>, with a chart for each value that one lab has measured more than once.</p>
+  <p class="muted">A report can hold hundreds of values, so they have <a href="/trends/reports?profile={{ profile }}">a page of their own</a>, with a chart for each value that one lab has measured more than once.</p>
   <div class="scroll">
   <table>
     <tr><th>Report</th><th>Lab</th><th>Method</th><th>Values</th></tr>
     {% for r in microbiome.reports %}
     <tr>
-      <td>{{ doc_ref(r.doc_id, r.doc_type, r.doc_date, "/trends/microbiome?profile=" ~ profile ~ "#report-" ~ r.doc_id) }}</td>
+      <td>{{ doc_ref(r.doc_id, r.doc_type, r.doc_date, "/trends/reports?profile=" ~ profile ~ "#report-" ~ r.doc_id) }}</td>
       <td>{{ r.lab or "not printed" }}</td><td>{{ r.methods | join(", ") or "not printed" }}</td><td>{{ r.total }}</td>
     </tr>
     {% endfor %}
@@ -249,14 +250,14 @@
   {% for f in follow_ups %}
   {% set suggested = (f.suggested or []) | map(attribute="doc_id") | list %}
   <form method="post" action="/trends/{{ profile }}/follow-up{% if view == "set" %}?view=set{% endif %}" class="fuclose" id="fu-{{ f.doc_id }}-{{ f.row }}">
-    <p>{% if f.due == "overdue" %}<strong>Overdue</strong> · {% elif f.due == "due_soon" %}<strong>Due soon</strong> · {% endif %}{{ f.text }} <span class="muted">{% if f.due_by %}by {{ f.due_by }} · {% endif %}from {{ doc_ref(f.doc_id, f.doc_type, f.doc_date) }}</span></p>
+    <p>{% if f.due == "overdue" %}<strong>Overdue</strong> · {% elif f.due == "due_soon" %}<strong>Due soon</strong> · {% endif %}{{ f.text }} <span class="muted">{% if f.due_by %}by {{ f.due_by | day_words }} · {% endif %}from {{ doc_ref(f.doc_id, f.doc_type, f.doc_date) }}</span></p>
     {% if f.suggested %}<p class="muted">{% if f.suggested[0].score %}Suggested:{% else %}Couldn't be checked:{% endif %}{% for s in f.suggested %} {{ doc_ref(s.doc_id, s.doc_type, s.doc_date) }} ({{ s.holds }}){% if not loop.last %};{% endif %}{% endfor %}</p>{% endif %}
     <input type="hidden" name="doc_id" value="{{ f.doc_id }}">
     <input type="hidden" name="row" value="{{ f.row }}">
     {% if f.row_key %}<input type="hidden" name="row_key" value="{{ f.row_key }}">{% endif %}
     <label>Answered by <select name="closed_by_doc">
       <option value="">no document</option>
-      {% for s in f.suggested or [] %}<option value="{{ s.doc_id }}"{% if loop.first and s.score %} selected{% endif %}>{{ s.doc_date }} · {{ (s.doc_type or "document") | replace("_", " ") }} · {{ s.doc_id }} · {{ "suggested" if s.score else "couldn't be checked" }}</option>{% endfor %}
+      {% for s in f.suggested or [] %}<option value="{{ s.doc_id }}"{% if loop.first and s.score %} selected{% endif %}>{{ s.doc_date | day_words }} · {{ (s.doc_type or "document") | replace("_", " ") }} · {{ s.doc_id }} · {{ "suggested" if s.score else "couldn't be checked" }}</option>{% endfor %}
     </select> <input name="closed_by_doc_other" list="later-docs" placeholder="or doc_id" size="16"></label>
     <label>Reason <input name="reason" maxlength="200" size="30"></label>
     <button type="submit" name="status" value="closed">Done</button>
@@ -278,7 +279,7 @@
     <tr><th>Date</th><th>Document</th><th>Type</th><th>Source</th><th>Status</th><th>Results</th><th>Follow-ups</th><th></th></tr>
     {% for d in timeline %}
     <tr>
-      <td>{{ d.doc_date }}</td><td>{{ doc_ref(d.doc_id, d.doc_type, d.doc_date) }}</td><td>{{ (d.doc_type or "") | replace("_", " ") }}</td>
+      <td>{{ d.doc_date | day_words }}</td><td>{{ doc_ref(d.doc_id, d.doc_type, d.doc_date) }}</td><td>{{ (d.doc_type or "") | replace("_", " ") }}</td>
       <td>{{ (d.source_kind or "") | replace("_", " ") }}</td><td>{{ d.status }}</td>
       <td>{{ d.labs }}{% if d.dups %} <span class="muted">(+{{ d.dups }} already counted)</span>{% endif %}{% if d.measured %} <span class="muted">+ {{ d.measured }} measured</span>{% endif %}{% if d.vaccinations %} <span class="muted">+ {{ d.vaccinations }} vaccination{{ "" if d.vaccinations == 1 else "s" }}</span>{% endif %}{% if d.procedures %} <span class="muted">+ {{ d.procedures }} procedure{{ "" if d.procedures == 1 else "s" }}</span>{% endif %}{% if d.not_done %} <span class="muted">+ {{ d.not_done }} planned or not done</span>{% endif %}{% if d.relatives %} <span class="muted">+ {{ d.relatives }} family history</span>{% endif %}{% if d.scores %} <span class="muted">+ {{ d.scores }} score{{ "" if d.scores == 1 else "s" }}</span>{% endif %}{% if d.cultures %} <span class="muted">+ {{ d.cultures }} culture result{{ "" if d.cultures == 1 else "s" }}</span>{% endif %}{% if d.antibiotics %} <span class="muted">+ {{ d.antibiotics }} antibiotic{{ "" if d.antibiotics == 1 else "s" }} tested</span>{% endif %}{% if d.symptoms %} <span class="muted">+ {{ d.symptoms }} symptom{{ "" if d.symptoms == 1 else "s" }}</span>{% endif %}{% if d.ideas %} <span class="muted">+ {{ d.ideas }} idea{{ "" if d.ideas == 1 else "s" }}, not facts</span>{% endif %}</td><td>{{ d.follow_ups or "" }}</td>
       <td>{% if d.status == "verified" %}<form method="post" class="inline" action="/review/{{ profile }}/{{ d.doc_id }}/reopen"><button type="submit" class="secondary">Correct</button></form> <a href="/review/{{ profile }}/{{ d.doc_id }}/rows">Rows</a> <a href="/review/{{ profile }}/{{ d.doc_id }}/ai-view">See what AI sees</a>{% if d.local_note %} <a href="/review/{{ profile }}/{{ d.doc_id }}/results">Read results from this</a>{% endif %}{% if d.source_kind != "fhir" %} <a href="/review/{{ profile }}/{{ d.doc_id }}/not-mine">Not mine?</a>{% endif %}{% endif %}</td>
@@ -292,7 +293,7 @@
 </section>
 {% if timeline %}
 <datalist id="later-docs">
-  {% for d in timeline %}<option value="{{ d.doc_id }}">{{ d.doc_date }} · {{ (d.doc_type or "document") | replace("_", " ") }}</option>{% endfor %}
+  {% for d in timeline %}<option value="{{ d.doc_id }}">{{ d.doc_date | day_words }} · {{ (d.doc_type or "document") | replace("_", " ") }}</option>{% endfor %}
 </datalist>
 {% endif %}
 {% endif %}

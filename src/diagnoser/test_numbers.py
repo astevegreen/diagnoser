@@ -27,7 +27,7 @@ from diagnoser.body_scans import NO_METHOD, _unit
 from diagnoser.measured_chart import Line, Point, draw
 from diagnoser.measurements import BALANCE, BLADDER, EEG, GUT, LESS_COMMON, SKIN, TESTS, is_control, measured_under, title
 from diagnoser.microbiome import _DAY, _decimal_marks, _method_key, _printed, _two_ways
-from diagnoser.trust import mark
+from diagnoser.trust import mark, surer
 
 # Printed names of one measure, as `_words` folds them. Only names that can't mean anything else in their kind of test.
 _SAME = {
@@ -208,7 +208,7 @@ def _series(rows: list) -> list[tuple[str | None, list[Point]]]:
             same[at] = Point(r["day"], r["value_num"], r["comparator"], _printed(r), r["name"], r["method"], r["ref_low"], r["ref_high"],
                              r["doc_id"], r["source_kind"], mark=mark(r["trust"]))
             continue
-        same[at].mark = same[at].mark and mark(r["trust"])
+        same[at].mark = surer(same[at].mark, mark(r["trust"]))
         if r["doc_id"] != same[at].doc_id and r["doc_id"] not in same[at].also_in:
             same[at].also_in.append(r["doc_id"])
     return [(methods[how], list(points[how].values())) for how in sorted(points, key=lambda h: (not h, h))]

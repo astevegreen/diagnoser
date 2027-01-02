@@ -14,9 +14,10 @@ import pytest
 from conftest import pressed
 from fastapi.testclient import TestClient
 
-from diagnoser import backup, cli, extract, fixtures, inventory, keystore, setup_page, sources
+from diagnoser import backup, cli, extract, inventory, keystore, setup_page, sources
 from diagnoser.fixtures import demo_fixtures
-from diagnoser.serve.app import CSP, SCRIPT_CSP, ServeState, _enhance_integrity, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import _enhance_integrity, CSP, SCRIPT_CSP, ServeState
 from diagnoser.serve.tasks import TASK_ID_RE, TaskCancelled
 
 PORT = 54351
@@ -234,10 +235,10 @@ def test_cancel_inventory_task_leaves_inventory_json_untouched(fx, fake_keyring,
 def test_cancel_extract_preserves_already_staged_files_and_marks_cancelled(fx, fake_keyring):
     cfg = _add_ready_notes_and_csv(fx, notes=4)
     ev = threading.Event()
-    seen_progress: list[tuple[int, int]] = []
+    seen_progress: list[tuple[int, int, int]] = []
 
-    def on_prog(done: int, total: int):
-        seen_progress.append((done, total))
+    def on_prog(done: int, total: int, read: int):
+        seen_progress.append((done, total, read))
         if done >= 2:
             ev.set()
 
@@ -251,7 +252,7 @@ def test_cancel_extract_preserves_already_staged_files_and_marks_cancelled(fx, f
     )
     assert rep.cancelled is True
     assert rep.staged == 2
-    assert seen_progress == [(0, 5), (1, 5), (2, 5)]  # four notes and the fixtures' Word file
+    assert seen_progress == [(0, 5, 0), (1, 5, 1), (2, 5, 2)]  # four notes and the fixtures' Word file
     staged_files = list((fx.data_root / "staging" / "pa").glob("*.json"))
     assert len(staged_files) == 2
 
@@ -443,11 +444,11 @@ def test_task_and_backup_routes_enforce_host_origin_auth_and_redaction(fx, tmp_p
         assert unauth.post(path, headers={"Origin": "http://evil.example"}).status_code == 403
         assert unauth.post(path, headers={"Host": "evil.example", "Origin": ORIGIN}).status_code == 421
 
-    # backup_dest is redacted in errors on /setup/run/backup and /setup/tasks/backup
+    # backup_dest is redacted in errors on /setup/run/backup and /setup/tasks/backup; what was typed stays only in its own box
     secret_dest = str(tmp_path / "missing_secret_drive_folder")
     r_sync_err = unauth.post("/setup/run/backup", data={"backup_dest": secret_dest}, headers=POST)
     assert r_sync_err.status_code == 422
-    assert secret_dest not in r_sync_err.text
+    assert secret_dest not in re.sub(r'<input[^>]*id="backup-dest"[^>]*>', "", r_sync_err.text)
 
     r_async_err = unauth.post("/setup/tasks/backup", data={"backup_dest": secret_dest}, headers=JSON_POST)
     assert r_async_err.status_code == 422

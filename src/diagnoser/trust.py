@@ -36,12 +36,13 @@ NEEDS_REVIEW = "needs_review"
 
 TIERS = (CONFIRMED, IMPORTED, AUTO_READ, NOT_CHECKED, NEEDS_REVIEW)
 LOADED_TIERS = (CONFIRMED, IMPORTED, AUTO_READ, NOT_CHECKED)
-MARKS = {AUTO_READ: "Auto-read", NOT_CHECKED: "Not checked"}  # loaded, though nobody vouched for the value: what each page prints beside it
-UNCHECKED = tuple(MARKS)  # never offered as the answer to a follow-up, and the brief prints an abnormal one only once a person confirms it
+# What each page prints beside a loaded value that no person checked line by line (ARCHITECTURE 3.1).
+MARKS = {IMPORTED: "Imported", AUTO_READ: "Auto-read", NOT_CHECKED: "Not checked"}
+UNCHECKED = (AUTO_READ, NOT_CHECKED)  # never offered as the answer to a follow-up, and the brief prints an abnormal one only once a person confirms it
 AUTO_READ_TABLES = frozenset({"lab_results", "measurements"})
 LAB_TYPES = ("lab_report", "lab_panel")  # digital lab PDFs only: a clinic letter quoting results isn't one
 # The marks on medicines (medicine_lines.py) hold no lab row, only a whole report with a printed medicine or allergy nobody read.
-CHECKS_VERSION = "checks-v3"  # raise it when a change alters which rows the checks hold: a reader is tested again (v2: date_order.py; v3: left_out.py)
+CHECKS_VERSION = "checks-v4"  # raise it when a change alters which rows the checks hold: a reader is tested again (v2: date_order.py; v3: left_out.py; v4: a unit left out)
 
 ROW_CONFIRMED = "row_confirmed"
 ROW_REJECTED = "row_rejected"
@@ -72,8 +73,16 @@ def _pos_int(v: object) -> bool:
 
 
 def mark(tier: str | None) -> str:
-    """What a page prints beside a value of this tier: "" when a person or a structured import stands behind it."""
+    """What a page prints beside a value of this tier: "" when a person checked it. Whether a value may be used is
+    `UNCHECKED`'s to say, never the mark's: an imported one has a mark, and is used."""
     return MARKS.get(tier or "", "")
+
+
+def surer(one: str, other: str) -> str:
+    """The mark of a value that two copies give: that of the copy with less doubt about it."""
+    if not one or not other:
+        return ""
+    return MARKS[IMPORTED] if MARKS[IMPORTED] in (one, other) else other
 
 
 def _nonneg_int(v: object) -> bool:

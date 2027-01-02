@@ -18,7 +18,7 @@
   <progress id="task-progress-bar" class="task-progress-bar" value="{{ task.done }}" max="{{ task.total if task.total > 0 else 1 }}">{{ task.progress_text }}</progress>
   <div id="task-result-region">
     {% if task.status == "completed" %}
-    <p class="banner ok" role="status">{{ (task.message or "Done.") | linked }}</p>
+    <p class="banner {{ task.level }}" role="status">{{ (task.message or "Done.") | linked }}</p>
     {% elif task.status == "cancelled" %}
     <p class="banner warn" role="status">{{ (task.message or "Cancelled.") | linked }}</p>
     {% elif task.status == "failed" %}

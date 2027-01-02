@@ -353,14 +353,14 @@ class Typed:
             early[k] = max(early[k], early[k - 1])
         for k in reversed(range(len(spans) - 1)):
             late[k] = min(late[k], late[k + 1])
-        assert all(a <= b for a, b in zip(early, late)), (self.course, "the entries don't fit together")
+        assert all(a <= b for a, b in zip(early, late, strict=False)), (self.course, "the entries don't fit together")
         ways = [early, late]
         for cut in range(len(spans)):
             ways.append([late[k] if k <= cut else max(early[k], late[cut]) for k in range(len(spans))])
             ways.append([early[k] if k <= cut else late[k] for k in range(len(spans))])
         for _ in range(10):
             days = []
-            for a, b in zip(early, late):
+            for a, b in zip(early, late, strict=False):
                 a = max(a, days[-1]) if days else a
                 days.append(a + timedelta(days=self.rnd.randrange((b - a).days + 1)))
             ways.append(days)
@@ -368,7 +368,7 @@ class Typed:
 
     def stretches(self, entries, days, kept):
         out = []
-        for k, ((n, (_text, dose)), a, b) in enumerate(zip(entries, days, [*days[1:], FAR])):
+        for k, ((n, (_text, dose)), a, b) in enumerate(zip(entries, days, [*days[1:], FAR], strict=False)):
             planned = [(p, q + ONE) for p, q in self.plans[n]] or [(LONG_AGO, FAR)]
             for p, q in planned if dose and k >= kept else ():
                 a_, b_ = max(a, p), min(b, q)

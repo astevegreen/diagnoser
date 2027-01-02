@@ -186,7 +186,8 @@ def test_the_wording_fits_the_run_it_is_printed_in():
 def _setup_client(fx, port=54396):
     from fastapi.testclient import TestClient
 
-    from diagnoser.serve.app import ServeState, create_app
+    from diagnoser.serve.app import create_app
+    from diagnoser.serve.page_base import ServeState
 
     origin = f"http://127.0.0.1:{port}"
     state = ServeState(ctx=fx.ctx, port=port, mode="real")

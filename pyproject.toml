@@ -32,6 +32,7 @@ dev = [
     "pytest>=8",
     "httpx>=0.27",
     "pytest-xdist>=3.6",
+    "ruff>=0.17",
 ]
 playtest = [
     "playwright>=1.55",
@@ -53,6 +54,7 @@ addopts = "-q"
 tmp_path_retention_policy = "failed"
 markers = [
     "asks_author: keep the rule that a file without an author is never sent, which tests/conftest.py otherwise answers for each file",
+    "plants_files: leaves a file in the data folder that layout.py doesn't know, or a folder it can't open, on purpose; any other test that does fails",
     "real_disk_flush: keep the disk flushes that tests/conftest.py otherwise turns off",
     "slow: runs a real program (Edge, RapidOCR, a Python process) for seconds; under -n these run last",
 ]
@@ -60,3 +62,46 @@ filterwarnings = [
     # Starlette's TestClient still works with httpx; the notice is upstream's.
     "ignore:Using `httpx` with `starlette.testclient` is deprecated",
 ]
+
+# The lint: undefined names, unused imports and likely bugs. `tests/test_lint.py` runs it with the suite and CI's `part`
+# job runs it too. No formatter and no type checker.
+[tool.ruff]
+# The code is written wide. This stops a line nobody can read without re-wrapping the ones there are.
+line-length = 240
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "RUF100"]  # RUF100: a `noqa` that silences nothing
+
+[tool.ruff.lint.per-file-ignores]
+# These imports have to come after the patch above them (see `_append_known`).
+"tests/conftest.py" = ["E402"]
+# Fixtures imported from another test file: a test's parameter of the same name looks like a second definition.
+"tests/test_auto_read_waits.py" = ["F811"]
+"tests/test_extract_dry_run.py" = ["F811"]
+"tests/test_extract_probe.py" = ["F811"]
+"tests/test_keep_here.py" = ["F811"]
+"tests/test_new_copy_warning.py" = ["F811"]
+"tests/test_range_condition_states.py" = ["F811"]
+"tests/test_scan.py" = ["F811"]
+"tests/test_sent_papers.py" = ["F811"]
+"tests/test_skin_tests.py" = ["F811"]
+# Lines past 240 from before the lint, 30 in all. Take a file off this list when you shorten its lines.
+"playtest/run.py" = ["E501"]
+"src/diagnoser/cli.py" = ["E501"]
+"src/diagnoser/evidence.py" = ["E501"]
+"src/diagnoser/fhir.py" = ["E501"]
+"src/diagnoser/issue_timeline.py" = ["E501"]
+"src/diagnoser/medicine_lines.py" = ["E501"]
+"src/diagnoser/safety_drafts.py" = ["E501"]
+"src/diagnoser/serve/inventory_page.py" = ["E501"]
+"src/diagnoser/serve/messages.py" = ["E501"]
+"src/diagnoser/serve/nav.py" = ["E501"]
+"src/diagnoser/serve/trends_page.py" = ["E501"]
+"tests/test_brief_every_medicine.py" = ["E501"]
+"tests/test_family_history.py" = ["E501"]
+"tests/test_gates.py" = ["E501"]
+"tests/test_less_common_tests.py" = ["E501"]
+"tests/test_medicine_lines_random.py" = ["E501"]
+"tests/test_review.py" = ["E501"]
+"tests/test_search.py" = ["E501"]
+"tests/test_test_numbers.py" = ["E501"]

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from fastapi import APIRouter, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
 
-from diagnoser import dates, diaries, events, issues, medications
+from diagnoser import address, dates, diaries, events, issues, medications
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE
 
@@ -26,7 +26,12 @@ def _summary(book: diaries.Book, diary: diaries.Diary, days: int) -> diaries.Sum
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _EVENT_ID_RE, MESSAGES, _auto_rebuild, _load, _profiles, _render, _resolve_profile, _set_profile_cookie, _text_size, _theme, build_nav_context
+    from diagnoser.serve.messages import MESSAGES
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import (
+        _auto_rebuild, _EVENT_ID_RE, _load, _profiles, _render, _resolve_profile, _set_profile_cookie, _text_size,
+        _theme,
+    )
     from diagnoser.serve.timelines import _chart
 
     r = APIRouter()
@@ -73,12 +78,12 @@ def router(state) -> APIRouter:
         if cfg is None or not cfg.data_root:
             return RedirectResponse("/", status_code=303)
         undoes = msg in ("diary_saved", "diary_removed") and _EVENT_ID_RE.fullmatch(undo or "")
-        return _page(request, cfg, profile, diaries.by_key(diary) or diaries.DIARIES[0], correcting=correct, settling=held, message=MESSAGES.get(msg) if msg.startswith("diary_") else None,
+        return _page(request, cfg, profile, address.find("diary", diary, diaries.DIARIES) or diaries.DIARIES[0], correcting=correct, settling=held, message=MESSAGES.get(msg) if msg.startswith("diary_") else None,
                      undo=undo if undoes else "", undo_restores=msg == "diary_removed")
 
     @r.post("/diaries/{profile}/{key}")
     async def diary_save(request: Request, profile: str, key: str):
-        cfg, diary = _load(state), diaries.by_key(key)
+        cfg, diary = _load(state), address.find("diary", key, diaries.DIARIES)
         if cfg is None or not cfg.data_root or diary is None or profile not in [t for t, _ in _profiles(cfg.data_root)]:
             return RedirectResponse("/diaries", status_code=303)
         raw = await request.form()
@@ -98,14 +103,14 @@ def router(state) -> APIRouter:
                          copies=getattr(exc, "copies", 0), asked=target if action == "restore" else "")
         _auto_rebuild(state, cfg)
         undo = f"&undo={entry_id}" if msg in ("diary_saved", "diary_removed") else ""
-        return RedirectResponse(f"/diaries?profile={profile}&diary={diary.key}&msg={msg}{undo}", status_code=303)
+        return RedirectResponse(f"/diaries?profile={profile}&diary={address.code('diary', diary.key)}&msg={msg}{undo}", status_code=303)
 
     # Under /trends/, the one path whose responses may carry a chart's own policy (app.py's `protect`).
     @r.get("/trends/{profile}/diary/{key}.html")
     def diary_chart_page(request: Request, profile: str, key: str, days: str = ""):
         from diagnoser import diary_chart
 
-        cfg, diary = _load(state), diaries.by_key(key)
+        cfg, diary = _load(state), address.find("diary", key, diaries.DIARIES)
         if cfg is None or not cfg.data_root or diary is None or not re.fullmatch(PROFILE, profile) or profile not in [t for t, _ in _profiles(cfg.data_root)]:
             return PlainTextResponse("Not found.", status_code=404)
         made = _summary(diaries.load(cfg.data_root, profile), diary, _period(days))

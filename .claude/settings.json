@@ -15,7 +15,6 @@
     "ask": [
       "Edit(/.claude/settings.json)",
       "Edit(/.claude/settings.local.json)",
-      "Edit(/tools/hooks/hookspath-ask.mjs)",
       "Edit(/src/diagnoser/guard/**)",
       "Bash(git push *--no-verify*)",
       "PowerShell(git push *--no-verify*)"
@@ -61,52 +60,6 @@
       "PowerShell(git remote rename *)",
       "PowerShell(gh repo edit *)",
       "PowerShell(gh repo delete *)"
-    ]
-  },
-  "hooks": {
-    "SessionStart": [
-      {
-        "matcher": "startup|clear",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PROJECT_DIR}/tools/hooks/handoff-nudge.mjs"
-            ],
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "PreToolUse": [
-      {
-        "matcher": "Bash|PowerShell",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PROJECT_DIR}/tools/hooks/hookspath-ask.mjs"
-            ],
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PROJECT_DIR}/tools/hooks/handoff-nudge.mjs"
-            ],
-            "timeout": 15
-          }
-        ]
-      }
     ]
   }
 }

@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser.config import ConfigError, Context
 from diagnoser.guard import hook
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 BAD_CONFIGS = {
     "utf-16": '[machine]\nid = "desktop"\n'.encode("utf-16"),

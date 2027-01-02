@@ -20,6 +20,13 @@ GROUPS = [
 
 
 @pytest.fixture(autouse=True)
+def privacy_list(tmp_path):
+    """A lookup sends nothing without a usable privacy list (`scrub.sendable`)."""
+    (tmp_path / "private").mkdir(exist_ok=True)
+    (tmp_path / "private" / "identities.json").write_text('{"profiles": {}}', encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
 def no_network(monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("tried to open a network connection")
@@ -83,7 +90,7 @@ def test_a_synonym_two_groups_share_is_not_guessed():
 ])
 def test_a_failure_or_another_shape_is_not_cached(tmp_path, reply):
     client, _ = _client(reply)
-    assert dsld.refresh(tmp_path, client, ["examplium"], pause=0) == {"fetched": 0, "missing": 0, "failed": 1, "left": 0}
+    assert dsld.refresh(tmp_path, client, ["examplium"], pause=0) == {"fetched": 0, "missing": 0, "failed": 1, "left": 0, "not_sent": 0}
     assert dsld.cached(tmp_path, "examplium") is None
 
 
@@ -93,7 +100,7 @@ def test_the_cache_is_used_and_a_miss_is_not_asked_again(tmp_path):
     assert dsld.refresh(tmp_path, client, names, limit=3, pause=0)["left"] == 1
     assert dsld.cached(tmp_path, "Examplium")["groupId"] == "901" and dsld.cached(tmp_path, "nothingium") == {}
     before = len(sent)
-    assert dsld.refresh(tmp_path, client, ["examplium", "nothingium"], pause=0) == {"fetched": 0, "missing": 0, "failed": 0, "left": 0}
+    assert dsld.refresh(tmp_path, client, ["examplium", "nothingium"], pause=0) == {"fetched": 0, "missing": 0, "failed": 0, "left": 0, "not_sent": 0}
     assert len(sent) == before
 
 

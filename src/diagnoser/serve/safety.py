@@ -15,11 +15,12 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from diagnoser import flare, medications, safety_drafts
+from diagnoser import address, flare, medications, safety_drafts
 from diagnoser import safety_rules as sf
-from diagnoser.dates import local_day
+from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
-from diagnoser.serve.ranges import _WRITE_FAILED, _people, _profile, _text, _ticked
+from diagnoser.serve.range_facts import _people
+from diagnoser.serve.ranges import _WRITE_FAILED, _profile, _text, _ticked
 
 MESSAGES = {
     "rule_accepted": ("ok", "Accepted. The rule is in force for the people you ticked."),
@@ -33,12 +34,12 @@ def _status(draft: safety_drafts.Draft, d: sf.Decisions) -> tuple[str, str]:
     """(badge level, text) for one person's answer to one draft."""
     now = safety_drafts.draft_hash(draft)
     if held := d.rules.get(draft.draft_id):
-        day = local_day(held["accepted_at"])
+        day = day_words(local_day(held["accepted_at"]))
         return ("ok", f"in force since {day}") if held["draft_hash"] == now else ("warn", f"in force since {day}; the draft has changed since")
     if no := d.declined.get(draft.draft_id):
-        return ("calm", f"declined {local_day(no['at'])}") if no["draft_hash"] == now else ("warn", f"declined {local_day(no['at'])}; the draft has changed since")
+        return ("calm", f"declined {day_words(local_day(no['at']))}") if no["draft_hash"] == now else ("warn", f"declined {day_words(local_day(no['at']))}; the draft has changed since")
     if draft.draft_id in d.withdrawn:
-        return "calm", f"withdrawn {local_day(d.withdrawn[draft.draft_id])}"
+        return "calm", f"withdrawn {day_words(local_day(d.withdrawn[draft.draft_id]))}"
     return "calm", "not accepted"
 
 
@@ -130,7 +131,8 @@ def _resolved(form, draft: safety_drafts.Draft) -> dict:
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _auto_rebuild, _load, _render, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _auto_rebuild, _load, _render
 
     r = APIRouter()
 
@@ -184,7 +186,7 @@ def router(state) -> APIRouter:
         draft = _draft(form)
         picked, rule = _ticked(form, tokens), _resolved(form, draft)
         write_each(picked, lambda t: sf.accept(cfg.data_root, t, cfg.machine_id, rule))
-        return "rule_accepted", f"draft-{draft.draft_id}"
+        return "rule_accepted", f"draft-{address.code('rule', draft.draft_id)}"
 
     def decline(cfg, form, tokens):
         draft, picked = _draft(form), _ticked(form, tokens)
@@ -192,7 +194,7 @@ def router(state) -> APIRouter:
             if draft.draft_id in sf.decisions_now(cfg.data_root, t).rules:
                 raise UserError(f"that rule is in force for {t}; withdraw it first")
         write_each(picked, lambda t: sf.decline(cfg.data_root, t, cfg.machine_id, draft.draft_id, safety_drafts.draft_hash(draft)))
-        return "rule_declined", f"draft-{draft.draft_id}"
+        return "rule_declined", f"draft-{address.code('rule', draft.draft_id)}"
 
     def withdraw(cfg, form, tokens):
         t = _profile(form, tokens)

@@ -15,8 +15,7 @@ from test_setup_actions import POST, _make_client, fake_keyring  # noqa: F401  (
 
 from diagnoser import cli, extract, inventory, keystore, setup_page
 from diagnoser.config import EXTRACT_PAGE_CEILING, ConfigError, MachineConfig
-from diagnoser.errors import UserError
-from diagnoser.serve.app import ServeState
+from diagnoser.serve.page_base import ServeState
 
 
 def _set_pages(fx, pages: dict[str, int], blank: int = 0) -> None:

@@ -56,10 +56,6 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "share-check": ("M6", "check the copy you would share for personal strings (your own terminal only); details are on the page"),
 }
 
-# The commands behind the encryption check, and the ones the agent-settings gate covers too (PLAN §4.5).
-READ_COMMANDS = ("query", "doc", "context", "label", "brief", "map", "source", "regimen", "literature", "record-differential", "clarify")
-REAL_DATA_COMMANDS = ("extract", "import", *READ_COMMANDS)
-
 
 class _Out:
     def __init__(self, labels: dict[str, str]):
@@ -110,7 +106,7 @@ def cmd_guard(ctx: Context, args, out: _Out) -> int:
         out(f"Note: {note}")
     if not (args.apply or args.apply_global):
         out("Nothing else was changed. After reviewing them, run `uv run diagnoser guard --apply` (this repo) "
-            "and `uv run diagnoser guard --apply-global` (your Antigravity user config).")
+            "and `uv run diagnoser guard --apply-global` (your Claude Code and Antigravity user config, for every folder).")
         return EXIT_OK
     if args.apply:
         for line in rules.apply_project(ctx, gen):
@@ -393,7 +389,7 @@ def run_all_imports(cfg, on_step=None, check_cancel=None, cache_db: Path | None 
             check_cancel(i)
         try:
             run.reports[step.key] = step.run(cfg)
-        except Exception as exc:  # noqa: BLE001 - isolation is the point; only the class name is reported
+        except Exception as exc:  # isolation is the point; only the class name is reported
             run.failed[step.key] = type(exc).__name__
             if isinstance(exc, UserError) and run.refused is None:
                 run.refused = exc
@@ -407,11 +403,12 @@ def run_imports(ctx: Context, cfg, out) -> str | None:
     return run_imports_checked(ctx, cfg, out)[0]
 
 
-def run_imports_checked(ctx: Context, cfg, out) -> tuple[str | None, list[str]]:
+def run_imports_checked(ctx: Context, cfg, out, left: list[str] | None = None) -> tuple[str | None, list[str]]:
     """Prints counts only; the problems go to an import log, whose name is returned (None when there were none).
 
     One importer stopping does not stop the rest: it is printed and logged, and the second value lists the
-    exception classes that stopped (empty when none did).
+    exception classes that stopped (empty when none did). `left` gets the problems themselves, for the page: they
+    can name files, so they are never printed.
     """
     run = run_all_imports(cfg, cache_db=ctx.cache_db)
     if run.refused is not None:
@@ -427,6 +424,8 @@ def run_imports_checked(ctx: Context, cfg, out) -> tuple[str | None, list[str]]:
     notes = run.failure_notes()
     for note in notes:
         out(note, err=True)
+    if left is not None:
+        left += run.problems()
     problems = run.problems() + notes
     if problems:
         log = _write_log(ctx, "import", "\n".join(problems))
@@ -532,6 +531,30 @@ def _read_gate(ctx: Context, what: str, out: _Out):
     return cfg
 
 
+BEHIND = {
+    "behind": "Note: the database is behind the files. Something was added, changed or removed since it was last updated, so this "
+              "answer can be out of date or incomplete. The owner updates it with Update database on Setup.",
+    "unchecked": "Note: nothing could tell whether the database is behind the files, so this answer can be out of date or incomplete.",
+    "older": "Note: the database was made by an older version of Diagnoser, so this answer can be incomplete. The owner updates it with "
+             "Update database on Setup.",
+    "newer": "Note: the database was made by a newer version of Diagnoser than the one on this computer, so this answer can be wrong or "
+             "incomplete. The owner updates Diagnoser on this computer.",
+}
+
+
+def _say_if_behind(ctx: Context, root: Path, out: _Out) -> None:
+    """What an agent's command says beside its answer when the database is behind the files (ARCHITECTURE 4.4). Called before
+    the database is read: "no document" for a paper checked since is the answer that needs it most."""
+    from diagnoser import brief, versioning
+    from diagnoser.rebuild import SCHEMA_VERSION
+
+    if not ctx.cache_db.exists():
+        return  # the command itself says that there is none
+    state = versioning.cache_skew(ctx.cache_db, SCHEMA_VERSION) or brief.cache_state(root, ctx.cache_db, for_agents=True)
+    if note := BEHIND.get(state):
+        out(note, err=True)
+
+
 def cmd_query(ctx: Context, args, out: _Out) -> int:
     from diagnoser import query
     from diagnoser.agent_scrub import for_agents
@@ -540,6 +563,7 @@ def cmd_query(ctx: Context, args, out: _Out) -> int:
     if not args.sql:
         raise UserError('give one SELECT, quoted: `uv run diagnoser query "SELECT ..."`')
     scrub = for_agents(cfg.data_root)
+    _say_if_behind(ctx, cfg.data_root, out)
     names, rows, more = query.run_query(ctx.cache_db, args.sql, scrub, args.limit)
     out("	".join(names))
     for r in rows:
@@ -556,6 +580,7 @@ def cmd_doc(ctx: Context, args, out: _Out) -> int:
     if not args.doc_id:
         raise UserError("give a doc_id: `uv run diagnoser doc <doc_id>`")
     scrub = for_agents(cfg.data_root)
+    _say_if_behind(ctx, cfg.data_root, out)
     out(query.dump_document(query.document(ctx.cache_db, args.doc_id, scrub)))
     return EXIT_OK
 
@@ -564,6 +589,7 @@ def cmd_map(ctx: Context, args, out: _Out) -> int:
     from diagnoser import mappings, trends
 
     cfg = _read_gate(ctx, "map propose", out)
+    _say_if_behind(ctx, cfg.data_root, out)
     conn = trends.open_cache(ctx.cache_db)
     if conn is None:
         raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
@@ -622,6 +648,7 @@ def cmd_regimen(ctx: Context, args, out: _Out) -> int:
     from diagnoser import regimen_propose, trends
 
     cfg = _read_gate(ctx, "regimen propose", out)
+    _say_if_behind(ctx, cfg.data_root, out)
     start, stop = args.start, args.stop
     entry = {
         "name": args.name, "item_kind": args.kind, "ingredients": args.ingredient or [],
@@ -701,6 +728,7 @@ def cmd_label(ctx: Context, args, out: _Out) -> int:
     cfg = _read_gate(ctx, "label", out)
     if not args.item_id:
         raise UserError("give a medication-log item id: `uv run diagnoser label <item_id>` (the ids are in the regimen_items table)")
+    _say_if_behind(ctx, cfg.data_root, out)
     conn = trends.open_cache(ctx.cache_db)
     if conn is None:
         raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
@@ -794,7 +822,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("guard", cmd_guard)
     p.add_argument("--apply", action="store_true", help="write .claude/settings.local.json, .agents/hooks.json and the pre-commit hook")
-    p.add_argument("--apply-global", action="store_true", help="merge into the Antigravity user config, keeping other entries")
+    p.add_argument("--apply-global", action="store_true", help="install the hook for every folder in the Claude Code and Antigravity user config, keeping other entries")
 
     add("doctor", cmd_doctor)
     add("rebuild", cmd_rebuild)

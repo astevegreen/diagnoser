@@ -2,7 +2,6 @@
 
 import json
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
 from starlette.testclient import TestClient
@@ -15,7 +14,8 @@ from diagnoser.inventory import sha256_file
 from diagnoser.layout import check_layout
 from diagnoser.pdflib import pymupdf
 from diagnoser.scrub import Scrubber
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from diagnoser.transcribe import FakeTranscriber
 
 LAB_CSV = "\n".join([
@@ -44,6 +44,7 @@ def _client(fx):
     return TestClient(create_app(ServeState(ctx=fx.ctx, port=8765, mode="fixtures")), base_url="http://127.0.0.1:8765")
 
 
+@pytest.mark.plants_files
 def test_layout_and_precommit_cover_source_mappings_and_new_data_extensions(fx):
     p = fx.data_root / "mappings" / "sources" / "pa" / "quest.toml"
     p.parent.mkdir(parents=True, exist_ok=True)

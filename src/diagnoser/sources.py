@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import io
 import json
 import math
 import re
@@ -389,7 +388,7 @@ def parse_labs_file(
 
         def cell(key: str) -> str:
             col = spec.get(key)
-            return cells[col_idx[col]] if col else ""
+            return cells[col_idx[col]] if col else ""  # noqa: B023 - called before the loop moves on
 
         test_name = cell("test")
         if not test_name:

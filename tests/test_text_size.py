@@ -10,13 +10,14 @@ from fastapi.testclient import TestClient
 from diagnoser import trends
 from diagnoser.fixtures import write_demo_history
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve import app
-from diagnoser.serve.app import TEXT_COOKIE, ServeState, create_app
+from diagnoser.serve import page_base
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState, TEXT_COOKIE
 
 PORT = 54381
 ORIGIN = f"http://127.0.0.1:{PORT}"
 POST = {"Origin": ORIGIN}
-CSS = (Path(app.__file__).parent / "static" / "app.css").read_text(encoding="utf-8")
+CSS = (Path(page_base.__file__).parent / "static" / "app.css").read_text(encoding="utf-8")
 
 
 def _client(fx, mode: str = "fixtures"):
@@ -40,7 +41,7 @@ def test_the_pick_is_kept_in_a_cookie_and_applied_to_the_page(fx):
         cookie = r.headers["set-cookie"]
         assert f"{TEXT_COOKIE}={size}" in cookie and "HttpOnly" in cookie and "SameSite=strict" in cookie
         assert f"Max-Age={400 * 24 * 3600}" in cookie  # kept for a later visit, not only while the window is open
-        for path in ("/", "/review", "/medications", "/issues", "/trends", "/briefs", "/setup"):
+        for path in ("/", "/review", "/medications", "/issues", "/trends", "/briefs", "/setup", "/sent"):
             page = c.get(path).text
             assert _meta(size) in page and f'value="{size}" aria-pressed="true"' in page, path
 

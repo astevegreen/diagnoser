@@ -18,7 +18,8 @@ from diagnoser.errors import UserError
 from diagnoser.fixtures import fhir_bundle
 from diagnoser.medications import _stamps
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm"
 SNOMED = "http://snomed.info/sct"

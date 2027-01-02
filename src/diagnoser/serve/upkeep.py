@@ -1,7 +1,7 @@
 """Records & setup (`/records`): the list of upkeep pages, and whether each needs anything now.
 
 The sidebar shows Home, the Health pages and one link to this list, with the number of listed pages that need
-something. An upkeep page is any `NAV_GROUPS` page (app.py) outside `SIDEBAR_GROUPS`, so adding one there lists it;
+something. An upkeep page is any `NAV_GROUPS` page (nav_pages.py) outside `SIDEBAR_GROUPS`, so adding one there lists it;
 its line and its check go in `PAGES` below.
 
 Each check reads what its page reads. A check that fails says "couldn't check", never that nothing waits: a failed
@@ -17,9 +17,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from fastapi import APIRouter, Request
 
 from diagnoser.errors import UserError
+from diagnoser.serve.nav_pages import NAV_GROUPS, PROFILE_SCOPED_PATHS, SIDEBAR_GROUPS
+from diagnoser.serve.people import any_records
 
 PATH = "/records"
 LABEL = "Records & setup"
@@ -34,6 +35,7 @@ class Status:
     level: str
     text: str = ""
     profile: str = ""  # whose page the link opens, when what waits there is one person's
+    link: str = ""  # where the text leads, when the first thing to do is on another page
 
 
 def _count(n: int, one: str, many: str) -> Status:
@@ -41,8 +43,22 @@ def _count(n: int, one: str, many: str) -> Status:
 
 
 _UNREAD = Status(UNKNOWN, "Couldn't check; open the page to see why")
-_NO_DATABASE = Status(UNKNOWN, "Couldn't check: there is no database yet")
-_NO_PEOPLE = Status(UNKNOWN, "Couldn't check: no profiles could be read")
+_PEOPLE_UNREAD = Status(UNKNOWN, "Couldn't check: the list of people can't be read")
+# What to do first, or nothing yet. These don't count as pages that need somebody: Setup lists the step, and counts it once.
+_NOBODY = Status(NO_QUEUE, "Add a person first", link="/setup#add-person")
+_NOTHING_YET = Status(NO_QUEUE, "Nothing to check yet")
+_UPDATE_FIRST = Status(NO_QUEUE, "Press Update database first", link="/setup#update-database")
+
+
+def _no_people(root: Path) -> Status | None:
+    """What a page that needs a person says without one."""
+    from diagnoser.serve import people
+
+    return {people.NOBODY: _NOBODY, people.UNREAD: _PEOPLE_UNREAD}.get(people.state(root))
+
+
+def _no_database(root: Path) -> Status:
+    return _no_people(root) or (_UPDATE_FIRST if any_records(root) else _NOTHING_YET)
 
 
 def _unreadable_staging(root: Path) -> bool:
@@ -113,7 +129,7 @@ def _mappings(state, cfg) -> Status:
 
     conn = trends.open_cache(state.ctx.cache_db)
     if conn is None:
-        return _NO_DATABASE
+        return _no_database(cfg.data_root)
     try:
         conn.row_factory = None
         n = len(mappings.waiting_names(conn, normalize.load_map(cfg.data_root)))
@@ -123,7 +139,7 @@ def _mappings(state, cfg) -> Status:
 
 
 def _tokens(root: Path) -> list[str]:
-    from diagnoser.serve.ranges import _people
+    from diagnoser.serve.range_facts import _people
 
     return [p["token"] for p in _people(root)]
 
@@ -133,18 +149,18 @@ def _ranges(state, cfg) -> Status:
     since they were accepted, and draws waiting for a fasting mark. A draft for a test the records don't hold waits
     for nothing yet."""
     from diagnoser import range_drafts, set_ranges, trends
-    from diagnoser.serve.ranges import _fits, _people, fasting_draws
+    from diagnoser.serve.range_facts import _fits, _people, fasting_draws
 
     root = cfg.data_root
     people = _people(root)
-    if not people:
-        return _NO_PEOPLE
+    if missing := _no_people(root):
+        return missing
     drafts = {d.draft_id: d for d in range_drafts.DRAFTS}
     open_tests: set[tuple[str, str]] = set()
     unmarked = skipped = 0
     conn = trends.open_cache(state.ctx.cache_db)
     if conn is None:
-        return _NO_DATABASE
+        return _no_database(root)
     try:
         results = {(token, loinc) for token, loinc in conn.execute(
             "SELECT p.token, l.loinc FROM lab_results l JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)")}
@@ -178,9 +194,9 @@ def _ranges(state, cfg) -> Status:
 def _panels(state, cfg) -> Status:
     from diagnoser import panel_drafts, panels
 
+    if missing := _no_people(cfg.data_root):
+        return missing
     tokens = _tokens(cfg.data_root)
-    if not tokens:
-        return _NO_PEOPLE
     decided = panels.decisions_now(cfg.data_root, tokens)
     n = 0
     for draft in panel_drafts.DRAFTS:
@@ -197,9 +213,9 @@ def _safety(state, cfg) -> Status:
     one leaves it unanswered there too, until it is declined."""
     from diagnoser import safety_drafts, safety_rules
 
+    if missing := _no_people(cfg.data_root):
+        return missing
     tokens = _tokens(cfg.data_root)
-    if not tokens:
-        return _NO_PEOPLE
     decided = [safety_rules.decisions_now(cfg.data_root, token) for token in tokens]
     n = 0
     for draft in safety_drafts.DRAFTS:
@@ -218,7 +234,8 @@ def _sources(state, cfg) -> Status:
     root = cfg.data_root
     proposals = len(sources.pending_proposals(root))
     files = sum(1 for f in wearables.inbox_status(root) if len(f["matches"]) != 1 and not f.get("picked"))
-    conn = trends.open_cache(state.ctx.cache_db)  # with no database yet there is nothing to pick between
+    conn = trends.open_cache(state.ctx.cache_db)
+    unpicked = conn is None and any_records(root)  # what could need a preferred source is only in the database
     try:
         picks = sum(1 for token in (trends.profiles(conn) if conn is not None else [])
                     for m in biometrics.sources_by_metric(conn, token) if not m["pick"])
@@ -232,16 +249,18 @@ def _sources(state, cfg) -> Status:
         parts.append(_count(files, "inbox file without one mapping", "inbox files without one mapping").text)
     if picks:
         parts.append(_count(picks, "measurement needs a preferred source", "measurements need a preferred source").text)
-    return Status(WAITING, ", ".join(parts)) if parts else Status(CLEAR, "Nothing waiting")
+    if parts:
+        return Status(WAITING, ", ".join(parts))
+    return (_no_people(root) or _UPDATE_FIRST) if unpicked else Status(CLEAR, "Nothing waiting")
 
 
 def _phone(state, cfg) -> Status:
     from diagnoser import phone_queue
-    from diagnoser.serve.app import _profiles
+    from diagnoser.serve.page_base import _profiles
 
+    if missing := _no_people(cfg.data_root):
+        return missing
     people = _profiles(cfg.data_root)
-    if not people:
-        return _NO_PEOPLE
     waiting = []
     for token, name in people:
         model = phone_queue.page_model(cfg.data_root, token)
@@ -279,6 +298,7 @@ PAGES: dict[str, Page] = {
     "/panels": Page(_DECIDE, "Choose which tests a panel's name stands for.", _panels),
     "/safety": Page(_DECIDE, "Accept, change or decline the drafted safety rules.", _safety),
     "/setup": Page(_KEEP, "Connect the records, set up each person, update and back up.", _setup),
+    "/sent": Page(_KEEP, "Every paper that was sent to the AI reader, with the day.", idle="Nothing to do; look when you want to know what was sent"),
     "/share-check": Page(_KEEP, "Check files for personal details before sharing them.",
                          idle="Run it before you share files"),
 }
@@ -286,8 +306,6 @@ PAGES: dict[str, Page] = {
 
 def listed() -> list[tuple[str, str]]:
     """(path, label) of every upkeep page, from `NAV_GROUPS`."""
-    from diagnoser.serve.app import NAV_GROUPS, SIDEBAR_GROUPS
-
     return [item for group, items in NAV_GROUPS if group not in SIDEBAR_GROUPS for item in items]
 
 
@@ -317,13 +335,13 @@ def read(state, cfg) -> dict[str, Status]:
             # A records folder that isn't there (Drive not running) would read as empty queues.
             out[path] = page.check(state, cfg) if root is not None and root.is_dir() else Status(
                 UNKNOWN, "Couldn't check: the records folder isn't open")
-        except Exception as exc:  # noqa: BLE001 - this is on every page, which one bad file mustn't take down
+        except Exception as exc:  # this is on every page, which one bad file mustn't take down
             if not isinstance(exc, (UserError, OSError)):
                 state.log(exc)
             out[path] = _UNREAD
-    if any(s.level == CLEAR for s in out.values()):
+    if any(s.level == CLEAR or s == _UPDATE_FIRST for s in out.values()):
         for path in _doubted(root):
-            if path in out and out[path].level == CLEAR:
+            if path in out and (out[path].level == CLEAR or out[path] == _UPDATE_FIRST):
                 out[path] = _UNREAD
     return out
 
@@ -354,8 +372,6 @@ def summary(statuses: dict[str, Status]) -> dict[str, int]:
 
 def groups(statuses: dict[str, Status], profile: str) -> list[dict]:
     """The list as the page shows it: by group, what needs something first."""
-    from diagnoser.serve.app import PROFILE_SCOPED_PATHS
-
     order = list(PAGES)
     rows = []
     for path, label in listed():
@@ -369,20 +385,3 @@ def groups(statuses: dict[str, Status], profile: str) -> list[dict]:
     rows.sort(key=lambda r: (_ORDER[r["status"].level], order.index(r["path"]) if r["path"] in order else len(order)))
     out = [{"label": g, "rows": [r for r in rows if r["group"] == g]} for g in GROUPS]
     return [g for g in out if g["rows"]]
-
-
-def router(state) -> APIRouter:
-    from diagnoser.serve.app import _load, _render, build_nav_context
-
-    r = APIRouter()
-
-    @r.get(PATH)
-    async def upkeep_page(request: Request):
-        cfg = _load(state)
-        statuses = reading(state, cfg, fresh=True)
-        nav = build_nav_context(state, request, cfg)
-        active = nav["active_profile"]
-        return _render("upkeep.html", mode=state.mode, groups=groups(statuses, active["token"] if active else ""),
-                       total=summary(statuses), nav=nav)
-
-    return r

@@ -16,7 +16,10 @@ MESSAGES = {
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _auto_rebuild, _load, _profiles, _render, _resolve_profile, _set_profile_cookie, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import (
+        _auto_rebuild, _load, _profiles, _render, _resolve_profile, _set_profile_cookie,
+    )
 
     r = APIRouter()
 

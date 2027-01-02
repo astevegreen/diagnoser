@@ -20,7 +20,8 @@ from diagnoser.errors import UserError
 from diagnoser.fixtures import EMAIL, GARMIN_ACTIVITIES, garmin_activity, garmin_export
 from diagnoser.layout import check_layout, phone_copies
 from diagnoser.rebuild import dump_hash, run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8781
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -488,6 +489,7 @@ def test_an_inbox_copy_that_differs_from_the_archived_one_is_reported(fx):
     assert phone_copies(fx.data_root)[1] == [f"imports/phone/2026-11/{RID} (1).json"]  # rebuild and doctor keep saying so
 
 
+@pytest.mark.plants_files
 def test_other_names_in_the_archive_are_still_refused(fx):
     _archive(fx, **{f"{RID} (1) (1).json": "{}", f"{RID} copy.json": "{}"})
     assert len(check_layout(fx.data_root).unexpected) == 2

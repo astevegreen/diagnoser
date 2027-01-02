@@ -34,7 +34,8 @@ from diagnoser import gates, winsys
 from diagnoser.config import Context
 from diagnoser.errors import UserError
 from diagnoser.paths import atomic_write_text
-from diagnoser.serve.app import IDLE_MINUTES, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import IDLE_MINUTES, ServeState
 
 
 def lock_path(ctx: Context, fixtures: bool) -> Path:

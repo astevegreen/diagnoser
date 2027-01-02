@@ -3,9 +3,15 @@
 `diagnoser guard`                writes previews to .local/guard/ and changes nothing else.
 `diagnoser guard --apply`        writes .claude/settings.local.json and .agents/hooks.json
                                  (merged, keeping other entries) and installs the pre-commit hook.
-`diagnoser guard --apply-global` merges the Antigravity hook into ~/.gemini/config/hooks.json and
-                                 the deny rules into ~/.gemini/antigravity-cli/settings.json,
-                                 keeping every other entry and backing up the originals.
+`diagnoser guard --apply-global` writes ~/.config/diagnoser-guard/guard_hook.py, a copy of guard/guard_hook.py that
+                                 needs neither this repo nor its .venv, and merges it into
+                                 ~/.claude/settings.json (Bash|PowerShell) and
+                                 ~/.gemini/config/hooks.json (every tool); merges the deny rules into
+                                 ~/.gemini/antigravity-cli/settings.json. Every other entry is kept,
+                                 and the originals are backed up before anything is written.
+
+The installed copy holds the denied folders as they were when it was written. A later `--apply`, or a restore
+that moves a folder, writes it again, and `doctor` says when it is out of date.
 
 The Antigravity App's rules can't be written from here: paste
 .local/guard/antigravity-app-rules.txt into Settings, and set "Outside of folder
@@ -14,21 +20,26 @@ file access policy" to Always Deny.
 
 from __future__ import annotations
 
+import ast
 import copy
 import json
 import os
 import re
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.config import Context, MachineConfig
+from diagnoser.errors import UserError
+from diagnoser.guard import guard_hook
 from diagnoser.guard.denyset import Denied, denied_set
 from diagnoser.paths import atomic_write_text
 
 GROUP = "diagnoser-guard"
 HOOK_MODULE = "diagnoser.guard.hook"
+HOOK_SCRIPT = "diagnoser-guard/guard_hook.py"  # under ~/.config
 PRECOMMIT_MODULE = "diagnoser.guard.precommit"
 PRECOMMIT_MARK = "# Installed by `diagnoser guard --apply`."
 
@@ -62,7 +73,11 @@ def claude_rules(denied: list[Denied]) -> list[str]:
     return rules
 
 
-def claude_hook_entry(python: Path) -> dict:
+def _slashes(p: Path) -> str:
+    return str(p).replace("\\", "/")
+
+
+def claude_hook_entry(python: Path, script: Path | None = None) -> dict:
     # Exec form: with `args`, Claude Code spawns `command` directly, no shell. `args` and
     # `onFailure` need Claude Code v2.1.295 or later; older versions would skip a failed hook.
     return {
@@ -70,8 +85,8 @@ def claude_hook_entry(python: Path) -> dict:
         "hooks": [
             {
                 "type": "command",
-                "command": str(python).replace("\\", "/"),
-                "args": ["-I", "-m", HOOK_MODULE, "claude"],
+                "command": _slashes(python),
+                "args": ["-I", *([_slashes(script)] if script else ["-m", HOOK_MODULE]), "claude"],
                 "timeout": 30,
                 "onFailure": "block",
             }
@@ -79,12 +94,24 @@ def claude_hook_entry(python: Path) -> dict:
     }
 
 
+def _is_ours(h: dict) -> bool:
+    text = " ".join([str(h.get("command", "")), *map(str, h.get("args", []) or [])])
+    return HOOK_MODULE in text or HOOK_SCRIPT in text.replace("\\", "/")
+
+
 def _is_our_hook(entry: dict) -> bool:
-    for h in entry.get("hooks", []) if isinstance(entry, dict) else []:
-        text = " ".join([str(h.get("command", "")), *map(str, h.get("args", []) or [])])
-        if HOOK_MODULE in text:
-            return True
-    return False
+    return isinstance(entry, dict) and any(_is_ours(h) for h in entry.get("hooks", []))
+
+
+def _without_ours(entries: list) -> list:
+    """The entries less our hooks; another hook that shares an entry with ours stays."""
+    out = []
+    for e in entries:
+        if not _is_our_hook(e):
+            out.append(e)
+        elif others := [h for h in e["hooks"] if not _is_ours(h)]:
+            out.append({**e, "hooks": others})
+    return out
 
 
 def merge_claude_settings(existing: dict, rules: list[str], entry: dict, previous: list[str]) -> dict:
@@ -92,8 +119,13 @@ def merge_claude_settings(existing: dict, rules: list[str], entry: dict, previou
     perms = out.setdefault("permissions", {})
     old = [r for r in perms.get("deny", []) if r not in previous and r not in rules]
     perms["deny"] = old + rules
+    return merge_claude_hook(out, entry)
+
+
+def merge_claude_hook(existing: dict, entry: dict) -> dict:
+    out = copy.deepcopy(existing)
     hooks = out.setdefault("hooks", {})
-    hooks["PreToolUse"] = [e for e in hooks.get("PreToolUse", []) if not _is_our_hook(e)] + [entry]
+    hooks["PreToolUse"] = _without_ours(hooks.get("PreToolUse", [])) + [entry]
     return out
 
 
@@ -161,19 +193,21 @@ def agy_rules(denied: list[Denied], repo: Path) -> list[str]:
     return [r for r in rules if not (r in seen or seen.add(r))]
 
 
-def hook_command_string(python: Path, kind: str) -> str:
-    exe = str(python).replace("\\", "/")
-    if " " in exe:
-        exe = f'"{exe}"'
-    return f"{exe} -I -m {HOOK_MODULE} {kind}"
+def _quoted(p: Path) -> str:
+    text = _slashes(p)
+    return f'"{text}"' if " " in text else text
 
 
-def agy_hooks_group(python: Path) -> dict:
+def hook_command_string(python: Path, kind: str, script: Path | None = None) -> str:
+    return f"{_quoted(python)} -I {_quoted(script) if script else f'-m {HOOK_MODULE}'} {kind}"
+
+
+def agy_hooks_group(python: Path, script: Path | None = None) -> dict:
     return {
         "PreToolUse": [
             {
                 "matcher": "",
-                "hooks": [{"type": "command", "command": hook_command_string(python, "antigravity"), "timeout": 30}],
+                "hooks": [{"type": "command", "command": hook_command_string(python, "antigravity", script), "timeout": 30}],
             }
         ]
     }
@@ -191,6 +225,77 @@ def merge_agy_cli_settings(existing: dict, rules: list[str], previous: list[str]
     old = [r for r in perms.get("deny", []) if r not in previous and r not in rules]
     perms["deny"] = old + rules
     return out
+
+
+# ---- the hook installed for every folder ------------------------------------------
+
+_BLANK = "\nINSTALLED = None\n"
+_FILLED = re.compile(r"^INSTALLED = ('.*'|\".*\")$", re.MULTILINE)
+
+
+def installed_denied(script: Path) -> list[Denied]:
+    """The folders an installed guard_hook.py denies; none when there is no such file."""
+    try:
+        found = _FILLED.search(script.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    try:
+        data = json.loads(ast.literal_eval(found[1]))
+        return [Denied(label, Path(path), is_local) for label, path, is_local in data["denied"]]
+    except (TypeError, ValueError, KeyError, SyntaxError):
+        raise ValueError("the installed guard_hook.py isn't one that Diagnoser wrote") from None
+
+
+def hook_script(ctx: Context, gen: Generated) -> str:
+    """guard_hook.py with this machine's denied folders filled in: standard library only, and no repo or .venv needed."""
+    denied = list(gen.denied)
+    if gen.keep_previous:  # nothing says an installed folder is stale, so it stays
+        paths = {d.path for d in denied}
+        denied = [d for d in installed_denied(Targets.for_ctx(ctx).hook_script) if d.path not in paths] + denied
+    data = json.dumps({"repo": str(ctx.repo), "denied": [[d.label, str(d.path), d.is_local] for d in denied]})
+    source = Path(guard_hook.__file__).read_text(encoding="utf-8")
+    if source.count(_BLANK) != 1:
+        raise ValueError("guard_hook.py has no single INSTALLED line to fill in")
+    return source.replace(_BLANK, f"\nINSTALLED = {data!r}\n")
+
+
+def system_pythons() -> list[Path]:
+    """Pythons outside any virtual environment, best first: those on PATH, then the one this .venv was made from.
+
+    The Microsoft Store's stand-in is left out: it opens the Store and runs nothing."""
+    out: list[Path] = []
+    names = ("python.exe",) if os.name == "nt" else ("python3", "python")
+    base = Path(getattr(sys, "_base_executable", None) or sys.executable)
+    found = [Path(folder) / name for folder in os.environ.get("PATH", "").split(os.pathsep) if folder for name in names]
+    for p in [*found, base.with_name("python.exe") if os.name == "nt" else base]:
+        if "windowsapps" in str(p).lower() or (p.parent.parent / "pyvenv.cfg").exists():
+            continue
+        if p.is_absolute() and p.is_file() and p not in out:
+            out.append(p)
+    return out
+
+
+def hook_answers(python: Path, script: Path) -> bool:
+    """Whether this Python runs the script and it denies and allows as it should, for both agents."""
+    for command, denied in (("cat .local/machine.toml", True), ("git status", False)):
+        for kind, payload in (
+            ("claude", {"tool_input": {"command": command}, "cwd": "."}),
+            ("antigravity", {"toolCall": {"name": "run_command", "args": {"CommandLine": command, "Cwd": "."}}}),
+        ):
+            try:
+                proc = subprocess.run([str(python), "-I", str(script), kind], input=json.dumps(payload).encode(),
+                                      capture_output=True, timeout=30,
+                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # the page may run under pythonw
+                if kind == "claude":
+                    ok = proc.returncode == (2 if denied else 0) and (b"(.local)" in proc.stderr) == denied
+                else:
+                    said = json.loads(proc.stdout)
+                    ok = said["decision"] == ("deny" if denied else "allow") and ("(.local)" in said.get("reason", "")) == denied
+            except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+                return False
+            if not ok:
+                return False
+    return True
 
 
 # ---- pre-commit ----------------------------------------------------------------
@@ -232,6 +337,9 @@ def generate(ctx: Context, cfg: MachineConfig | None, python: Path | None = None
         notes.append("A denied path has [ ] * or ?; check the escaped Claude Code rule with /status.")
     if " " in str(python):
         notes.append("The venv's python path has a space; check that Antigravity runs the hook command.")
+    if any(" " in str(p) for p in (ctx.home, *system_pythons()[:1])):
+        notes.append("Your user folder's path or the system Python's has a space; after --apply-global, check that "
+                     "Antigravity runs the hook command.")
     return Generated(
         denied=denied,
         claude_rules=claude_rules(denied),
@@ -266,6 +374,8 @@ class Targets:
     precommit: Path
     agy_global_hooks: Path
     agy_cli_settings: Path
+    claude_global: Path
+    hook_script: Path
 
     @classmethod
     def for_ctx(cls, ctx: Context) -> "Targets":
@@ -275,6 +385,8 @@ class Targets:
             precommit=ctx.repo / ".git" / "hooks" / "pre-commit",
             agy_global_hooks=ctx.home / ".gemini" / "config" / "hooks.json",
             agy_cli_settings=ctx.home / ".gemini" / "antigravity-cli" / "settings.json",
+            claude_global=ctx.home / ".claude" / "settings.json",
+            hook_script=ctx.home / ".config" / HOOK_SCRIPT,
         )
 
 
@@ -282,13 +394,16 @@ def _applied(ctx: Context) -> dict:
     return _read_json(ctx.guard_dir / "applied.json")
 
 
-def merged_outputs(ctx: Context, gen: Generated) -> dict[str, dict]:
+def merged_outputs(ctx: Context, gen: Generated, python: Path | None = None) -> dict[str, dict]:
+    """`python` runs the hook installed for every folder; a preview names the first one that would be tried."""
     t = Targets.for_ctx(ctx)
+    python = python or next(iter(system_pythons()), Path("python"))
     prev = {} if gen.keep_previous else _applied(ctx)  # rules not in prev are never removed
     return {
         "claude": merge_claude_settings(_read_json(t.claude_settings), gen.claude_rules, gen.claude_hook, prev.get("claude_deny", [])),
         "agents": merge_agy_hooks(_read_json(t.agents_hooks), gen.agy_group),
-        "agy_global": merge_agy_hooks(_read_json(t.agy_global_hooks), gen.agy_group),
+        "agy_global": merge_agy_hooks(_read_json(t.agy_global_hooks), agy_hooks_group(python, t.hook_script)),
+        "claude_global": merge_claude_hook(_read_json(t.claude_global), claude_hook_entry(python, t.hook_script)),
         "agy_cli": merge_agy_cli_settings(_read_json(t.agy_cli_settings), gen.agy_rules, prev.get("agy_deny", [])),
     }
 
@@ -315,6 +430,8 @@ def write_previews(ctx: Context, gen: Generated) -> list[str]:
         "claude-settings.local.json": _dump(merged["claude"]),
         "agents-hooks.json": _dump(merged["agents"]),
         "antigravity-global-hooks.json": _dump(merged["agy_global"]),
+        "claude-global-settings.json": _dump(merged["claude_global"]),
+        "guard_hook.py": hook_script(ctx, gen),
         "antigravity-cli-settings.json": _dump(merged["agy_cli"]),
         "antigravity-app-rules.txt": app_rules_text(gen),
         "pre-commit": gen.precommit,
@@ -326,7 +443,7 @@ def write_previews(ctx: Context, gen: Generated) -> list[str]:
 
 def _backup(ctx: Context, path: Path) -> None:
     if path.exists():
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         dest = ctx.guard_dir / "backup" / f"{path.parent.name}-{path.name}.{stamp}"
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(path.read_bytes())
@@ -361,17 +478,49 @@ def apply_project(ctx: Context, gen: Generated) -> list[str]:
             done.append("git: .git/hooks/pre-commit")
     else:
         done.append("pre-commit: not a git checkout, skipped")
+    if t.hook_script.exists():  # it holds its own list of folders, so it follows every apply
+        text, trial = hook_script(ctx, gen), ctx.guard_dir / "guard_hook.py"
+        atomic_write_text(trial, text)
+        installed = _global_claude_hook(_read_json(t.claude_global))
+        python = Path(installed["command"]) if installed else next(iter(system_pythons()), None)
+        if python and hook_answers(python, trial):
+            _backup(ctx, t.hook_script)
+            atomic_write_text(t.hook_script, text)
+            done.append("Every folder: ~/.config/diagnoser-guard/guard_hook.py (its folders brought up to date)")
+        else:
+            done.append("Every folder: guard_hook.py was left as it was, because its Python didn't run the new one; "
+                        "run `uv run diagnoser guard --apply-global`")
     return done
+
+
+def _global_claude_hook(settings: dict) -> dict | None:
+    """The hook `--apply-global` puts in ~/.claude/settings.json, if it is there and blocks when it fails."""
+    for e in settings.get("hooks", {}).get("PreToolUse", []):
+        for h in e.get("hooks", []) if isinstance(e, dict) and e.get("matcher") == "Bash|PowerShell" else []:
+            if HOOK_SCRIPT in " ".join(map(str, h.get("args", []) or [])) and h.get("onFailure") == "block":
+                return h
+    return None
 
 
 def apply_global(ctx: Context, gen: Generated) -> list[str]:
     t = Targets.for_ctx(ctx)
-    merged = merged_outputs(ctx, gen)
+    # Tried out from the preview folder first: a hook that can't run would block every shell call on this machine.
+    script, trial = hook_script(ctx, gen), ctx.guard_dir / "guard_hook.py"
+    atomic_write_text(trial, script)
+    python = next((p for p in system_pythons() if hook_answers(p, trial)), None)
+    if python is None:
+        raise UserError("no Python outside this repo's .venv runs the guard hook, so nothing was changed. Install Python "
+                        "from python.org, then run `uv run diagnoser guard --apply-global` again")
+    merged = merged_outputs(ctx, gen, python)
     done = []
-    _backup(ctx, t.agy_global_hooks)
+    for path in (t.claude_global, t.agy_global_hooks, t.agy_cli_settings, t.hook_script):
+        _backup(ctx, path)
+    atomic_write_text(t.hook_script, script)
+    done.append("Every folder: ~/.config/diagnoser-guard/guard_hook.py (needs neither this repo nor its .venv)")
+    atomic_write_text(t.claude_global, _dump(merged["claude_global"]))
+    done.append("Claude Code: ~/.claude/settings.json (Bash|PowerShell hook merged; other entries kept)")
     atomic_write_text(t.agy_global_hooks, _dump(merged["agy_global"]))
     done.append("Antigravity: ~/.gemini/config/hooks.json (hook merged; other entries kept)")
-    _backup(ctx, t.agy_cli_settings)
     atomic_write_text(t.agy_cli_settings, _dump(merged["agy_cli"]))
     done.append("Antigravity CLI: ~/.gemini/antigravity-cli/settings.json (deny rules merged)")
     _record(ctx, gen, agy_deny=gen.agy_rules)
@@ -411,8 +560,11 @@ def rule_file_status(ctx: Context, gen: Generated) -> list[tuple[str, str, str]]
     for path, title in ((t.agents_hooks, "Antigravity workspace hook"), (t.agy_global_hooks, "Antigravity global hook")):
         data, err = load(path)
         group = (data or {}).get(GROUP, {})
-        ok = (not err) and any(e.get("matcher") == "" for e in group.get("PreToolUse", []))
-        how = "--apply" if path == t.agents_hooks else "--apply-global"
+        everywhere = path == t.agy_global_hooks
+        ok = (not err) and any(
+            e.get("matcher") == "" and (not everywhere or HOOK_SCRIPT in json.dumps(e)) for e in group.get("PreToolUse", [])
+        )
+        how = "--apply-global" if everywhere else "--apply"
         out.append(("ok", title, "PreToolUse, matcher \"\"") if ok else ("fail", title, f"missing; run `uv run diagnoser guard {how}`"))
 
     if t.agy_cli_settings.parent.is_dir():
@@ -427,6 +579,36 @@ def rule_file_status(ctx: Context, gen: Generated) -> list[tuple[str, str, str]]
     else:
         out.append(("info", "Antigravity CLI rules", "the Antigravity CLI isn't set up on this machine"))
 
+    data, err = load(t.claude_global)
+    h = None if err else _global_claude_hook(data)
+    again = "; run `uv run diagnoser guard --apply-global`"
+    agy, _ = load(t.agy_global_hooks)
+    if h is None and not err and not t.hook_script.exists() and HOOK_SCRIPT not in json.dumps((agy or {}).get(GROUP, {})):
+        out.append(("info", "Claude Code global hook", "not installed, so Claude Code sessions in other folders have no guard" + again))
+        return out + _precommit_status(t)
+    if h is None:
+        out.append(("fail", "Claude Code global hook", ("settings.json doesn't parse" if err else "missing") + again))
+    elif not Path(h["command"]).is_file():
+        out.append(("fail", "Claude Code global hook", "its Python is gone, so Claude Code refuses every shell command" + again))
+    else:
+        out.append(("ok", "Claude Code global hook", "PreToolUse, matcher Bash|PowerShell"))
+    try:
+        current = t.hook_script.read_text(encoding="utf-8") == hook_script(ctx, gen)
+        wrong = None if current else "out of date"
+    except FileNotFoundError:
+        wrong = "missing"
+    except (ValueError, OSError):
+        wrong = "not readable as one Diagnoser wrote"
+    out.append(
+        ("ok", "Global hook file", "matches machine.toml")
+        if wrong is None
+        else ("fail", "Global hook file", wrong + again)
+    )
+    return out + _precommit_status(t)
+
+
+def _precommit_status(t: Targets) -> list[tuple[str, str, str]]:
+    out = []
     if t.precommit.parent.is_dir():
         text = t.precommit.read_text(encoding="utf-8", errors="replace") if t.precommit.exists() else ""
         out.append(

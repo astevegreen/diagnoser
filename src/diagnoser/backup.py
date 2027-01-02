@@ -4,9 +4,13 @@
   `cli.run_imports`), so phone responses, FHIR bundles and Garmin exports waiting
   in inbox/ are in the archive as imported results. An import that fails hard
   refuses the backup, with nothing archived.
-- It still refuses while files the importers couldn't take sit in inbox/ (an
-  unmatched bundle, a stray file): owner decision 12a. Responses the phone
-  importer quarantines move to imports/ and don't block it.
+- A file the importers couldn't take (an unmatched bundle, a stray file) doesn't stop
+  it (docs/decisions, 21, which changes owner decision 12a). The file is archived in
+  inbox/ as it is, and the backup never looks like one where everything went in: its
+  message, its record, Setup, Home and `doctor` all say so. Setup names the file and
+  why; those names stay in this machine's own record, and the terminal and the shared
+  record get only the count. One that can't be opened still refuses the backup, as it
+  can't be archived either.
 - It covers the raw roots, less the `[inventory] exclude` paths (files that belong
   to no one in Diagnoser), plus private/, staging/, verified/, events/,
   differentials/, imports/, inbox/, exports/ and mappings/. The cache and
@@ -56,8 +60,8 @@ from pathlib import Path
 
 from diagnoser.config import MACHINE_ID_RE, ConfigError, Context, MachineConfig
 from diagnoser.errors import UserError
-from diagnoser.layout import BACKED_UP, check_layout, iter_files
-from diagnoser.paths import atomic_write_text, is_excluded_path, is_within, tmp_name
+from diagnoser.layout import BACKED_UP, OUR_TMP, check_layout, iter_files, phone_id
+from diagnoser.paths import atomic_write_text, is_excluded_path, is_within, nfc, tmp_name
 from diagnoser.serve.tasks import TaskCancelled
 
 STATUS_FILE = "backup_status.json"  # per machine, in the machine-local folder: the fallback
@@ -66,9 +70,12 @@ STALE_DAYS = 30  # a last backup older than this warns (the page's Backup card, 
 
 
 def record_backup_status(
-    ctx: Context, cfg: MachineConfig, files_count: int, size_bytes: int, manifest_sha256: str = ""
+    ctx: Context, cfg: MachineConfig, files_count: int, size_bytes: int, manifest_sha256: str = "", left: list[dict] | None = None,
+    stopped: int = 0,
 ) -> dict:
-    """Record the latest backup summary under `.local/` (never inside `data_root`, never any destination path)."""
+    """Record the latest backup summary under `.local/` (never inside `data_root`, never any destination path).
+
+    `left`: the files in it that couldn't be imported (`not_imported`). `stopped`: how many parts of the import stopped."""
     now = datetime.now(timezone.utc).replace(microsecond=0)
     status = {
         "last_backup_at": now.isoformat().replace("+00:00", "Z"),
@@ -79,6 +86,10 @@ def record_backup_status(
     }
     if manifest_sha256:
         status["manifest_sha256"] = manifest_sha256
+    if left:
+        status |= {"not_imported": len(left), "not_imported_files": left}
+    if stopped:
+        status["import_stopped"] = stopped
     ctx.local.mkdir(parents=True, exist_ok=True)
     atomic_write_text(ctx.local / STATUS_FILE, json.dumps(status, indent=2) + "\n")
     return status
@@ -118,8 +129,8 @@ def _non_neg_int(value: object, default: int = 0) -> int | None:
     return value
 
 
-def _parse_status(data: object) -> dict | None:
-    """A status record (either file's) made safe, or None when it is malformed."""
+def _parse_status(data: object, own: bool = False) -> dict | None:
+    """A status record (either file's) made safe, or None when it is malformed. File names are taken from this machine's `own` only."""
     if not isinstance(data, dict):
         return None
     parsed = _parse_backup_date(data.get("last_backup_date"), data.get("last_backup_at"))
@@ -127,12 +138,15 @@ def _parse_status(data: object) -> dict | None:
         return None
     files_count = _non_neg_int(data.get("files"))
     size_bytes = _non_neg_int(data.get("size_bytes"))
+    left = _non_neg_int(data.get("not_imported"))
     machine = data.get("machine")
-    if files_count is None or size_bytes is None or (machine is not None and not isinstance(machine, str)):
+    if files_count is None or size_bytes is None or left is None or (machine is not None and not isinstance(machine, str)):
         return None
     if not (isinstance(machine, str) and MACHINE_ID_RE.match(machine)):
         machine = ""  # free text from a file Drive shares never reaches a message or the page
     date_str, at_str = parsed
+    named = data.get("not_imported_files") if own else None
+    named = [f for f in named if isinstance(f, dict) and all(isinstance(f.get(k), str) for k in ("name", "why"))] if isinstance(named, list) else []
     return {
         **data,
         "last_backup_date": date_str,
@@ -140,6 +154,8 @@ def _parse_status(data: object) -> dict | None:
         "machine": machine or "",
         "files": files_count,
         "size_bytes": size_bytes,
+        "not_imported": left,
+        "not_imported_files": named,
     }
 
 
@@ -239,7 +255,7 @@ def publish_shared(cfg: MachineConfig, status: dict | None = None) -> bool:
         return False
     cur = read_shared(cfg)
     data: dict = {"format": 1, "recipients": [r for r in known_recipients(cfg) if _valid_recipient(r)]}
-    keep = ("last_backup_at", "last_backup_date", "machine", "files", "size_bytes", "manifest_sha256")
+    keep = ("last_backup_at", "last_backup_date", "machine", "files", "size_bytes", "manifest_sha256", "not_imported")  # the count: never the files' names
     source = status if status is not None else (cur["raw"] if cur["status"] is not None else {})
     data.update({k: source[k] for k in keep if k in source})
     try:
@@ -247,6 +263,11 @@ def publish_shared(cfg: MachineConfig, status: dict | None = None) -> bool:
     except OSError:
         return False
     return True
+
+
+def own_status(ctx: Context) -> dict | None:
+    """This machine's own record: the backup it made last."""
+    return _parse_status(_read_json(ctx.local / STATUS_FILE), own=True)
 
 
 def last_status(ctx: Context) -> dict | None:
@@ -257,7 +278,7 @@ def last_status(ctx: Context) -> dict | None:
     from before the shared file existed still counts, and a failed shared write hides nothing.
     """
     found: list[dict] = []
-    own = _parse_status(_read_json(ctx.local / STATUS_FILE))
+    own = own_status(ctx)
     if own is not None:
         found.append({**own, "source": "machine"})
     try:
@@ -293,15 +314,15 @@ def _quiet(text: str = "", err: bool = False) -> None:
     pass
 
 
-def import_inbox(ctx: Context, cfg: MachineConfig, say=_quiet, stopped: list[str] | None = None) -> str | None:
+def import_inbox(ctx: Context, cfg: MachineConfig, say=_quiet, stopped: list[str] | None = None, left: list[str] | None = None) -> str | None:
     """Run every importer `import` runs, the same code path; returns the import log's name, if one was written.
 
-    The exception classes of any importer that stopped are appended to `stopped`.
+    The exception classes of any importer that stopped are appended to `stopped`, and what was left behind, with why, to `left`.
     """
     from diagnoser.cli import run_imports_checked
 
     try:
-        log, classes = run_imports_checked(ctx, cfg, say)
+        log, classes = run_imports_checked(ctx, cfg, say, left)
         if stopped is not None:
             stopped.extend(classes)
         return log
@@ -310,6 +331,72 @@ def import_inbox(ctx: Context, cfg: MachineConfig, say=_quiet, stopped: list[str
             f"backup refused: the import stopped ({exc}). Nothing was archived; fix that, "
             "press Import inbox & Garmin on Setup (or run `uv run diagnoser import`), then back up."
         ) from None
+
+
+# An importer's reason, by words it holds, as Setup says it. The importers write theirs for the log.
+_WHY = (
+    ("not JSON", "It is damaged, or it isn't a health-records file."),
+    ("matches no profile", "Diagnoser can't tell whose records it holds: the name and numbers in it fit nobody in the Privacy list on Setup, or more than one "
+                           "person. Add them there as the file has them, then import again."),
+    ("isn't shaped as FHIR", "Its records aren't laid out in a way that Diagnoser can read."),
+    ("survived scrubbing", "A name or number that must stay hidden was still in its text, so nothing was saved from it."),
+    ("a Garmin export, but", "It is a Garmin export, and Diagnoser doesn't know whose. Choose the Garmin owner on Setup, under About each person."),
+    ("would count twice", "Its activities would count twice, because the key they were stored with is missing or another one. A backup from before holds that key."),
+    ("matches no wearable mapping", "Diagnoser doesn't know this table's columns yet. See the Source map page."),
+    ("matches more than one mapping", "Its columns fit more than one source. Pick one on the Source map page."),
+    ("quarantined", "It is an answer from the phone that Diagnoser couldn't accept, so nothing was saved from it. The newest import log says why."),
+    ("import folder isn't readable", "It was imported before, and the folder that holds that import couldn't be read. Diagnoser tries again at the next import."),
+    ("readable yet", "It couldn't be read. It may still be copying, or be open in another program."),
+)
+
+
+_MOVED = ("could not be moved out", "could not be removed")  # everything in the file was imported; only the file stayed behind
+_TABLES_LEFT = "wearable files left in inbox/"  # wearables.run_import, when a mapping file can't be read: it names no file
+
+
+def _in_inbox(root: Path, candidates: list[str]) -> list[tuple[str, Path]]:
+    """What the import left in inbox/, as (name in one Unicode form, path as the disk spells it): `check_layout`'s `candidates`, the
+    phone's answers that still wait, and unfinished copies."""
+    def left(name: str) -> bool:
+        low = name.lower()
+        return f"inbox/{name}" in candidates or (low.startswith("phone/") and low.endswith(".json")) or (low.endswith(".tmp") and not OUR_TMP.fullmatch(name))
+
+    return [(name, path) for rel, path in iter_files(root / "inbox") if left(name := nfc(rel))]
+
+
+def not_imported(names: list[str], problems: list[str], stopped: list[str]) -> list[dict]:
+    """The files the import left in inbox/ and took nothing from, as {"name", "why"}, in words for the page."""
+    out = []
+    for name in names:
+        low = name.lower()
+        phone = low.startswith("phone/") and low.endswith(".json")
+        label = phone_id(name.removeprefix("phone/")) if phone else name  # the phone's importer names an answer by its ID
+        lines = [p[len(label) + 2 :] for p in problems if p.startswith(f"{label}: ")]
+        said = " ".join(lines) if lines else None
+        if said is not None and any(words in said for words in _MOVED) and "quarantined" not in said:
+            continue
+        if said is not None:
+            why = next((plain for words, plain in _WHY if words in said), "Diagnoser couldn't use what is in it. The newest import log says more.")
+        elif low.endswith(".tmp"):
+            why = "It looks like a copy that didn't finish. Copy the file again, then delete this one."
+        elif stopped:
+            why = "A part of the import stopped before it finished, so this file may not have been tried."
+        elif phone:
+            why = "It is an answer sent from the phone, and it is still in the inbox. Diagnoser tries it again at the next import."
+        elif "/" in name:
+            why = "It is inside a folder. Diagnoser looks only at files placed straight in the inbox."
+        elif low.endswith((".csv", ".tsv")) and any(p.startswith(_TABLES_LEFT) for p in problems):
+            why = "The files that say how to read tables can't be read, so no table was tried. See the Source map page."
+        elif low.endswith((".csv", ".tsv")):
+            why = "It looks like a table of lab results. Move it to a records folder, and Diagnoser reads it from there."
+        elif low.endswith(".zip"):
+            why = "It isn't a Garmin export, or it is damaged. Unpack any other zip file into a records folder."
+        elif low.endswith(".json"):
+            why = "It isn't a health-records export that Diagnoser knows."
+        else:
+            why = "It isn't a kind of file that Diagnoser imports from the inbox. A paper or a photo goes in a records folder."
+        out.append({"name": name, "why": why})
+    return out
 
 
 def make_key() -> tuple[str, str]:
@@ -501,6 +588,15 @@ def clear_leftovers(dest: Path, machine_id: str) -> int:
     return gone
 
 
+def _opens(path: Path) -> bool:
+    try:
+        with open(path, "rb") as fh:
+            fh.read(1)
+        return True
+    except OSError:
+        return False
+
+
 def run_backup(
     ctx: Context,
     cfg: MachineConfig,
@@ -531,18 +627,21 @@ def run_backup(
         raise TaskCancelled("Backup cancelled.")
 
     stopped: list[str] = []
-    log = import_inbox(ctx, cfg, say, stopped=stopped)
+    problems: list[str] = []
+    import_inbox(ctx, cfg, say, stopped=stopped, left=problems)
     if cancel is not None and cancel.is_set():
         raise TaskCancelled("Backup cancelled.")
     rep = check_layout(cfg.data_root)
-    if rep.import_candidates:
-        why = f".local/logs/{log} and the page" if log else "the page"
-        raise UserError(
-            f"backup refused: the import left {len(rep.import_candidates)} file(s) in inbox/ it couldn't take "
-            f"(why: {why}). Nothing was archived; sort them out, then back up."
-        )
     if not rep.ok:
         raise UserError(f"backup refused: the data root fails the allowed-names check ({rep.summary()}). Run `uv run diagnoser doctor`.")
+
+    waits = _in_inbox(cfg.data_root, rep.import_candidates)
+    if shut := sum(not _opens(path) for _, path in waits):
+        raise UserError(
+            f"backup refused: {shut} file(s) in inbox/ can't be opened, so a backup can't hold them. Nothing was archived. "
+            "They may still be copying, or be open in another program: wait or close it, then back up."
+        )
+    left = not_imported([name for name, _ in waits], problems, stopped)
 
     members = _members(cfg)
     if cancel is not None and cancel.is_set():
@@ -562,10 +661,14 @@ def run_backup(
         recipients,
         cfg.machine_id,
     )
-    status = record_backup_status(ctx, cfg, len(members), size, (manifest_hash or [""])[0] or "")
+    status = record_backup_status(ctx, cfg, len(members), size, (manifest_hash or [""])[0] or "", left, len(stopped))
     shared_ok = publish_shared(cfg, status)
     waiting = unconfirmed_recipients(cfg)
-    msg = f"Wrote {target.name}: {len(members)} files, {size / 1_000_000:.1f} MB, encrypted to {len(recipients)} key(s): {_prints(keys)}."
+    partly = (
+        f"Not everything was imported: {len(left)} file(s) in the inbox couldn't be. They are in this backup as they are, but what they hold "
+        "isn't in your records yet. Setup names them under Encrypted backup, with the reason. "
+    ) if left else ""
+    msg = partly + f"Wrote {target.name}: {len(members)} files, {size / 1_000_000:.1f} MB, encrypted to {len(recipients)} key(s): {_prints(keys)}."
     if waiting:
         msg += (
             f" Not used: {_prints(waiting)}, listed only in the shared backup file, so it doesn't open this backup. "
@@ -768,8 +871,10 @@ def _read_archive(archive: Path, identity, sink=None, tick=None) -> dict:
     """
     import pyrage
 
-    foreign = lambda text: ArchiveRefused(text, "foreign")
-    damaged = lambda text: ArchiveRefused(text, "damaged")
+    def foreign(text):
+        return ArchiveRefused(text, "foreign")
+    def damaged(text):
+        return ArchiveRefused(text, "damaged")
 
     try:
         src = open(archive, "rb")

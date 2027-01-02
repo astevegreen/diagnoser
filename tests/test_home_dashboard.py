@@ -13,10 +13,11 @@ from markupsafe import escape
 from diagnoser import backup, events, inventory, issues, medications, rebuild, regimen, safety_rules
 from diagnoser.errors import UserError
 from diagnoser.fixtures import demo_fixtures, stage_review_demo, write_demo_history
-from diagnoser.fixtures_tracking import ISSUE as DEMO_ISSUE, write_demo_tracking
+from diagnoser.fixtures_tracking import ISSUE as DEMO_ISSUE
 from diagnoser.layout import check_layout
 from diagnoser.serve import dashboard
-from diagnoser.serve.app import CSP, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import CSP, ServeState
 
 PORT = 54332
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -346,7 +347,7 @@ def test_backup_status_uses_local_date_across_utc_midnight(fx, monkeypatch):
     r_est = c.get("/")
     assert r_est.status_code == 200
     assert "Today" in r_est.text
-    assert "today (2026-12-08)" in r_est.text
+    assert "today (8 Dec 2026)" in r_est.text
 
     # Status with only last_backup_at resolves local date in last_status()
     status_path.write_text(
@@ -714,7 +715,6 @@ def test_an_empty_confirmation_is_refused_when_the_page_didnt_show_a_current_ite
     root = fx.data_root
     _, c = _client(fx)
     medications.act(root, "pa", {"action": "add", "name": "SynthVitamin", "item_kind": "vitamin", "date": "2026-01-10"}, "desktop")
-    item_id = next(iter(medications.load(root, "pa").items))
     r = c.post("/medications/pa", data={"action": "confirm", "return_to": "home"}, headers=POST)
     assert r.status_code == 422 and "confirm it again" in r.text
     assert medications.load(root, "pa").confirmed.get("pa") is None
@@ -836,11 +836,13 @@ def test_home_scan_papers_redirects_and_preserves_setup_notice(fx, bitlocker, mo
 
 @pytest.mark.parametrize("after_the_scan", ["preview_extract", "waiting_for_owner"])
 def test_a_fault_after_the_scan_is_a_notice_on_home_not_a_500(fx, monkeypatch, after_the_scan):
-    from diagnoser import setup_page
+    from diagnoser import setup_checklist, setup_page
 
     state, c = _client(fx)
     monkeypatch.setattr(setup_page, "run_inventory_action", lambda state, cfg: "counted")
     monkeypatch.setattr(setup_page, after_the_scan, _cant_read)
+    if after_the_scan == "waiting_for_owner":  # Home's checklist asks it too
+        monkeypatch.setattr(setup_checklist, after_the_scan, _cant_read)
     r = c.post("/home/scan-papers", headers=POST)
     assert (r.status_code, r.headers["location"]) == (303, "/")
     assert "Couldn&#39;t check your folders for new papers" in c.get("/").text

@@ -188,9 +188,9 @@ def test_the_page_speaks_plainly(fx, page):
     shown = page.get("/phone?profile=pa").text
     assert "Lisinopril (500 mg once a day, since 5 Jan 2026)" in _text(shown)  # the frequency once
     parts = [shown.split("<h1")[1].split("<section")[0], *(shown.split(f'<section id="{s}">')[1].split("</section>")[0] for s in ("answers", "waiting", "aliases"))]
-    from diagnoser.serve import app
+    from diagnoser.serve import messages
 
-    parts += [app.MESSAGES[k][1] for k in ("phone_mapped", "phone_mapped_once", "phone_added", "phone_done", "phone_dismissed",
+    parts += [messages.MESSAGES[k][1] for k in ("phone_mapped", "phone_mapped_once", "phone_added", "phone_done", "phone_dismissed",
                                            "phone_alias_changed", "phone_alias_removed")]
     for part in parts:
         assert not re.search(r"\b(alias(es)?|log|logged|imports?|imported)\b", _text(part), re.I), _text(part)
@@ -207,7 +207,7 @@ def test_correcting_one_name_never_turns_the_other_entrys_answers_around(fx, pag
     assert _post(page, action="map", key="lisinopril", item_id=FAM).status_code == 422
     assert _post(page, action="add", key="lisinopril", name="Candesartan", item_kind="rx").status_code == 422
     assert phone.load_aliases(fx.data_root) == {} and len(_log(fx).items) == 2 and len(_own_rows(fx)) == 1
-    assert phone._Items(fx.data_root).resolve("pa", "Lisinopril", "stop", "2027-01-01", "2027-01-01T09:00:00Z") == MET  # a later answer
+    assert phone._Items(fx.data_root).resolve("pa", "Lisinopril", "stop", "2099-01-01", "2099-01-01T09:00:00Z") == MET  # a later answer: after the correction stamped now
 
 
 @pytest.mark.parametrize("change", ["stop", "dose"])

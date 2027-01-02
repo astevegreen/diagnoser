@@ -14,7 +14,8 @@ from test_review import _id, rfx  # noqa: F401
 from diagnoser import docname, fhir
 from diagnoser.fixtures import write_demo_history
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import HERE, ServeState, _env, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import _env, HERE, ServeState
 
 PORT = 8781
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -45,17 +46,17 @@ def _no_file_names(fx, page):
 
 
 def test_label_gives_type_and_date_and_what_is_known():
-    assert docname.label("lab_report", "2025-03-03") == "lab report, 2025-03-03"
+    assert docname.label("lab_report", "2025-03-03") == "lab report, 3 Mar 2025"
     assert docname.label("lab_report", None) == "lab report"
-    assert docname.label(None, "2025-03-03") == "2025-03-03"
+    assert docname.label(None, "2025-03-03") == "3 Mar 2025"
     assert docname.label("", "") == "document"
 
 
 def test_the_macro_prints_the_name_then_the_id_and_links_when_asked():
     tpl = _env.from_string('{% from "_doc.html" import doc_ref %}{{ doc_ref(i, t, d) }}|{{ doc_ref(i, t, d, "/x/y") }}')
     plain, linked = tpl.render(i="a" * 16, t="visit_note", d="2025-03-03").split("|")
-    assert plain == 'visit note, 2025-03-03 <span class="muted doc-id"><code>' + "a" * 16 + "</code></span>"
-    assert linked.startswith('<a href="/x/y">visit note, 2025-03-03</a> ')
+    assert plain == 'visit note, 3 Mar 2025 <span class="muted doc-id"><code>' + "a" * 16 + "</code></span>"
+    assert linked.startswith('<a href="/x/y">visit note, 3 Mar 2025</a> ')
     unknown = _env.from_string('{% from "_doc.html" import doc_ref %}{{ doc_ref(i, none, none) }}').render(i="b" * 16)
     assert unknown.startswith("document <span") and "b" * 16 in unknown
     assert Environment(loader=FileSystemLoader(HERE / "templates"))  # the shared file loads on its own
@@ -64,7 +65,7 @@ def test_the_macro_prints_the_name_then_the_id_and_links_when_asked():
 def test_trends_follow_ups_name_documents_by_type_and_date(hfx):
     page = _client(hfx).get("/trends?profile=pa").text
     section = page.split('id="follow-ups"', 1)[1] if 'id="follow-ups"' in page else page
-    assert re.search(rf"from [a-z ]+, \d{{4}}-\d\d-\d\d <span class=\"muted doc-id\"><code>{HEX}</code>", section)
+    assert re.search(rf"from [a-z ]+, \d{{1,2}} [A-Z][a-z][a-z] \d{{4}} <span class=\"muted doc-id\"><code>{HEX}</code>", section)
     assert not re.search(rf"from <code>{HEX}</code>", page)
     _no_file_names(hfx, page)
 
@@ -72,17 +73,17 @@ def test_trends_follow_ups_name_documents_by_type_and_date(hfx):
 def test_the_trends_timeline_names_documents_by_type_and_date(hfx):
     page = _client(hfx).get("/trends?profile=pa").text
     assert "<th>Document</th>" in page
-    rows = re.findall(r"<tr>\s*<td>\d{4}-\d\d-\d\d</td><td>(.*?)</td>", page, re.S)
+    rows = re.findall(r"<tr>\s*<td>\d{1,2} [A-Z][a-z]{2} \d{4}</td><td>(.*?)</td>", page, re.S)
     assert rows
     for cell in rows:
-        assert re.fullmatch(rf"[a-z ]+(, \d{{4}}-\d\d-\d\d)? <span class=\"muted doc-id\"><code>{HEX}</code></span>", cell)
+        assert re.fullmatch(rf"[a-z ]+(, \d{{1,2}} [A-Z][a-z][a-z] \d{{4}})? <span class=\"muted doc-id\"><code>{HEX}</code></span>", cell)
     _no_file_names(hfx, page)
 
 
 def test_duplicates_name_documents_by_type_and_date(hfx):
     page = _client(hfx).get("/duplicates?profile=pa").text
     assert len(_small(page)) >= 2
-    assert re.search(rf"[a-z ]+, \d{{4}}-\d\d-\d\d <span class=\"muted doc-id\"><code>{HEX}", page)
+    assert re.search(rf"[a-z ]+, \d{{1,2}} [A-Z][a-z][a-z] \d{{4}} <span class=\"muted doc-id\"><code>{HEX}", page)
     assert not re.search(rf"<li><code>{HEX}</code>", page)
     _no_file_names(hfx, page)
 
@@ -110,5 +111,5 @@ def test_duplicates_show_the_document_date_not_the_result_day(hfx):
     (hfx.data_root / "verified" / "pa" / f"{'c' * 16}.json").write_text(json.dumps(note), encoding="utf-8")
     run_rebuild(hfx.ctx, hfx.cfg)
     page = _client(hfx).get("/duplicates?profile=pa").text
-    assert f'visit note, 2025-04-02 <span class="muted doc-id"><code>{"c" * 16}</code>' in page
-    assert f'visit note, 2025-03-14 <span class="muted doc-id"><code>{"c" * 16}</code>' not in page
+    assert f'visit note, 2 Apr 2025 <span class="muted doc-id"><code>{"c" * 16}</code>' in page
+    assert f'visit note, 14 Mar 2025 <span class="muted doc-id"><code>{"c" * 16}</code>' not in page

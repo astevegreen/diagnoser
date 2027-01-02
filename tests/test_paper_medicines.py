@@ -13,9 +13,10 @@ import pytest
 from conftest import confirm_settings
 from fastapi.testclient import TestClient
 
-from diagnoser import events, medications, paper_medicines, rebuild, reconcile, regimen
+from diagnoser import brief, events, medications, paper_medicines, papers_left, rebuild, reconcile, regimen
 from diagnoser.fixtures import OWNER
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8779
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -283,7 +284,68 @@ def test_what_the_list_would_lose_is_said_before_saving(home):
     _item(home, MET, "Metformin", often="once a day")
     line = _one(home, sig_raw="with breakfast and dinner")
     page = _text(_check(_client(home), line, do="change", item_id=MET, dose_amount="1000", dose_unit="mg", frequency="not sure", day="today"))
-    assert "You left out how often you take it" in page and "also read as saying “with breakfast and dinner”" in page
+    assert "You left out how often you take it" in page and "read as saying “with breakfast and dinner”. Your list will say “1000 mg”. Check that nothing is missing." in page
+
+
+@pytest.mark.parametrize("sig, often, more, amount", [
+    ("once daily", "once a day", "", "1000"), ("Twice daily.", "twice a day", "", "1000"), ("3 times a day", "three times a day", "", "1000"),
+    ("once daily in the morning", "once a day", "in the morning", "1000"), ("Once a day, at Bedtime", "once a day", "at Bedtime", "1000"),
+    ("twice daily in the morning and in the evening", "twice a day", "in the morning and in the evening", "1000"),
+    ("once weekly", "once a week", "", "1000"), ("once", "once", "", "1000"),
+    # more than how often and a time of day, or a way that isn't on the short list: nothing is filled in
+    ("once in the morning", "", "", ""), ("once daily in the morning and at night", "", "", ""), ("2 tablets once daily", "", "", ""),
+    ("once daily with food", "", "", ""), ("not once daily", "", "", ""), ("daily", "", "", ""), ("bid", "", "", ""), ("in the morning", "", "", ""),
+])
+def test_how_often_is_filled_in_from_a_short_list_of_plain_ways_to_say_it(home, sig, often, more, amount):
+    line = _one(home, sig_raw=sig)
+    fill = paper_medicines.first_fill(line, "now")
+    assert (fill["frequency"], fill["frequency_text"], fill["dose_amount"]) == (often, more, amount)
+    page = _client(home).get(f"{_url(line)}?do=now").text
+    assert f'name="frequency_text" size="28" value="{more}"' in page and (f'value="{often}" selected' in page if often else "selected" not in page)
+
+
+def test_every_plain_way_to_say_how_often_is_one_of_the_lists_own():
+    assert set(paper_medicines._ALSO.values()) <= set(regimen.FREQUENCIES) and not set(paper_medicines._ALSO) & set(regimen.FREQUENCIES)
+
+
+@pytest.mark.parametrize("sig, often, more, quiet", [
+    ("once daily in the morning", "once a day", "in the morning", True), ("once daily", "once a day", "", True),
+    ("once daily", "once a day", "with food", True), ("once a day", "once a day", "", True), ("once daily, with food", "once a day", "with food", True),
+    ("once daily in the morning", "once a day", "", False), ("once daily", "twice a day", "", False), ("once", "once a day", "", False),
+    ("once daily, not with food", "once a day", "with food", False), ("one in the morning", "once a day", "in the morning", False),
+    ("2 tablets once daily", "once a day", "", False), ("daily", "once a day", "", False), ("once daily or twice daily", "once a day", "", False),
+])
+def test_the_papers_words_are_compared_and_never_judged(home, sig, often, more, quiet):
+    line = _one(home, sig_raw=sig)
+    page = _text(_check(_client(home), line, do="now", name="Metformin", item_kind="rx", dose_amount="1000", dose_unit="mg", frequency=often,
+                        frequency_text=more, day="unknown"))
+    will = f"1000 mg {often}, {more}" if more else f"1000 mg {often}"
+    note = f"The paper was read as saying “{sig}”. Your list will say “{will}”. Check that nothing is missing."
+    assert (note in page) is not quiet and ("Check that nothing is missing" in page) is not quiet and "won't have those words" not in page
+
+
+@pytest.mark.parametrize("sig, amount, unit, often, more, quiet", [
+    (".5 mg once a day", "5", "mg", "once a day", "", False), (".5 mg once a day", "0.5", "mg", "once a day", "", True),
+    (".5 tablet once daily", "5", "tablet", "once a day", "", False), (".5 tablet once daily", "0.5", "tablet", "once a day", "", True),
+    ("(.5 tablet) once daily", "5", "tablet", "once a day", "", False), (",5 mg once a day", "5", "mg", "once a day", "", False),
+    ("(,5 mg) once a day", "5", "mg", "once a day", "", False), ("..5 mg once a day", "5", "mg", "once a day", "", False),
+    (". 5 mg once a day", "5", "mg", "once a day", "", False), ("once a day. 5 mg", "5", "mg", "once a day", "5 mg", True),
+    ("1 tablet once", "1", "tablet", "once a day", "", False), ("1 tablet once.", "1", "tablet", "once a week", "", False),
+    ("1 tablet once", "1", "tablet", "once", "", True), ("once daily once", "1", "tablet", "once a day", "", False),
+    ("1 tablet twice", "1", "tablet", "twice a day", "", False), ("1 tablet once a day with food", "1", "tablet", "once a day", "with food", True),
+    ("1 tablet", "1", "tablet", "once a day", "", True),
+])
+def test_a_tenfold_amount_or_a_single_dose_is_never_taken_for_the_papers(sig, amount, unit, often, more, quiet):
+    new = medications._dose({"dose_amount": amount, "dose_unit": unit, "frequency": often, "frequency_text": more})
+    assert paper_medicines._has_words(new, sig) is quiet
+
+
+def test_not_sure_beside_words_the_form_filled_in_says_which_box_to_empty(home):
+    line = _one(home, sig_raw="once daily in the morning")
+    r = _post(_client(home), _url(line), step="check", seen=line.seen, do="now", name="Metformin", item_kind="rx", dose_amount="1000", dose_unit="mg",
+              frequency="not sure", frequency_text="in the morning", day="unknown")
+    page = html.unescape(r.text)
+    assert r.status_code == 422 and "empty “Anything more for your list” too, or pick how often" in page
 
 
 def test_a_stop_is_of_the_medicine_the_person_names(home):
@@ -590,7 +652,7 @@ def _mark(fx, kind, *rows, index=0):
 def test_a_mark_that_says_tick_drop_leads_to_review_as_this_page_has_no_drop_box(home):
     row = {"page": 1, "name_raw": "Metformin", "dose_raw": "1000 mg", "sig_raw": "twice a day", "context": "med_list"}
     _mark(home, "says_nothing", row)
-    line, c = _one(home), _client(home)
+    _line, c = _one(home), _client(home)
     page = _text(c.get(f"/review/pa/{PAPER}/medicines").text)
     assert "open the paper on Review and tick its Drop box there" in page and "or tick Drop" not in page
 
@@ -626,7 +688,7 @@ def test_a_marked_line_the_same_as_the_list_waits_so_the_mark_is_seen(home):
 def test_one_letter_that_changes_five_medicines(home):
     """Two stopped, one halved, one more often, one for when the pharmacy has it: each answer is kept, and the page says what changed."""
     ids = [f"it-00000000000000b{n}" for n in range(1, 5)]
-    for item_id, name in zip(ids, ("Aaa", "Bbb", "Ccc", "Ddd")):
+    for item_id, name in zip(ids, ("Aaa", "Bbb", "Ccc", "Ddd"), strict=False):
         _item(home, item_id, name, dose=100, often="three times a day")
     _write(home, PAPER, *({"name_raw": n, "sig_raw": s, "context": x} for n, s, x in (
         ("Aaa", "stop", "stopped"), ("Bbb", "stop", "stopped"), ("Ccc", "half", "med_list"), ("Ddd", "one more", "med_list"), ("Eee", "when in stock", "started"))))
@@ -716,6 +778,75 @@ def test_every_event_is_one_an_older_version_reads(home):
     (own,) = [ev for ev in _events(home, reconcile.ANSWERED) if ev["key"].startswith("paper_line")]
     assert own["action"] in reconcile.ACTIONS and own["key"] == f"paper_line:{PAPER}:{own['key'].split(':')[2]}"
     assert reconcile._mention(own["key"]) is None and "etformin" not in json.dumps(own)
+
+
+CLAIM = "every medicine line in the papers read and checked so far is the same as your list, or answered"
+NOT_COMPARED = "Your list couldn’t be compared with your papers yet"
+
+
+def _left(monkeypatch, **counts):
+    monkeypatch.setattr(papers_left, "waiting", lambda cfg, profile: papers_left.UNKNOWN | {"known": True} | counts)
+
+
+def _clear(fx):
+    for p in (fx.data_root / "verified" / "pa").glob("*.json"):
+        p.unlink()
+
+
+def _differences(fx):
+    """What the brief counts beside the medicines."""
+    return brief.current(fx.data_root, fx.ctx.cache_db, "pa", "2026-06-01")["sections"]["medications"]["open_reconciliation"]
+
+
+def _medications(fx):
+    return html.unescape(re.sub(r"<[^>]+>", "", _client(fx).get("/medications?profile=pa").text))
+
+
+def test_medications_claims_a_match_only_for_papers_that_were_read(home, monkeypatch):
+    _item(home, MET, "Metformin")
+    _clear(home)
+    _left(monkeypatch, unread=2)
+    page = _medications(_build(home))
+    assert "None of your papers has been read and checked yet, so nothing could be compared" in page
+    assert "2 papers still wait to be read and checked." in page and NOT_COMPARED in page
+    assert CLAIM not in page and "No differences to sort out" not in page and "that no record names" not in page
+
+    _write(home, OTHER, {"name_raw": "Penicillin", "context": "allergy"})
+    page = _medications(_build(home))
+    assert "The papers read and checked so far name no medicine" in page and NOT_COMPARED in page
+    assert CLAIM not in page and "No differences to sort out" not in page and "that no record names" not in page
+    assert _differences(home) == 0
+
+    _write(home, PAPER, {"name_raw": "Metformin", "dose_raw": "500 mg", "context": "med_list"})
+    page = _medications(home)  # checked since the database was made
+    assert "Press Update database on Setup first" in page and CLAIM not in page
+    _left(monkeypatch, unread=1, unchecked=2, new_files=1)
+    page = _medications(_build(home))
+    assert CLAIM in page and "No differences to sort out" in page and NOT_COMPARED not in page
+    assert "3 other papers still wait to be read and checked, so this doesn't cover them." in page
+    assert "1 file in your folders is new, changed or waiting for an answer from you, so this doesn't cover it." in page
+
+
+def test_a_medicine_line_that_doesnt_say_how_it_was_taken_is_compared_too(home, monkeypatch):
+    _item(home, MET, "Metformin")
+    _item(home, LIS, "Lisinopril")
+    _clear(home)
+    _left(monkeypatch)
+    _write(home, PAPER, {"name_raw": "Metformin", "dose_raw": "500 mg"})
+    page = _medications(_build(home))
+    assert "that no record names: Lisinopril" in " ".join(page.split()) and _differences(home) >= 1
+    assert NOT_COMPARED not in page and "name no medicine" not in page
+
+
+def test_medications_says_when_the_unread_papers_arent_known(home, monkeypatch):
+    _write(home, PAPER, {"name_raw": "Penicillin", "context": "allergy"})
+    _left(monkeypatch, known=False)
+    assert "Whether other papers still wait to be read isn't known here." in _medications(_build(home))
+    _left(monkeypatch, unreachable=True)
+    assert "couldn't be opened, so more papers may be waiting" in _medications(home)
+    _left(monkeypatch)
+    page = _medications(home)
+    assert "to be read and checked" not in page and "in your folders" not in page
 
 
 def test_medications_leads_to_the_step_and_doesnt_ask_about_a_line_itself(home):
@@ -1017,7 +1148,7 @@ def test_correcting_a_paper_keeps_the_marks_on_the_lines_nobody_touched(home):
 
     row = {"page": 1, "name_raw": "Metformin", "dose_raw": "1000 mg", "sig_raw": "twice a day", "context": "med_list"}
     _mark(home, "name_not_on_page", {"name_raw": "Dropped"}, row, index=1)
-    line, c = _one(home), _client(home)
+    _line, c = _one(home), _client(home)
     review.reopen(home.data_root, "pa", PAPER, "desktop")
     for _ in range(2):  # and after a second correction
         assert "the name isn't on the page" in _text(_page(c))
@@ -1503,9 +1634,9 @@ class _Wander:
 
 def test_any_order_of_presses_saves_what_was_confirmed_or_nothing(home, monkeypatch, clock):
     """`WANDER_SEEDS=0-400` runs more of them."""
-    from diagnoser.serve import app
+    from diagnoser.serve import page_base
 
-    monkeypatch.setattr(app, "_auto_rebuild", lambda *a: None)  # the answers are read from the event files; `update` makes the database
+    monkeypatch.setattr(page_base, "_auto_rebuild", lambda *a: None)  # the answers are read from the event files; `update` makes the database
     first, last = map(int, os.environ.get("WANDER_SEEDS", "0-12").split("-"))
     done = Counter()
     for seed in range(first, last):

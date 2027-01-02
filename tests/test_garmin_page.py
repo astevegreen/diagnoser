@@ -6,9 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import garmin_page, trends
+from diagnoser.dates import day_words
 from diagnoser.fixtures_tracking import write_demo_tracking
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import CSP, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import CSP, ServeState
 
 PORT = 8772
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -152,7 +154,7 @@ def test_the_chart_sends_its_own_policy(gfx):
 
 @pytest.mark.parametrize("path", [CHART, "/trends/pa/garmin/measured.html"])
 def test_both_charts_follow_the_appearance_pick(gfx, path):
-    from diagnoser.serve.app import THEME_COOKIE
+    from diagnoser.serve.page_base import THEME_COOKIE
 
     c = _client(gfx)
     assert '<meta name="color-scheme" content="light dark">' in c.get(path).text
@@ -255,7 +257,7 @@ def test_an_odd_day_of_the_other_source_is_shown_beside_the_pick_in_its_week(gfx
     assert [(r["iso_week"], i) for r in m["rows"] for i, days in enumerate(r["beside"]) if days] == [("2026-W42", col), ("2026-W37", col)]
     page = _client(gfx).get("/garmin").text
     assert 'id="agreement"' in page and "steps, other-band beside demo-band: usual difference +" in page and "2 days outside it" in page
-    assert f'<span class="hint nowrap">{ODD[0]}: ' in page and f'<span class="hint nowrap">{ODD[1]}: ' in page
+    assert f'<span class="hint nowrap">{day_words(ODD[0])}: ' in page and f'<span class="hint nowrap">{day_words(ODD[1])}: ' in page
 
 
 def test_with_too_few_days_both_reported_the_page_says_so_and_shows_nothing_beside(gfx):

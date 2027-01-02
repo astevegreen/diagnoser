@@ -10,12 +10,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import drawn
-from diagnoser import brief, cli, extract, fixtures, inventory, note_reading, rebuild, review, sending, setup_page, textdoc, transcribe
+from diagnoser import brief, cli, extract, fixtures, inventory, note_reading, rebuild, review, sending, setup_page, setup_reading, textdoc, transcribe
 from diagnoser.errors import UserError
 from diagnoser.fixtures import ADDRESS, MRN, OWNER, PHONE, SPOUSE
 from diagnoser.inventory import sha256_file
 from diagnoser.ocr import Word
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 pytestmark = pytest.mark.asks_author
 
@@ -768,7 +769,7 @@ def read_it(home, client, url, monkeypatch, **form):
     """The confirm screen's button with what the screen holds, and the finished task's state (None when it was refused)."""
     monkeypatch.setattr(cli, "make_transcriber", lambda: home.fake)
     monkeypatch.setattr(extract, "make_engine", Words)
-    shown = dict(re.findall(r'type="hidden" name="(confirm_pages|author|mark)" value="(\w+)"', client.get(url).text))
+    shown = dict(re.findall(r'type="hidden" name="(confirm_pages|author|mark|kept_here)" value="(\w+)"', client.get(url).text))
     r = client.post(url, data=shown | form, headers=POST)
     if r.status_code != 303:
         return r, None
@@ -867,7 +868,7 @@ def _after_the_check(monkeypatch, act):
         real(*a, **k)
         act()
 
-    monkeypatch.setattr(setup_page, "check_extract_pages", check)
+    monkeypatch.setattr(setup_reading, "check_extract_pages", check)
 
 
 @pytest.mark.parametrize("batch", [{}, {"file_type": "pdf"}, {"batch_limit": 3}])

@@ -5,11 +5,13 @@ import re
 from html import unescape
 
 import pytest
+from addresses import at
 from fastapi.testclient import TestClient
 
 from diagnoser import mappings, normalize, trends
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8794
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -89,7 +91,7 @@ def test_a_result_in_words_is_listed_with_every_date_and_word_oldest_first(nfx):
     assert words["count"] == 3 and all(r["results"] == [] for r in _rows_all(nfx) if r["why"] != ["words"])
     page = " ".join(unescape(re.sub(r"<[^>]+>", " ", _client(nfx).get("/trends?profile=pb").text)).split())
     assert "Results in words" in page and "aren't numbers" not in page
-    assert re.search(r"2025-08-01: Negative .*2025-11-20: Weakly positive .*2026-03-02: Positive \(lab's flag: A\)", page)
+    assert re.search(r"1 Aug 2025: Negative .*20 Nov 2025: Weakly positive .*2 Mar 2026: Positive Imported \(lab's flag: A\)", page)
 
 
 def test_the_page_names_them_and_one_press_puts_the_suggested_ones_on_charts(nfx):
@@ -110,7 +112,7 @@ def test_the_page_names_them_and_one_press_puts_the_suggested_ones_on_charts(nfx
     r = c.post("/mappings", data={"action": "confirm_suggested", "pick": pick, "back": "pb", "view": "printed"}, headers=POST)
     assert r.status_code == 303 and r.headers["location"] == "/trends?profile=pb&msg=charted_all#tests"
     after = unescape(c.get(r.headers["location"]).text)
-    assert "/trends/pb/718-7.html" in after and "Hemoglobin" not in _rows(nfx)
+    assert at("/trends/pb/718-7.html") in after and "Hemoglobin" not in _rows(nfx)
     assert 'id="not-charted-confirm"' not in after
 
 

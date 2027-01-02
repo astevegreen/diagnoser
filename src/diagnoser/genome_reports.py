@@ -168,7 +168,7 @@ def read_report(report: Report, text: str) -> list[dict]:
             continue
         if len(cells) != len(header):
             raise UserError(f"{report.file} line {n} has the wrong number of fields")
-        values = dict(zip(header, (c.strip() for c in cells)))
+        values = dict(zip(header, (c.strip() for c in cells), strict=False))
         row: dict = {"line": n, **{c: values[c] or None for c in report.columns}}
         if report.extra is not None:
             row["pct"] = {c: values[c] or None for c in extra}
@@ -284,7 +284,7 @@ def agent_text(scrub, v):
 def _listing(conn: sqlite3.Connection, table: str, where: str, args: tuple, ref, scrub) -> dict:
     cols = AGENT_COLUMNS[table]
     rows = conn.execute(f"SELECT line, {', '.join(map(_q, cols))} FROM {table} WHERE {where} ORDER BY line", args).fetchall()
-    listed = [{"ref": ref(r[0])} | {c: agent_text(scrub, v) for c, v in zip(cols, tuple(r)[1:]) if v is not None} for r in rows[:LISTED]]
+    listed = [{"ref": ref(r[0])} | {c: agent_text(scrub, v) for c, v in zip(cols, tuple(r)[1:], strict=False) if v is not None} for r in rows[:LISTED]]
     return {"rows": len(rows), "listed": listed, "left_out": max(0, len(rows) - LISTED)}
 
 
@@ -366,6 +366,6 @@ def page_model(conn: sqlite3.Connection | None, profile: str) -> dict:
         runs = list(dict.fromkeys(k for p in pcts for k in p))
         at = report.columns.index("risk_tier") + 1  # where the report prints the run (docs/genome-formats.md)
         shown = [*report.columns[:at], *runs, *report.columns[at:]]
-        rows = [[*r[:at], *(p.get(k) for k in runs), *r[at:-1]] for r, p in zip(got, pcts)]
+        rows = [[*r[:at], *(p.get(k) for k in runs), *r[at:-1]] for r, p in zip(got, pcts, strict=False)]
         sections.append(_section(report.file, shown, rows))
     return {"cache": True, "sections": sections}

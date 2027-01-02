@@ -20,7 +20,8 @@ from diagnoser.errors import UserError
 from diagnoser.fixtures import write_demo_history
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve import tasks
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8802
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -398,6 +399,15 @@ def test_a_run_counts_the_papers_it_read_not_those_it_tried(fx, papers, said):
                       next_step=("/setup#gemini-key", "Put in a new AI reader key"), papers=papers)
     sent = state.tasks[task.task_id].to_dict()
     assert sent["progress_text"] == said and sent["next_href"] == "/setup#gemini-key"
+
+
+def test_a_running_reading_shows_papers_tried_and_read_apart(fx):
+    state = ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")
+    task = tasks.create_task(state, "extract", total=2)
+    tasks.update_progress(state, task.task_id, 1, 2, 0)
+    assert task.progress_text() == "1 of 2 papers tried, 0 read so far"
+    tasks.finish_task(state, task.task_id, status="cancelled", summary="Cancelled.")
+    assert task.progress_text() == "1 of 2 papers tried, 0 read"
 
 
 def test_the_task_page_says_why_first_with_one_button(fx):

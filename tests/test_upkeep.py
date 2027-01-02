@@ -13,11 +13,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import review, safety_drafts, safety_rules
+from diagnoser import review, review_queue, safety_drafts, safety_rules
 from diagnoser.fixtures import demo_fixtures
-from diagnoser.serve import app as app_module
-from diagnoser.serve import upkeep
-from diagnoser.serve.app import NAV_GROUPS, PROFILE_COOKIE, ServeState, create_app
+from diagnoser.serve import nav, upkeep
+from diagnoser.serve.app import create_app
+from diagnoser.serve.nav_pages import NAV_GROUPS
+from diagnoser.serve.page_base import PROFILE_COOKIE, ServeState
 
 PORT = 54361
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -30,6 +31,7 @@ NOT_LISTED = {
     "/setup/run/extract": "a step of Setup",
     "/setup/run/extract/new-copy": "a step of Setup",
     "/setup/run/extract/authors": "a step of Setup",
+    "/setup/run/extract/keep": "a step of Setup",
     "/setup/run/extract/folder-authors": "a step of Setup",
     "/setup/backup/folder": "a step of Setup",
     "/setup/backup/confirm-key": "a step of Setup",
@@ -45,7 +47,7 @@ NOT_LISTED = {
     "/card": "Large-print card on Home",
     "/lab-marks": "a link under the results your lab marked, on Home",
     "/search": "the search box on every page",
-    "/trends/microbiome": "a link on Trends",
+    "/trends/reports": "a link on Trends",
     "/tour": "Take the tour on Home",
     "/tour/continue": "the tour's panel",
     "/tour/now": "the tour's panel",
@@ -93,7 +95,7 @@ def _rows(html: str) -> dict[str, str]:
     """Each listed page's path and its row on Records & setup."""
     rows = re.findall(r"<li[^>]*>\s*<div class=\"upkeep-head\">\s*<a href=\"([^\"?]*)[^\"]*\">.*?</li>", html, re.S)
     blocks = re.findall(r"<li[^>]*>\s*<div class=\"upkeep-head\">.*?</li>", html, re.S)
-    return dict(zip(rows, blocks))
+    return dict(zip(rows, blocks, strict=False))
 
 
 def test_the_sidebar_is_home_the_health_pages_with_data_and_one_upkeep_link(demo_base):
@@ -106,7 +108,7 @@ def test_the_sidebar_is_home_the_health_pages_with_data_and_one_upkeep_link(demo
     for token, extra in (("pa", [("/garmin?profile={p}", "Garmin")]), ("pb", [])):
         links = _sidebar(_get(c, f"/issues?profile={token}"))
         want = [(href.format(p=token), label) for href, label in [*common, *extra, (upkeep.PATH, upkeep.LABEL)]]
-        assert [(h, l) for h, l, _ in links] == want
+        assert [(h, label) for h, label, _ in links] == want
 
 
 def test_garmin_and_genome_show_for_a_person_with_that_data_and_their_addresses_always_work(demo_base):
@@ -120,8 +122,8 @@ def test_garmin_and_genome_show_for_a_person_with_that_data_and_their_addresses_
         pb = conn.execute("SELECT profile_id FROM profiles WHERE token = 'pb'").fetchone()[0]
         conn.execute("INSERT INTO pgx_phenotypes (profile_id, gene, source) VALUES (?, 'MADEUP1', 'genome_card')", (pb,))
         conn.commit()
-        assert "Genome" in [l for _, l, _ in _sidebar(_get(c, "/?profile=pb"))]
-        assert "Genome" not in [l for _, l, _ in _sidebar(_get(c, "/?profile=pa"))]
+        assert "Genome" in [label for _, label, _ in _sidebar(_get(c, "/?profile=pb"))]
+        assert "Genome" not in [label for _, label, _ in _sidebar(_get(c, "/?profile=pa"))]
         conn.execute("DELETE FROM pgx_phenotypes WHERE profile_id = ?", (pb,))
         conn.commit()
     finally:
@@ -130,9 +132,9 @@ def test_garmin_and_genome_show_for_a_person_with_that_data_and_their_addresses_
 
 def test_a_database_that_cant_be_read_hides_neither_and_none_at_all_hides_both(tmp_path):
     cache = tmp_path / "cache.sqlite"
-    assert app_module._pages_without_data(cache, "pa") == {"/garmin", "/genome"}
+    assert nav._pages_without_data(cache, "pa") == {"/garmin", "/genome"}
     cache.write_bytes(b"not a database" * 100)
-    assert app_module._pages_without_data(cache, "pa") == set()
+    assert nav._pages_without_data(cache, "pa") == set()
 
 
 def test_every_page_is_in_the_sidebar_or_on_the_list(demo_base):
@@ -189,6 +191,7 @@ def test_a_failed_read_says_couldnt_check_and_never_nothing_waiting(demo, monkey
         raise OSError("no")
 
     monkeypatch.setattr(review, "queue", unreadable)
+    monkeypatch.setattr(review_queue, "queue", unreadable)
     state, c = _client(demo)
     html = _get(c, upkeep.PATH)
     row = _rows(html)["/review"]
@@ -391,12 +394,12 @@ def test_an_upkeep_page_marks_the_upkeep_link_and_leads_back_to_the_list(demo_ba
     back = '<p class="upkeep-back"><a href="/records">'
     for path in LISTED:
         html = _get(c, path)
-        assert [(l, cur) for _, l, cur in _sidebar(html) if cur] == [(upkeep.LABEL, "true")], path
+        assert [(label, cur) for _, label, cur in _sidebar(html) if cur] == [(upkeep.LABEL, "true")], path
         assert back in html, path
     html = _get(c, upkeep.PATH)
-    assert [(l, cur) for _, l, cur in _sidebar(html) if cur] == [(upkeep.LABEL, "page")] and back not in html
+    assert [(label, cur) for _, label, cur in _sidebar(html) if cur] == [(upkeep.LABEL, "page")] and back not in html
     html = _get(c, "/issues")
-    assert [(l, cur) for _, l, cur in _sidebar(html) if cur] == [("Issues", "page")] and back not in html
+    assert [(label, cur) for _, label, cur in _sidebar(html) if cur] == [("Issues", "page")] and back not in html
 
 
 def test_the_phone_link_opens_the_person_with_something_waiting(demo, monkeypatch):

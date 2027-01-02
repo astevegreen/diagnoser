@@ -7,13 +7,15 @@ import re
 from html import unescape
 
 import pytest
+from addresses import at
 from fastapi.testclient import TestClient
 
-from diagnoser import body_scans, trends
+from diagnoser import address, body_scans, trends
 from diagnoser.checks import measured_fields
 from diagnoser.fixtures import write_demo_scans
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 54392
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -37,7 +39,7 @@ def scans(fx):
     """`scans(rows of one document, rows of another...)` -> the model for pa."""
 
     def make(*docs):
-        for doc_id, rows in zip((A, B), docs):
+        for doc_id, rows in zip((A, B), docs, strict=False):
             _save(fx, doc_id, *rows)
         run_rebuild(fx.ctx, fx.cfg)
         conn = trends.open_cache(fx.ctx.cache_db)
@@ -153,8 +155,8 @@ def test_a_scan_chart_opens_under_a_strict_policy_and_names_the_method_on_each_p
     assert len(hrefs) >= 9
     for href in hrefs:
         r = client.get(href)
-        assert r.status_code == 200 and re.fullmatch(r"/trends/pa/scan/" + body_scans.CHART_PATTERN + r"\.html", href)
-    r = next(r for h in hrefs if "/fat-mass-" in h and "alert(1)" in (r := client.get(h)).text)
+        assert r.status_code == 200 and re.fullmatch(r"/trends/pa/scan/" + address.PATTERN + r"\.html", href)
+    r = next(r for h in hrefs if "alert(1)" in (r := client.get(h)).text)
     csp = r.headers["content-security-policy"]
     inline, = re.findall(r"<script(?! src)[^>]*>(.*?)</script>", r.text, re.S)
     assert "'unsafe-inline'" not in csp.split("style-src")[0]
@@ -163,7 +165,7 @@ def test_a_scan_chart_opens_under_a_strict_policy_and_names_the_method_on_each_p
     assert "Synthetic DXA scanner" in inline and "method not printed" in inline
 
 
-@pytest.mark.parametrize("path", ["/trends/pa/scan/nope.html", "/trends/pa/scan/fat-mass-00000000.html", "/trends/zz/scan/fat-mass-00000000.html", "/trends/pa/scan/FAT-00000000.html"])
+@pytest.mark.parametrize("path", ["/trends/pa/scan/nope.html", at("/trends/pa/scan/fat-mass-00000000.html"), at("/trends/zz/scan/fat-mass-00000000.html"), at("/trends/pa/scan/FAT-00000000.html")])
 def test_an_unknown_scan_chart_is_not_found(client, path):
     assert client.get(path).status_code == 404
 

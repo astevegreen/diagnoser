@@ -15,7 +15,7 @@ from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from diagnoser import events, medications, paper_medicines
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE
-from diagnoser.serve import lab_marks
+from diagnoser.serve import chart_offer, lab_marks
 
 _DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
 _WRITE_FAILED = "the computer couldn't save this just now; try again"
@@ -34,7 +34,7 @@ def waits(state, cfg, profile: str, doc_id: str) -> bool:
     from. Never raises: the paper is saved by then, and is found again from Medications."""
     try:
         found = paper_medicines.step(state.ctx.cache_db, cfg.data_root, profile, doc_id)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         state.log(exc)
         return False
     return found is not None and (bool(found.paper.waiting) or any(g.stands for g in found.paper.gone))
@@ -82,8 +82,9 @@ def beside(cfg, profile: str, paper, lines, *, row=_row, base=path, around: int 
 def router(state, look_up_names) -> APIRouter:
     """`look_up_names(state, cfg)` starts the look-up of new medicine names, as Medications does after an add."""
     from diagnoser.serve import paper_diagnoses
-    from diagnoser.serve.app import (MESSAGES, _auto_rebuild, _load, _refresh_form, _render, _undo_doc,
-                                     build_nav_context)
+    from diagnoser.serve.messages import MESSAGES
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _auto_rebuild, _load, _refresh_form, _render, _undo_doc
 
     r = APIRouter()
 
@@ -115,8 +116,8 @@ def router(state, look_up_names) -> APIRouter:
         # An OSError's text can hold a path, so it gets a fixed message.
         return {"error": exc and (str(exc) if isinstance(exc, UserError) else _WRITE_FAILED), "error_prefix": exc and error_prefix(exc)}
 
-    def lines(request: Request, cfg, profile: str, step, status: int = 200, message=None, exc: Exception | None = None, ruled: str = "", marked=None):
-        return page(request, cfg, profile, step, "paper_medicines.html", status, message=message, undo="", ruled=ruled, marked=marked, **refusal(exc),
+    def lines(request: Request, cfg, profile: str, step, status: int = 200, message=None, exc: Exception | None = None, ruled: str = "", marked=None, **ctx):
+        return page(request, cfg, profile, step, "paper_medicines.html", status, message=message, undo="", ruled=ruled, marked=marked, **refusal(exc), **ctx,
                     rebuild_notice=state.pop_rebuild_notice())
 
     def form_page(request: Request, cfg, profile: str, step, line, do: str, typed: dict, status: int = 200, exc: Exception | None = None, made=None):
@@ -125,11 +126,12 @@ def router(state, look_up_names) -> APIRouter:
                     not_sure=paper_medicines.NOT_SURE, paper_day=paper_medicines.paper_day(line, step.today))
 
     @r.get("/review/{profile}/{doc_id}/medicines")
-    async def medicines_page(request: Request, profile: str, doc_id: str, msg: str = "", ruled: str = "", marks: str = ""):
+    async def medicines_page(request: Request, profile: str, doc_id: str, msg: str = "", ruled: str = "", marks: str = "", charts: str = ""):
         cfg, step = opened(profile, doc_id, msg)  # what a press saved is said wherever it lands
         if cfg is None:
             return step
-        return lines(request, cfg, profile, step, message=MESSAGES.get(msg), ruled=_undo_doc(ruled), marked=lab_marks.after_verify(state, cfg, marks))
+        return lines(request, cfg, profile, step, message=MESSAGES.get(msg), ruled=_undo_doc(ruled), marked=lab_marks.after_verify(state, cfg, marks),
+                     chart_offer=chart_offer.after_verify(state, cfg, charts, path(profile, doc_id)))
 
     @r.post("/review/{profile}/{doc_id}/medicines")
     async def medicines_leave(request: Request, profile: str, doc_id: str):
@@ -164,7 +166,7 @@ def router(state, look_up_names) -> APIRouter:
             return Response(review.found_crop_png(cfg, doc_id, _row(line, n)), media_type="image/png")
         except UserError as exc:
             return PlainTextResponse(str(exc), status_code=404)
-        except Exception as exc:  # noqa: BLE001  a locked or damaged file: MuPDF's errors derive straight from Exception
+        except Exception as exc:  # a locked or damaged file: MuPDF's errors derive straight from Exception
             state.log(exc)
             return PlainTextResponse("This crop can't be shown: its file couldn't be read.", status_code=404)
 

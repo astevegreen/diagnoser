@@ -13,7 +13,9 @@ from diagnoser import fixtures, inventory, issues, medications, rebuild, review
 from diagnoser.errors import UserError
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
-from diagnoser.serve.app import CSP, MESSAGES, SCRIPT_CSP, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.messages import MESSAGES
+from diagnoser.serve.page_base import CSP, SCRIPT_CSP, ServeState
 
 PORT = 8779
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -83,14 +85,14 @@ def test_review_verify_auto_rebuilds_and_draft_does_not(fx, monkeypatch):
     # Verify save runs rebuild automatically and redirects -> /review/next?msg=verified -> /review/pb/{doc2}?msg=verified
     r_verify = c.post(f"/review/pa/{doc1}", data=form | {"action": "verify"}, headers=POST)
     assert r_verify.status_code == 303
-    assert r_verify.headers["location"] == "/review/next?msg=verified"
+    assert r_verify.headers["location"] == f"/review/next?msg=verified&charts=pa/{doc1}"
     assert calls == [True]
     assert rfx.ctx.cache_db.exists()
     assert _query_one(rfx.ctx.cache_db, "SELECT status FROM documents WHERE doc_id = ?", (doc1,)) == ("verified",)
 
     r_next = c.get(r_verify.headers["location"])
     assert r_next.status_code == 303
-    assert r_next.headers["location"] == f"/review/pb/{doc2}?msg=verified"
+    assert r_next.headers["location"] == f"/review/pb/{doc2}?msg=verified&charts=pa/{doc1}"
 
     # A save that worked says so in the page's own message, and nothing about the database
     page = c.get(r_next.headers["location"])
@@ -226,7 +228,6 @@ def test_review_verify_with_busy_lock_preserves_warn_banner_across_redirect(fx):
         rfx.ctx.cache_db.unlink()
     state, c = _client(rfx)
     doc1 = _doc_id(rfx, "letterhead")
-    doc2 = _doc_id(rfx, "spouse")
     form = _review_form(review.screen(rfx.data_root, "pa", doc1))
 
     assert state.run_lock.acquire(blocking=False)

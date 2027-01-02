@@ -1,6 +1,7 @@
 """The de-dup override on the page (PLAN §5.1 `duplicate_of`; an owner action, §4.5)."""
 
 import json
+import re
 import shutil
 import sqlite3
 from datetime import timezone
@@ -14,7 +15,8 @@ from diagnoser.errors import UserError
 from diagnoser.fixtures import fhir_bundle
 from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8774
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -80,6 +82,7 @@ def test_the_view_lists_each_joined_group_and_each_near_miss(dfx):
 def test_the_page_shows_both_with_their_controls(dfx):
     r = _client(dfx).get("/duplicates")
     assert r.status_code == 200 and "<script" not in r.text
+    assert len(re.findall(r"<li>[^<]*<(?:(?!</li>).)*Imported", r.text, re.S)) == 4  # the portal's copy in both groups and in both near misses
     assert "Keep this one" in r.text and "Not the same result" in r.text and "Same, keep the first" in r.text
     listed = _client(dfx).get("/records").text
     assert 'href="/duplicates"' in listed or 'href="/duplicates?' in listed
@@ -197,7 +200,7 @@ def _group_across_the_utc_day(fx):
     (path.parent / f"{LETTER}.json").write_text(json.dumps(letter), encoding="utf-8")
     run_rebuild(fx.ctx, fx.cfg)
     ((a, b),) = [p for p in _model(fx)["near"] if "fhir" in (p[0]["source_kind"], p[1]["source_kind"])]
-    assert "2025-06-01 and 2025-06-02" in _client(fx).get("/duplicates").text
+    assert "1 Jun 2025 and 2 Jun 2025" in _client(fx).get("/duplicates").text
     _client(fx).post("/duplicates/pa", data={"decision": "same", "a": a["ref"], "b": b["ref"]}, headers=POST)
     run_rebuild(fx.ctx, fx.cfg)
     (group,) = _model(fx)["groups"]

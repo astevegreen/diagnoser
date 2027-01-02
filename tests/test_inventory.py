@@ -380,6 +380,7 @@ def test_a_missing_data_root_is_refused_and_never_created(fx, run):
     assert not fx.data_root.exists()
 
 
+@pytest.mark.plants_files
 def test_a_data_root_that_fails_the_names_check_is_refused(fx, run):
     (fx.data_root / "stray folder").mkdir()
     code, out, err = run(fx.ctx, "inventory")
@@ -416,7 +417,8 @@ ORIGIN = f"http://127.0.0.1:{PORT}"
 
 @pytest.fixture
 def client(fx):
-    from diagnoser.serve.app import ServeState, create_app
+    from diagnoser.serve.app import create_app
+    from diagnoser.serve.page_base import ServeState
 
     _scan(fx)
     state = ServeState(ctx=fx.ctx, port=PORT, mode="real")

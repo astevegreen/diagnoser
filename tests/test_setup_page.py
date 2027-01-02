@@ -15,9 +15,10 @@ from fastapi.testclient import TestClient
 from conftest import drawn
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
-from diagnoser import inventory, issues, keystore, medications, rebuild, review, scrub, setup_page
+from diagnoser import evidence, inventory, issues, keystore, medications, rebuild, review, scrub, setup_checklist, setup_page
 from diagnoser.errors import UserError
-from diagnoser.serve.app import SCRIPT_CSP, ServeState, _enhance_integrity, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import _enhance_integrity, SCRIPT_CSP, ServeState
 
 PORT = 54322
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -69,7 +70,8 @@ def set_birth_dates(root, *tokens):
 def test_profile_step_is_not_done_while_a_birth_date_is_blank(fx, fake_keyring):
     root = fx.data_root
     state, client = _make_client(fx, mode="real")
-    by_id = lambda s: {step.id: step for step in s.steps}
+    def by_id(s):
+        return {step.id: step for step in s.steps}
 
     s0 = setup_page.build_checklist(state, fx.ctx.load())
     assert not by_id(s0)["profiles"].done
@@ -95,7 +97,8 @@ def test_profile_badge_is_to_check_until_every_birth_date_is_set(fx, fake_keyrin
     _, client = _make_client(fx, mode="real")
     page = client.get("/setup").text
     assert page.index('id="profiles"') < page.index('id="identities"')
-    scoped = lambda html: html.split('id="profiles"', 1)[1].split("</summary>", 1)[0]
+    def scoped(html):
+        return html.split('id="profiles"', 1)[1].split("</summary>", 1)[0]
     assert "Next step" in scoped(page)
     set_birth_dates(root, "pa", "pb")
     assert "Next step" not in scoped(client.get("/setup").text)
@@ -163,7 +166,8 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
 
     state, client = _make_client(fx, mode="real")
     s0 = setup_page.build_checklist(state, fx.ctx.load())
-    by_id = lambda s: {step.id: step for step in s.steps}
+    def by_id(s):
+        return {step.id: step for step in s.steps}
 
     assert not by_id(s0)["identities"].done
     assert s0.next_step is not None and s0.next_step.id == "identities"
@@ -267,7 +271,7 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     first.write_text(held, encoding="utf-8")
     # Once the other steps are done, the waiting records are the next step again
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(setup_page, "_mappings_step", lambda *a: (True, False, ""))
+        mp.setattr(setup_checklist, "_mappings_step", lambda *a: (True, False, ""))
         rebuild.run_rebuild(fx.ctx, cfg)
         medications.act(root, "pa", {"action": "confirm", "items": []}, cfg.machine_id, cache_db=fx.ctx.cache_db)
         issues.act(root, "pa", {"action": "create", "title": "Elbow ache"}, cfg.machine_id)
@@ -303,7 +307,7 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
         raise RuntimeError("synthetic")
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(setup_page.evidence, "check_current", boom)
+        mp.setattr(evidence, "check_current", boom)
         broken = by_id(setup_page.build_checklist(state, cfg))["import_rebuild"]
     assert not broken.done and "couldn't be checked" in broken.status_text and "behind" not in broken.status_text
 

@@ -132,7 +132,7 @@ from diagnoser.paths import atomic_write_bytes, atomic_write_text, tmp_name
 from diagnoser.place import place
 from diagnoser.trends import SET_COLUMNS
 from diagnoser.trends import _missing as _verdict_missing
-from diagnoser.trust import mark
+from diagnoser.trust import UNCHECKED, mark
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"
 # In the order they print: what the person wants to ask, then their issues (owner, 26 Dec 2026).
@@ -140,7 +140,8 @@ SECTIONS = ("questions", "issues", "labs", "medications", "allergies", "possibil
 # What the person's diaries counted (diaries.py). Not one of `SECTIONS`: agents see nothing of a diary, so it goes from the event files
 # straight into the page (`render_html`) and never into the brief `assemble` makes, which `brief.json` keeps and `brief show` prints.
 DIARIES = "diaries"
-# Printed only with something in them (owner, 26 Dec 2026). The others say in words what is missing.
+# Printed only with something in them (owner, 26 Dec 2026). The others say in words what is missing. The issues print too when only
+# `open_diagnoses` has something to say (owner, 30 Dec 2026).
 HIDDEN_WHEN_EMPTY = ("questions", "issues", "possibilities", "open_loops")
 TITLES = {
     "questions": "Questions",
@@ -246,7 +247,7 @@ def _has_table(conn: sqlite3.Connection, name: str) -> bool:
 def _rows(conn: sqlite3.Connection, sql: str, args: tuple = ()) -> list[dict]:
     cur = conn.execute(sql, args)
     names = [d[0] for d in cur.description]
-    return [dict(zip(names, r)) for r in cur.fetchall()]
+    return [dict(zip(names, r, strict=False)) for r in cur.fetchall()]
 
 
 def _has_column(conn: sqlite3.Connection, table: str, name: str) -> bool:
@@ -327,9 +328,11 @@ def _history(conn: sqlite3.Connection | None, pid: int, issue_id: str, system: s
     }
 
 
-def _issues(conn: sqlite3.Connection, profile: str, limits: dict[str, int]) -> dict:
+def _issues(conn: sqlite3.Connection, profile: str, limits: dict[str, int], open_diagnoses: int = 0) -> dict:
+    """The issues on the person's list. `open_diagnoses` counts those a checked paper names and nobody has answered for: only
+    ever the number, as nobody confirmed them."""
     if not _has_table(conn, "issues"):
-        return _section([], limits["issues"], available=False)
+        return _section([], limits["issues"], available=False) | {"open_diagnoses": open_diagnoses}
     system = "i.body_system" if _has_column(conn, "issues", "body_system") else "NULL"  # a cache from before the history
     rows = _rows(
         conn,
@@ -353,7 +356,7 @@ def _issues(conn: sqlite3.Connection, profile: str, limits: dict[str, int]) -> d
             ).fetchall()
             got = sorted(((issues.day_of({"ts": ts, "local_date": day}), ts, n, severity) for n, ts, day, severity in got))
             r["severities"] = [severity for *_when, severity in got[-CHECKINS_SHOWN:]]
-    return _section(rows, limits["issues"])
+    return _section(rows, limits["issues"]) | {"open_diagnoses": open_diagnoses}
 
 
 def _flag_words(flag: str | None) -> str:
@@ -454,6 +457,12 @@ _SET_LABS = _LABS_SQL.format(
 )
 
 
+def _when_how(r: dict) -> str:
+    """After an earlier result: its day, and how it arrived when nobody checked it: "(2026-03-14, Imported)"."""
+    said = ", ".join(x for x in (r["day"], mark(r.get("trust"))) if x)
+    return f"({said})" if said else ""
+
+
 def _agents_columns(v: dict) -> dict:
     """A verdict of `set_ranges.for_agents` as the set view's columns (`trends.SET_COLUMNS`). What it leaves out (the
     document, the day a range was accepted, an age band's bounds) stays empty."""
@@ -513,21 +522,21 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
             "range": _range(r), "flag": _lab_flag(r, bool(shown)) or (COMPUTED_FLAG if _outside(r) or not shown else ""),
             "prior": prior, "doc_id": r["doc_id"], "page": r["page"], "line": r["line"], "line_end": r["line_end"],
             "authored_by": r["authored_by"], "range_kind": "printed", "verdict": None, "missing": [], "range_source": None,
-            "shown": shown,
+            "shown": shown, "mark": mark(r.get("trust")),
         }
         return (row | _set_cells(r, row)) if set_view else row
 
     listed = []  # (the result, its row, whether the printed view lists it)
     needs_confirmation = []
     for rs in series.values():
-        trusted_rs = [r for r in rs if not mark(r.get("trust"))]
+        trusted_rs = [r for r in rs if r.get("trust") not in UNCHECKED]
         if trusted_rs:
             last = trusted_rs[-1]
             printed = _flagged(last["flag"]) or bool(_outside(last))
             if _set_listed(printed, last["set_status"]) if set_view else printed:
-                prior = [" ".join(x for x in (_value(p), p["unit_raw"], f"({p['day']})" if p["day"] else "") if x) for p in trusted_rs[-1 - PRIOR_SHOWN:-1]]
+                prior = [" ".join(x for x in (_value(p), p["unit_raw"], _when_how(p)) if x) for p in trusted_rs[-1 - PRIOR_SHOWN:-1]]
                 listed.append((last, made(last, prior), printed))
-        if mark(rs[-1].get("trust")):
+        if rs[-1].get("trust") in UNCHECKED:
             last_auto = rs[-1]
             a_flagged = _flagged(last_auto["flag"])
             a_printed = a_flagged or bool(_outside(last_auto))
@@ -549,7 +558,7 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
     needs_confirmation.sort(key=lambda x: (x["name"] or "").casefold())
     out = _section(listed, limits["labs"])
     # Beside a result that prints: the partners of one the list left out are only counted. Never by a verdict of the set view.
-    trusted, ids = [r for r in rows if not mark(r.get("trust"))], {r["id"] for r, _row, _printed in listed}
+    trusted, ids = [r for r in rows if r.get("trust") not in UNCHECKED], {r["id"] for r, _row, _printed in listed}
     every, extra = (lab_partners.extras(trusted, [(r, _way(r)) for r, _row, printed in some if printed], ids) for some in (listed, out["rows"]))
     extra, together = extra[:limits["lab_extras"]], []
     for r, row, _printed in out["rows"]:
@@ -567,7 +576,7 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
             row["range"] = " ".join(x for x in (row["range"], row["range_source"]) if x)
     out["baseline_band"] = BASELINE_BAND
     out["needs_confirmation"] = needs_confirmation
-    latest = [mine[-1] for rs in series.values() if (mine := [r for r in rs if not mark(r.get("trust"))])]
+    latest = [mine[-1] for rs in series.values() if (mine := [r for r in rs if r.get("trust") not in UNCHECKED])]
     out["nothing"] = None if listed else _no_abnormal(latest)
     shown = ids | {e.row["id"] for e in extra}
     out["unjudged"] = " ".join(_unjudged([r for r in latest if r["id"] not in shown])) or None if listed else None
@@ -1110,14 +1119,14 @@ def hidden_sections(values) -> tuple[str, ...]:
 def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
              closed: set[tuple[str, int]] = frozenset(), questions: dict | None = None, limits: dict[str, int] | None = None,
              open_reconciliation: int | None = None, hidden: tuple[str, ...] = (), view: str = "printed",
-             agents: bool = False, allergies: allergy_log.Standing | None = None, papers: dict | None = None) -> dict:
+             agents: bool = False, allergies: allergy_log.Standing | None = None, papers: dict | None = None, open_diagnoses: int = 0) -> dict:
     """The brief's content for one profile, from the cache. `open_loops` is the hook for M5's scanner;
     `closed` names follow-ups closed in the event files since the last rebuild; `questions` is the latest draft;
     `limits` replaces some of `LIMITS`; `hidden` names sections the owner left out, which are neither printed nor cited;
     `view` is the range the labs are judged against (`check_view`), recorded as `range_view` with the set view's
     sources as `range_sources`; `agents` gives the set view the verdicts agents may see (`_labs`); `allergies`
     is what the person says of theirs (`allergy_log.standing`), without which the brief never says there are none.
-    `papers` counts the papers whose results can't be here yet (`papers_left.waiting`)."""
+    `papers` counts the papers whose results can't be here yet (`papers_left.waiting`). `open_diagnoses`: see `_issues`."""
     limits = LIMITS | (limits or {})
     view = check_view(view)
     require_profile(conn, profile)
@@ -1131,7 +1140,7 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
 
     sections = {
         "questions": _questions(questions),
-        "issues": _issues(conn, profile, limits),
+        "issues": _issues(conn, profile, limits, open_diagnoses),
         "labs": _labs(conn, profile, c("labs"), limits, view, agents),
         "medications": _medications(conn, profile, limits, open_reconciliation, today),
         "allergies": _allergies(conn, profile, c("allergies"), limits, allergies, agents),
@@ -1180,8 +1189,9 @@ def _emptied(section: dict) -> dict:
         out["skin_tests"] = []
     if "none_known" in out:  # leaving the allergies out never says there are none
         out["none_known"], out["instead"], out["unchecked"] = None, NOT_RECORDED, False
-    if "waiting" in out:
-        out["waiting"] = 0
+    for count in ("waiting", "open_diagnoses"):
+        if count in out:
+            out[count] = 0
     for said in ("nothing", "unjudged", "outside_set"):
         if said in out:
             out[said] = None
@@ -1251,7 +1261,8 @@ def render_html(brief: dict, who: dict[str, str] | None = None, size: float = FI
     made = brief.get("range_view", "printed")
     if view is not None and check_view(view) != made:
         raise ValueError(f"the brief was assembled in the {made} view, not the {view} view")
-    left_empty = [TITLES[n] for n in HIDDEN_WHEN_EMPTY if n not in brief.get("hidden", []) and not brief["sections"][n]["rows"]]
+    left_empty = [TITLES[n] for n in HIDDEN_WHEN_EMPTY if n not in brief.get("hidden", []) and not brief["sections"][n]["rows"]
+                  and not brief["sections"][n].get("open_diagnoses")]
     return _env().get_template("brief.html").render(
         brief=brief, s=brief["sections"], left_empty=left_empty, who=who or {}, size=size, hidden=[*brief.get("hidden", []), *([DIARIES] if kept is None else [])],
         kept=kept or {"rows": [], "unread": 0}, preview=preview,
@@ -1457,13 +1468,13 @@ def tabular_pages(label: str, doc_id: str, rows: list[dict], runs: list[list[int
     cited_rows = [r for r in rows if any(a <= (r.get("line") or 0) <= b for a, b in runs)]
     widths = (4, 20, 10, 8, 13, 4, 10)
     heads = ("Line", "Test", "Value", "Unit", "Range", "Flag", "Collected")
-    body: list[str] = ["  ".join(h.ljust(w) for h, w in zip(heads, widths)).rstrip()]
+    body: list[str] = ["  ".join(h.ljust(w) for h, w in zip(heads, widths, strict=False)).rstrip()]
     body.append("-" * len(body[0]))
     for r in cited_rows:
         cells = [str(r.get("line", "")).rjust(4), *(str(r.get(k) or "") for k in ("analyte_raw", "value_raw", "unit_raw", "ref_text", "flag")),
                  str(r.get("collected_at") or "")[:10]]
-        for parts in zip_longest(*(textwrap.wrap(c, w, drop_whitespace=i > 0) or [""] for i, (c, w) in enumerate(zip(cells, widths))), fillvalue=""):
-            body.append("  ".join(p.ljust(w) for p, w in zip(parts, widths)).rstrip())
+        for parts in zip_longest(*(textwrap.wrap(c, w, drop_whitespace=i > 0) or [""] for i, (c, w) in enumerate(zip(cells, widths, strict=False))), fillvalue=""):
+            body.append("  ".join(p.ljust(w) for p, w in zip(parts, widths, strict=False)).rstrip())
     stamp = f"{label}  {doc_id} lines {_runs_label(runs)}"
     per = _TEXT_LINES - 2
     return ["\n".join([stamp, "", *body[k:k + per]]) for k in range(0, max(len(body), 1), per)]
@@ -1540,6 +1551,62 @@ def papers_behind(conn: sqlite3.Connection, root: Path, cache_db: Path, profile:
     return files.keys() != held or any(made < at <= now + 5 for at in files.values())
 
 
+# What a rebuild reads besides the log, the checked papers, an AI's runs and profiles.toml, and agents see the result of: what was
+# confirmed on Mappings, imported files and looked-up medicine names. Not the phone's answers as they came (`imports/phone`): each is an
+# entry of the log too, and one can be a diary's. Not the inventory or the papers that wait on Review, whose results count for nothing yet,
+# nor a switch of Auto-read (docs/follow-ups.md).
+ALSO_READ = ("mappings", "imports", "refcache/rxnav")
+
+
+def files_behind(conn: sqlite3.Connection, root: Path, cache_db: Path) -> bool:
+    """Whether the cache lacks an AI's run, or a file of `ALSO_READ` was written since it was made, by its time alone, as
+    `papers_behind` judges it. One taken away isn't seen."""
+    if {p.stem for rel, p in iter_files(root / "differentials") if rel.endswith(".json")} != {r for (r,) in conn.execute("SELECT run_id FROM differential_runs")}:
+        return True
+    made, now = cache_db.stat().st_mtime, time.time()
+    for name in ALSO_READ:
+        for rel, path in iter_files(root / name):
+            if not (name == "imports" and rel.startswith("phone/")) and made < path.stat().st_mtime <= now + 5:
+                return True
+    return False
+
+
+def cache_state(root: Path, cache_db: Path, *, for_agents: bool = False) -> str:
+    """"current", "behind" (it doesn't match the event files, or a birth date or sex changed since) or "unchecked" (the check
+    itself failed, or an event file can't be opened; nothing is logged, since a message may hold a path).
+
+    `for_agents` asks about everything `query` and `doc` can show: every kind of entry, and the papers, people and other
+    files too. It leaves out the entries agents must not learn of, a diary's and an answer to a positive skin test: saying
+    "behind" for one would tell that it was made (ARCHITECTURE 5.4). And what was sent to Gemini, which changes no answer."""
+    from diagnoser import diaries, evidence, sent_papers
+    from diagnoser.trends import open_cache
+
+    conn = open_cache(cache_db)
+    if conn is None:
+        return "unchecked"
+    try:
+        cached = conn.execute("SELECT profile_id, token FROM profiles ORDER BY profile_id").fetchall()
+        for profile_id, token in cached:
+            if for_agents:
+                evidence.check_current(conn, root, profile_id, token, None, (*diaries.KINDS, *allergy_log.SKIN_KINDS, *sent_papers.KINDS))
+            else:
+                evidence.check_current(conn, root, profile_id, token)
+            evidence.check_verdicts(conn, root, token)
+        if for_agents:
+            people = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles", {})
+            if set(people) - {token for _, token in cached} or any(papers_behind(conn, root, cache_db, token) for _, token in cached) or files_behind(conn, root, cache_db):
+                return "behind"
+        return "current"
+    except evidence.FilesHeld:
+        return "unchecked"
+    except UserError:
+        return "behind"
+    except Exception:
+        return "unchecked"
+    finally:
+        conn.close()
+
+
 def allergies_now(root: Path, cache_db: Path, profile: str) -> tuple[allergy_log.Standing, list[str]]:
     """(where the profile's allergies stand, `paper_allergies`), to work out once and hand to `current`."""
     from diagnoser.trends import open_cache
@@ -1577,7 +1644,7 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
     `stale_ok` (the preview, which shows a banner instead and is told so by `range_stale`). `agents`: see `assemble`.
     `said` is where the allergies stand (`allergies_now`), when the caller knows it: working it out reads every document.
     `papers` is `papers_left.waiting`, which needs this computer's folders; without it the brief says it doesn't know."""
-    from diagnoser import brief_agent, evidence, followups, home_readings, panels, reconcile, set_ranges
+    from diagnoser import brief_agent, evidence, followups, home_readings, panels, paper_diagnoses, reconcile, set_ranges
     from diagnoser.trends import open_cache
 
     check_profile(profile)
@@ -1609,7 +1676,8 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
             return got
 
         made = assemble(conn, profile, today, loops, closed, brief_agent.latest(root, profile, today), limits,
-                        open_rec, hidden, view, agents, said, papers or dict(papers_left.UNKNOWN))
+                        open_rec, hidden, view, agents, said, papers or dict(papers_left.UNKNOWN),
+                        paper_diagnoses.open_count(root, profile))
         if stale_ok:  # the preview's banner; never saved, as only `render` writes `brief.json` and it never passes this
             made["range_stale"] = stale
             made["loops_at"] = [f"{r.get('doc_id')}-{r.get('row')}" for r in listed]  # each one's own form on Trends, in the section's order

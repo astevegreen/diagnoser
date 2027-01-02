@@ -12,7 +12,8 @@ from diagnoser.errors import GateRefused, UserError
 from diagnoser.fixtures import write_demo_history
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve import briefs
-from diagnoser.serve.app import CSP, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import CSP, ServeState
 
 PORT = 54331
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -310,7 +311,7 @@ def test_earlier_questions_are_asked_about_on_the_page_and_the_preview_before_a_
     for url in ("/briefs?profile=pa", "/briefs/pa/preview"):
         html = client.get(url).text
         assert "Still want to ask these?" in html and html.count('value="keep"') == 2
-        assert f"yours, from {'2 Jan 2020' if 'preview' in url else '2020-01-02'}" in html
+        assert "yours, from 2 Jan 2020" in html
     assert "Older one" not in html.split("Still want to ask these?")[0]  # not in the printed list
     assert "Older one" not in client.get("/briefs?profile=pa").text.split("<textarea", 1)[1].split("</textarea>")[0]
 

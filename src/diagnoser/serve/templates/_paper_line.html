@@ -10,7 +10,7 @@
 {% if x.marks %}<p class="banner warn">This line was marked on Review: {{ x.marks | join("; ") }}.</p>{% endif %}
 {% for p in it.pictures %}
 <figure class="row-crop"><img src="{{ p.src }}" alt="{{ "The part of page" if p.crop else "Page" }} {{ p.page }} this was read from" loading="lazy">
-  <figcaption class="muted">{% if p.crop %}Page {{ p.page }}. <a href="/review/{{ profile }}/{{ x.doc_id }}/page/{{ p.page }}.png">See the whole page</a>{% else %}Page {{ p.page }}. Look for this {{ thing }} on it. <a href="{{ p.src }}">Open the page larger</a>{% endif %}</figcaption></figure>
+  <figcaption class="muted">{% if p.crop %}Page {{ p.page }}. <a href="/review/{{ profile }}/{{ x.doc_id }}/page/{{ p.page }}.png">See the whole page</a> or <a href="{{ p.src }}">open this picture larger</a>.{% else %}Page {{ p.page }}. Look for this {{ thing }} on it. <a href="{{ p.src }}">Open the page larger</a>{% endif %}</figcaption></figure>
 {% endfor %}
 {% if it.text %}<div class="raw-view"><pre class="numbered">{% for n, line in it.text %}<span class="nl">{{ "%4d" | format(n) }}  {{ line | highlight_redacted }}</span>{% endfor %}</pre></div>{% endif %}
 {% if it.pictures or it.text %}<p><strong>Compare the two{{ "" if after else " first" }}.</strong> {{ wrong }} If they differ, go by {{ "the picture" if it.pictures else "the note" }}.</p>
@@ -18,7 +18,7 @@
 {% else %}<p><strong>No picture can be shown here.</strong> Compare this with the paper itself{{ "" if after else " first" }}. {{ wrong }}</p>{% endif %}
 {%- endmacro %}
 {% macro entry(e, day) -%}
-<strong>{{ e.name }}</strong>{% if e.form %}, {{ e.form }}{% endif %}{% if e.dose %}, <span class="tabular">{{ e.dose }}</span>{% endif %}, {{ e.when }}{% if e.plan %}. Planned: {% for a, b in e.plan %}{{ a }} to {{ b }}{% if not loop.last %}; {% endif %}{% endfor %}{% endif %}{% if e.waits %}. A {{ "stop" if e.waits[0] == "stop" else "dose change" }} is saved for {{ day(e.waits[1]) }}{% endif %}
+<strong>{{ e.name }}</strong>{% if e.form %}, {{ e.form }}{% endif %}{% if e.dose %}, <span class="tabular">{{ e.dose }}</span>{% endif %}, {{ e.when | day_words }}{% if e.plan %}. Planned: {% for a, b in e.plan %}{{ a | day_words }} to {{ b | day_words }}{% if not loop.last %}; {% endif %}{% endfor %}{% endif %}{% if e.waits %}. A {{ "stop" if e.waits[0] == "stop" else "dose change" }} is saved for {{ day(e.waits[1]) }}{% endif %}
 {%- endmacro %}
 {% macro answers(x, step, home) -%}
 <ul class="answer-list">

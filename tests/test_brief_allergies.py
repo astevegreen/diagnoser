@@ -16,7 +16,8 @@ from diagnoser import allergy_log, allergy_words, brief, brief_agent, events, fh
 from diagnoser.errors import UserError
 from diagnoser.fixtures import fhir_bundle
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 54397
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -765,7 +766,7 @@ def test_the_page_shows_each_mention_before_the_answer_and_asks_again_for_a_new_
     _verified(fx, DOC, doc_type="clinic_note", notes=[{"page": 1, "text": "Mother is allergic to latex."}])
     run_rebuild(fx.ctx, fx.cfg)
     box = _box(client)
-    assert 'Mother is <mark class="hit">allergic</mark> to latex.' in box and f'href="/review/pa/{DOC}/rows">clinic note, 2025-05-01</a>' in box
+    assert 'Mother is <mark class="hit">allergic</mark> to latex.' in box and f'href="/review/pa/{DOC}/rows">clinic note, 1 May 2025</a>' in box
     assert box.index("to latex.") < box.index("No known allergies</button>") and "The search can miss some" in box and ">New<" not in box
     r = client.post("/briefs/pa/allergies", data={"action": "none"}, headers=POST)  # not from a page that showed it
     assert r.status_code == 422 and "changed since the page was loaded" in r.text and not events.read(fx.data_root, allergy_log.KINDS, "pa")
@@ -856,7 +857,7 @@ def test_the_papers_are_read_once_for_a_page(page, monkeypatch, url):
     run_rebuild(fx.ctx, fx.cfg)
     calls = []
     for owner, name in ((allergy_log, "_Papers"), (allergy_words, "parts")):
-        monkeypatch.setattr(owner, name, lambda *a, _real=getattr(owner, name), _name=name, **k: (calls.append(_name), _real(*a, **k))[1])
+        monkeypatch.setattr(owner, name, lambda *a, _real=getattr(owner, name), _name=name, **k: (calls.append(_name), _real(*a, **k))[1])  # noqa: B008 - keeps each real function as it was before the patch
     assert client.get(url).status_code == 200
     assert sorted(calls) == ["_Papers", "parts"]
 

@@ -216,7 +216,7 @@
           region.replaceChildren(makeBanner("fail", (resp.data && resp.data.error) || "Could not start task."));
           var fixes = (resp.data && resp.data.fixes) || [];
           for (var f = 0; f < fixes.length; f += 1) {
-            if (fixes[f].method !== "get" || typeof fixes[f].href !== "string" || fixes[f].href.charAt(0) !== "/" || fixes[f].href.charAt(1) === "/" || fixes[f].href.charAt(1) === "\\") continue;  // this page's own links only
+            if (fixes[f].method !== "get" || typeof fixes[f].href !== "string" || !/^(?:\/(?![\/\\])|#[a-z-]+$)/.test(fixes[f].href)) continue;  // this site's own links only, or a place on this page
             var link = document.createElement("a");
             link.className = "btn-link secondary";
             link.href = fixes[f].href;
@@ -292,7 +292,7 @@
           }
           setFormButtonsDisabled(form, false);
           if (st.status === "completed") {
-            resultBox.replaceChildren(makeBanner("ok", st.message || "Done.", st.links));
+            resultBox.replaceChildren(makeBanner(st.level || "ok", st.message || "Done.", st.links));
             var next = nextButton(st);
             if (next) {
               resultBox.appendChild(next);
@@ -354,7 +354,7 @@
       }
       if (resultBox) {
         if (st.status === "completed") {
-          resultBox.replaceChildren(makeBanner("ok", st.message || "Done.", st.links));
+          resultBox.replaceChildren(makeBanner(st.level || "ok", st.message || "Done.", st.links));
         } else if (st.status === "cancelled") {
           resultBox.replaceChildren(makeBanner("warn", st.message || "Cancelled.", st.links));
         } else {

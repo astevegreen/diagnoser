@@ -767,7 +767,7 @@ def test_a_malformed_specimen_key_is_refused(key):
                                      {"glucose|serum or plasma": GLUCOSE}, {}])
 def test_a_cumulative_export_never_joins_two_specimens(fx, entries):
     """Two exports of one table hold a blood and a urine result with one name, day and value."""
-    for n, doc_id in enumerate(("c" * 16, "d" * 16)):
+    for _n, doc_id in enumerate(("c" * 16, "d" * 16)):
         _verified(fx, doc_id, [_lab("Glucose", "5", "zz", specimen="Serum"), _lab("Glucose", "5", "zz", specimen="Urine")])
         path = fx.data_root / "verified" / "pa" / f"{doc_id}.json"
         doc = json.loads(path.read_text(encoding="utf-8")) | {"source_kind": "tabular", "mapping": "labs", "lines": 3}

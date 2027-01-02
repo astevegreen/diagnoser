@@ -192,7 +192,7 @@ def rows(log: Log) -> list[dict]:
     """The readings as `measurements` rows for `vital_signs`, a blood pressure as its two halves, as a document's is."""
     out = []
     for r in log.readings.values():
-        for (label, _names), v in zip(r.sign.parts, r.values):
+        for (label, _names), v in zip(r.sign.parts, r.values, strict=False):
             out.append({
                 "id": None, "doc_id": "", "name": f"{r.sign.label}, {label.lower()}" if label else r.sign.label, "section": None, "site": r.site, "method": r.device,
                 "measured_at": r.taken_at, "comparator": None, "value_raw": v, "value_num": float(v), "value_text": None, "unit_raw": r.unit, "ref_low": None,
@@ -338,7 +338,7 @@ def _ask_again(log: Log, reading: Reading, form: dict, how: str) -> None:
     The tick carries how many copies the owner was shown, so pressing the button twice on it still adds one."""
     copies = sum(r.same == reading.same for r in log.readings.values())
     if copies and str(form.get("again") or "") != str(copies):
-        raise AlreadySaved(f"this reading is already on your list: {reading.sign.label} {reading.value}, {reading.when}. If it is another reading, {how}", copies)
+        raise AlreadySaved(f"this reading is already on your list: {reading.sign.label} {reading.value}, {dates.day_words(reading.when)}. If it is another reading, {how}", copies)
 
 
 def act(root: Path, profile: str, form: dict, machine: str) -> tuple[str, str]:

@@ -10,7 +10,8 @@ from diagnoser import brief, extracts, garmin, rebuild, records, versioning, wea
 from diagnoser.doctor import run_doctor
 from diagnoser.errors import UserError
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8765
 ORIGIN = f"http://127.0.0.1:{PORT}"

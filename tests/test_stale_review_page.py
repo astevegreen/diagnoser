@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from diagnoser import review
+from diagnoser import review, review_files, review_form, review_mask, review_save
 from diagnoser.errors import UserError
 from test_date_order import reports  # noqa: F401  (a fixture)
 from test_trust_consumers import POST, _client
@@ -218,11 +218,13 @@ def test_a_file_that_cant_be_read_for_a_moment_lets_no_old_page_through(doc, mon
             raise UserError("document isn't staged")
         return real(*a)
 
-    monkeypatch.setattr(review, "load", held)
+    monkeypatch.setattr(review_mask, "load", held)
+    monkeypatch.setattr(review_files, "load", held)
     got = old.press(action, **{"lab-1-value_raw": "92.5"})
     assert got.status_code in (409, 422) and 'value="92.5"' in got.text
     assert [doc.verified(doc.doc), doc.staged(doc.doc)] == before
-    monkeypatch.setattr(review, "load", real)
+    monkeypatch.setattr(review_mask, "load", real)
+    monkeypatch.setattr(review_files, "load", real)
     assert _fields(got.text)["drawn_from"] == old.form["drawn_from"]  # so the page shown is refused as well
 
 
@@ -233,11 +235,13 @@ def test_a_save_that_failed_on_a_locked_file_works_when_tried_again(doc, monkeyp
     def locked(*a):
         raise PermissionError(13, "locked")
 
-    monkeypatch.setattr(review, "atomic_write_text", locked)
+    monkeypatch.setattr(review_save, "atomic_write_text", locked)
+    monkeypatch.setattr(review_form, "atomic_write_text", locked)
     keep = {"over-lab-1": "typed:92.5"}
     got = tab.press(action, **{"lab-1-value_raw": "92.5"} | keep)
     assert got.status_code == 422 and 'value="92.5"' in got.text
-    monkeypatch.setattr(review, "atomic_write_text", real)
+    monkeypatch.setattr(review_save, "atomic_write_text", real)
+    monkeypatch.setattr(review_form, "atomic_write_text", real)
     tab.form = _fields(got.text)
     assert tab.press(action, **keep).status_code == 303
 
@@ -247,4 +251,4 @@ def test_a_refused_page_says_what_its_fields_cant_hold(doc):
     ticked = html.unescape(client.post(url, data={"action": "verify", "lab-1-drop": "on", "lab-4-drop": "on"}, headers=POST).text)
     assert "You had ticked Drop for result 2, 5 of the table" in ticked and 'name="lab-1-value_raw"' not in ticked
     got = client.post(url, data={"action": "apply_date", "picked_doc_date": "2025-03-14"}, headers=POST).text
-    assert "You had picked 2025-03-14 as the date for all rows." in got
+    assert "You had picked 14 Mar 2025 as the date for all rows." in got

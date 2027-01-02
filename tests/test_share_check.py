@@ -19,7 +19,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import fixtures, share_check
 from diagnoser.errors import UserError
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 REPO = Path(__file__).resolve().parents[1]
 # Spelled in two parts: CI skips the tests for a docs-only change unless a test names the doc (tools/ci-docs-only.mjs),
@@ -177,6 +178,7 @@ def test_every_machine_toml_value_fails(share):
     assert {p for k, p in _found(share.check().hard) if k == share_check.MACHINE_VALUE} == set(files)
 
 
+@pytest.mark.plants_files
 def test_user_name_home_path_and_machine_names_fail(share):
     cfg = share.fx.ctx.load()
     cfg.machine_id = "glimmerbox"

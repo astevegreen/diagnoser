@@ -14,10 +14,11 @@ import sqlite3
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from diagnoser import panel_drafts, panels, trends
-from diagnoser.dates import local_day
+from diagnoser import address, panel_drafts, panels, trends
+from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
-from diagnoser.serve.ranges import _WRITE_FAILED, _people, _text
+from diagnoser.serve.range_facts import _people
+from diagnoser.serve.ranges import _WRITE_FAILED, _text
 
 MESSAGES = {
     "panel_accepted": ("ok", "Accepted as written. Follow-ups that name this panel now look for its tests."),
@@ -32,12 +33,12 @@ def _status(draft: panel_drafts.Draft, decided: panels.Decisions) -> tuple[str, 
     digest = panel_drafts.draft_hash(draft)
     held, declined = decided.accepted.get(draft.panel_id), decided.declined.get(draft.panel_id)
     if held is not None:
-        day = local_day(held["accepted_at"])
+        day = day_words(local_day(held["accepted_at"]))
         if held["draft_hash"] != digest:
             return "warn", f"accepted {day}; the draft has changed since"
         return "ok", f"changed by you {day}" if held["changed"] else f"accepted as written {day}"
     if declined is not None:
-        day = local_day(declined["declined_at"])
+        day = day_words(local_day(declined["declined_at"]))
         return "calm", f"declined {day}" + ("" if declined["draft_hash"] == digest else "; the draft has changed since")
     return "calm", "not accepted"
 
@@ -88,7 +89,8 @@ def _draft(form) -> panel_drafts.Draft:
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _auto_rebuild, _load, _render, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _auto_rebuild, _load, _render
 
     r = APIRouter()
 
@@ -118,7 +120,7 @@ def router(state) -> APIRouter:
         except (UserError, OSError) as exc:
             return page(request, cfg, 422, error=str(exc) if isinstance(exc, UserError) else _WRITE_FAILED)
         _auto_rebuild(state, cfg)
-        return RedirectResponse(f"/panels?msg={msg}#panel-{panel_id}", status_code=303)
+        return RedirectResponse(f"/panels?msg={msg}#panel-{address.code('panel', panel_id)}", status_code=303)
 
     def accept(cfg, form, tokens):
         draft = _draft(form)

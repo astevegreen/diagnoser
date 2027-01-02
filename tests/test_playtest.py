@@ -16,7 +16,7 @@ from diagnoser.transcribe import FakeTranscriber
 from playtest import desk, doctors, needs, practice, regulars, run, signals, tester
 from playtest.people import PEOPLE, age, called, system_prompt, visit_prompt
 from playtest.marks import marks_on, pointing_at
-from playtest.records import PAPERS, printed_day, sheets
+from playtest.records import PAPERS, sheets
 from playtest.world import PRACTICE_KEY, World, arrive, build
 
 REPO = Path(__file__).resolve().parents[1]
@@ -41,7 +41,7 @@ def test_the_practice_copy_reaches_nothing_real(tmp_path):
     world = build(tmp_path / "pc", "linda", FIRST)
     out = _sealed(world, "2027-03-20", """
 import os, socket, keyring
-from diagnoser import gates, setup_page
+from diagnoser import gates, setup_actions
 from diagnoser.errors import UserError
 from diagnoser import cli, events, keystore, transcribe
 from diagnoser.config import Context
@@ -53,8 +53,8 @@ print(refused(lambda: socket.create_connection(("192.0.2.1", 443), 1)), refused(
 print(refused(Context.discover), refused(transcribe._make_client))
 print(type(cli.make_transcriber()).__name__, type(cli.rxnav_client()).__name__, type(cli.label_client()).__name__, type(cli.dsld_client()).__name__, gates.reader(["C:"]), keystore.get_gemini_key())
 cfg = world.context().require()
-print(isinstance(cli.make_transcriber(), transcribe.GeminiTranscriber), refused(lambda: setup_page.backup_folder(world.context(), cfg, "C:/")))
-print(setup_page.backup_folder(world.context(), cfg, str(world.base / "usb")).name)
+print(isinstance(cli.make_transcriber(), transcribe.GeminiTranscriber), refused(lambda: setup_actions.backup_folder(world.context(), cfg, "C:/")))
+print(setup_actions.backup_folder(world.context(), cfg, str(world.base / "usb")).name)
 from diagnoser import page_restore
 print(page_restore.typed_path("C:/"), page_restore.typed_path(str(world.base / "usb")).name)
 keyring.set_password("diagnoser", "x", "y")
@@ -280,7 +280,8 @@ def test_the_app_marks_planted_mistakes_and_the_report_reads_its_marks(tmp_path,
     a medicine or an allergy too."""
     from starlette.testclient import TestClient
 
-    from diagnoser.serve.app import ServeState, create_app
+    from diagnoser.serve.app import create_app
+    from diagnoser.serve.page_base import ServeState
 
     world = build(tmp_path / "pc", who, FIRST)
     token = _person(world)
@@ -289,7 +290,7 @@ def test_the_app_marks_planted_mistakes_and_the_report_reads_its_marks(tmp_path,
     staged = _read_all(world)
     client = TestClient(create_app(ServeState(ctx=world.context(), port=8777, mode="fixtures")), base_url="http://127.0.0.1:8777")
     medicines, seen = ("strength", "time", "start", "extra dose"), []
-    kinds = {"swapped": "value_from_other_row", "unit": "unit_not_on_row", "range": "range_not_as_printed", "date": "collection_date_not_printed"}
+    kinds = {"swapped": "value_from_other_row", "unit": "unit_not_on_row", "range": "range_not_as_printed", "unit left blank": "unit_left_out", "date": "collection_date_not_printed"}
     for key, document in staged.items():
         paper, record, checks = PAPERS[key], document["record"], document.get("checks", [])
         lines = [(u["name"], u["value"]) for u in document.get("unread_lines", [])]
@@ -304,16 +305,13 @@ def test_the_app_marks_planted_mistakes_and_the_report_reads_its_marks(tmp_path,
         with open(tmp_path / f"visit-{last}" / "marks.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"step": 1, "doc": doc, "marks": marks}) + "\n")
         of_medicines = [c for c in checks if c.get("table") == "med_mentions"]
-        for what, test, printed, read_as in signals._slips(paper, day):
+        for what, test, _printed, _read_as in signals._slips(paper, day):
             seen.append((paper.file_name, what, test))
             said = pointing_at(what, test, marks)
             mine = {kind for name, kind in found if what == "date" or name == test}
             if what in medicines or what == "allergy":
                 assert what != "allergy" or test not in json.dumps(record["allergies"])
                 assert said and (of_medicines or document.get("unread_medicines")), (key, what, test, marks)
-                continue
-            if what == "unit left blank":  # a gap on purpose: nothing marks a unit left blank, so only the person can notice it
-                assert not said and not mine, (key, what, test, marks, found)
                 continue
             assert said, (key, what, test, marks)
             if what in kinds:
@@ -327,7 +325,7 @@ def test_the_app_marks_planted_mistakes_and_the_report_reads_its_marks(tmp_path,
         assert not [c for c in others if c not in of_medicines], (key, checks)
     for m in signals.misreads(world, len(PEOPLE[who].visits) - 1, tmp_path):
         assert (m["marked"] is not None) == ((m["paper"], m["what"], m["test"]) in seen) and bool(m["marked"]) == bool(m["said"]), m
-        assert m["marked"] is not False or m["what"] in (*medicines, "allergy", "unit left blank"), m
+        assert m["marked"] is not False or m["what"] in (*medicines, "allergy"), m
 
 
 def test_a_mark_counts_only_for_the_mistake_it_points_at():
@@ -551,7 +549,7 @@ def test_a_medicine_read_wrongly_is_followed(tmp_path):
     folder.mkdir(parents=True)
 
     def outcome(*rows):
-        rows = [dict(zip(("name_raw", "sig_raw", "context"), r)) for r in rows]
+        rows = [dict(zip(("name_raw", "sig_raw", "context"), r, strict=False)) for r in rows]
         (folder / f"{world.notes()['papers']['ottoline_change']['sha'][:16]}.json").write_text(json.dumps({"med_mentions": rows}), encoding="utf-8")
         return {m["what"]: m["result"] for m in signals.misreads(world, 2) if m["paper"] == PAPERS["ottoline_change"].file_name}
 
@@ -676,6 +674,33 @@ def test_the_reading_service_can_refuse_the_key_or_stay_silent(tmp_path, monkeyp
         silent.transcribe(None)
     monkeypatch.setattr(practice, "SILENT_SECONDS", 0)
     assert silent.transcribe(None) == "read"
+
+
+@pytest.mark.slow
+def test_the_sealed_copy_reads_papers_once_the_key_is_saved(tmp_path):
+    """With the reader the page itself makes: the seal refuses a real client, and that must not stop the stand-in."""
+    world = build(tmp_path / "pc", "sam", FIRST)
+    _person(world)
+    out = _sealed(world, "2027-01-04T10:00", """
+import json
+from diagnoser import cli, extract, inventory, keystore, sending
+from playtest import practice
+from playtest.world import PRACTICE_KEY
+practice.READ_SECONDS = 0
+cfg = world.context().require()
+inventory.write(cfg, inventory.scan(cfg).inventory)
+ids = [paper["sha"][:16] for paper in world.notes()["papers"].values()]
+sending.set_authors(cfg.data_root, dict.fromkeys(ids, "provider"))
+def read():
+    rep = extract.run_extract(cfg, cli.make_transcriber(), ids)
+    return [rep.staged, list(rep.skipped)]
+without = read()
+keystore.store_gemini_key(PRACTICE_KEY)
+print(json.dumps([len(ids), without, read()]))
+""")
+    papers, (none, why), (staged, skipped) = json.loads(out.splitlines()[-1])
+    assert none == 0 and "no Gemini API key" in " ".join(why)
+    assert papers and staged == papers and not skipped
 
 
 def test_the_moved_clock_starts_at_the_visits_hour_and_runs_on(tmp_path):

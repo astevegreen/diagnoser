@@ -11,7 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import events, medications, name_doubts, paper_medicines, regimen, rxnorm
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8787
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -155,7 +156,7 @@ def test_the_page_asks_about_a_name_its_paper_has_otherwise_and_not_about_lines_
     paper = SimpleNamespace(day="2026-01-02", lines=lines, to_answer=[], waiting=[], doc_id="d-1")
     monkeypatch.setattr(paper_medicines, "papers", lambda *_a, **_k: [paper])
     box = _shown(page)
-    assert "Zindlemet : Its paper of 2026-01-02 says Quorbafen 20 mg." in box and "Blorvane" not in box
+    assert "Zindlemet : Its paper of 2 Jan 2026 says Quorbafen 20 mg." in box and "Blorvane" not in box
 
 
 @pytest.mark.parametrize("printed,name", [("Quorbafen 20 mg", "Quorbafen"), ("Quorbafen 20mg tablets once daily", "Quorbafen"), ("Quorbafen tablets 10 mg", "Quorbafen"),
@@ -176,5 +177,5 @@ def test_the_page_offers_a_papers_name_with_no_dose_and_no_name_when_none_can_be
     assert "change the name to Quorbafen" in box and "change the name to Quorbafen 20" not in box and "see what changes with Quorbafen" in box
     line.name = "20 mg Quorbafen"
     box = _shown(page)
-    assert "Its paper of 2026-01-02 says 20 mg Quorbafen." in box and "Same medicine" not in box and "wrong medicine" not in box
+    assert "Its paper of 2 Jan 2026 says 20 mg Quorbafen." in box and "Same medicine" not in box and "wrong medicine" not in box
     assert "The name is right" in box and "Correct the name on its entry" in box

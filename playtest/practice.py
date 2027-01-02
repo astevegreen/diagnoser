@@ -55,6 +55,11 @@ def make_reader(world):
     first: dict[str, float] = {}
 
     class Reader(GeminiTranscriber):
+        def prepare(self):
+            if not keystore.get_gemini_key():
+                super().prepare()  # says that there is no key, in the app's own words
+            # With one there is nothing to make ready: `seal` refuses a real client, and `transcribe` below judges the key.
+
         def transcribe(self, request):
             notes = world.notes()
             trouble = notes.get("trouble", [])
@@ -138,7 +143,7 @@ def _seal_keyring(world) -> None:
 
 def _seal_backup_folder(world) -> None:
     """The paths a person types. They are compared as text, so that a real drive or network folder isn't even looked at."""
-    from diagnoser import page_restore, setup_page
+    from diagnoser import page_restore, setup_actions, setup_page
     from diagnoser.errors import UserError
 
     real, base = setup_page.backup_folder, os.path.normcase(os.path.abspath(world.base))
@@ -149,7 +154,7 @@ def _seal_backup_folder(world) -> None:
             raise UserError("Enter an existing absolute folder path on an external disk.")
         return real(ctx, cfg, raw_dest)
 
-    setup_page.backup_folder = backup_folder
+    setup_actions.backup_folder = setup_page.backup_folder = backup_folder
     any_path = page_restore.typed_path
 
     def typed_path(text):  # where a backup is, and the folder for its papers
@@ -182,7 +187,7 @@ def seal(world) -> None:
 def _tour_window(ctx) -> None:
     """The guided tour as the real page starts it, but in this process and in the tester's own browser."""
     from diagnoser.fixtures import demo_fixtures
-    from diagnoser.serve.app import ServeState
+    from diagnoser.serve.page_base import ServeState
     from diagnoser.serve.launcher import Server, bind_local
 
     base = Path(tempfile.mkdtemp(prefix="tour-", dir=ctx.app_data))
@@ -204,7 +209,7 @@ def main(argv: list[str]) -> int:
         print("not a practice world", file=sys.stderr)
         return 2
     seal(world)
-    from diagnoser.serve.app import ServeState
+    from diagnoser.serve.page_base import ServeState
     from diagnoser.serve.launcher import Server, bind_local, lock_path, try_reopen
 
     ctx = world.context()

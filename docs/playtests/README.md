@@ -12,6 +12,24 @@ It needs Claude Code signed in (the testers run on that subscription) and Micros
 
 The round is written to `playtest/rounds/<time>/`, which git ignores. Read `report.md` first. Each person's folder holds, per visit, `actions.jsonl` (every action and thought), `pages.jsonl` (the text of each screen) and `shots/` (the pictures).
 
+## Use a practice machine from another program
+
+A program outside this repo can seat its own testers at a practice machine. No tester runs and nothing is spent here.
+
+```powershell
+uv run python -m playtest.machine build <folder> <person> --first-day 2027-01-04
+uv run python -m playtest.practice <folder> 2027-01-04T10:00
+uv run python -m playtest.machine arrive <folder> 1
+```
+
+- `build` makes the machine in a new or empty folder, for a person's key in `playtest/people.py` (`linda`, `ruth`). The first day is today unless you give one. Choose a folder outside the repository and your home, as a round does, and don't move it afterwards: the machine holds its own full path.
+- `playtest.practice` serves it, sealed, until it is ended. It prints one JSON line per window to open: `{"open": url, "kind": "app"}` (or `"tour"`).
+- `arrive` puts the next visit's papers there. Visits count from 0, `build` prepares visit 0, and the others come in order, once each. End `playtest.practice` first: both write the machine's notes.
+
+`build` and `arrive` each print one JSON object: `folder`, `person` (the key), `name`, `first_day`, `visits` (how many there are), `visit` (the one it is now ready for), `sitter` (who sits down for it, now and then somebody else), `starts` (the time to give `playtest.practice`), `story`, and `folders` (the real paths of the `Documents`, `Downloads` and `USB drive` a tester may look in; show the tester nothing else in the machine). When something is wrong, there is one line on stderr, nothing on stdout, and exit code 2.
+
+A visit's `restart` trouble is played by this repo's desk, so it doesn't happen here. The reading service's troubles do.
+
 ## Who plays
 
 | Person | Computers | Medicine |
@@ -46,7 +64,7 @@ Most have three visits, Ottoline four: day 0, two to six weeks later, and two an
 - **A sealed app.** Testers use the real app in its normal mode, but on a practice machine: its own papers, records, keyring and app folder under `C:\health-practice` (or `DIAGNOSER_PLAYTEST_HOME`). It can't open your configuration, records or key, and the app has no internet: Gemini and the drug references are stand-ins, so a round sends no papers to Gemini and costs nothing there.
 - **A movable date and time.** Each visit runs on its own day and starts at `Visit.at`: 10:00, or the hour its story names. The clock runs on from there. Until 26 December 2026 the real time of day was kept, so in a round played just after midnight the app refused Kaylee's and Noreen's "this morning" weight as being in the future. Those two refusals came from the clock, not from the app.
 - **Forgetting.** Each visit is a new session. The tester carries over only what the person said they would remember. One thing stays on the desk: a slip that says where the reading key is, until the key is saved. Bertram has none, since whether to use the key is what he plays.
-- **Planted mistakes.** The stand-in reader gets some papers wrong. The kinds are a wrong value, a lost decimal point, two swapped rows, a wrong unit, a wrong range, a wrong year, a row that never comes back and an allergy that never comes back, and a unit left blank (the one kind the app doesn't mark, so a round shows whether a person notices it alone; a flag left blank is marked when the value is outside its range). The report says for each whether the app marked it on the page the tester had open, in the app's own words, what the app should do, and whether the person put it right, accepted it, or never got that far. That is read from the page (`marks.py`), not from a list, so a check the app gains counts from the next round on. In the rounds up to 26 December 2026 the app marked every kind but a missed allergy and the mistakes about a medicine (another strength, a dropped dose time, a stop read as a start, an extra half tablet left out). Since then it checks medicines and allergies too, and marks or quotes each of those on these papers. No round has been played with that check yet.
+- **Planted mistakes.** The stand-in reader gets some papers wrong. The kinds are a wrong value, a lost decimal point, two swapped rows, a wrong unit, a wrong range, a wrong year, a row that never comes back and an allergy that never comes back, and a unit left blank (marked since 30 December 2026, so every kind planted now has a check; a flag left blank is marked when the value is outside its range). The report says for each whether the app marked it on the page the tester had open, in the app's own words, what the app should do, and whether the person put it right, accepted it, or never got that far. That is read from the page (`marks.py`), not from a list, so a check the app gains counts from the next round on. In the rounds up to 26 December 2026 the app marked every kind but a missed allergy and the mistakes about a medicine (another strength, a dropped dose time, a stop read as a start, an extra half tablet left out). Since then it checks medicines and allergies too, and marks or quotes each of those on these papers. No round has been played with that check yet.
 - **Whose paper.** Some papers belong to somebody else in the household. The report says under whom each was confirmed.
 - **Habits.** A person can carry traits, which the tester is told, and a `Seat`, which makes them real: a narrow window, a zoomed page, a blurred picture, clicks that slip beside the point, and a patience that runs out. The mouse pointer is drawn on the picture, so a person can see that a click slipped; `shots/` has the picture without it.
 - **Needs.** After the last visit each person is asked what they wanted and couldn't do, and then goes through 8 to 12 needs of someone like them (a regular up to 17) (`needs.py`). The report's last table sets each answer beside the pages that showed the need's words. `--ask-needs playtest/rounds/<time>` asks the people of a round that is already over.
@@ -79,6 +97,7 @@ Treat a finding as a lead: open the app, see it for yourself, then fix it. Once 
 |---|---|
 | `playtest/people.py`, `records.py` | the people, their stories and their papers |
 | `playtest/world.py` | builds a practice machine |
+| `playtest/machine.py` | builds one for a program outside this repo, and describes it as JSON |
 | `playtest/practice.py`, `clock.py` | runs the real app sealed off, on a chosen day |
 | `playtest/desk.py` | the tester's screen, mouse, keyboard and folders |
 | `playtest/marks.py` | what the app itself points at on the page of a paper being checked |
@@ -87,6 +106,7 @@ Treat a finding as a lead: open the app, see it for yourself, then fix it. Once 
 | `playtest/doctors.py`, `make_brief.py` | the doctors who read a brief, and the brief made for a person who made none |
 | `playtest/needs.py` | what each person would want, how they are asked, and the table |
 | `playtest/signals.py`, `run.py` | the measurements, the round and the report |
+| `tests/test_playtest_machine.py` | checks `machine.py`, and that `practice.py` serves what it built |
 | `tests/test_playtest.py` | checks the seals, the stories and the measurements; the desk's browser actions have no test but the kept browser and a download (they need Edge and `--group playtest`) |
 
 To add a person, add a `Person` to `people.py`, their needs to `needs.py`, and any new papers to `records.py`; the tests check that the story gives nothing away.

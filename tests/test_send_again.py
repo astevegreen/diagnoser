@@ -12,7 +12,7 @@ from test_add_new_papers import JSON_POST, POST, _client, _only, _scan
 from test_extract import RECORDINGS
 from test_read_results_from_note import Doc
 
-from diagnoser import cli, extract, inventory, keystore, setup_page, transcribe
+from diagnoser import cli, extract, inventory, keystore, setup_page, setup_reading, transcribe
 from diagnoser.inventory import sha256_file
 
 SAID = "The AI reader answered, but its answer couldn't be used."
@@ -54,6 +54,7 @@ class Papers:
 
     def form(self) -> dict[str, str]:
         section = re.search(r'<section id="send-again".*?</section>', self.page(), re.DOTALL)[0]
+        section = section[section.index('<form method="post" action="/setup/run/extract" '):]  # past the buttons that keep one paper here
         assert section.count("<button") == 1
         return {n: unescape(v) for n, v in re.findall(r'type="hidden" name="(\w+)" value="([^"]*)"', section)}
 
@@ -78,7 +79,7 @@ def test_a_paper_whose_answer_couldnt_be_used_is_sent_again_by_its_button_alone(
     assert "Not read: the AI reader's answer couldn't be used" in unescape(page) and MONEY in unescape(page)
     assert "one.pdf" in page and "two.pdf" in page and ">Send these 2 papers again</button>" in page
     assert "extract &lt;" not in page and "Yes, read these papers" not in page and "Nothing new to read" not in page
-    assert "2 new papers were found and not read yet" in papers.client.get("/").text  # and Home leads to it
+    assert "New papers, for everybody: 2 can be read now" in papers.client.get("/").text  # and Home leads to it
     # Looking, and the ordinary button of a page that was open, send nothing.
     r = papers.client.post("/setup/run/extract", data=old_page, headers=POST)
     said = papers.words(r)
@@ -143,7 +144,7 @@ def test_the_same_limits_and_questions_hold_when_a_paper_goes_again(papers, monk
     # The key: without one there is no button, and the page says where to add it.
     monkeypatch.setattr(keystore, "has_gemini_key", lambda: False)
     section = re.search(r'<section id="send-again".*?</section>', papers.page(), re.DOTALL)[0]
-    assert "<button" not in section and 'href="/setup#gemini-key"' in section
+    assert "again</button>" not in section and 'href="/setup#gemini-key"' in section
 
 
 @pytest.mark.asks_author
@@ -218,7 +219,8 @@ def _task(papers, form) -> dict:
 def test_one_form_sends_at_most_once(papers):
     papers.read()
     form = papers.form()
-    post = lambda: papers.client.post("/setup/run/extract", data=form, headers=POST)
+    def post():
+        return papers.client.post("/setup/run/extract", data=form, headers=POST)
     post()
     assert papers.sent == 4  # the same unusable answers came back
     for _ in range(3):
@@ -416,7 +418,8 @@ def test_a_paper_that_may_be_somebody_elses_is_named_before_it_goes_again(papers
     papers.read()
     old = papers.form()
     first = next(iter(papers.good))[:16]
-    monkeypatch.setattr(setup_page, "whose_doubts", lambda cfg, files, **k: setup_page.Doubts({f.doc_id: ["The name on it differs."] for f in files if f.doc_id == first}))
+    for module in (setup_page, setup_reading):  # the page names the doubt, and the send checks it again
+        monkeypatch.setattr(module, "whose_doubts", lambda cfg, files, **k: setup_page.Doubts({f.doc_id: ["The name on it differs."] for f in files if f.doc_id == first}))
     before = papers.sent
     r = papers.client.post("/setup/run/extract", data=old, headers=POST)  # a page that didn't say so yet
     assert papers.sent == before and "1 paper(s) may be somebody else's" in papers.words(r)

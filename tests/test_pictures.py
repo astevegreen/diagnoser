@@ -22,7 +22,8 @@ from test_scan import FakeEngine, ocr_words
 from diagnoser import brief, cli, extract, inventory, pages, pictures, review, setup_page
 from diagnoser.guard.precommit import path_reason
 from diagnoser.inventory import sha256_file
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from diagnoser.transcribe import FakeTranscriber
 
 FORMATS = {"jpg": "JPEG", "png": "PNG", "tif": "TIFF", "webp": "WEBP", "heic": "HEIF"}
@@ -115,9 +116,9 @@ def test_page_sizes_come_from_the_header_and_match_the_page_drawn(tmp_path, monk
         slip(1728, 1078).convert("1").save(paths[-1], compression="group4", dpi=(204, 98), save_all=True, append_images=[slip(1728, 2156).convert("1")])
         drawn.append([pictures.load_page(paths[-1], fmt, n)[1] for n in (1, 2)])
     monkeypatch.setattr(ImageFile.ImageFile, "load", lambda img: pytest.fail("the picture was decoded"))
-    for path, sizes in zip(paths, drawn):
+    for path, sizes in zip(paths, drawn, strict=False):
         got = pictures.page_sizes(path, fmt)
-        assert len(got) == len(sizes) and all(g == pytest.approx(s) for g, s in zip(got, sizes)), path.name
+        assert len(got) == len(sizes) and all(g == pytest.approx(s) for g, s in zip(got, sizes, strict=False)), path.name
 
 
 def _png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:

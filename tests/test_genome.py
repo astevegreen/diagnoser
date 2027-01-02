@@ -74,7 +74,7 @@ def _cyp2c19(fx):
 @pytest.mark.parametrize("days", [("2026-11-30", "2026-12-01", "2026-12-02"), ("2026-11-30",) * 3])
 def test_a_card_back_at_an_earlier_version_is_the_newest(fx, days):
     """Genome steps 07 and 10 both write the card, so it can go A, B, then A again."""
-    for diplotype, day in zip(("*1/*2", "*2/*2", "*1/*2"), days):
+    for diplotype, day in zip(("*1/*2", "*2/*2", "*1/*2"), days, strict=False):
         _set_card(fx, diplotype)
         assert genome.run_import(fx.data_root, fx.cfg.genome_reports, today=day).imported == 1
         assert _cyp2c19(fx) == diplotype
@@ -139,7 +139,7 @@ def test_no_sample_folder_or_reports_folder_skips_with_a_count(fx):
 
 def test_a_profile_without_genome_sample_imports_nothing(fx):
     toml = fx.data_root / "private" / "profiles.toml"
-    toml.write_text("\n".join(l for l in toml.read_text(encoding="utf-8").splitlines() if "genome_sample" not in l) + "\n", encoding="utf-8")
+    toml.write_text("\n".join(line for line in toml.read_text(encoding="utf-8").splitlines() if "genome_sample" not in line) + "\n", encoding="utf-8")
     rep = genome.run_import(fx.data_root, fx.cfg.genome_reports)
     assert (rep.imported, rep.unchanged, rep.skipped) == (0, 0, {})
 

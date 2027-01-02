@@ -15,8 +15,9 @@ from test_brief_whole_list import _add, _mg, _plan
 from diagnoser import allergy_log, brief, issues, medications, papers_left, regimen
 from diagnoser.fixtures import OWNER, SPOUSE
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve import app as app_module
-from diagnoser.serve.app import SCRIPT_CSP, ServeState, create_app
+from diagnoser.serve import app as app_module, nav
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import SCRIPT_CSP, ServeState
 
 PORT = 54398
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -159,7 +160,7 @@ def test_a_database_behind_the_files_shows_why_and_no_card(fx):
 
 def test_no_database_yet_says_what_to_do(fx):
     html = _card(_client(fx), status=422)
-    assert "there is no cache yet" in html and "large-card" not in html and 'href="/setup"' in html
+    assert "there is no records database yet" in html and "large-card" not in html and 'href="/setup"' in html
 
 
 def test_papers_newer_than_the_database_warn_and_take_the_print_button_away(fx):
@@ -275,7 +276,8 @@ def test_an_unknown_person_changes_no_choice(fx):
 
 
 def test_a_broken_machine_config_is_not_said_to_be_nobody_added(fx, monkeypatch):
-    monkeypatch.setattr(app_module, "_load", lambda state: None)
+    for module in (app_module, nav):  # the card reads it from the first, the sidebar from the second
+        monkeypatch.setattr(module, "_load", lambda state: None)
     html = _card(_client(fx))
     assert "This computer isn't set up yet." in unescape(html) and 'href="/setup"' in html
     assert "No person has been added" not in html

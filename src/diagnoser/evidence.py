@@ -127,7 +127,7 @@ from diagnoser.measurements import VITAL
 from diagnoser.scrub import MASK, Scrubber
 
 VERSION = 18  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`; 12: `questionnaires`, `cultures`, `susceptibilities`; 13: EEG, allergy skin, bladder, gut and balance tests in `measurements`; 14: `symptoms`, and an allergy's `certainty`; 15: `other_issues`, `other_symptoms`, an issue's `ended`, and in `symptoms` only this issue's; 16: `reading_trust` and row-level `trust`; 17: a row's `trust` may be `not_checked`, and a mapped table's rows are `imported`; 18: `allergies_unchecked`
-SCHEMA_VERSION = "m1.18-stop-saved-day"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+SCHEMA_VERSION = "m1.19-papers-compared"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 MEASURED_PER_SERIES = 5  # the newest readings of one measure at one site by one method
 MEASURED_PER_DOC = 60  # of one kind from one document: a microbiome report can print hundreds of rows
 HOME_PER_SERIES = 30  # the newest typed readings of one sign, arm, position and device: about two weeks, morning and evening
@@ -268,9 +268,11 @@ class FilesHeld(UserError):
     """An event file couldn't be opened, so nothing can tell what is missing."""
 
 
-def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, kinds: tuple[str, ...] = WATCHED) -> None:
+def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, kinds: tuple[str, ...] | None = WATCHED,
+                  leave_out: tuple[str, ...] = ()) -> None:
     """Refuse when the cache lacks (or no longer matches) an entry of these `kinds` in the event files. The brief leaves
     out the set-range decisions, which it checks itself, and the typed home readings, which it doesn't print (`brief.current`).
+    With `kinds` None it compares every kind but those of `leave_out`.
 
     Compared without the order: SQLite sorts a hand-typed event's missing, empty or numeric time differently from
     `events.read`, and the mismatch would refuse for ever, whatever `rebuild` does.
@@ -282,13 +284,15 @@ def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile
         layout = None
     if skew := versioning.schema_skew(layout[0] if layout else None, SCHEMA_VERSION):
         raise UserError(versioning.cache_refusal(skew))
-    marks = ", ".join("?" * len(kinds))
-    cached = [json.loads(p) for (p,) in conn.execute(
-        f"SELECT payload FROM events WHERE profile_id = ? AND kind IN ({marks})", (profile_id, *kinds))]
+    if kinds is None:
+        rows = conn.execute("SELECT payload FROM events WHERE profile_id = ?", (profile_id,))
+    else:
+        rows = conn.execute(f"SELECT payload FROM events WHERE profile_id = ? AND kind IN ({', '.join('?' * len(kinds))})", (profile_id, *kinds))
+    cached = [ev for (p,) in rows if (ev := json.loads(p)).get("kind") not in leave_out]
     logged, files_skipped = events.read_counted(root, kinds, profile)
     if files_skipped:
         raise FilesHeld(f"{events.files_said(files_skipped)}, so entries may be missing; {_HELD_HINT}")
-    written = [ev for _, ev in logged]
+    written = [ev for _, ev in logged if ev.get("kind") not in leave_out]
     if sorted(json.dumps(ev, sort_keys=True) for ev in cached) != sorted(json.dumps(ev, sort_keys=True) for ev in written):
         raise UserError("the cache doesn't match the owner's latest entries; run `uv run diagnoser rebuild` and try again")
 
@@ -336,7 +340,7 @@ def _rows(conn: sqlite3.Connection, sql: str, args: tuple, table: str | None = N
     names = [d[0] for d in cur.description]
     out = []
     for r in cur.fetchall():
-        d = {k: v for k, v in zip(names, tuple(r)) if v is not None}
+        d = {k: v for k, v in zip(names, tuple(r), strict=False) if v is not None}
         if table:
             d = {"ref": f"{table}/{d.pop(key) if key == 'id' else d[key]}"} | d
         out.append(d)

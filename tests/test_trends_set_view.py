@@ -14,13 +14,15 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from addresses import at as address_at
 from fastapi.testclient import TestClient
 
 from diagnoser import trends
 from diagnoser import set_ranges as sr
 from diagnoser.fixtures import write_demo_history
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import CSP, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import CSP, ServeState
 
 PORT = 54397
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -85,10 +87,11 @@ ROWS = [r | {"loinc": "4548-4", "unit_raw": "%", "value_raw": str(r["value_std"]
 PERIOD = {"name_entered": "Synthetic item", "dose_amount": 10.0, "dose_unit": "mg", "start_date": "2023-06", "start_precision": "month",
           "stop_date": None, "stop_precision": None, "start_bounds": ("2023-06-01", "2023-06-30"), "stop_bounds": None,
           "planned_ranges": None, "rxcui_ingredients": "[]"}
-# sha256 of the printed chart page as origin/main drew it before the set view (0412f29, plotly 7.2.0): the golden.
+# sha256 of the printed chart page as origin/main drew it before the set view (0412f29, plotly 7.2.0), but for
+# its title, which names no test since 30 Dec 2026: the golden.
 GOLDEN = {
-    "no strip, Auto": (9622, "684f84bfcb50781acab90967bd2983bebf5d2030de4d0a98af4b15cfb2a2127f"),
-    "strip, Dark": (11051, "04317e6ed7132795c61db460d9fedd9cbd8c6e04d86ed2f1da0a0ff062258200"),
+    "no strip, Auto": (9614, "eae5d3d17e60555ef070af41d5ababb78a0f07325c5538f11d3d4c4e0b34401d"),
+    "strip, Dark": (11043, "3e6519494b8109c89854112dae8ebbfa634594049cf2cb4e65211fc786dff78c"),
 }
 
 
@@ -105,7 +108,7 @@ def test_the_printed_chart_is_byte_for_byte_what_it_was(case, periods, theme, vi
 def test_the_printed_chart_route_is_the_chart_alone(sfx, conn, query):
     rows = trends.series(conn, "pa", A1C)
     days = [r["day"] for r in rows]
-    r = client(sfx).get(f"/trends/pa/{A1C}.html{query}")
+    r = client(sfx).get(address_at(f"/trends/pa/{A1C}.html{query}"))
     assert r.status_code == 200
     assert r.text == trends.chart_html(A1C, rows, trends.med_periods(conn, "pa", min(days), max(days)))
     assert "My set range" not in r.text and "view-head" not in r.text
@@ -214,16 +217,16 @@ def test_the_set_view_never_words_a_verdict(conn, loinc):
 
 
 def test_the_set_chart_has_a_two_way_switch_of_plain_links(sfx):
-    r = client(sfx).get(f"/trends/pa/{A1C}.html", params={"view": "set"})
+    r = client(sfx).get(address_at(f"/trends/pa/{A1C}.html"), params={"view": "set"})
     assert r.status_code == 200
-    assert f'<a href="/trends/pa/{A1C}.html?view=printed">Lab&#x27;s printed range</a>' in r.text
-    assert f'<a href="/trends/pa/{A1C}.html?view=set" aria-current="page">My set range</a>' in r.text
-    assert "<title>Hemoglobin A1c · My set range · Diagnoser</title>" in r.text
+    assert address_at(f'<a href="/trends/pa/{A1C}.html?view=printed">Lab&#x27;s printed range</a>') in r.text
+    assert address_at(f'<a href="/trends/pa/{A1C}.html?view=set" aria-current="page">My set range</a>') in r.text
+    assert "<title>Chart · Diagnoser</title>" in r.text
     assert 'class="view-banner"' not in r.text  # the cache holds every decision
 
 
 def test_the_set_chart_keeps_its_script_policy(sfx):
-    r = client(sfx).get(f"/trends/pa/{A1C}.html", params={"view": "set"})
+    r = client(sfx).get(address_at(f"/trends/pa/{A1C}.html"), params={"view": "set"})
     assert r.headers["content-security-policy"] == trends.chart_csp(r.text)
     assert len(trends.script_hashes(r.text)) == 2 and len(re.findall(r"<script\b", r.text, re.I)) == 2
     head = r.text[r.text.index("<body>"):r.text.index('<div id="chart"')]
@@ -238,7 +241,7 @@ def test_a_hostile_source_stays_inert(fx):
     sr.accept(fx.data_root, "pa", "desktop", rng("rg-0000000d", 4.2, 5.9, body=HOSTILE,
                                                  document='<a href="https://example.invalid/">x</a>'), ts=at(0))
     run_rebuild(fx.ctx, fx.cfg)
-    r = client(fx).get(f"/trends/pa/{A1C}.html", params={"view": "set"})
+    r = client(fx).get(address_at(f"/trends/pa/{A1C}.html"), params={"view": "set"})
     assert r.status_code == 200 and r.headers["content-security-policy"] == trends.chart_csp(r.text)
     assert len(trends.script_hashes(r.text)) == 2 and HOSTILE not in r.text
     figure = r.text.replace("\\u0026", "&")
@@ -248,11 +251,11 @@ def test_a_hostile_source_stays_inert(fx):
 @pytest.mark.parametrize("bad", ["bogus", "SET", "set ", "<script>x</script>", ""])
 def test_a_bad_view_is_the_printed_view(sfx, bad):
     c = client(sfx)
-    chart = c.get(f"/trends/pa/{A1C}.html", params={"view": bad})
-    assert chart.status_code == 200 and chart.text == c.get(f"/trends/pa/{A1C}.html").text
+    chart = c.get(address_at(f"/trends/pa/{A1C}.html"), params={"view": bad})
+    assert chart.status_code == 200 and chart.text == c.get(address_at(f"/trends/pa/{A1C}.html")).text
     page = c.get("/trends", params={"view": bad})
     assert page.status_code == 200 and page.headers["content-security-policy"] == CSP
-    assert f'href="/trends/pa/{A1C}.html?view=printed"' in page.text
+    assert address_at(f'href="/trends/pa/{A1C}.html?view=printed"') in page.text
     assert '<a href="/trends?profile=pa&amp;view=printed#tests" aria-current="page">' in page.text
     if bad in ("bogus", "<script>x</script>"):  # never echoed, as typed or escaped
         assert bad not in page.text and bad not in chart.text and "&lt;script" not in page.text
@@ -261,7 +264,7 @@ def test_a_bad_view_is_the_printed_view(sfx, bad):
 def test_the_trends_page_switches_its_chart_links(sfx):
     page = client(sfx).get("/trends", params={"view": "set"})
     assert page.status_code == 200 and page.headers["content-security-policy"] == CSP and "<script" not in page.text
-    assert f'href="/trends/pa/{A1C}.html?view=set"' in page.text and f'href="/trends/pa/{A1C}.html?view=printed"' not in page.text
+    assert address_at(f'href="/trends/pa/{A1C}.html?view=set"') in page.text and address_at(f'href="/trends/pa/{A1C}.html?view=printed"') not in page.text
     assert '<a href="/trends?profile=pa&amp;view=set#tests" aria-current="page">My set range</a>' in page.text
     assert '<a href="/trends?profile=pa&amp;view=printed#tests">' in page.text
     assert "solid steps" in page.text and 'id="set-stale"' not in page.text and 'id="set-none"' not in page.text
@@ -290,14 +293,14 @@ def test_without_a_set_range_the_set_view_says_so(fx):
 def test_a_decision_the_cache_lacks_shows_the_banner_until_a_rebuild(sfx):
     sr.withdraw(sfx.data_root, "pa", "desktop", "rg-0000000b", ts=at(5))  # written, not yet rebuilt
     c = client(sfx)
-    chart = c.get(f"/trends/pa/{A1C}.html", params={"view": "set"})
+    chart = c.get(address_at(f"/trends/pa/{A1C}.html"), params={"view": "set"})
     assert 'class="view-banner"' in chart.text and "may be out of date" in chart.text
     assert chart.headers["content-security-policy"] == trends.chart_csp(chart.text)
     assert 'id="set-stale"' in c.get("/trends", params={"view": "set"}).text
-    assert "view-banner" not in c.get(f"/trends/pa/{A1C}.html").text  # the printed view never says so
+    assert "view-banner" not in c.get(address_at(f"/trends/pa/{A1C}.html")).text  # the printed view never says so
     assert 'id="set-stale"' not in c.get("/trends").text
     run_rebuild(sfx.ctx, sfx.cfg)
-    assert 'class="view-banner"' not in c.get(f"/trends/pa/{A1C}.html", params={"view": "set"}).text
+    assert 'class="view-banner"' not in c.get(address_at(f"/trends/pa/{A1C}.html"), params={"view": "set"}).text
     assert 'id="set-stale"' not in c.get("/trends", params={"view": "set"}).text
 
 
@@ -309,9 +312,9 @@ def test_a_cache_from_before_the_set_ranges_draws_no_verdict_and_says_so(sfx):
         db.execute("UPDATE meta SET value = 'm1.4-older' WHERE key = 'schema_version'")
     db.close()
     c = client(sfx)
-    chart = c.get(f"/trends/pa/{A1C}.html", params={"view": "set"})
+    chart = c.get(address_at(f"/trends/pa/{A1C}.html"), params={"view": "set"})
     assert chart.status_code == 200 and 'class="view-banner"' in chart.text
     assert "no set-range verdict yet" in chart.text and "My set range, low" not in chart.text
     page = c.get("/trends", params={"view": "set"})
     assert page.status_code == 200 and 'id="set-stale"' in page.text
-    assert c.get(f"/trends/pa/{A1C}.html").status_code == 200  # the printed view never needed those tables
+    assert c.get(address_at(f"/trends/pa/{A1C}.html")).status_code == 200  # the printed view never needed those tables

@@ -32,6 +32,7 @@ from pathlib import Path
 from diagnoser import backup
 from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.datainit import SKELETONS
+from diagnoser.dates import day_words
 from diagnoser.errors import UserError
 from diagnoser.layout import BAD, RULES, is_junk
 from diagnoser.paths import atomic_write_text, is_within
@@ -211,7 +212,7 @@ def holds_papers(folder: Path) -> bool:
         return True
 
 
-def _deny(ctx: Context, add: list[Path], drop: list[Path] = []) -> None:
+def _deny(ctx: Context, add: list[Path], drop: list[Path] | tuple[Path, ...] = ()) -> None:
     """Keep agents out of `add`, and forget those of `drop` that are gone. The deny rules in the agents' own settings are
     written again only where the owner has applied them (`diagnoser guard --apply`)."""
     from diagnoser.guard import rules
@@ -526,7 +527,7 @@ def set_aside_folders(root: Path) -> list[Path]:
 
 
 def set_aside_when(folder: Path) -> str:
-    """When a folder was set aside, in words: "2026-12-26 at 10.04"."""
+    """When a folder was set aside, "2026-12-26 at 10.04", for `day_words`."""
     m = re.search(r"\(set aside (\d{4}-\d{2}-\d{2}) (\d{2})\.(\d{2})\.\d{2}\)$", folder.name)
     return f"{m.group(1)} at {m.group(2)}.{m.group(3)}" if m else ""
 
@@ -654,7 +655,7 @@ def go_back(ctx: Context, name: str, tick=None) -> str:
     later = (" Nothing in them was entered or changed after the swap you are undoing." if since == 0 else
              f" {since} file(s) of records in them changed after the swap you are undoing: what was entered then is only in that folder."
              if since else " Anything entered since the restore is only in that folder.")
-    return (f"You are using the records set aside on {set_aside_when(aside)} again. The records you were using are kept, unchanged, "
+    return (f"You are using the records set aside on {day_words(set_aside_when(aside))} again. The records you were using are kept, unchanged, "
             f"in the folder \"{parked.name}\" next to the data folder.{later} To use them again, open Restore a backup and go back to that folder.")
 
 
@@ -700,7 +701,7 @@ def recover_back(ctx: Context) -> tuple[str, str] | None:
             _move(aside, root)
         if root.exists() and parked.exists() and not aside.exists():
             _back_settle(ctx, plan)
-            return "ok", (f"Going back to the records set aside on {set_aside_when(aside)} was cut short just before its end, and is "
+            return "ok", (f"Going back to the records set aside on {day_words(set_aside_when(aside))} was cut short just before its end, and is "
                           f"finished now. The records you were using are in the folder \"{parked.name}\". Press Update database on Setup.")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, UserError, ConfigError):
         pass

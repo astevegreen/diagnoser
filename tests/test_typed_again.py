@@ -1,6 +1,5 @@
 """A refused form comes back with what was typed still in it, and a quick note's "saved" is where the eye is, on synthetic data only."""
 
-import re
 from datetime import date, timedelta
 from html import unescape
 from html.parser import HTMLParser
@@ -10,7 +9,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import issues, medications, setup_page
 from diagnoser.dates import day_words
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from diagnoser.serve.refill import HERE, MARK, refill
 
 PORT = 8803

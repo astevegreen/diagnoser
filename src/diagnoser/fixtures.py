@@ -94,9 +94,10 @@ PLANTED = [
 
 LAB_LINES = [
     "Hemoglobin A1c 5.4 % (4.0-5.6)",
-    "LDL cholesterol 112 mg/dL (<100)",
+    "LDL cholesterol 112 mg/dL (<100) H",
     "TSH 2.1 mIU/L (0.4-4.0)",
 ]
+LAB_FOLLOW_UP = "Repeat lipid panel in 3 months"  # only the owner's 14 March 2025 report prints it
 
 # A longer report, for the letterhead case: enough visible text on top of a
 # full-page image to count as digital.
@@ -217,6 +218,27 @@ def _page_image(text: str, dpi: int = 100):
     return pix
 
 
+def _put_image(page, rect, pixmap) -> None:
+    """`page.insert_image` with the image named `fzImg0`, `fzImg1`... on its page, as pymupdf did up to 2.2.
+
+    From 2.3 the name holds the time, a random number and a counter for the whole process, so no two processes draw
+    the same bytes. Its length varies too, so it is changed in the open document: the saved file's offsets then fit.
+    """
+    doc = page.parent
+    before = {image[7] for image in page.get_images()}
+    page.insert_image(rect, pixmap=pixmap)
+    (drawn,) = {image[7] for image in page.get_images()} - before
+    old, new = f"/{drawn} ", f"/fzImg{len(before)} "
+    if old == new:
+        return
+    resources = int(doc.xref_get_key(page.xref, "Resources")[1].split()[0])
+    doc.update_object(resources, doc.xref_object(resources).replace(old, new))
+    for xref in page.get_contents():
+        stream = doc.xref_stream(xref)
+        if old.encode() in stream:
+            doc.update_stream(xref, stream.replace(old.encode(), new.encode()), compress=False)
+
+
 @_once
 def _scan_pdf(path: Path, text: str, invisible_layer: bool) -> None:
     """A page that is only an image of text; optionally with an OCR-style invisible text layer."""
@@ -224,7 +246,7 @@ def _scan_pdf(path: Path, text: str, invisible_layer: bool) -> None:
 
     doc = pymupdf.open()
     page = doc.new_page()
-    page.insert_image(page.rect, pixmap=_page_image(text))
+    _put_image(page, page.rect, _page_image(text))
     if invisible_layer:
         page.insert_text((72, 72), text, fontsize=11, render_mode=3)
     doc.save(path, deflate_images=True)
@@ -238,7 +260,7 @@ def _packet_pdf(path: Path, text: str) -> None:
 
     doc = pymupdf.open()
     doc.new_page().insert_text((72, 72), text, fontsize=11)
-    doc.new_page().insert_image(pymupdf.Rect(0, 0, 595, 842), pixmap=_page_image(f"Scanned page\n{ADDRESS}"))
+    _put_image(doc.new_page(), pymupdf.Rect(0, 0, 595, 842), _page_image(f"Scanned page\n{ADDRESS}"))
     doc.new_page()
     doc.save(path, deflate_images=True)
     doc.close()
@@ -251,7 +273,7 @@ def _letterhead_pdf(path: Path, text: str) -> None:
 
     doc = pymupdf.open()
     page = doc.new_page()
-    page.insert_image(page.rect, pixmap=_page_image("FAKE LETTERHEAD  ·  Example Diagnostics", dpi=50))
+    _put_image(page, page.rect, _page_image("FAKE LETTERHEAD  ·  Example Diagnostics", dpi=50))
     page.insert_text((72, 140), text, fontsize=11)
     doc.save(path, deflate_images=True)
     doc.close()
@@ -265,7 +287,7 @@ def _ocr_under_image_pdf(path: Path, text: str) -> None:
     doc = pymupdf.open()
     page = doc.new_page()
     page.insert_text((72, 72), text, fontsize=11)
-    page.insert_image(page.rect, pixmap=_page_image(text))
+    _put_image(page, page.rect, _page_image(text))
     doc.save(path, deflate_images=True)
     doc.close()
 
@@ -555,7 +577,6 @@ GENOME_VARIANT_COLUMNS = [
     "gene_primary", "clndn", "mc", "rsid_clinvar", "gt", "zygosity", "filter", "qual", "dp", "gq", "ad_ref", "ad_alt",
     "ab", "mq", "qc_tier", "qc_notes",
 ]
-GENOME_PRS_KEYS = ["sample", "reference_metadata", "ancestry", "scores"]
 GENOME_CROSSCHECK_COLUMNS = [
     "gene", "card_diplotype", "card_phenotype", "pharmcat_diplotype", "pharmcat_phenotype", "pharmcat_activity_score",
     "pharmcat_missing_positions", "note", "status",
@@ -665,7 +686,7 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
         "scan": raw_pa / "Scanned referral.pdf",
         "scan_text_layer": raw_pa / "Scanned labs with OCR.pdf",
     }
-    _digital_pdf(files["digital"], owner_text)
+    _digital_pdf(files["digital"], f"{owner_text}\n\n{LAB_FOLLOW_UP}")
     _scan_pdf(files["scan"], f"Referral for {OWNER}\n{ADDRESS}", invisible_layer=False)
     _scan_pdf(files["scan_text_layer"], owner_text, invisible_layer=True)
 
@@ -792,7 +813,7 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
             {"page": 1, "collected_at": "2025-03-14", "analyte_raw": "TSH", "value_raw": "2.1", "value_num": 2.1,
              "unit_raw": "mIU/L", "ref_low": 0.4, "ref_high": 4.0, "ref_text": "0.4-4.0"},
         ],
-        "follow_ups": [{"page": 1, "text": "Repeat lipid panel in 3 months", "due_by": "2025-06-14"}],
+        "follow_ups": [{"page": 1, "text": LAB_FOLLOW_UP, "due_by": "2025-06-14"}],
     }
     (data_root / "verified" / "pa" / f"{doc}.json").write_text(json.dumps(verified, indent=2) + "\n", encoding="utf-8")
     (data_root / "staging" / "pa").mkdir()
@@ -979,14 +1000,15 @@ def write_demo_microbiome(fx: Fixture) -> list[str]:
     from diagnoser.checks import measured_fields
 
     for doc_id, day, lab, method, groups in _DEMO_MICROBIOME:
-        tests = [("Calprotectin", "22", "ug/g", "<50"), ("Stool pH", "6.7", None, "6.0-7.2")] if doc_id.endswith("c") else []
+        tests = [("Calprotectin", "22", "ug/g", "<50", None, 50.0), ("Stool pH", "6.7", None, "6.0-7.2", 6.0, 7.2)] if doc_id.endswith("c") else []
         _write_measured(fx, doc_id, "microbiome_report", day, [
             {"page": 1, "kind": "microbiome", "name": name, "section": heading, "unit_raw": unit, "measured_at": day, "method": method}
             | measured_fields(value, more[0] if more else None)
             for heading, rows in groups.items() for name, value, unit, *more in rows
         ], facility=lab, lab_results=[
             {"page": 1, "analyte_raw": name, "value_raw": value, "value_num": float(value), "ref_text": ref, "collected_at": day, "specimen": "Stool"}
-            | ({"unit_raw": unit} if unit else {}) for name, value, unit, ref in tests])
+            | ({"unit_raw": unit} if unit else {}) | ({"ref_low": lo} if lo is not None else {}) | {"ref_high": hi}
+            for name, value, unit, ref, lo, hi in tests])
     return [d for d, *_ in _DEMO_MICROBIOME]
 
 

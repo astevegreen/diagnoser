@@ -12,7 +12,6 @@ by hash (`trends.script_hashes`), so it holds no `<`.
 
 from __future__ import annotations
 
-import json
 import textwrap
 from datetime import date
 from html import escape, unescape
@@ -101,7 +100,7 @@ def figure(fig, panels: list[tuple[str, str, int]], title: str, notes: list[str]
     above = 34 + len(head_lines) * 22 + len(note_lines) * _LINE + gaps[0]
     below = 70
     y = total
-    for head, gap, height, axis in zip(heads, gaps, heights, axes):
+    for head, gap, height, axis in zip(heads, gaps, heights, axes, strict=False):
         if axis != "yaxis":
             y -= gap
         out.update_layout({axis: {"domain": [max(y - height, 0) / total, min(y / total, 1)]}})

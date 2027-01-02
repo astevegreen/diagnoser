@@ -3,6 +3,7 @@
 {% block scripts %}
 {% if enhance_sri %}<script src="/static/enhance.js" integrity="{{ enhance_sri }}" defer></script>{% endif %}
 {% endblock %}
+{% from "_add_papers.html" import add_papers %}
 {% block body %}
 <header>
   <h1>Setup</h1>
@@ -19,6 +20,12 @@
   {% for fix in notice_fixes %}
   <a href="{{ fix.href }}" class="btn-link secondary">{{ fix.label }}</a>
   {% endfor %}
+</div>
+{% endif %}
+{% if papers_after_key %}
+<div id="papers-after-key">
+  {{ add_papers() }}
+  <p class="muted">It looks in your papers folders first. You see what was found, and what it costs to read, before anything is sent.</p>
 </div>
 {% endif %}
 {% endif %}
@@ -173,10 +180,10 @@
     <summary>Folders seen in last scan ({{ folder_summary | length }} folder(s)) &mdash; <a href="/inventory#folders">View full folder summary</a></summary>
     <div class="scroll">
     <table>
-      <tr><th>Root</th><th>Folder</th><th>Total</th><th>PDFs &amp; images</th><th>Other pictures</th><th>Text, Word, web</th><th>Tables</th><th>Web assets</th></tr>
+      <tr><th>Records folder</th><th>Folder in it</th><th>Total</th><th>PDFs &amp; images</th><th>Other pictures</th><th>Text, Word, web</th><th>Tables</th><th>Web assets</th></tr>
       {% for f in folder_summary %}
       <tr>
-        <td><code>{{ f.root }}</code></td>
+        <td>{{ folder_labels.get(f.root) or "A folder this computer doesn't have" }}</td>
         <td>{{ f.folder }}</td>
         <td>{{ f.total }}</td>
         <td>{{ f.pdf_image }}</td>
@@ -301,7 +308,7 @@
             {% for tok in cfg.raw_roots | sort %}
             <div class="form-group checkbox-row">
               <input type="checkbox" id="add-root-{{ tok }}" name="raw_roots" value="{{ tok }}">
-              <label for="add-root-{{ tok }}">Records folder <code>{{ tok }}</code></label>
+              <label for="add-root-{{ tok }}">{{ folder_labels[tok] }}</label>
             </div>
             {% endfor %}
           </fieldset>
@@ -419,7 +426,7 @@
       {% if exclude_subfolders %}
         {% for root_token, items in exclude_subfolders | groupby("root") %}
         <fieldset class="setup-fieldset exclude-group">
-          <legend>Record folder <code>{{ root_token }}</code></legend>
+          <legend>{{ folder_labels[root_token] }}</legend>
           <div class="exclude-tree">
           {% for item in items %}
             <label class="checkbox-row{% if item.depth == 2 %} exclude-depth-2{% endif %}" for="ex-{{ item.root }}-{{ loop.index }}">
@@ -452,7 +459,17 @@
       {% endif %}
     </summary>
     {% if backup_status %}
-    <p class="banner ok">Last backed up on <strong>{{ backup_status.last_backup_date }}</strong> ({{ backup_status.files }} file(s)).</p>
+    <p class="banner {{ 'warn' if backup_status.not_imported else 'ok' }}">Last backed up on <strong>{{ backup_status.last_backup_date | day_words }}</strong> ({{ backup_status.files }} file(s)).{% if backup_status.not_imported %} Not everything was imported: {{ backup_status.not_imported }} file(s) are in that backup as they were, but what they hold isn't in your records.{% endif %}</p>
+    {% if backup_status.not_imported_files %}
+    <ul id="backup-not-imported">
+      {% for f in backup_status.not_imported_files %}
+      <li><strong>{{ f.name }}</strong>: {{ f.why | linked }}</li>
+      {% endfor %}
+    </ul>
+    <p class="muted">When you have sorted them out, back up again.</p>
+    {% elif backup_status.not_imported %}
+    <p class="muted">Setup on the computer that made the backup{% if backup_status.machine %} (<code>{{ backup_status.machine }}</code>){% endif %} names them and says why.</p>
+    {% endif %}
     {% endif %}
     {% if backup_keys %}
     <p class="muted">Backup key(s) in use on this computer: {% for fp in backup_keys %}<code>{{ fp }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. A fingerprint names a key without giving it away. Lost the key? <a href="/setup/backup/key">Add another key</a>.</p>
@@ -520,7 +537,7 @@
     <form method="post" action="/setup/auto-read/allow" class="setup-form stopped-lab">
       {% for id in s.ids %}<input type="hidden" name="stop" value="{{ id }}">{% endfor %}
       <p><strong>{{ s.lab }}</strong>, read by <code>{{ s.model }}</code><br>
-      <span class="muted">{{ s.ids | length }} wrong value{{ "" if s.ids | length == 1 else "s" }}, the last marked on {{ s.ts | local_day }}.</span>
+      <span class="muted">{{ s.ids | length }} wrong value{{ "" if s.ids | length == 1 else "s" }}, the last marked on {{ s.ts | local_day | day_words }}.</span>
       {% for profile, doc_id in s.waiting %}<a href="/review/{{ profile }}/{{ doc_id }}">Check its document{% if s.waiting | length > 1 %} {{ loop.index }}{% endif %}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
       <button type="submit" class="secondary" aria-label="Allow {{ s.lab }} again, read by {{ s.model }}">Allow again</button>
     </form>
@@ -530,8 +547,8 @@
     {% if reading_test %}
     {% macro verdict(t) %}
       {% if not t.last %}hasn't taken the test yet.
-      {% elif t.last.passed %}<strong>passed</strong> on {{ t.last.recorded_at | local_day }}.
-      {% else %}<strong>failed</strong> on {{ t.last.recorded_at | local_day }}: {{ t.last.silent_errors }} mistake(s) no check noticed, {{ t.last.caught_errors or 0 }} that a check noticed, {{ t.last.false_alarms }} false alarm(s).{% endif %}
+      {% elif t.last.passed %}<strong>passed</strong> on {{ t.last.recorded_at | local_day | day_words }}.
+      {% else %}<strong>failed</strong> on {{ t.last.recorded_at | local_day | day_words }}: {{ t.last.silent_errors }} mistake(s) no check noticed, {{ t.last.caught_errors or 0 }} that a check noticed, {{ t.last.false_alarms }} false alarm(s).{% endif %}
       {% if t.test_changed %}The made-up reports have changed since then, so a new run would say more.{% endif %}
     {% endmacro %}
     {% macro mistakes(t) %}{% if t.last and t.last.mistakes %}

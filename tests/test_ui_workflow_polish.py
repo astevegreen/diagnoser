@@ -8,8 +8,9 @@ from starlette.testclient import TestClient
 
 from diagnoser import brief, followups, genome, rebuild, reconcile, review, rowdrop
 from diagnoser.errors import UserError
-from diagnoser.serve import app as app_module
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve import home_page
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 ORIGIN = "http://127.0.0.1:8765"
 POST = {"Origin": ORIGIN}
@@ -75,7 +76,7 @@ def test_fixtures_500_page_names_demo_log_folder(fx, monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(app_module, "page_model", boom)
+    monkeypatch.setattr(home_page, "page_model", boom)
     r = _client(fx, mode="fixtures").get("/")
     assert r.status_code == 500
     assert str(fx.ctx.logs_dir) in r.text

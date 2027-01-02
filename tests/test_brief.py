@@ -102,7 +102,7 @@ def test_sections_come_in_plan_order_from_the_cache(bfx):
     assert brief.TITLES["labs"] == "Abnormal labs"  # no drift rule, so the heading must not claim one
 
     assert [(r["name"], r["dose"], r["since"]) for r in s["medications"]["rows"]] == [("Vitamin D3", "1000 IU once a day", "2019")]
-    assert s["issues"] == {"rows": [], "more": 0, "available": True, "placeholder": False}  # M2b's tables, no issues yet
+    assert s["issues"] == {"rows": [], "more": 0, "available": True, "placeholder": False, "open_diagnoses": 0}  # M2b's tables, no issues yet
     assert s["allergies"]["rows"] == [] and s["allergies"]["negatives"]["available"] is True
     assert s["possibilities"] == {"rows": [], "more": 0, "available": True, "placeholder": False}  # none marked "considering"
     assert s["questions"]["placeholder"] and s["questions"]["rows"] == []

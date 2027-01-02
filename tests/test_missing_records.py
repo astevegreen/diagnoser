@@ -17,7 +17,8 @@ from diagnoser.fixtures import OWNER
 from diagnoser.rebuild import SCHEMA, dump_hash, run_rebuild
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 from diagnoser.serve import loose_ends
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 TODAY = date(2025, 6, 1)
 ORIGIN = "http://127.0.0.1:8791"
@@ -381,7 +382,7 @@ def _open_part(fx) -> str:
 def test_the_page_shows_the_line_its_document_and_date(mfx):
     text = _text(_section(mfx))
     assert "Mentioned, not found here" in text and MRI_LINE in text and "Repeat the wrist ultrasound." in text
-    assert "visit note, 2024-02-01" in text and VISIT in text and "page 1 of" in text
+    assert "visit note, 1 Feb 2024" in text and VISIT in text and "page 1 of" in text
     assert "missed" not in text.lower()
 
 
@@ -550,7 +551,7 @@ def test_the_request_holds_what_is_known_and_blanks_for_the_rest(mfx):
     assert r.status_code == 200
     letter, message = _boxes(r.text)
     assert "the report of this test: MRI, left knee" in letter and "Date of the test: March 2023" in letter
-    assert f"Name: {OWNER}" in letter and "Date of birth: 1980-02-03" in letter and "Quibble Synthetic Clinic" in letter
+    assert f"Name: {OWNER}" in letter and "Date of birth: 3 Feb 1980" in letter and "Quibble Synthetic Clinic" in letter
     assert f"Where it was done: {missing_records.BLANK}" in letter and f"To: {missing_records.BLANK}" in letter  # the record doesn't say, so it isn't guessed
     assert "1980-02-03" not in message
 
@@ -624,7 +625,7 @@ def test_no_command_reaches_the_marks_or_the_request():
 
     src = Path(diagnoser.__file__).parent
     users = {p.relative_to(src).as_posix() for p in src.rglob("*.py") if re.search(r"\bmissing_records\b", p.read_text(encoding="utf-8"))}
-    assert users == {"untraced.py", "serve/missing.py", "serve/app.py"}
+    assert users == {"untraced.py", "serve/missing.py"}
 
 
 def test_a_mark_pins_no_row_by_position():

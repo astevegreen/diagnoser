@@ -14,7 +14,7 @@ from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from diagnoser import events, issues, medications, paper_diagnoses
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE
-from diagnoser.serve import lab_marks, paper_meds
+from diagnoser.serve import chart_offer, lab_marks, paper_meds
 
 _DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
 _WRITE_FAILED = "the computer couldn't save this just now; try again"
@@ -31,7 +31,7 @@ def waits(state, cfg, profile: str, doc_id: str) -> bool:
     raises: the paper is saved by then, and is found again from Issues."""
     try:
         found = paper_diagnoses.step(cfg.data_root, profile, doc_id)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         state.log(exc)
         return False
     return found is not None and bool(found.paper.waiting or found.paper.gone)
@@ -48,7 +48,9 @@ def beside(cfg, profile: str, paper, lines) -> dict[str, dict]:
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import MESSAGES, _auto_rebuild, _load, _render, _undo_doc, build_nav_context
+    from diagnoser.serve.messages import MESSAGES
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _auto_rebuild, _load, _render, _undo_doc
 
     r = APIRouter()
 
@@ -84,12 +86,13 @@ def router(state) -> APIRouter:
         return bool(it["pictures"] or it["text"])
 
     @r.get("/review/{profile}/{doc_id}/diagnoses")
-    async def diagnoses_page(request: Request, profile: str, doc_id: str, msg: str = "", ruled: str = "", marks: str = "", undo: str = ""):
+    async def diagnoses_page(request: Request, profile: str, doc_id: str, msg: str = "", ruled: str = "", marks: str = "", charts: str = "", undo: str = ""):
         cfg, step = opened(profile, doc_id, msg)
         if cfg is None:
             return step
         back = next((x for x in step.paper.lines if x.id == undo and x.state in (paper_diagnoses.LISTED, paper_diagnoses.LEAVE)), None)
         return lines(request, cfg, profile, step, message=MESSAGES.get(msg), ruled=_undo_doc(ruled), marked=lab_marks.after_verify(state, cfg, marks),
+                     chart_offer=chart_offer.after_verify(state, cfg, charts, path(profile, doc_id)),
                      take_back=back)
 
     @r.post("/review/{profile}/{doc_id}/diagnoses")
@@ -120,7 +123,7 @@ def router(state) -> APIRouter:
             return Response(review.found_crop_png(cfg, doc_id, _row(line, n), alone=True), media_type="image/png")
         except UserError as exc:
             return PlainTextResponse(str(exc), status_code=404)
-        except Exception as exc:  # noqa: BLE001  a locked or damaged file: MuPDF's errors derive straight from Exception
+        except Exception as exc:  # a locked or damaged file: MuPDF's errors derive straight from Exception
             state.log(exc)
             return PlainTextResponse("This crop can't be shown: its file couldn't be read.", status_code=404)
 

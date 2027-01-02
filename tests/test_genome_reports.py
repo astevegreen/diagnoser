@@ -18,7 +18,8 @@ from diagnoser.fixtures import (
     SPOUSE_FIRST,
 )
 from diagnoser.rebuild import build, run_rebuild
-from diagnoser.serve.app import CSP, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import CSP, ServeState
 
 PORT = 8773
 ORIGIN = f"http://127.0.0.1:{PORT}"

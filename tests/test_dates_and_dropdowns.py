@@ -10,9 +10,10 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import dates, events, extract, inventory, issues, medications, rebuild, regimen, review, setup_page
+from diagnoser import dates, extract, inventory, issues, medications, rebuild, review
 from diagnoser.inventory import sha256_file
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from diagnoser.transcribe import FakeTranscriber
 
 PORT = 8779
@@ -102,7 +103,8 @@ def test_detect_doc_date_skips_dob_and_scrubbed_and_invalid():
     assert dates.detect_doc_date("adobe_20250314.pdf", []) == "2025-03-14"
     assert dates.detect_doc_date("newborn_20250314.pdf", []) == "2025-03-14"
     # Scrubber prevents masked identifier/DOB from becoming doc_date
-    scrub = lambda s: s.replace("20250314", "[redacted]").replace("1985-07-04", "[redacted]")
+    def scrub(s):
+        return s.replace("20250314", "[redacted]").replace("1985-07-04", "[redacted]")
     assert dates.detect_doc_date("20250314_note.md", ["Header 1985-07-04"], scrub=scrub) is None
 
 
@@ -267,8 +269,8 @@ def test_review_date_pickers_fallbacks_and_dropdowns(fx):
     assert '<input type="date" name="doc_date" value="2025-03-14">' in page
 
     # collected_at: T-timestamp falls back to text input; compact YYYYMMDD uses date picker
-    assert '<input type="text" name="lab-0-collected_at" value="2025-03-14T08:10:00Z"' in page
-    assert '<input type="date" name="lab-1-collected_at" value="2025-03-10">' in page
+    assert '<input autocomplete="off" type="text" name="lab-0-collected_at" value="2025-03-14T08:10:00Z"' in page
+    assert '<input autocomplete="off" type="date" name="lab-1-collected_at" value="2025-03-10">' in page
 
     # follow_ups due_by: valid compact uses date picker; malformed uses text input
     assert '<input type="date" name="fu-0-due_by" value="2025-09-01"' in page

@@ -8,11 +8,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser.serve import app, dashboard, possibilities, ranges, safety, spotcheck
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve import dashboard, messages, page_base, possibilities, ranges, safety, spotcheck
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
-CSS = (Path(app.__file__).parent / "static" / "app.css").read_text(encoding="utf-8")
-TEMPLATES = Path(app.__file__).parent / "templates"
+CSS = (Path(page_base.__file__).parent / "static" / "app.css").read_text(encoding="utf-8")
+TEMPLATES = Path(page_base.__file__).parent / "templates"
 PORT = 54371
 ORIGIN = f"http://127.0.0.1:{PORT}"
 
@@ -102,7 +103,7 @@ def test_the_four_status_colours_exist_for_banners_and_badges():
 
 
 def test_every_message_level_has_a_style():
-    levels = {lvl for table in (app.MESSAGES, possibilities.MESSAGES, ranges.MESSAGES, safety.MESSAGES, spotcheck.MESSAGES) for lvl, _text in table.values()}
+    levels = {lvl for table in (messages.MESSAGES, possibilities.MESSAGES, ranges.MESSAGES, safety.MESSAGES, spotcheck.MESSAGES) for lvl, _text in table.values()}
     for level in levels:
         assert re.search(rf"(^|[\s,]){re.escape('.' + level)}\b", CSS, re.M), level
 

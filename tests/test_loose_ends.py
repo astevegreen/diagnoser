@@ -13,11 +13,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import setup_page
-from diagnoser import backup, events, followups, issues, medications, rebuild, reconcile, regimen, review, safety_drafts, safety_rules, spotcheck, trends
+from diagnoser import setup_checklist, setup_page
+from diagnoser import backup, events, followups, issues, medications, rebuild, reconcile, regimen, review, review_queue, safety_drafts, safety_rules, spotcheck, trends
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import loose_ends, upkeep
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 ORIGIN = "http://127.0.0.1:54362"
 
@@ -61,8 +62,9 @@ def clean(demo, monkeypatch):
     demo.ctx.save(cfg)
     backup.record_backup_status(demo.ctx, cfg, 1, 1)
     monkeypatch.setattr(upkeep, "reading", reading)
-    monkeypatch.setattr(setup_page, "unread_papers", lambda *a, **k: 0)
-    monkeypatch.setattr(medications, "page_model", lambda *a, **k: real_meds(*a, **k) | {"stale": False, "reconcile": []})
+    for module in (setup_page, setup_checklist):  # the row here, and the Setup checklist behind the upkeep rows
+        monkeypatch.setattr(module, "new_papers", lambda *a, **k: setup_page.NewPapers())
+    monkeypatch.setattr(medications, "page_model", lambda *a, **k: real_meds(*a, **k) | {"stale": False, "reconcile": [], "compared": True})
     monkeypatch.setattr(trends, "open_follow_ups",
                         lambda *a, **k: [f | {"due": "no_date"} for f in real_follow_ups(*a, **k)])
     return demo
@@ -71,16 +73,35 @@ def clean(demo, monkeypatch):
 def test_nothing_left_says_what_was_checked_and_when(clean):
     text = _block(clean)
     assert text.startswith("Nothing waiting to be done today")
-    assert re.search(r"Checked \d{4}-\d\d-\d\d \d\d:\d\d: overdue follow-ups, medication list confirmation, medication differences to sort out, Review, ", text)
+    assert re.search(r"Checked \d{1,2} [A-Z][a-z]{2} \d{4} \d\d:\d\d: overdue follow-ups, medication list confirmation, medication differences to sort out, Review, ", text)
     assert "This is about tasks, not about health." in text
     assert "Couldn't check" not in text
 
 
-@pytest.mark.parametrize("waiting, words", [(1, "1 new paper was found and not read yet"), (4, "4 new papers were found and not read yet")])
-def test_papers_not_read_yet_are_a_loose_end(clean, monkeypatch, waiting, words):
-    monkeypatch.setattr(setup_page, "unread_papers", lambda *a, **k: waiting)
+def test_a_backup_holding_a_file_that_wasnt_imported_is_a_loose_end(clean):
+    backup.record_backup_status(clean.ctx, clean.ctx.load(), 1, 1, left=[{"name": "Quillon.json", "why": "x"}])
     block = _build(clean)
-    assert block.upkeep == [{"text": words, "href": "/setup/run/extract"}] and not block.clear
+    assert block.upkeep == [{"text": "The last backup holds a file that couldn't be imported", "href": "/setup#backup"}] and not block.clear
+
+
+@pytest.mark.parametrize("papers, words", [
+    ({"now": 4}, "New papers, for everybody: 4 can be read now"),
+    ({"now": 1, "later": 2}, "New papers, for everybody: 1 can be read now, 2 can't be read yet (see why they wait)"),
+    ({"later": 3, "asked": 1}, "New papers, for everybody: none can be read now, 3 can't be read yet (see why they wait)"),
+])
+def test_papers_not_read_yet_are_a_loose_end(clean, monkeypatch, papers, words):
+    for module in (setup_page, setup_checklist):  # the row here, and the Setup checklist behind the upkeep rows
+        monkeypatch.setattr(module, "new_papers", lambda *a, **k: setup_page.NewPapers(**papers))
+    block = _build(clean)
+    text = unescape(re.sub(r"<[^>]+>", "", str(block.upkeep[0]["text"])))
+    assert (len(block.upkeep), text, block.upkeep[0]["href"], block.clear) == (1, words, "/setup/run/extract", False)
+    assert ('href="/setup/run/extract#waiting"' in block.upkeep[0]["text"]) == ("later" in papers)
+
+
+def test_files_that_only_cant_be_read_are_no_loose_end(clean, monkeypatch):
+    for module in (setup_page, setup_checklist):  # the row here, and the Setup checklist behind the upkeep rows
+        monkeypatch.setattr(module, "new_papers", lambda *a, **k: setup_page.NewPapers(later=2))
+    assert _build(clean).upkeep == []
 
 
 def test_no_red_flag_rules_is_said_and_red_flags_are_not_counted_as_checked(clean):
@@ -144,6 +165,8 @@ def _fail(*_a, **_k):
 def test_each_source_that_fails_on_its_own_is_named(clean, monkeypatch, target, name, line):
     """The block alone: some of these would also stop the older cards below it."""
     monkeypatch.setattr(target, name, _fail)
+    if target is review:  # the count beside it reads the queue in its own module
+        monkeypatch.setattr(review_queue, name, _fail)
     block = _build(clean)
     assert line in block.unchecked
     assert not block.clear and not block.tasks
@@ -159,6 +182,8 @@ def test_a_file_held_by_drive_leaves_home_open_and_named(clean, monkeypatch, tar
         raise PermissionError("held")
 
     monkeypatch.setattr(target, held)
+    if target == "diagnoser.review.queue":  # the count beside it reads the queue in its own module
+        monkeypatch.setattr(review_queue, "queue", held)
     text = _block(clean)
     assert line in text.split("Couldn't check:", 1)[1]
     assert not text.startswith("Nothing waiting to be done today")
@@ -197,6 +222,13 @@ def test_an_event_line_that_cannot_be_read_is_named(clean):
     text = _block(clean)
     assert "Saved entries: some lines in the event files can't be read" in text
     assert "Nothing waiting to be done today" not in text
+
+
+def test_differences_arent_said_to_be_checked_when_no_paper_was_compared(clean, monkeypatch):
+    real = medications.page_model
+    monkeypatch.setattr(medications, "page_model", lambda *a, **k: real(*a, **k) | {"compared": False})
+    text = _block(clean)
+    assert "medication list confirmation" in text and "medication differences" not in text
 
 
 def test_no_database_is_said_with_the_way_to_make_one(clean):

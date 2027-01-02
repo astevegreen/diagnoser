@@ -3,15 +3,18 @@
 import json
 import shutil
 import sqlite3
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import events, fhir, review, rowdrop, rowkey, spotcheck
+from diagnoser.dates import day_words
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER
 from diagnoser.rebuild import build
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8767
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -128,7 +131,7 @@ def test_the_page_shows_the_sample_and_saves_the_check(sfx):
     r = c.post(url, data={"seen": doc["seen"]}, headers=POST)
     assert (r.status_code, r.headers["location"]) == (303, "/spot-check?msg=spot_checked")
     html = c.get("/spot-check?msg=spot_checked").text
-    assert "No FHIR import waits" in html and "checked 20" in html
+    assert "No FHIR import waits" in html and f"checked {day_words(date.today().isoformat())}" in html
     assert 'href="/spot-check"' in c.get("/").text
 
 
@@ -158,7 +161,7 @@ def test_ranges_with_one_bound_or_none(row, shown):
 
 
 def test_without_a_data_root_the_page_goes_home(sfx, monkeypatch):
-    monkeypatch.setattr("diagnoser.serve.app._load", lambda state: None)
+    monkeypatch.setattr("diagnoser.serve.page_base._load", lambda state: None)
     c = _client(sfx)
     for r in (c.get("/spot-check"), c.post("/spot-check/pa/" + "0" * 16, data={"seen": "x"}, headers=POST)):
         assert (r.status_code, r.headers["location"]) == (303, "/")

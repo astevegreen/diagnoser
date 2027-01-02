@@ -343,7 +343,7 @@ class _Items:
             since = sent
         then = [i for i, names in self.names.get(profile, {}).items()
                 if any(n == key and ts <= sent and (until is None or until >= since)
-                       for (ts, n), until in zip(names, [*(ts for ts, _n in names[1:]), None]))]
+                       for (ts, n), until in zip(names, [*(ts for ts, _n in names[1:]), None], strict=False))]
         return list(dict.fromkeys([*self.named(profile, name), *then]))
 
     def _listed(self, items: list[str], day: str, change: str | None, sent: str | None) -> list[str]:
@@ -631,7 +631,7 @@ def run_import(root: Path, machine: str, cache_db: Path | None = None) -> PhoneR
             scrub = Scrubber.from_identities(root / "private" / "identities.json")
         try:
             with events.WRITE:  # the page may be saving a change to the same list
-                evs = to_events(resp, items, scrub, not_empty=lambda: medications.nothing_taken_refused(root, resp["profile"], cache_db))
+                evs = to_events(resp, items, scrub, not_empty=lambda: medications.nothing_taken_refused(root, resp["profile"], cache_db))  # noqa: B023 - called before the loop moves on
                 if evs[0]["kind"] in regimen.EVENT_KINDS and not _fits(root, resp["profile"], evs, machine):
                     evs = to_events(resp, items, scrub, hold=True)
                 for ev in evs:

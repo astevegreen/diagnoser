@@ -33,7 +33,7 @@ This is an early version (0.9.0) that friends and family are trying out. Expect 
 
 In short: **PDFs, and any pictures you choose to have read, are sent to Google with the names on them.** Here is the whole list, word for word from [section 3 of the setup guide](docs/setup-windows.md#3-before-your-own-records) (the step numbers in it are that guide's):
 
-> - Scanned and digital pages are sent to Google's Gemini as they are, names included, to be transcribed (step 5). Nothing is sent until you run `extract`.
+> - Scanned and digital pages are sent to Google's Gemini as they are, names included, to be transcribed (step 5). Nothing is sent until you run `extract`, and a paper for which you press **Keep on this computer** on **New papers** isn't sent unless you change that later.
 > - Pictures (photos and scan images) are sent the same way, names included, but only the ones you mark as documents on the **Inventory** page. Their hidden details, such as place and phone, are never sent.
 > - Markdown and text notes, Word files and saved web pages go to Gemini too, with the names on your privacy list masked, unless you run `extract --text-as-note` (or tick that box on the page), which keeps them on this machine unless you later press **Read results from this** and confirm. Spreadsheets you have mapped stay local. Your own writing and AI chats are treated more carefully, PDFs included: you say on the **Extract** page who wrote each file, more personal details are masked, and nothing goes until you have looked at what would be sent and approved it. In a scan or a photo nothing can be masked.
 > - The names of drugs, supplements and their ingredients go to public US reference services when you run `import --refs` or press **Look up medication names**, and after you save a medicine if you turn on automatic lookup on **Medications** (off by default). No person is named.
@@ -72,7 +72,9 @@ Free source code under the [AGPL-3.0 licence](LICENSE). You may use, change and 
 
 ## For developers
 
-- [PLAN.md](PLAN.md): the design, milestones and tests.
+- [ARCHITECTURE.md](ARCHITECTURE.md): how it is meant to work, and what must stay true.
+- [Decisions](docs/decisions/README.md): lasting choices, with their reasons.
+- [Rules by area](docs/architecture/areas.md), and [what to check when you add something](docs/architecture/checklists.md).
 - [AGENTS.md](AGENTS.md): rules for working on the code, privacy rules first.
 - [CHANGELOG.md](CHANGELOG.md): what changed.
 - Tests: `uv run pytest -n auto` and `node --test tools/`. They use synthetic data only.

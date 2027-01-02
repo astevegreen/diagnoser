@@ -79,7 +79,7 @@ def test_no_page_shows_a_command(path):
     (brief.PAPERS_STALE, "run Update database on Setup and try again. If that update"),
     (versioning.cache_refusal("older"), "Press Update database on Setup, then try again"),
     (versioning.cache_refusal("newer"), "Ask the person who set this up to update Diagnoser on this computer, then try again"),
-    ("there is no cache yet; run `uv run diagnoser rebuild` first", "there is no cache yet; press Update database on Setup first"),
+    ("there is no cache yet; run `uv run diagnoser rebuild` first", "there is no records database yet; press Update database on Setup first"),
     ("this machine has no config yet: run `uv run diagnoser init <data root>` first", "this machine has no config yet: ask the person who set this up"),
     ("the data root fails the check (1 unexpected). Run `uv run diagnoser doctor`.", "the data root fails the check (1 unexpected). Ask the person who set this up."),
     ("Three files were left out. The page and `uv run diagnoser doctor`'s log say where. Mend them.", "Three files were left out. The page says where. Mend them."),
@@ -101,7 +101,7 @@ def test_the_named_buttons_are_links_and_the_filter_and_a_task_use_the_words():
     for words in INSTEAD.values():
         assert banner_links.find(words), words
     html = banner_links.linked("there is no cache yet; run `uv run diagnoser rebuild` first")
-    assert html == 'there is no cache yet; press <a href="/setup#update-database">Update database on Setup</a> first'
+    assert html == 'there is no records database yet; press <a href="/setup#update-database">Update database on Setup</a> first'
     task = tasks.TaskState(task_id="t", kind="extract", status="failed", error="run `uv run diagnoser inventory`")
     assert task.to_dict()["error"] == "press Scan record folders on Setup"
     assert [x["href"] for x in task.to_dict()["links"]] == ["/setup#step-inventory"]

@@ -46,10 +46,9 @@ from functools import lru_cache
 from html import escape
 from pathlib import Path
 
-from diagnoser import signals, trust
+from diagnoser import address, signals, trust
 from diagnoser.dates import local_day
 
-LOINC_PATTERN = r"\d{1,7}-\d"
 
 # The signals come from signals.TABLE (empty) and from the ones the owner accepted for the person (safety_rules.py).
 _BAR, _BAR_SIGNAL = "#7d8fa8", "#d9822b"
@@ -69,7 +68,7 @@ _CHART_FONT = 12  # Plotly's own text size; its titles follow it
 
 def themed(light: str, dark: str, theme: str) -> str:
     """The light rules, then the dark ones: always for Dark, never for Light, and for Auto (theme "") when
-    Windows is dark. `theme` is the owner's Appearance pick, as `serve.app._theme` reads it."""
+    Windows is dark. `theme` is the owner's Appearance pick, as `serve.page_base._theme` reads it."""
     if theme == "light":
         return light
     if theme == "dark":
@@ -101,7 +100,7 @@ def plotly_js() -> tuple[bytes, str, str]:
     return body, f"/static/plotly-{digest.hexdigest()[:16]}.min.js", f"sha256-{base64.b64encode(digest.digest()).decode('ascii')}"
 
 VIEWS = ("printed", "set")  # the range a chart draws: the lab's printed range (the default), or the owner's set range
-SET_SUFFIX = " · My set range"  # the set view's chart title and tab title end with it
+SET_SUFFIX = " · My set range"  # the set view's drawn title ends with it
 
 _SERIES_SQL = """
 SELECT substr(r.collected_at, 1, 10) AS day, r.value_std, r.comparator, r.ref_low_std, r.ref_high_std,
@@ -205,13 +204,14 @@ CONFIRM, NO_CODE, SAVED, NO_TEST_UNIT, NO_CONVERSION, NO_DATE, WORDS = "confirm"
 _ONE_RESULT = ("day", "result", "unit", "flag", "mark", "doc_id", "doc_type", "doc_date")  # what `results` keeps of each result in words
 
 
-def not_charted(conn: sqlite3.Connection, profile: str, suggested: list[dict], confirmed: dict[str, str]) -> list[dict]:
+def not_charted(conn: sqlite3.Connection, profile: str, suggested: list[dict], confirmed: dict[str, str], doc_id: str | None = None) -> list[dict]:
     """The lab results that `tests` leaves out, one entry per test name, specimen and reasons, each with its latest result:
     {"name", "specimen", "count", "day", "result", "unit", "flag", "mark", "why", "suggestion", "doc_id", "doc_type", "doc_date", "results"}.
     A test whose results are words ("Negative") has every one of them in `results`, oldest first, so a change from one to the next shows.
 
     `suggested` is what the LOINC map page offers to save (`mappings.page_model`) and `confirmed` the saved map: a name with a
-    likely code waits for the person's yes, which this only reports. A copy of a result counts with the one it repeats."""
+    likely code waits for the person's yes, which this only reports. A copy of a result counts with the one it repeats.
+    `doc_id` leaves only that paper's results."""
     from diagnoser import lab_names, normalize
 
     rows = conn.execute(
@@ -220,9 +220,10 @@ def not_charted(conn: sqlite3.Connection, profile: str, suggested: list[dict], c
         FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
         WHERE p.token = ? AND r.duplicate_of IS NULL
           AND (r.loinc IS NULL OR r.value_std IS NULL OR r.collected_at IS NULL OR r.collected_at = '')
+          AND (? IS NULL OR d.doc_id = ?)
         ORDER BY COALESCE(NULLIF(r.collected_at, ''), d.doc_date, ''), r.id
         """,
-        (profile,),
+        (profile, doc_id, doc_id),
     ).fetchall()
     offers = {s["key"]: s for s in suggested}
     try:
@@ -401,9 +402,7 @@ def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = (), th
     """A standalone HTML page with one Plotly chart (`figure`): the values, the range of the `view`, and the
     medication strip under it when `periods` has any. `theme` is the Appearance pick (`chart_css`); `header_html`
     goes above the chart (`view_header`). The printed view with no header is the page as it was before the set view."""
-    name = _name(rows)
-    title = name + SET_SUFFIX if check_view(view) == "set" else name
-    return page_html(figure(loinc, rows, periods, view), title, theme=theme, text=text, header_html=header_html)
+    return page_html(figure(loinc, rows, periods, view), theme=theme, text=text, header_html=header_html)
 
 
 def figure(loinc: str, rows: list, periods: list[dict] = (), view: str = "printed"):
@@ -459,7 +458,7 @@ def figure(loinc: str, rows: list, periods: list[dict] = (), view: str = "printe
     line = {}
     if set_view:  # the printed view keeps Plotly's own colours, as it always has
         marker["color"], line = _VALUES, {"line": {"color": _VALUES}}
-        text = [f"{t}<br>{_set_note(r)}" for t, r in zip(text, rows)]
+        text = [f"{t}<br>{_set_note(r)}" for t, r in zip(text, rows, strict=False)]
     fig.add_trace(go.Scatter(
         x=days, y=[r["value_std"] for r in rows], name=shown, mode="lines+markers",
         marker=marker,
@@ -492,9 +491,9 @@ def _add_set_bounds(fig, rows: list, days: list[str], on_chart: dict) -> None:
     judged = [r["set_status"] in _JUDGED for r in rows]
     for label, key, rule, sign in (("My set range, low", "set_low", "set_low_inclusive", (">", "≥")),
                                    ("My set range, high", "set_high", "set_high_inclusive", ("<", "≤"))):
-        ys = [r[key] if j else None for r, j in zip(rows, judged)]
+        ys = [r[key] if j else None for r, j in zip(rows, judged, strict=False)]
         if any(y is not None for y in ys):
-            text = [f"{label}: {sign[bool(r[rule])]} {_limit(y)} · {_cite(r)}" if y is not None else "" for r, y in zip(rows, ys)]
+            text = [f"{label}: {sign[bool(r[rule])]} {_limit(y)} · {_cite(r)}" if y is not None else "" for r, y in zip(rows, ys, strict=False)]
             fig.add_trace(go.Scatter(
                 x=days, y=ys, name=label, mode="lines+markers", connectgaps=False, text=text,
                 line={"width": 1.5, "shape": "hv", "color": _SET_LINE},
@@ -503,7 +502,7 @@ def _add_set_bounds(fig, rows: list, days: list[str], on_chart: dict) -> None:
             ), **on_chart)
     fallback = [r["set_status"] == "printed" for r in rows]
     for label, key in (("lab's printed range, low", "ref_low_std"), ("lab's printed range, high", "ref_high_std")):
-        ys = [r[key] if f else None for r, f in zip(rows, fallback)]
+        ys = [r[key] if f else None for r, f in zip(rows, fallback, strict=False)]
         if any(y is not None for y in ys):
             fig.add_trace(go.Scatter(
                 x=days, y=ys, name=label, mode="lines+markers", connectgaps=False, hoverinfo="skip",
@@ -551,10 +550,15 @@ def _missing(text) -> list[str]:
     return [str(n) for n in names] if isinstance(names, list) else []
 
 
+def by_address(conn: sqlite3.Connection, code: str) -> str | None:
+    """The LOINC code that a chart's address stands for (`address.py`)."""
+    return address.find("lab", code, [r[0] for r in conn.execute("SELECT DISTINCT loinc FROM lab_results WHERE loinc IS NOT NULL")], key=str)
+
+
 def view_header(profile: str, loinc: str, view: str, *, stale: bool = False) -> str:
     """The set view's head: a two-way switch of plain links (the page runs no script of its own) and, while the cache
     lacks a set-range decision (`set_ranges.stale`), a banner saying the chart may be out of date."""
-    href, current = escape(f"/trends/{profile}/{loinc}.html"), check_view(view)
+    href, current = escape(f"/trends/{profile}/{address.code('lab', loinc)}.html"), check_view(view)
     marked = ' aria-current="page"'
     links = "".join(f'<a href="{href}?view={v}"{marked if v == current else ""}>{label}</a>'
                     for v, label in (("printed", "Lab&#x27;s printed range"), ("set", "My set range")))
@@ -601,7 +605,10 @@ def header_css(theme: str = "") -> str:
     )
 
 
-def page_html(fig, title: str, *, theme: str = "", text: str = "", panels: int = 2, header_html: str = "",
+CHART_TITLE = "Chart · Diagnoser"  # every chart's: a browser keeps titles, so none says what is on it (ARCHITECTURE 5.7); the drawing does
+
+
+def page_html(fig, *, theme: str = "", text: str = "", panels: int = 2, header_html: str = "",
               narrow_script: str = "") -> str:
     """The figure as a standalone page: the library from this page's own route, and the page's colours for the
     Appearance pick by CSS alone (`chart_css`). `header_html`, markup with no script (`view_header`, `notes_header`), goes above the
@@ -617,7 +624,7 @@ def page_html(fig, title: str, *, theme: str = "", text: str = "", panels: int =
     css = chart_css(theme, panels) + (header_css(theme) if header_html else "")
     if scale and header_html:
         css += f".view-head {{ zoom: {scale}; }} "
-    head = (f'<head><title>{escape(title)} · Diagnoser</title><meta name="color-scheme" content="{theme or "light dark"}">'
+    head = (f'<head><title>{CHART_TITLE}</title><meta name="color-scheme" content="{theme or "light dark"}">'
             f'<style>{css}</style><script src="{src}" integrity="{sri}"></script>')
     if narrow_script:  # without it a phone draws the page 980 px wide and shrinks it
         head += '<meta name="viewport" content="width=device-width, initial-scale=1">'

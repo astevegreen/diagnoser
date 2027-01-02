@@ -302,7 +302,7 @@ def two_parts(paper, monkeypatch):
     """The checked paper, and another one that is a part of the same text."""
     paper.other = "00000000000000aa"
     _put(review.staging_path(paper.data_root, "pa", paper.other), _json(review.staging_path(paper.data_root, "pa", paper.doc)) | {"doc_id": paper.other, "status": "staged"})
-    monkeypatch.setattr(not_mine, "_together", lambda root, d: [d, *(x for x in (paper.doc, paper.other, "00000000000000bb") if x != d)])  # the last was never read
+    monkeypatch.setattr(not_mine, "together", lambda root, d: [d, *(x for x in (paper.doc, paper.other, "00000000000000bb") if x != d)])  # the last was never read
     return paper
 
 
@@ -344,7 +344,7 @@ def test_a_text_comes_back_with_all_its_parts_or_not_at_all(two_parts):
 
 
 def _lines(*doses):
-    return [{"page": 1, "name_raw": name, "dose_raw": dose, "context": "med_list"} for name, dose in zip(("Metformin", "Lisinopril"), doses)]
+    return [{"page": 1, "name_raw": name, "dose_raw": dose, "context": "med_list"} for name, dose in zip(("Metformin", "Lisinopril"), doses, strict=False)]
 
 
 @pytest.fixture
@@ -404,8 +404,8 @@ def test_a_kept_reply_under_the_other_person_doesnt_hold_the_paper_up(paper):
 def test_two_presses_at_once_go_one_after_the_other(paper, monkeypatch):
     root, doc = paper.data_root, paper.doc
     files, inside, most, said = _bytes(paper), [], [], []
-    for name in ("_copies", "_read"):
-        def slow(*a, _real=getattr(not_mine, name), **k):
+    for name in ("_copies", "read"):
+        def slow(*a, _real=getattr(not_mine, name), **k):  # noqa: B008 - keeps each real function as it was before the patch
             inside.append(threading.get_ident())
             most.append(len(set(inside)))
             time.sleep(0.01)

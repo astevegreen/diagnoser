@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% from "_diary_pictures.html" import picture %}
 {% block title %}Diaries · Diagnoser{% endblock %}
-{% set post_to = "/diaries/" ~ profile ~ "/" ~ diary.key ~ "?days=" ~ days %}
-{% set here = "/diaries?profile=" ~ profile ~ "&diary=" ~ diary.key ~ "&days=" ~ days %}
+{% set post_to = "/diaries/" ~ profile ~ "/" ~ address_code("diary", diary.key) ~ "?days=" ~ days %}
+{% set here = "/diaries?profile=" ~ profile ~ "&diary=" ~ address_code("diary", diary.key) ~ "&days=" ~ days %}
 {% macro first(key) %}{{ (form.get(key) or [""])[0] }}{% endmacro %}
 {% macro rows(entries) %}
 <div class="scroll">
@@ -64,7 +64,7 @@
 {% endif %}
 
 <nav class="segmented" aria-label="Which diary">
-  {% for d in diaries %}<a href="/diaries?profile={{ profile }}&amp;diary={{ d.key }}"{% if d.key == diary.key %} aria-current="page"{% endif %}>{{ d.label }}{% if kept[d.key] %} ({{ kept[d.key] }}){% endif %}{% if waiting[d.key] %}, {{ waiting[d.key] }} waiting{% endif %}</a>
+  {% for d in diaries %}<a href="/diaries?profile={{ profile }}&amp;diary={{ address_code("diary", d.key) }}"{% if d.key == diary.key %} aria-current="page"{% endif %}>{{ d.label }}{% if kept[d.key] %} ({{ kept[d.key] }}){% endif %}{% if waiting[d.key] %}, {{ waiting[d.key] }} waiting{% endif %}</a>
   {% endfor %}
 </nav>
 
@@ -119,13 +119,13 @@
 <section id="diary-summary">
   <h2>What you recorded</h2>
   <nav class="segmented" aria-label="How far back">
-    {% for n, words in periods %}<a href="/diaries?profile={{ profile }}&amp;diary={{ diary.key }}&amp;days={{ n }}#diary-summary"{% if n == days %} aria-current="page"{% endif %}>{{ words }}</a>
+    {% for n, words in periods %}<a href="/diaries?profile={{ profile }}&amp;diary={{ address_code("diary", diary.key) }}&amp;days={{ n }}#diary-summary"{% if n == days %} aria-current="page"{% endif %}>{{ words }}</a>
     {% endfor %}
   </nav>
   {% if said %}
   <p><b>{{ summary.first | day_words }} to {{ summary.last | day_words }}</b></p>
   <ul>{% for line in said %}<li>{{ line }}</li>{% endfor %}</ul>
-  <p><a href="/trends/{{ profile }}/diary/{{ diary.key }}.html?days={{ days }}" target="_blank" rel="noopener">Chart by day</a></p>
+  <p><a href="/trends/{{ profile }}/diary/{{ address_code("diary", diary.key) }}.html?days={{ days }}" target="_blank" rel="noopener">Chart by day</a></p>
   {% else %}
   <p class="muted">Nothing was recorded in this period.</p>
   {% endif %}

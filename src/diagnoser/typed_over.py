@@ -14,7 +14,6 @@ in the form. The answer names the typed value, so a value changed after it is as
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 from diagnoser import inventory, pages
 from diagnoser.checks import comparator, is_number, printed_lines, to_number
@@ -81,7 +80,7 @@ def paper_lines(cfg, doc_id: str) -> dict[int, list[str]] | None:
         with pymupdf.open(path) as doc:
             return {n + 1: [" ".join(words) for words in printed_lines({n: page_words(doc[n])})]
                     for n, kind in enumerate(e.page_kinds) if kind == pages.DIGITAL and n < len(doc)}
-    except Exception:  # noqa: BLE001 - a file no reader can open: the checks made when it was read speak for it
+    except Exception:  # a file no reader can open: the checks made when it was read speak for it
         return None
 
 

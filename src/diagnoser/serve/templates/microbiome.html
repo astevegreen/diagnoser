@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Gut microbiome · Diagnoser{% endblock %}
+{% block title %}Trends · Diagnoser{% endblock %}
 {# A report's rows under one heading. `chart` links a value that has a chart. #}
 {% macro rows(group, first="Name") -%}
 <div class="scroll">
@@ -7,8 +7,8 @@
   <tr><th>{{ first }}</th><th>Value</th>{% if group.ranges %}<th>Printed range</th>{% endif %}{% if group.flags %}<th>Printed flag</th>{% endif %}</tr>
   {% for r in group.rows %}
   <tr>
-    <td>{% if r.chart %}<a href="/trends/{{ profile }}/microbiome/{{ r.chart }}.html" target="_blank" rel="noopener">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}
-      {%- if r.day or r.method %} <span class="muted">{{ [r.day, r.method] | select | join(" · ") }}</span>{% endif %}</td>
+    <td>{% if r.chart %}<a href="/trends/{{ profile }}/report/{{ r.chart }}.html" target="_blank" rel="noopener">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}
+      {%- if r.day or r.method %} <span class="muted">{{ [r.day | day_words, r.method] | select | join(" · ") }}</span>{% endif %}</td>
     <td>{{ r.value }}</td>{% if group.ranges %}<td>{{ r.range or "" }}</td>{% endif %}{% if group.flags %}<td>{{ r.flag or "" }}</td>{% endif %}
   </tr>
   {% endfor %}
@@ -24,8 +24,8 @@
   {% endif %}
 </header>
 
-{% if not cache %}
-<section><p class="banner warn">There is no records database yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page.</p></section>
+{% if not cache or (not profile and nav.people in ("nobody", "unread")) %}
+<section>{% include "_no_database.html" %}</section>
 {% elif not reports %}
 <section><p class="muted">No gut microbiome values yet. They appear once a report is verified on <a href="/review">Review</a> and the database is updated.</p></section>
 {% else %}
@@ -46,10 +46,10 @@
       <tr><th>Measure</th><th>First</th><th>Latest</th><th>Readings</th></tr>
       {% for t in group %}
       <tr>
-        <td>{% if t.charted %}<a href="/trends/{{ profile }}/microbiome/{{ t.key }}.html" target="_blank" rel="noopener">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}
+        <td>{% if t.charted %}<a href="/trends/{{ profile }}/report/{{ t.key }}.html" target="_blank" rel="noopener">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}
           {%- if t.other_names %} <span class="muted">also printed as {{ t.other_names | join(", ") }}</span>{% endif %}
           {%- if not t.charted %} <span class="muted">(no chart: fewer than two days have a number to draw)</span>{% elif t.twice %} <span class="muted">(two values on one day, not joined)</span>{% endif %}</td>
-        <td>{{ t.first[1] }} <span class="muted nowrap">{{ t.first[0] }}</span></td><td>{{ t.latest[1] }} <span class="muted nowrap">{{ t.latest[0] }}</span></td><td>{{ t.readings | length }}</td>
+        <td>{{ t.first[1] }} <span class="muted nowrap">{{ t.first[0] | day_words }}</span></td><td>{{ t.latest[1] }} <span class="muted nowrap">{{ t.latest[0] | day_words }}</span></td><td>{{ t.readings | length }}</td>
       </tr>
       {% endfor %}
     </table>

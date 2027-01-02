@@ -9,11 +9,11 @@ const TESTS = 'GUIDE = REPO / "docs" / "setup-windows.md"';
 
 test("notes under docs/ and at the root are docs-only", () => {
   assert.equal(docsOnly(["docs/follow-ups.md"], TESTS), true);
-  assert.equal(docsOnly(["README.md", "PLAN.md", "docs/user/guide.md", "docs/notes.txt"], TESTS), true);
+  assert.equal(docsOnly(["CHANGELOG.md", "PLAN.md", "docs/user/guide.md", "docs/notes.txt"], TESTS), true);
 });
 
 test("rules, code, config and other folders keep the full run", () => {
-  for (const p of ["CLAUDE.md", "AGENTS.md", ".claude/agents/reviewer.md", ".claude/skills/x/SKILL.md",
+  for (const p of ["CLAUDE.md", "AGENTS.md", "GEMINI.md", "ARCHITECTURE.md", "README.md", ".claude/agents/reviewer.md", ".claude/skills/x/SKILL.md",
     ".github/workflows/ci.yml", "src/diagnoser/cli.py", "tools/ci-docs-only.mjs", "pyproject.toml",
     "docs/diagram.png", "requirements.txt", "phone/notes.md", "tests/notes.md", ".gitattributes"]) {
     assert.equal(docsOnly([p], TESTS), false, p);
@@ -35,13 +35,14 @@ test("no changed files keeps the full run", () => {
 test("the repo's own tests name the setup guide, so it is never fast-pathed", () => {
   const root = path.join(import.meta.dirname, "..");
   assert.equal(docsOnly(["docs/setup-windows.md"], readTests(root)), false);
+  assert.equal(docsOnly(["docs/architecture/checklists.md"], readTests(root)), false);
   assert.equal(docsOnly(["docs/follow-ups.md"], readTests(root)), true);
 });
 
 test("the CLI reads NUL-separated names and prints the output line", () => {
   const script = path.join(import.meta.dirname, "ci-docs-only.mjs");
   const run = (input) => spawnSync(process.execPath, [script], { input, encoding: "utf8" }).stdout.trim();
-  assert.equal(run("docs/follow-ups.md\0README.md\0"), "docs_only=true");
+  assert.equal(run("docs/follow-ups.md\0CHANGELOG.md\0"), "docs_only=true");
   assert.equal(run("docs/follow-ups.md\0src/x.py\0"), "docs_only=false");
   assert.equal(run(""), "docs_only=false");
 });

@@ -155,7 +155,7 @@ def test_query_reads_every_genome_table_with_only_the_curated_columns(gx, run):
         rows = _query(gx, run, f"SELECT * FROM {table}")
         header, rows = rows[0], rows[1:]
         assert len(rows) == 2, table  # pa's copy and pb's
-        shown = {c for row in rows for c, v in zip(header, row) if v}
+        shown = {c for row in rows for c, v in zip(header, row, strict=False) if v}
         assert shown <= {"profile_id", "bucket", "line", *cols}, table
         assert {"line", "gene" if "gene" in cols else "trait"} <= shown, table
     assert _query(gx, run, "SELECT chrom, pos, qual, dp, genes FROM genome_variants")[1] == ["", "", "", "", ""]

@@ -10,12 +10,13 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, inventory, issues, redflags, review
+from diagnoser import events, inventory, issues, redflags, review, review_save
 from diagnoser.errors import UserError
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import build
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8791
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -70,7 +71,7 @@ def test_restore_rolls_back_when_the_event_cant_be_written(fx, monkeypatch):
     def full_disk(*_a, **_k):
         raise OSError("disk full")
 
-    monkeypatch.setattr(review, "append_event", full_disk)
+    monkeypatch.setattr(review_save, "append_event", full_disk)
     with pytest.raises(OSError):
         review.restore(fx.data_root, "pa", doc, "desktop")
     assert review.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8") == before
@@ -194,7 +195,7 @@ def test_a_checkin_can_be_dated_to_an_earlier_day(fx):
     r = c.post("/issues/pa", data={"action": "checkin", "issue_id": iid, "severity": "2", "checkin_date": day}, headers=POST)
     assert "msg=checkin_logged" in r.headers["location"]
     assert issues.load(fx.data_root, "pa").checkins[0]["local_date"] == day
-    page = c.get(f"/issues?profile=pa").text
+    page = c.get("/issues?profile=pa").text
     assert 'name="checkin_date"' in page and f'max="{date.today().isoformat()}"' in page
 
 

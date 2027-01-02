@@ -48,7 +48,7 @@ def section(state, cfg, conn: sqlite3.Connection, profile: str, follow_ups: list
     try:
         gaps = missing_records.apply_marks(root, conn, profile, missing_records.find(conn, profile, follow_ups))
         seen = missing_records.coverage(conn, profile)
-    except Exception as exc:  # noqa: BLE001 - it must show as not checked, and never take the charts down
+    except Exception as exc:  # it must show as not checked, and never take the charts down
         state.log(exc)
         return {"error": "the records couldn't be searched"}
     return {
@@ -60,7 +60,8 @@ def section(state, cfg, conn: sqlite3.Connection, profile: str, follow_ups: list
 
 
 def router(state, trends_model) -> APIRouter:
-    from diagnoser.serve.app import _PROFILE_RE, _load, _render, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _load, _PROFILE_RE, _render
 
     r = APIRouter()
 

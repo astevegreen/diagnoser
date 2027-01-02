@@ -1,5 +1,9 @@
 # Diagnoser plan
 
+> **This is history (30 Dec 2026).** It is the plan that versions 0.1 to 0.9 were built from, kept because the code cites its sections (`PLAN §4.4`), so its numbers stay as they are. Don't add to it.
+>
+> What holds now is in [ARCHITECTURE.md](ARCHITECTURE.md), with the rules for one part of the app in [docs/architecture/areas.md](docs/architecture/areas.md) and the choices behind them in [docs/decisions/](docs/decisions/README.md). What is still to do is in [docs/follow-ups.md](docs/follow-ups.md). Where this file differs from any of them, or from the code, this file is out of date.
+
 - **Status:** converged
 - **Messages:** 11
 - **Exported:** 2026-11-29T20:39:06.813Z

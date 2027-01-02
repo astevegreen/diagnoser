@@ -17,7 +17,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from diagnoser import docname, events, ideas, issues, review, rowdrop, rowkey
+from diagnoser import events, ideas, issues, review, rowdrop, rowkey
 from diagnoser.dates import date_precision, read_event_date
 from diagnoser.errors import UserError
 from diagnoser.place import place

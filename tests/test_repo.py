@@ -37,6 +37,39 @@ def test_export_ignore_keeps_plans_out_of_git_archive(tmp_path):
     assert not any(n in ("PLAN.md", FOLLOW_UPS) or n.startswith(("docs/plans", "docs/owner")) for n in names)
 
 
+RULE_DOCS = ("ARCHITECTURE.md", "docs/architecture/checklists.md", "docs/decisions/README.md")
+
+
+def test_the_rule_documents_ship_and_name_only_what_exists():
+    """A rule that names a test, a page, a section or a `module.name` that is gone would say it is held when nothing holds it."""
+    def ignored(rel):
+        out = subprocess.run(["git", "-C", str(REPO), "check-attr", "export-ignore", "--", rel], check=True, capture_output=True, text=True)
+        return out.stdout.strip().endswith(": set")
+
+    def anchors(path):
+        heads = re.findall(r"^#+ (.+)$", path.read_text(encoding="utf-8"), re.M)
+        return {re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in heads}
+
+    for rel in RULE_DOCS:
+        path = REPO / rel
+        text = path.read_text(encoding="utf-8")
+        assert not ignored(rel), rel
+        for name in re.findall(r"\btest_\w+\.py\b", text):
+            assert (REPO / "tests" / name).is_file(), f"{rel} names {name}"
+        for module, name in re.findall(r"`([a-z]\w*)\.(\w+)`", text):
+            if module.startswith("test_"):
+                continue
+            source = REPO / "src" / "diagnoser" / f"{module}.py"
+            assert source.is_file(), f"{rel} names {module}.{name}"
+            assert name == "py" or re.search(rf"\b{name}\b", source.read_text(encoding="utf-8")), f"{rel} names {module}.{name}"
+        for target in re.findall(r"\]\(([^)\s]+)\)", text):
+            file, _, anchor = target.partition("#")
+            linked = (path.parent / file).resolve() if file else path
+            assert linked.is_file(), f"{rel} links to {target}"
+            assert not ignored(linked.relative_to(REPO).as_posix()), f"{rel} links to {target}, which isn't shipped"
+            assert not anchor or anchor in anchors(linked), f"{rel} links to {target}"
+
+
 def test_gitignore_covers_machine_files():
     text = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
     for line in (".local/", ".claude/settings.local.json", ".agents/hooks.json", ".handoff/", ".claude/worktrees/"):
@@ -125,22 +158,23 @@ def test_the_terminal_check_catches_the_old_banners():
 
 
 def test_setup_links_in_templates_and_flash_texts_name_a_real_step():
-    from diagnoser.serve.app import MESSAGES as app_messages
+    from diagnoser.serve.messages import MESSAGES as app_messages
 
     here = Path(__file__).resolve().parent.parent / "src" / "diagnoser"
-    ids = set(re.findall(r'^\s+id="([a-z_]+)",$', (here / "setup_page.py").read_text(encoding="utf-8"), re.M))
+    ids = set(re.findall(r'^\s+id="([a-z_]+)",$', (here / "setup_checklist.py").read_text(encoding="utf-8"), re.M))
     assert {"inventory", "extract_review", "import_rebuild"} <= ids
     templates = "".join(p.read_text(encoding="utf-8") for p in sorted((REPO / "src/diagnoser/serve/templates").glob("*.html")))
     assert 'id="update-database"' in templates and '#step-import_rebuild">Update database' not in templates
     texts = [p.read_text(encoding="utf-8") for p in sorted((here / "serve" / "templates").glob("*.html"))]
     texts += [t for _, t in app_messages.values()]
-    texts.append((here / "serve" / "app.py").read_text(encoding="utf-8"))
+    texts += [(here / "serve" / f).read_text(encoding="utf-8") for f in ("app.py", "home_page.py", "inventory_page.py", "issues_phone.py", "medicines_page.py", "messages.py", "nav.py",
+                                                                      "page_base.py", "review_page.py", "review_rows_page.py", "settings_page.py", "source_pages.py", "trends_page.py")]
     linked = {m for t in texts for m in re.findall(r"/setup#step-([a-z_]+)", t)}
     assert linked and linked <= ids, linked - ids
 
 
 def test_flash_texts_name_the_button_not_the_command():
-    from diagnoser.serve.app import MESSAGES as app_messages
+    from diagnoser.serve.messages import MESSAGES as app_messages
     from diagnoser.serve.possibilities import MESSAGES as poss_messages
 
     assert "Update database on Setup" in app_messages["dedup"][1] and "diagnoser" not in app_messages["dedup"][1]

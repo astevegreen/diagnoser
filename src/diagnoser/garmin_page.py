@@ -166,7 +166,7 @@ def colours(rows: list[dict]) -> dict[str, str]:
     time: dict[str, float] = {}
     for w in rows:
         time[w["activity_type"]] = time.get(w["activity_type"], 0) + (w["duration_s"] or 0)
-    return dict(zip(sorted(time, key=lambda t: (-time[t], t)), _COLOURS))
+    return dict(zip(sorted(time, key=lambda t: (-time[t], t)), _COLOURS, strict=False))
 
 
 def _with_gaps(days: dict[str, float]) -> tuple[list[str], list[float | None]]:
@@ -200,7 +200,8 @@ def chart_html(conn: sqlite3.Connection, profile: str, theme: str = "", text: st
 
     rows, by_metric = weekly(conn, profile), daily(conn, profile)
     own = colours(rows)
-    chart_name = lambda key: trends.plain(type_name(key))  # Plotly reads a few tags in names and hover text
+    def chart_name(key):
+        return trends.plain(type_name(key))  # Plotly reads a few tags in names and hover text
     panels = []  # (title, traces)
 
     def mid(w: dict) -> str:
@@ -285,7 +286,7 @@ def chart_html(conn: sqlite3.Connection, profile: str, theme: str = "", text: st
         legend={"orientation": "h", "y": 1 + 30 / total, "yanchor": "bottom", "yref": "paper", "x": 0, "xanchor": "left"},
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
-    return trends.page_html(fig, "Garmin by week", theme=theme, text=text, panels=len(panels))
+    return trends.page_html(fig, theme=theme, text=text, panels=len(panels))
 
 
 def measured_chart_html(conn: sqlite3.Connection, profile: str, theme: str = "", text: str = "") -> str | None:
@@ -325,4 +326,4 @@ def measured_chart_html(conn: sqlite3.Connection, profile: str, theme: str = "",
         height=total + 150, template="plotly_white", hovermode="closest", margin={"l": 60, "r": 20, "t": 110, "b": 50},
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
-    return trends.page_html(fig, "Other daily measurements", theme=theme, text=text, panels=len(series))
+    return trends.page_html(fig, theme=theme, text=text, panels=len(series))

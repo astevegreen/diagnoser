@@ -170,6 +170,47 @@ def test_the_page_says_what_folding_means_and_a_saved_draft_remembers_a_tick(fx)
     assert _Page(page).form["checked-lab_results"] == "on" and "checked-measurements" not in _Page(page).form
 
 
+def test_opening_and_folding_the_rows_keeps_what_was_typed(fx):
+    """Both were links that drew the page afresh, so a typed correction went back to the misread number without a word."""
+    root = fx.data_root
+    _three(root)
+    _state, c = _client(fx)
+    url = f"/review/pa/{DOC}"
+    page = c.get(url).text
+    assert 'value="draft_all"' in page and "?view=all" not in page
+    r = c.post(url, data=_Page(page).form | {"lab-1-value_raw": "162", "action": "draft_all"}, headers=POST)
+    assert r.status_code == 303 and r.headers["location"] == f"{url}?msg=draft&view=all#rows-shown"
+    page = c.get(r.headers["location"]).text
+    assert _Page(page).form["lab-1-value_raw"] == "162" and 'id="rows-shown"' in page
+    assert '<details class="unflagged-rows" id="other-lab_results" open>' in page
+    assert "checked-lab_results" not in _Page(page).form  # opening them isn't checking them
+    r = c.post(url, data=_Page(page).form | {"lab-0-value_raw": "93.5", "action": "draft_doubtful"}, headers=POST)
+    assert r.headers["location"] == f"{url}?msg=draft#rows-shown"
+    page = c.get(r.headers["location"]).text
+    form = _Page(page).form
+    assert (form["lab-0-value_raw"], form["lab-1-value_raw"]) == ("93.5", "162")
+    assert '<details class="unflagged-rows" id="other-lab_results">' in page
+    assert not review.verified_path(root, "pa", DOC).exists()
+
+
+def test_opening_the_rows_keeps_a_text_typed_to_mask_and_survives_a_failed_save(fx, monkeypatch):
+    root = fx.data_root
+    _three(root)
+    _state, c = _client(fx)
+    url = f"/review/pa/{DOC}"
+    form = _Page(c.get(url).text).form | {"lab-1-value_raw": "162", "action": "draft_all"}
+    opened = '<details class="unflagged-rows" id="other-lab_results" open>'
+    page = c.post(url, data=form | {"term": "Zindle Quorn"}, headers=POST).text
+    assert 'value="Zindle Quorn"' in page and "Nothing is masked yet" in page and opened in page
+
+    def full(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(review, "save_draft", full)
+    r = c.post(url, data=form | {"lab-1-value_raw": "163"}, headers=POST)
+    assert r.status_code == 422 and _Page(r.text).form["lab-1-value_raw"] == "163" and opened in r.text
+
+
 def test_a_row_of_words_is_never_folded(fx):
     root = fx.data_root
     _staged(root, lab_results=[_lab("Glucose", 92.0), _lab("Sodium", 140.0, loinc="2951-2")], checks=[("lab_results", 0, "out_of_range")],
@@ -283,7 +324,7 @@ def test_every_view_marks_a_row_nobody_checked(skipped):
         report = next(r for r in microbiome.microbiome(conn, "pa")["reports"] if r.doc_id == DOC)
         assert report.groups[0].rows[0].value == "3.1 · Not checked"
         [day] = [r for r in issue_timeline._rows(conn, issue_timeline._LABS, "pa", "2026-03-14", "2026-03-14") if r["doc_id"] == DOC]
-        assert (day["n"], issue_timeline._unchecked(day)) == (2, ", 1 Not checked")
+        assert (day["n"], issue_timeline._how_checked(day)) == (2, ", 1 Not checked")
         labs, _studies, _procs, _other = followups._profile_records(conn, "pa")
         assert [name for doc, _loinc, name, _spec in labs if doc == DOC] == ["Ferritin"]  # it can't close a follow-up
     finally:
@@ -499,3 +540,60 @@ def test_a_mapped_table_is_imported_not_confirmed(fx):
     rec = {"doc_id": DOC, "source_kind": "tabular", "verified_at": NOW, "lab_results": [_lab()] * 40}
     tiers = trust.derive_document_tiers(DOC, rec, enabled=False, confirmed_rows={}, qualifications=[], reviewed_labs=set(), suspended=set(), wrong_docs=set())
     assert set(tiers["lab_results"]) == {trust.IMPORTED}
+
+
+def _lines(page: str) -> list[str]:
+    """The words of each result drawn as one line, without its boxes."""
+    found = re.findall(r'<details class="result-row"><summary class="result-line">(.*?)</summary>'.replace("><", r">\s*<"), page, re.DOTALL)
+    return [" ".join(re.sub(r"<[^>]+>", " ", x).split()) for x in found]
+
+
+def test_a_result_with_no_warning_is_one_line_that_says_all_its_boxes_hold(fx):
+    """Verify counts these rows as checked, so nothing in the closed boxes may be missing from the line."""
+    root = fx.data_root
+    odd = {"page": 1, "name": "Femoral neck", "value_raw": "-1.2", "unit_raw": "T-score", "site": "Left hip", "method": "DXA", "measured_at": "2026-03-14",
+           "ref_text": "above -1.0", "flag": "L", "section": "Bone density", "kind": "bone_density", "setting": "home", "position": "supine"}
+    _staged(root, lab_results=[_lab("Glucose", 92.0), _lab("Sodium", 140.0, loinc="2951-2")], measurements=[odd])
+    model = review.screen(root, "pa", DOC)
+    assert not model["folded"] and not model["flagged"]
+    _state, c = _client(fx)
+    page = c.get(f"/review/pa/{DOC}").text
+    said = _lines(page)
+    words = {"bone_density": "Bone density", "home": "Home"}  # what the boxes say, not the stored code
+    assert len(said) == 3 and "Glucose" in said[0] and "92.0" in said[0]
+    for row, line in zip([*model["labs"], *model["others"][0]["rows"]], said, strict=False):
+        for f, v in row["values"].items():
+            assert not v or (review.day_words(v) if f in ("collected_at", "measured_at") else words.get(v, v)) in line, (f, v, line)
+    assert _Page(page).form["lab-0-value_raw"] == "92.0"  # its boxes are there, closed, and are posted
+
+
+def test_a_line_says_which_parts_the_reading_left_empty(fx):
+    _staged(fx.data_root, lab_results=[_lab("Glucose", 92.0) | {"unit_raw": None, "ref_text": None, "flag": None}])
+    _state, c = _client(fx)
+    (line,) = _lines(c.get(f"/review/pa/{DOC}").text)
+    assert "no unit read" in line and "Range none read" in line and "Flag none read" in line
+
+
+def test_a_doubtful_dropped_or_nameless_row_keeps_its_boxes(fx):
+    root = fx.data_root
+    _three(root)
+    labs = review.screen(root, "pa", DOC)["labs"]
+    assert labs[1]["checks"] and [bool(x["line"]) for x in labs] == [True, False, True]
+    form = _form(review.screen(root, "pa", DOC))
+    review.save_draft(root, "pa", DOC, form | {"lab-0-drop": "on", "lab-2-value_raw": ""})
+    assert [bool(x["line"]) for x in review.screen(root, "pa", DOC)["labs"]] == [False, False, False]
+
+
+def test_a_line_shows_the_draft_and_its_boxes_never_come_back_filled_by_the_browser(fx):
+    """A line that said the old value over boxes holding another would have the person verify what they can't see."""
+    root = fx.data_root
+    _three(root)
+    review.save_draft(root, "pa", DOC, _form(review.screen(root, "pa", DOC)) | {"lab-0-value_raw": "93.5"})
+    _state, c = _client(fx)
+    page = c.get(f"/review/pa/{DOC}?view=all").text
+    assert "93.5" in _lines(page)[0]
+    rows = re.findall(r'<details class="result-row">.*?</details>', page, re.DOTALL)
+    boxes = [b for r in rows for b in re.findall(r"<(?:input|select|textarea)\b[^>]*>", r)]
+    assert boxes and all('autocomplete="off"' in b for b in boxes)
+    css = c.get("/static/app.css").text
+    assert ".result-row[open] > summary { display: none; }" in css  # once open, the old line is gone and can't be closed over them

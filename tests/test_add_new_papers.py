@@ -11,9 +11,10 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import extract, inventory, setup_page
+from diagnoser import extract, inventory, sending, setup_page
 from diagnoser.fixtures import write_demo_brief
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from diagnoser.serve.tasks import TaskState
 
 PORT = 54387
@@ -190,7 +191,7 @@ def test_progress_is_the_real_count_or_starting(fx, monkeypatch):
     task = TaskState(task_id="t", kind="extract")
     assert task.progress_text() == "Starting\u2026"
     task.total = 3
-    assert task.progress_text().startswith("0 of 3 files")
+    assert task.progress_text().startswith("0 of 3 papers tried, 0 read")
 
     _only(fx, A_letter="pa1", B_letter="pa1", C_letter="pa1")
     _, c = _client(fx)
@@ -199,7 +200,7 @@ def test_progress_is_the_real_count_or_starting(fx, monkeypatch):
     monkeypatch.setattr(extract, "run_extract", lambda *a, **k: (hold.wait(5), real(*a, **k))[1])
     r = c.post("/setup/tasks/extract", data=_shown(c.get("/setup/run/extract").text) | {"text_as_note": "1"}, headers=JSON_POST)
     try:
-        assert r.status_code == 202 and r.json()["progress_text"].startswith("0 of 3 files")
+        assert r.status_code == 202 and r.json()["progress_text"].startswith("0 of 3 papers tried, 0 read")
     finally:
         hold.set()
     end = time.monotonic() + 10
@@ -225,12 +226,86 @@ def test_unread_papers_counts_what_the_last_scan_found_once_per_file(fx):
     _scan(cfg)
     inv = inventory.Inventory.load_or_empty(fx.data_root / "private" / "inventory.json")
     owners = inventory.root_owners(fx.data_root)
-    assert setup_page.unread_papers(cfg, inv, owners) == 2  # the household letter has no person yet
+    assert setup_page.new_papers(cfg, inv, owners) == setup_page.NewPapers(now=2, later=1)  # the household letter has no person yet
     for doc_id in inv.entries:
         path = fx.data_root / "verified" / "pa" / f"{doc_id}.json"
         path.parent.mkdir(exist_ok=True)
         path.write_text("{}", encoding="utf-8")
-    assert setup_page.unread_papers(cfg, inv, owners) == 0
+    assert setup_page.new_papers(cfg, inv, owners) == setup_page.NewPapers()
+
+
+@pytest.mark.asks_author
+def test_the_count_on_home_agrees_with_what_new_papers_shows(fx):
+    from diagnoser.fixtures import _photo
+
+    cfg = _only(fx, A_letter="pa1", B_letter="pa1", C_letter="pa1", Whose_letter="hh1")
+    folder = cfg.raw_roots["pa1"]
+    _photo(folder / "photo.jpg", "Lab slip\nTSH 1.8 mIU/L")
+    (folder / "broken.pdf").write_bytes(b"%PDF-1.4 not a real one")
+    (folder / "table.csv").write_text("Quux,Corge\n1,2\n", encoding="utf-8")
+    (folder / "mapped.csv").write_text("Day,Test,Result\n2026-03-01,TSH,2.0\n", encoding="utf-8")
+    mapping = setup_page.sources.mapping_path(fx.data_root, "pa", "synth-labs")
+    mapping.parent.mkdir(parents=True, exist_ok=True)
+    mapping.write_text('source = "synth-labs"\n\n[tables.main]\nlayout = "labs"\ntest = "Test"\nvalue = "Result"\n'
+                       'collected_at = "Day"\ndate_format = "%Y-%m-%d"\n', encoding="utf-8")
+    _scan(cfg)
+    path = fx.data_root / "private" / "inventory.json"
+    of = {e.path: d for d, e in inventory.Inventory.load(path).entries.items() if not e.missing}
+    sending.set_authors(fx.data_root, {of["A_letter.md"]: "provider", of["C_letter.md"]: "self", of["Whose_letter.md"]: "provider"})
+    papers = setup_page.new_papers(cfg, inventory.Inventory.load(path), inventory.root_owners(fx.data_root))
+    assert papers == setup_page.NewPapers(now=2, later=6, asked=2, unmapped=1)
+    preview = setup_page.preview_extract(cfg)
+    waits = {why: n for why, n in preview.skipped.items() if why not in setup_page._SETTLED}
+    assert (preview.total_ready, sum(waits.values()) + preview.unmapped_csv) == (papers.now, papers.later)
+    _, c = _client(fx)
+    home = c.get("/")
+    assert _text(home).count("New papers, for everybody: 2 can be read now, 6 can't be read yet ( see why they wait )") == 2
+    assert 'href="/setup/run/extract#waiting"' in home.text and 'id="waiting"' in c.get("/setup/run/extract").text
+
+
+def test_home_says_that_files_cant_be_read_even_when_none_can(fx):
+    cfg = _only(fx, Whose_letter="hh1")
+    _scan(cfg)
+    _, c = _client(fx)
+    page = c.get("/")
+    box = page.text[page.text.index('id="add-papers"'):page.text.index("Nothing is sent anywhere until")]
+    assert "New papers, for everybody: none can be read now, 1 can't be read yet" in html_lib.unescape(box)
+    assert 'href="/setup/run/extract#waiting"' in box and "Save it in your papers folder" in box
+
+
+def test_a_spreadsheet_without_a_mapping_isnt_passed_over(fx):
+    cfg = _only(fx)
+    (cfg.raw_roots["pa1"] / "table.csv").write_text("Quux,Corge\n1,2\n", encoding="utf-8")
+    _scan(cfg)
+    _, c = _client(fx)
+    assert "1 other file(s) there can't be read as they are: see why they wait" in _text(c.get("/setup/run/extract"))
+
+
+# ---- what New papers says when nothing waits ------------------------------------------
+
+
+def test_new_papers_speaks_of_the_last_look_and_not_of_a_new_one(fx):
+    _only(fx)
+    (fx.data_root / "private" / "inventory.json").unlink()
+    _, c = _client(fx)
+    said = _text(c.get("/setup/run/extract"))
+    assert "Your papers folders haven't been looked at yet. Press Add new papers to look." in said
+    assert "No new papers were found" not in said and "from the last look" not in said
+    assert not (fx.data_root / "private" / "inventory.json").exists()  # opening the page looks at nothing
+    c.post("/home/scan-papers", headers=POST)
+    assert "No new papers were found." in _text(c.get("/"))  # right after the look
+    page = c.get("/setup/run/extract")
+    said = _text(page)
+    assert ("Nothing is waiting to be read from the last look in your papers folders. Press Add new papers to look again. "
+            "A new paper goes in one of these folders:") in said
+    assert "No new papers were found" not in said and page.text.count(BUTTON) == 1
+
+
+def test_new_papers_names_a_folder_that_isnt_there(fx):
+    cfg = _only(fx)
+    cfg.raw_roots["pb1"].rmdir()
+    level, text = setup_page.nothing_waiting(fx.ctx, cfg, setup_page.ExtractPreview())
+    assert level == "warn" and "couldn't be opened" in text and cfg.raw_roots["pb1"].name in text
 
 
 def test_matching_test_names_is_optional_and_never_before_papers_or_review(fx):
@@ -251,7 +326,7 @@ def _only_upkeep_left(monkeypatch, unread):
         for s in summary.steps:
             s.is_next, s.done = s.id == "mappings", s.id != "mappings"
         summary.next_step = next(s for s in summary.steps if s.id == "mappings")
-        summary.unread = unread
+        summary.papers = setup_page.NewPapers(now=unread)
         return summary
 
     monkeypatch.setattr(setup_page, "build_checklist", built)
@@ -278,7 +353,7 @@ def test_home_says_papers_come_next_and_upkeep_can_wait(fx, monkeypatch):
     _only_upkeep_left(monkeypatch, 2)
     _, c = _client(fx)
     said = _text(c.get("/"))
-    assert "2 new papers were found and not read yet." in said
+    assert "New papers, for everybody: 2 can be read now" in said
     assert "Everything you need is set up" in said and "Optional, when you have time: match test names" in said
     assert "Next: Match test names" not in said
 

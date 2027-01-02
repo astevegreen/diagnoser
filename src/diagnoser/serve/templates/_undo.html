@@ -12,3 +12,15 @@
 </div>
 {% endif %}
 {% if ruled %}<p class="banner ok">The document you just verified says something was ruled out. <a href="/review/{{ ruled }}/rows">Add it to your Ruled out list</a> if you agree.</p>{% endif %}
+{% if chart_offer %}
+{% from "_chart_picks.html" import chart_picks %}
+<form method="post" action="/mappings" id="chart-offer" class="banner info">
+  <input type="hidden" name="then" value="{{ chart_offer.then }}">
+  {% if ruled %}<input type="hidden" name="ruled" value="{{ ruled }}">{% endif %}
+  {% if marked %}<input type="hidden" name="marks" value="{{ chart_offer.paper }}">{% endif %}
+  <p><strong>Put the tests from the paper you just checked, for {{ chart_offer.profile | person(nav) }}, on charts?</strong> They stay off the charts until you say yes. Untick any that isn't the right test, then save. It counts for everyone whose papers are here, and you can <a href="/mappings">change it later</a>.</p>
+  {{ chart_picks(chart_offer.offers) }}
+  {% if chart_offer.then != "/review" %}<p class="muted">Saving this loads the page again, so do it before you type anything below.</p>{% endif %}
+  <p class="muted">Not now? <a href="/trends?profile={{ chart_offer.profile }}#not-charted">Trends</a> keeps asking.</p>
+</form>
+{% endif %}

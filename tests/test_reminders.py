@@ -11,7 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import events, phone, regimen, reminders
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from test_checkin_form import ORIGIN, PORT
 from test_phone import _drop
 

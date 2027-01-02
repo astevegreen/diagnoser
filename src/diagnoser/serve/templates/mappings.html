@@ -10,14 +10,14 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
     {{ caller() }}
     {% if c.units %}<p class="muted">{{ printed(c) }}</p>{% endif %}
     {% if c.proposal %}
-    <p class="muted">Proposed by an agent: <code>{{ c.proposal.loinc }}</code>{% if c.proposal.unit %}, printed in {{ c.proposal.unit }}{% endif %}.</p>
+    <p class="muted">Suggested by an AI tool: <code>{{ c.proposal.loinc }}</code>{% if c.proposal.unit %}, printed in {{ c.proposal.unit }}{% endif %}.</p>
     {% for line in c.wont_convert %}<p><span class="tag warn">{{ line }}</span></p>{% endfor %}
     {% elif c.suggestion %}
     <p class="muted">Suggested for this test name and unit: <code>{{ c.suggestion.loinc }}</code>, {{ c.suggestion.long_name }}. Nothing is saved until you save it.{% if c.suggestion.note %} {{ c.suggestion.note }}{% endif %}</p>
     {% endif %}
     <label>LOINC code <input name="loinc" value="{{ (c.proposal or c.suggestion or {}).loinc or '' }}" pattern="\d{1,7}-\d" size="10" required{% if focus %} autofocus{% endif %}></label>
-    <button type="submit" name="action" value="confirm">Save to the map</button>
-    {% if c.proposal %}<button type="submit" name="action" value="reject" class="secondary" formnovalidate>Reject the proposal</button>{% endif %}
+    <button type="submit" name="action" value="confirm">Save this code</button>
+    {% if c.proposal %}<button type="submit" name="action" value="reject" class="secondary" formnovalidate>Turn it down</button>{% endif %}
   </form>
 {% endmacro %}
 {% macro every(w, focus=false) %}
@@ -38,7 +38,7 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
 <header class="page-head">
   <p><a href="/sources">See also: Source map &rarr;</a></p>
   <h1>LOINC map</h1>
-  <p class="page-lede">Each test name the records print, matched to its LOINC code, so one test lines up across labs and in its trend chart.</p>
+  <p class="page-lede">Labs print the same test under different names. Here each name gets a standard code, called a LOINC code, so that results from different labs can stand on one chart.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
@@ -53,13 +53,13 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
 
 <section id="waiting">
   <h2>Test names without a code</h2>
-  {% if not model.cache %}
-  <p class="banner warn">There is no records database yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page.</p>
+  {% if not model.cache or (nav.people == "nobody" and not model.waiting) %}
+  {% include "_no_database.html" %}
   {% elif model.waiting %}
   {% if model.suggested %}
   <form method="post" action="/mappings" id="suggested">
     <h3>Save the suggested codes together</h3>
-    <p>Diagnoser has a likely code for {{ model.suggested | length }} of these tests. Read what each group assumes, untick any that isn't your test, then save. Trends can then draw each result that has a date and a unit it knows, and each code can be changed or taken out again under <a href="#confirmed">The map</a>.</p>
+    <p>Diagnoser has a likely code for {{ model.suggested | length }} of these tests. Read what each group assumes, untick any that isn't your test, then save. Trends can then draw each result that has a date and a unit it knows, and each code can be changed or taken out again under <a href="#confirmed">Codes you saved</a>.</p>
     {% for note, tests in model.suggested | groupby("note") %}
     <fieldset>
       <legend>{{ tests | length }} test{{ "" if tests | length == 1 else "s" }}</legend>
@@ -73,9 +73,10 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
   </form>
   <h3>One at a time</h3>
   {% endif %}
-  <p class="muted">Each test name in your records with no standard test code (LOINC), as of the last Update database. Confirm the proposed code, type another in its place, or reject the proposal. A code you save fills in after <a href="/setup#update-database">Update database on Setup</a>.</p>
-  <p class="muted">A code can be for a test name with one specimen (blood and urine of one name are different tests), for its results with no specimen recorded, or for the name whatever the specimen. The last one gives way to the others. Serum and plasma count as one specimen, because one code covers both. A result that came with its own code keeps it.</p>
-  <p class="muted">A row in a unit the code has no conversion for gets no standard value and stays out of the trend charts; the page says so, and you can still save.</p>
+  <p class="muted">These are the test names in your records that have no code yet. Their results are kept and can be searched, but they are on no chart. If you don't know a test's code, leave it empty and go on, or ask the person who set this up.</p>
+  <p class="muted">Where a code is suggested, check that it is your test, then save it. You can type another code in its place, or turn down what an AI tool suggested. A code you save counts after you press <a href="/setup#update-database">Update database on Setup</a>.</p>
+  <p class="muted">The specimen is what was tested, such as blood or urine. The same name can be a different test in each, so each can have its own code. You can also save one code for a name whatever the specimen; it is used only where the specimen has no code of its own. Serum and plasma, both from blood, count as one. A result that came with its own code keeps it.</p>
+  <p class="muted">Some results are in a unit that Diagnoser can't convert for that code. They stay off the charts, and this page says which. You can still save the code.</p>
   {% for w in model.waiting %}
   {% set first = loop.first and not model.suggested %}
   {% for c in w.choices %}
@@ -102,7 +103,7 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
 {% if model.auto %}
 <section id="auto-matched">
   <h2>Matched automatically</h2>
-  <p class="muted">These common tests were matched automatically from the built-in list when the database was updated. They are not written to <code>loinc_map.json</code>. Press <strong>Not this test</strong> to undo a match, or save a different code to override it.</p>
+  <p class="muted">Diagnoser knows these common tests and gave them a code by itself. If one is wrong, press <strong>Not this test</strong>, or type the right code and press <strong>Use this code instead</strong>.</p>
   {% for a in model.auto %}
   <form method="post" action="/mappings" class="maprow">
     <input type="hidden" name="key" value="{{ a.key }}">
@@ -110,7 +111,7 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
     {% if a.units %}<p class="muted">{{ printed(a) }}</p>{% endif %}
     {% for line in a.wont_convert %}<p><span class="tag warn">{{ line }}</span></p>{% endfor %}
     <label>LOINC code <input name="loinc" value="{{ a.loinc }}" pattern="\d{1,7}-\d" size="10" required></label>
-    <button type="submit" name="action" value="confirm" class="secondary">Override in map</button>
+    <button type="submit" name="action" value="confirm" class="secondary">Use this code instead</button>
     <button type="submit" name="action" value="undo_auto" class="secondary undo" formnovalidate>Not this test</button>
   </form>
   {% endfor %}
@@ -118,12 +119,12 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
 {% endif %}
 
 <section id="confirmed">
-  <h2>The map</h2>
-  {% if model.behind %}<p class="banner warn">The map has changed since the last database update, so the results don't all have its codes yet. Press <a href="/setup#update-database">Update database on Setup</a>.</p>{% endif %}
+  <h2>Codes you saved</h2>
+  {% if model.behind %}<p class="banner warn">A code has changed since the last database update, so not every result has its code yet. Press <a href="/setup#update-database">Update database on Setup</a>.</p>{% endif %}
   {% if model.confirmed %}
   <div class="scroll">
   <table>
-    <tr><th>Test name</th><th>Specimen</th><th>LOINC</th><th>Standard unit</th>{% if model.cache %}<th>In the cache</th>{% endif %}<th>Change it</th></tr>
+    <tr><th>Test name</th><th>Specimen</th><th>LOINC</th><th>Standard unit</th>{% if model.cache %}<th>In your records</th>{% endif %}<th>Change it</th></tr>
     {% for c in model.confirmed %}
     <tr><td>{{ c.name }}</td><td>{% if c.specimen %}{{ c.specimen }}{% else %}<span class="muted">any</span>{% endif %}</td><td><code>{{ c.loinc }}</code></td><td>{% if c.unit %}{{ c.unit }}{% else %}<span class="muted">no standard unit yet</span>{% endif %}</td>
       {%- if model.cache %}<td>{% if c.units %}<span class="muted">{{ printed(c) }}</span>{% for line in c.wont_convert %}<br><span class="tag warn">{{ line }}</span>{% endfor %}
@@ -134,21 +135,21 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
           <p>{% if s.key.endswith("|(none)") %}Only the results with <strong>no specimen recorded</strong>{% else %}Specimen: <strong>{{ s.label }}</strong>{% endif %} <span class="muted">{{ s.count }} result(s)</span></p>
         {% endcall %}{% endfor %}
         </details>
-        {%- endif %}{% else %}<span class="muted">no rows</span>{% endif %}</td>{% endif %}
+        {%- endif %}{% else %}<span class="muted">no results</span>{% endif %}</td>{% endif %}
       <td><details class="sub"><summary>Change</summary>
         <form method="post" action="/mappings" class="maprow">
           <input type="hidden" name="key" value="{{ c.key }}"><input type="hidden" name="saved" value="{{ c.loinc }}">
           <label>LOINC code <input name="loinc" value="{{ c.loinc }}" pattern="\d{1,7}-\d" size="10" required></label>
-          <button type="submit" name="action" value="confirm">Save to the map</button>
-          <button type="submit" name="action" value="remove" class="secondary" formnovalidate>Take out of the map</button>
+          <button type="submit" name="action" value="confirm">Save this code</button>
+          <button type="submit" name="action" value="remove" class="secondary" formnovalidate>Take this code out</button>
         </form>
         </details></td></tr>
     {% endfor %}
   </table>
   </div>
-  <p class="muted">A code with no standard unit yet stays out of the trend charts until the unit table has it.</p>
+  <p class="muted">Diagnoser has no standard unit for some codes yet. Results with such a code stay off the charts until a later version adds it.</p>
   {% else %}
-  <p class="muted">The map is empty.</p>
+  <p class="muted">You haven't saved any codes yet.</p>
   {% endif %}
 </section>
 {% endif %}

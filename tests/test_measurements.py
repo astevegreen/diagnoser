@@ -7,6 +7,7 @@ import sqlite3
 from html import unescape
 
 import pytest
+from addresses import at
 from conftest import confirm_settings
 from dx_scenario import ISSUE, TODAY, rebuild, scenario
 from fastapi.testclient import TestClient
@@ -20,7 +21,8 @@ from diagnoser.inventory import sha256_file
 from diagnoser.ocr import Word
 from diagnoser.rebuild import run_rebuild
 from diagnoser.scrub import Scrubber
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from diagnoser.transcribe import FakeTranscriber
 
 PORT = 54391
@@ -151,7 +153,7 @@ def _kinds(items, page, labs=()):
 
 def test_a_table_with_measures_across_the_top_passes():
     items = [_read(n, v, site=s, kind="bone_density") for s, row in (("L1-L4", ("1.142", "-0.4", "0.1")), ("Neck", ("0.981", "-1.3", "-0.6")))
-             for n, v in zip(("BMD", "T-score", "Z-score"), row)]
+             for n, v in zip(("BMD", "T-score", "Z-score"), row, strict=False)]
     assert _kinds(items, BONE) == []
 
 
@@ -348,7 +350,7 @@ def old_cache(fx):
 def test_the_pages_open_on_a_cache_from_before_the_table(old_cache):
     r = _client(old_cache).get("/trends?profile=pa")
     assert r.status_code == 200 and 'id="body-scans"' not in r.text
-    assert _client(old_cache).get("/trends/pa/scan/body-fat-pct-00000000.html").status_code == 404
+    assert _client(old_cache).get(at("/trends/pa/scan/body-fat-pct-00000000.html")).status_code == 404
     assert "measurements" not in query.document(old_cache.ctx.cache_db, "d000000000000005", Scrubber([]))
 
 

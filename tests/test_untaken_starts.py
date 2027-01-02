@@ -148,7 +148,7 @@ def random_log(rnd: random.Random) -> list[dict]:
 
     def ranges():
         cuts = sorted(rnd.sample(DAYS, 2 * rnd.choice([1, 1, 2])))
-        return [{"from": a, "to": b} for a, b in zip(cuts[::2], cuts[1::2])]
+        return [{"from": a, "to": b} for a, b in zip(cuts[::2], cuts[1::2], strict=False)]
 
     out = [ev(issues.REPORTED, when(0), issue_id=ISSUE, issue="Zindle")]
     out += [ev(regimen.ADDED, when(1), item_id=i, name=n, item_kind="rx", ingredients=[]) for i, n in ((CIPRO, "Cipro"), (OTHER, "Levofloxacin"))]
@@ -227,5 +227,5 @@ def test_on_random_logs_only_the_flags_of_courses_surely_never_taken_disappear(m
     with monkeypatch.context() as m:
         m.setattr(issues.Book, "_hold_untaken", lambda self, first: None)
         old = [replay(*evs) for evs in logs]
-    held, shown = map(sum, zip(*(compare(evs, book) for evs, book in zip(logs, old))))
+    held, shown = map(sum, zip(*(compare(evs, book) for evs, book in zip(logs, old, strict=False)), strict=False))
     assert held > 10 and shown > 100, "the logs hold enough of both to say something"

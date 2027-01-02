@@ -1,11 +1,14 @@
 """`diagnoser rebuild`: deterministic and offline (PLAN §4.4, §7 Rebuild)."""
 
+import json
 import socket
+import sqlite3
 
 import pytest
 
 from diagnoser.errors import UserError
 from diagnoser.rebuild import dump_hash, run_rebuild
+from diagnoser.records import RECORD_COLUMNS
 
 
 @pytest.fixture
@@ -28,6 +31,7 @@ def test_two_rebuilds_give_identical_dump_hashes(fx, no_network):
     assert dump_hash(fx.ctx.cache_db) == first
 
 
+@pytest.mark.plants_files
 def test_rebuild_refuses_a_failing_layout(fx):
     (fx.data_root / "private" / "profiles (conflict).toml").write_text("", encoding="utf-8")
     with pytest.raises(UserError):
@@ -67,11 +71,6 @@ def test_cli_rebuild_prints_counts(fx, run):
 
 
 # ---- the §5.1 record tables (records.py) -------------------------------------------
-
-import json
-import sqlite3
-
-from diagnoser.records import RECORD_COLUMNS
 
 
 def _rows(db, sql):
@@ -231,7 +230,7 @@ def test_rebuild_without_a_garmin_import_leaves_the_tables_empty(fx, no_network)
     counts, _ = run_rebuild(fx.ctx, fx.cfg)
     assert (counts["garmin_activities"], counts["biometrics_daily"]) == (0, 0)
     db = fx.ctx.cache_db
-    assert _rows(db, "SELECT value FROM meta WHERE key = 'schema_version'") == [("m1.18-stop-saved-day",)]
+    assert _rows(db, "SELECT value FROM meta WHERE key = 'schema_version'") == [("m1.19-papers-compared",)]
     for table in ("garmin_activities", "garmin_weekly", "biometrics_daily"):
         assert _rows(db, f"SELECT COUNT(*) FROM {table}") == [(0,)]
 

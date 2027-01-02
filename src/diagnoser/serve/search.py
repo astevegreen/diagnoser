@@ -25,8 +25,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request
 
-from diagnoser import diaries, docname, events, home_readings, ideas, inventory, issues, measurements, medications, pages, phone_queue, questionnaires, rebuild, review, rowkey, safety_rules, trends, trust, versioning
-from diagnoser.dates import local_day
+from diagnoser import address, diaries, docname, events, home_readings, ideas, inventory, issues, measurements, medications, pages, phone_queue, questionnaires, rebuild, review, rowkey, safety_rules, trends, trust, versioning
+from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
 from diagnoser.place import place
 from diagnoser.records import HAPPENED, TABLE_NAMES
@@ -160,7 +160,7 @@ class _Finder:
         if not any(hit):
             return False
         around = _fold(context.replace(_FIELD_END, " "))
-        return all(h or p.search(around) for h, p in zip(hit, self.pats))
+        return all(h or p.search(around) for h, p in zip(hit, self.pats, strict=False))
 
     def add(self, kind: str, title: str, fields: Iterable[tuple[str, object]] = (), *, date="", detail="", href="", source="",
             context: str = "", heading: str = "") -> bool:
@@ -250,7 +250,7 @@ def _mentions(conn, profile: str, find: _Finder) -> None:
 def _conditions(conn, profile: str, find: _Finder) -> None:
     for r in _rows(conn, "conditions", profile):
         find.add("conditions", r["label"], [("ICD-10", r["icd10"]), ("Status", r["status"]), ("Onset", r["onset"])],
-                 detail=", ".join(x for x in (r["status"], f"onset {r['onset']}" if r["onset"] else "") if x), **_at(profile, "conditions", r))
+                 detail=", ".join(x for x in (r["status"], f"onset {day_words(r['onset'])}" if r["onset"] else "") if x), **_at(profile, "conditions", r))
 
 
 def _allergies(conn, profile: str, find: _Finder) -> None:
@@ -269,7 +269,7 @@ def _symptoms(conn, profile: str, find: _Finder) -> None:
         find.add("symptoms", r["title"],
                  [("Where", r["body_site"]), ("Now", status), ("Began", r["onset"]), ("Ended", r["ended"]), ("How it has gone", r["course"]),
                   ("What brings it on", r["triggers"]), ("What eases it", r["relief"]), ("What was tried", r["treatment_tried"]), ("Detail", r["detail"])],
-                 detail=", ".join(x for x in (r["body_site"], f"began {r['onset']}" if r["onset"] else "", f"ended {r['ended']}" if r["ended"] else "") if x),
+                 detail=", ".join(x for x in (r["body_site"], f"began {day_words(r['onset'])}" if r["onset"] else "", f"ended {day_words(r['ended'])}" if r["ended"] else "") if x),
                  **_at(profile, "symptoms", r))
 
 
@@ -311,7 +311,7 @@ def _typed_readings(log: home_readings.Log, profile: str, find: _Finder) -> None
 def _diaries(book: diaries.Book, profile: str, find: _Finder) -> None:
     for e in book.entries.values():
         said = [("Answer", e.said)] if e.none else [(a.question, a.words) for a in e.answers.values()]
-        find.add("diaries", f"{e.diary.label} diary", said, detail=e.when, date=e.day, source="from the phone" if e.phone else "typed on Diaries", href=f"/diaries?profile={profile}&diary={e.diary.key}#{e.id}")
+        find.add("diaries", f"{e.diary.label} diary", said, detail=e.when, date=e.day, source="from the phone" if e.phone else "typed on Diaries", href=f"/diaries?profile={profile}&diary={address.code('diary', e.diary.key)}#{e.id}")
 
 
 def _event(r: dict, table: str, profile: str) -> tuple[str, dict]:
@@ -391,7 +391,7 @@ def _follow_ups(conn, root: Path, profile: str, find: _Finder) -> None:
         if status == "open":
             at["href"] = f"/trends?profile={profile}#fu-{r['doc_id']}-{row}"
         find.add("follow_ups", r["text"], [("Due by", r["due_by"]), ("Reason", r["reason"])],
-                 detail=", ".join(x for x in (status, f"due {r['due_by']}" if r["due_by"] else "") if x), **at)
+                 detail=", ".join(x for x in (status, f"due {day_words(r['due_by'])}" if r["due_by"] else "") if x), **at)
 
 
 def _med_log(log, profile: str, find: _Finder, today: str) -> None:
@@ -432,7 +432,7 @@ def _issues(book, profile: str, find: _Finder) -> None:
         listed = {r["event_id"] for r in issues._timeline(book, issue_id) if r["kind"] == "checkin"} if i["status"] == "active" else set()
         history = [("History", f"{a['question']} {_join(a['answer'], a['detail'])}") for a in book.answers.get((profile, issue_id), {}).values()]
         changes = [("Reason", h["reason"]) for h in book.history if h["issue_id"] == issue_id and h["reason"]]
-        state = f"{i['status']}, ended {i['ended']}" if i["ended"] else i["status"]
+        state = f"{i['status']}, ended {day_words(i['ended'])}" if i["ended"] else i["status"]
         find.add("issues", i["title"], [("Where", i["body_site"]), ("Background", i["notes"]), *changes, *history],
                  date=i["onset"] or "", detail=state, source="issue, date it started" if i["onset"] else "issue",
                  href=f"{page}#issue-{issue_id}")
@@ -479,7 +479,7 @@ def _attempt(state, answer: Answer, what: str, step, reason: str = "it couldn't 
     """`step()`, or None with `what` listed as not searched."""
     try:
         return step()
-    except Exception as exc:  # noqa: BLE001 - a source that fails must be named, never read as no match
+    except Exception as exc:  # a source that fails must be named, never read as no match
         if not isinstance(exc, (UserError, OSError, sqlite3.Error)):
             _log(state, exc)
         answer.problems.append(f"{what}: {reason}")
@@ -600,7 +600,10 @@ def run(state, root: Path | None, profile: str, pats: list[re.Pattern], today: s
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _closed, _load, _logs_hint, _profiles, _render, _resolve_profile, _set_profile_cookie, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import (
+        _closed, _load, _logs_hint, _profiles, _render, _resolve_profile, _set_profile_cookie,
+    )
 
     r = APIRouter()
 
@@ -623,7 +626,7 @@ def router(state) -> APIRouter:
     async def search(request: Request):
         try:
             return answer_page(request, await request.form())
-        except Exception as exc:  # noqa: BLE001 - app.py would log the error with its text, which may quote the words
+        except Exception as exc:  # app.py would log the error with its text, which may quote the words
             _log(state, exc)
             return _closed(request, 500, "The search couldn't finish", (
                 "Nothing can be said about what your records hold: this is not \"nothing found\". "

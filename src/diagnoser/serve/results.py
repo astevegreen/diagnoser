@@ -4,6 +4,9 @@ Opening the confirm screen reads the note, its original file and the cost, and s
 the document to Gemini, as one background task under the same lock, gates, limits and cache as any extract. The form
 carries the page count the screen showed, so a POST that didn't come from the screen is refused.
 
+For a paper the owner keeps on this computer (`Entry.kept_as_note`) the screen says so, and that its button sends it after
+all: the button is the newer word, and nothing else here lifts that.
+
 The screen asks who wrote the document when nobody has said (sending.py). For one the owner or an AI chat wrote it shows
 the masked lines, or the pages and pictures, that would be sent, and the form carries their mark: the button is the
 owner's approval of those."""
@@ -18,7 +21,7 @@ from pathlib import Path
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import cli, extract, gates, inventory, keystore, long_texts, note_reading, review, sending, setup_page, transcribe, verifylock
+from diagnoser import cli, extract, gates, inventory, keystore, long_texts, note_reading, review, sending, sent_papers, setup_page, transcribe, verifylock
 from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE
 from diagnoser.pages import SCAN, SCAN_TEXT, TEXT
@@ -33,6 +36,11 @@ NO_KEY = "no Gemini API key is stored; add one under AI reader key on Setup"
 
 def read_note(state, cfg, note: note_reading.Held, transcriber, *, on_progress=None, cancel=None) -> str:
     """Read one local note for results and stage them for review. Returns plain-English counts; raises with the note untouched."""
+    with sent_papers.told(cfg.data_root, str(cfg.machine_id)):
+        return _read_note(state, cfg, note, transcriber, on_progress=on_progress, cancel=cancel)
+
+
+def _read_note(state, cfg, note: note_reading.Held, transcriber, *, on_progress, cancel) -> str:
     reading = note_reading.Reading(cfg, note, still_wanted=lambda: cancel is None or not cancel.is_set())
     doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
     rep = extract.run_extract(
@@ -76,14 +84,15 @@ def as_sent(cfg, entry, author: str | None):
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _load, _render, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _load, _render
 
     r = APIRouter()
 
     def page(request: Request, cfg, profile: str, doc_id: str, status: int = 200, error: str | None = None, fixes=(), author: str = ""):
         """The confirm screen; `blocked` says why there is nothing to confirm. `author` is the one just picked on it."""
         model = {"blocked": None, "filename": doc_id, "doc_type": None, "doc_date": None, "lines": 0, "pages": 0, "estimate": "",
-                 "kept": None, "verified": False, "reading_open": False, "asks_whose": False, "author": None, "out": None, "paged": False, "scans": 0,
+                 "kept": None, "kept_here": False, "verified": False, "reading_open": False, "asks_whose": False, "author": None, "out": None, "paged": False, "scans": 0,
                  "place": None, "labels": setup_page.AUTHOR_LABELS}
         try:
             note = note_reading.require(cfg.data_root, profile, doc_id)
@@ -96,7 +105,7 @@ def router(state) -> APIRouter:
             out = would_send(cfg, entry, path, author)
             pages = extract.pages_sent(as_sent(cfg, entry, author))
             model |= {"paged": entry.source_kind != TEXT, "scans": sum(k in (SCAN, SCAN_TEXT) for k in entry.page_kinds),
-                      "place": long_texts.where(entry)}
+                      "place": long_texts.where(entry), "kept_here": entry.kept_as_note}
             model |= {"filename": Path(entry.path).name, "pages": pages, "estimate": extract.estimate(pages), "author": author, "out": out,
                       "kept": extract.kept_reply(cfg.data_root, profile, entry, transcribe.DEFAULT_MODEL, out) if author else None}
         except AssertionError:  # the tests' network guard
@@ -146,7 +155,8 @@ def router(state) -> APIRouter:
         return Response(picture, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     @r.post("/review/{profile}/{doc_id}/results")
-    def results_start(request: Request, profile: str, doc_id: str, confirm_pages: str = Form(""), author: str = Form(""), mark: str = Form("")):
+    def results_start(request: Request, profile: str, doc_id: str, confirm_pages: str = Form(""), author: str = Form(""), mark: str = Form(""),
+                      kept_here: str = Form("")):
         cfg = config(profile, doc_id)
         if cfg is None:
             return RedirectResponse("/review", status_code=303)
@@ -169,6 +179,8 @@ def router(state) -> APIRouter:
                 raise UserError("say who wrote this document first")
             if setup_page.parse_confirm_pages(confirm_pages) != extract.pages_sent(as_sent(cfg, entry, author)):
                 raise UserError("check the pages and the estimate below, then press the button to send them")
+            if entry.kept_as_note and kept_here != "1":  # kept since the page was opened, which didn't say so
+                raise UserError("you said that this paper stays on this computer. Read what it says about that below, then press the button to go ahead")
             out = would_send(cfg, entry, path, author)
             if out is not None and out.mark != mark:
                 raise UserError("what would be sent isn't what this page showed; look at it below, then press the button to send it")
@@ -177,8 +189,8 @@ def router(state) -> APIRouter:
             transcriber = cli.make_transcriber()
             if isinstance(transcriber, transcribe.GeminiTranscriber) and transcriber._client is None and not keystore.has_gemini_key():
                 raise UserError(NO_KEY)
-            if out is None:
-                sending.set_authors(cfg.data_root, {doc_id: author})
+            if out is None:  # this button is the newer word on a paper that was kept here
+                sending.decide(cfg.data_root, doc_id, None, author=author)
             else:
                 sending.decide(cfg.data_root, doc_id, inventory.SEND, out.mark, author)
             task = tasks.create_task(state, "extract", label="Read results from a note",
@@ -198,18 +210,18 @@ def router(state) -> APIRouter:
             try:
                 summary = read_note(
                     state, cfg, note, transcriber, cancel=task.cancel_event,
-                    on_progress=lambda done, total: tasks.update_progress(state, task.task_id, done, total),
+                    on_progress=lambda done, total, read: tasks.update_progress(state, task.task_id, done, total, read),
                 )
             except tasks.TaskCancelled as exc:
                 tasks.finish_task(state, task.task_id, status="cancelled", summary=str(exc))
             except setup_page.NotAllRead as exc:
-                tasks.finish_task(state, task.task_id, status="failed", error=str(exc), next_step=(exc.fix.href, exc.fix.label), papers=(0, 1))
+                tasks.finish_task(state, task.task_id, status="failed", error=str(exc) + sent_papers.after(exc), next_step=(exc.fix.href, exc.fix.label), papers=(0, 1))
             except UserError as exc:
-                tasks.finish_task(state, task.task_id, status="failed", error=plain(exc, 422)[0])
+                tasks.finish_task(state, task.task_id, status="failed", error=plain(exc, 422)[0] + sent_papers.after(exc))
             except Exception as exc:
                 state.log(exc)
                 tasks.finish_task(state, task.task_id, status="failed",
-                                  error="The reading couldn't finish; look for the newest error file in the logs folder. The note is as it was.")
+                                  error="The reading couldn't finish; look for the newest error file in the logs folder. The note is as it was." + sent_papers.after(exc))
             else:
                 tasks.finish_task(state, task.task_id, status="completed", summary=summary)
             finally:

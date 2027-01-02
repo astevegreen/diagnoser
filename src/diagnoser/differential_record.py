@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -371,7 +372,7 @@ def check_exclusions(h: dict, stored: list[dict], rows: list[dict | None], bundl
         claimed[str(r.get("excl_id"))] = _text(r, "because", f"{at}, reopens {n}")
     if set(claimed) - {x["excl_id"] for x in exclusions}:
         raise _refuse(f"{at} reopens something that isn't ruled out")
-    drugs = [d for e, r in zip(stored, rows) if e["direction"] == "for" for d in cited_drugs(e["ref_table"], r, bundle)]
+    drugs = [d for e, r in zip(stored, rows, strict=False) if e["direction"] == "for" for d in cited_drugs(e["ref_table"], r, bundle)]
     reopened, may_match = [], []
     for x in exclusions:
         got = match(h, x, drugs)
@@ -379,7 +380,7 @@ def check_exclusions(h: dict, stored: list[dict], rows: list[dict | None], bundl
             continue
         ruled = dates.local_day(x["stated_at"])  # the event's UTC stamp, as the day it was on here
         newer = [
-            f"{e['ref_table']}/{e['ref_id']}" for e, r in zip(stored, rows)
+            f"{e['ref_table']}/{e['ref_id']}" for e, r in zip(stored, rows, strict=False)
             if e["direction"] == "for" and ruled < (evidence_date(e["ref_table"], r) or "") <= bundle["as_of"]
         ]
         shown = {"excl_id": x["excl_id"], "label": x["match_label"], "reason": x["reason"], "stated_at": x["stated_at"],
@@ -542,10 +543,13 @@ def write_run(root: Path, run: dict) -> Path:
 
 
 def _insert(cache_db: Path, profile_id: int, run: dict) -> bool:
-    """The run's rows in the cache; False when it can't be written now (`rebuild` adds them)."""
+    """The run's rows in the cache; False when it can't be written now (`rebuild` adds them).
+
+    The file keeps the time it was made: a later one would hide a paper or a mapping changed since then (`brief.files_behind`)."""
     try:
+        made = cache_db.stat()
         conn = sqlite3.connect(f"file:{cache_db.as_posix()}?mode=rw", uri=True)
-    except sqlite3.Error:
+    except (sqlite3.Error, OSError):
         return False
     try:
         with conn:
@@ -555,3 +559,4 @@ def _insert(cache_db: Path, profile_id: int, run: dict) -> bool:
         return False
     finally:
         conn.close()
+        os.utime(cache_db, ns=(made.st_atime_ns, made.st_mtime_ns))
