@@ -7,7 +7,7 @@ import sqlite3
 
 import pytest
 
-from diagnoser import events, issues, not_mine, paper_diagnoses, rebuild, review, rowdrop, rowkey
+from diagnoser import events, issues, not_mine, paper_diagnoses, rebuild, review, review_pages, rowdrop, rowkey
 from test_paper_medicines import OTHER, PAPER, THIRD, _build, _client, _events, _pdf, _post, _text, home  # noqa: F401 - the fixture
 from test_review import _form, _id, rfx  # noqa: F401 - the fixture
 
@@ -183,7 +183,7 @@ def test_a_paper_with_many_lines_is_read_a_fixed_number_of_times(home, monkeypat
     _pdf(home, PAPER, *(f"Finding {n}" for n in range(10)))
     _write(home, PAPER, *({"label": f"Finding {n}"} for n in range(10)))
     opened, real = [], review._open_checked_pdf
-    monkeypatch.setattr(review, "_open_checked_pdf", lambda *a: opened.append(1) or real(*a))
+    monkeypatch.setattr(review_pages, "_open_checked_pdf", lambda *a: opened.append(1) or real(*a))
     assert _page(_client(home)).count("?do=add") == 10 and len(opened) == 2
 
 
