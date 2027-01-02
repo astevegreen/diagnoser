@@ -5,7 +5,7 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import inventory, setup_page, sources
+from diagnoser import inventory, setup_checklist, sources
 from diagnoser.serve.app import create_app
 from diagnoser.serve.page_base import ServeState
 
@@ -73,5 +73,5 @@ def test_with_a_key_the_page_is_as_it_was(state):
 def test_setup_says_what_the_key_is_for(state):
     page = _page(state, "/setup")
     assert "Needed to read PDFs and photos. Not needed for spreadsheets and notes" in page and "local CSVs" not in page
-    assert setup_page.KEY_NEEDED in page
+    assert setup_checklist.KEY_NEEDED in page
     assert "Needed to read PDFs and photos." in page[page.index('id="gemini-key"'):].split("</section>")[0]

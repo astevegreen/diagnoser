@@ -7,7 +7,7 @@ from html.parser import HTMLParser
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import issues, medications, setup_page
+from diagnoser import issues, medications, setup_people
 from diagnoser.dates import day_words
 from diagnoser.serve.app import create_app
 from diagnoser.serve.page_base import ServeState
@@ -185,4 +185,4 @@ def test_save_profile_still_refuses_what_the_form_kept(fx):
     from diagnoser.errors import UserError
 
     with pytest.raises(UserError, match="hasn't come yet"):
-        setup_page.save_profile(fx.data_root, "pa", {"display_name": "Test", "birth_date": AHEAD}, fx.cfg)
+        setup_people.save_profile(fx.data_root, "pa", {"display_name": "Test", "birth_date": AHEAD}, fx.cfg)

@@ -13,7 +13,9 @@ import pytest
 from dx_scenario import ISSUE, TODAY, add_item, ago, rebuild, scenario, stamp
 from fastapi.testclient import TestClient
 
-from diagnoser import brief, cli, events, evidence, issues, medications, phone, possibilities, regimen, setup_page
+from diagnoser import (
+    brief, cli, events, evidence, issues, medications, phone, possibilities, regimen, setup_checklist,
+)
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.serve import loose_ends, upkeep
 from diagnoser.serve.app import create_app
@@ -152,11 +154,11 @@ def test_no_run_starts_and_no_brief_is_made_while_a_red_flag_could_be_missing(he
     assert HELD not in str(exc.value)
     assert possibilities.page_model(held.data_root, "pa")["files_said"] == SAID
     assert f"No new run: {SAID}" in text(client(held), "/possibilities?profile=pa")
-    assert setup_page._cache_current(held.ctx.cache_db, held.data_root) == "unchecked"
+    assert setup_checklist._cache_current(held.ctx.cache_db, held.data_root) == "unchecked"
     held.open()
     evidence.check_gates(held.data_root, "pa", ISSUE, TODAY)
     assert "No new run" not in text(client(held), "/possibilities?profile=pa")
-    assert setup_page._cache_current(held.ctx.cache_db, held.data_root) == "current"
+    assert setup_checklist._cache_current(held.ctx.cache_db, held.data_root) == "current"
 
 
 def test_loose_ends_never_reads_a_short_log_as_done(held):

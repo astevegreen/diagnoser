@@ -361,7 +361,7 @@ def test_extract_all_skips_staged_documents_but_a_named_one_runs_again(efx):
 
 
 def test_a_reply_off_the_contract_is_paid_for_once_and_only_a_named_rerun_sends_it_again(efx):
-    from diagnoser import setup_page
+    from diagnoser import setup_papers
 
     _unverify(efx)
     nfd = sha256_file(efx.files["nfd"])
@@ -374,7 +374,7 @@ def test_a_reply_off_the_contract_is_paid_for_once_and_only_a_named_rerun_sends_
     assert not extract.is_staged(efx.data_root, _doc_id(efx, "nfd"))
     extract.run_extract(efx.cfg, fake, None, limit=50)  # a batch skips it too
     assert sum(c.sha256 == nfd for c in fake.calls) == 1
-    _, preview = setup_page.select_extract_candidates(efx.cfg)
+    _, preview = setup_papers.select_extract_candidates(efx.cfg)
     assert preview.refused == 1
 
     rep = extract.run_extract(efx.cfg, fake, [_doc_id(efx, "nfd")])  # named: sent again
@@ -398,7 +398,7 @@ def test_a_refusal_under_another_model_does_not_skip(efx):
 
 
 def test_the_page_skips_a_refused_text_file_only_when_it_would_go_to_gemini(efx):
-    from diagnoser import setup_page
+    from diagnoser import setup_papers
     from diagnoser.contract import TEXT_PROMPT_VERSION
 
     (efx.cfg.raw_roots["pa1"] / "visit_notes.md").write_text("# Visit\nTSH 2.1 mIU/L\n", encoding="utf-8")
@@ -410,9 +410,9 @@ def test_the_page_skips_a_refused_text_file_only_when_it_would_go_to_gemini(efx)
     staging.parent.mkdir(parents=True, exist_ok=True)
     staging.write_text(json.dumps({"transcripts": {"rejected:main": kept}}), encoding="utf-8")
 
-    ids, _ = setup_page.select_extract_candidates(efx.cfg, file_type="text")
+    ids, _ = setup_papers.select_extract_candidates(efx.cfg, file_type="text")
     assert doc_id not in ids
-    ids, _ = setup_page.select_extract_candidates(efx.cfg, file_type="text", text_as_note=True)
+    ids, _ = setup_papers.select_extract_candidates(efx.cfg, file_type="text", text_as_note=True)
     assert doc_id in ids  # staged locally as a note, with no Gemini call
 
 
@@ -1061,7 +1061,7 @@ def test_a_document_that_works_resets_the_count_of_errors_in_a_row(efx):
 
 def test_the_page_says_first_what_was_not_read_and_the_one_way_to_go_on(efx):
     """A run that stopped early reads as unfinished: how many papers were read, why the rest weren't, and one place to go."""
-    from diagnoser import setup_page
+    from diagnoser import setup_papers, setup_reading
     from diagnoser.serve.page_base import ServeState
 
     _unverify(efx)
@@ -1071,12 +1071,12 @@ def test_the_page_says_first_what_was_not_read_and_the_one_way_to_go_on(efx):
     # doc_id order, and a doc_id is a file hash: the fixtures' PDFs and zips differ from one session to the next
     # (their creation times), so whether an unreadable or unassigned file sorts before the first PDF, and is
     # skipped before the stop, changes with the session.
-    ready, _ = setup_page.select_extract_candidates(cfg, file_type="pdf")
+    ready, _ = setup_papers.select_extract_candidates(cfg, file_type="pdf")
     assert len(ready) >= extract.GEMINI_ERRORS_IN_A_ROW
 
     def stopped(*answers):
-        with pytest.raises(setup_page.NotAllRead) as got:
-            setup_page.run_extract_action(state, cfg, _gemini(_Models(*answers)), file_type="pdf")
+        with pytest.raises(setup_reading.NotAllRead) as got:
+            setup_reading.run_extract_action(state, cfg, _gemini(_Models(*answers)), file_type="pdf")
         said = str(got.value)
         assert "uv run" not in said and "HTTP" not in said and "Gemini" not in said and "nothing is lost" in said.lower()
         return said, got.value
@@ -1126,23 +1126,23 @@ def _report(staged, to_read, unanswered=(), before=(), unread=()):
 
 
 def test_a_run_that_read_some_of_its_papers_says_so_and_only_a_whole_one_is_done():
-    from diagnoser import setup_page
+    from diagnoser import setup_reading
 
-    assert setup_page._not_all_read(_report(8, 8), "") is None
-    assert setup_page._not_all_read(_report(8, 8, before=["no profile assigned"]), "") is None
-    assert setup_page._not_all_read(_report(0, 0), "") is None
-    stop = setup_page._not_all_read(_report(1, 8, unread=["Gemini's reply wasn't JSON"] * 7), "")
+    assert setup_reading._not_all_read(_report(8, 8), "") is None
+    assert setup_reading._not_all_read(_report(8, 8, before=["no profile assigned"]), "") is None
+    assert setup_reading._not_all_read(_report(0, 0), "") is None
+    stop = setup_reading._not_all_read(_report(1, 8, unread=["Gemini's reply wasn't JSON"] * 7), "")
     assert str(stop) == ("1 of 8 papers was read, and 7 were not. Something went wrong while reading them. Try again. If it says the same, ask the person "
                          "who set this up. What was read is ready for your review. The rest stay on the list, so nothing is lost.")
     assert (stop.read, stop.total, stop.fix.href) == (1, 8, "/setup/run/extract")  # the review is the second way on
-    one = setup_page._not_all_read(_report(1, 2, unread=["Gemini's reply wasn't JSON"]), "")
+    one = setup_reading._not_all_read(_report(1, 2, unread=["Gemini's reply wasn't JSON"]), "")
     assert str(one).startswith("1 of 2 papers was read, and 1 was not. Something went wrong while reading it.")
 
 
 def test_every_reason_is_said_the_main_one_first():
-    from diagnoser import setup_page
+    from diagnoser import setup_reading
 
-    stop = setup_page._not_all_read(_report(2, 6, unanswered=["request", "network"], unread=["file not found; run the inventory again"],
+    stop = setup_reading._not_all_read(_report(2, 6, unanswered=["request", "network"], unread=["file not found; run the inventory again"],
                                             before=["no profile assigned"]), "")
     at = [str(stop).index(x) for x in ("2 of 6 papers were read, and 4 were not. This computer couldn't reach", "For some of them it was something else: The AI reader refused",
                                        "Run Scan record folders again to refresh changed files.", "Other papers were left out from the start: Some skipped files need a person",
@@ -1150,13 +1150,13 @@ def test_every_reason_is_said_the_main_one_first():
     assert at == sorted(at) and stop.fix.href == "/setup/run/extract"
     # The papers that no reason covers are counted too: 4 weren't read, and the reasons account for 3.
     assert "Something went wrong while reading the other one. Try again." in str(stop) and str(stop).index("the other one") > at[2]
-    stop = setup_page._not_all_read(_report(0, 6, unanswered=["network"], unread=["Gemini unreachable (network); try later"] + ["Gemini's reply wasn't JSON"] * 5), "")
+    stop = setup_reading._not_all_read(_report(0, 6, unanswered=["network"], unread=["Gemini unreachable (network); try later"] + ["Gemini's reply wasn't JSON"] * 5), "")
     assert "Something went wrong while reading the other 5." in str(stop)
     covered = _report(0, 4, unanswered=["quota reached"])  # the stop leaves the rest unread for the same reason
     covered.left = 4
-    assert "Something went wrong" not in str(setup_page._not_all_read(covered, ""))
+    assert "Something went wrong" not in str(setup_reading._not_all_read(covered, ""))
     # What was left out from the start is never given as the reason for the papers it tried.
-    stop = setup_page._not_all_read(_report(1, 3, before=["no profile assigned"], unread=["Gemini's reply wasn't JSON"] * 2), "")
+    stop = setup_reading._not_all_read(_report(1, 3, before=["no profile assigned"], unread=["Gemini's reply wasn't JSON"] * 2), "")
     assert str(stop).index("Something went wrong while reading them") < str(stop).index("left out from the start")
     assert stop.fix.href == "/setup/run/extract"
 
@@ -1164,7 +1164,7 @@ def test_every_reason_is_said_the_main_one_first():
 def test_a_cancel_while_gemini_is_retried_stops_the_run_with_nothing_skipped(efx):
     import threading
 
-    from diagnoser import setup_page
+    from diagnoser import setup_reading
     from diagnoser.serve.page_base import ServeState
     from diagnoser.serve.tasks import TaskCancelled
 
@@ -1183,7 +1183,7 @@ def test_a_cancel_while_gemini_is_retried_stops_the_run_with_nothing_skipped(efx
     gemini._sleep = lambda s: ev.set()
     state = ServeState(ctx=efx.ctx, port=54329, mode="real")
     with pytest.raises(TaskCancelled):
-        setup_page.run_extract_action(state, efx.ctx.load(), gemini, cancel=ev)
+        setup_reading.run_extract_action(state, efx.ctx.load(), gemini, cancel=ev)
 
 
 def test_requests_gemini_refuses_fail_their_own_documents_and_never_stop_the_run(efx):

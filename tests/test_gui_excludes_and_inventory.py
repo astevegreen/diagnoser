@@ -10,7 +10,7 @@ import types
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import backup, doctor, formats, inventory, keystore, layout, setup_page
+from diagnoser import backup, doctor, formats, inventory, keystore, layout, setup_page, setup_papers
 from diagnoser.config import ConfigError, MachineConfig
 from diagnoser.fixtures import SPOUSE_FIRST, demo_fixtures
 from diagnoser.serve.app import create_app
@@ -318,7 +318,7 @@ def test_web_assets_calm_display_preserves_totals_and_preview_extract(fx, fake_k
     assert assets_folder["profiles"] == ["pa"]
 
     # setup_page.preview_extract omits web assets from alarming "couldn't be opened" skips
-    preview = setup_page.preview_extract(fx.cfg)
+    preview = setup_papers.preview_extract(fx.cfg)
     assert preview.web_assets == 6
     assert preview.skipped.get("couldn't be opened, or not a kind of file Diagnoser reads", 0) == 3  # 2 bad PDFs + 1 non-web other file, never web assets
 

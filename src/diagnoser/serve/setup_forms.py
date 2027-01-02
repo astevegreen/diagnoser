@@ -5,7 +5,10 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from diagnoser import date_settle, extract, gates, review, setup_page, transcribe
+from diagnoser import (
+    date_settle, extract, gates, review, setup_add_person, setup_fixes, setup_page, setup_people, setup_reading_test,
+    transcribe,
+)
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.serve import refill
 
@@ -22,17 +25,17 @@ def forms_router(state, load, _page) -> APIRouter:
         form = {k: v for k, v in raw.items() if isinstance(v, str)}
         profile = form.get("profile", "")
         try:
-            removed = setup_page.save_identities(cfg.data_root, profile, form)
-        except setup_page.EmptiesFields as exc:
+            removed = setup_people.save_identities(cfg.data_root, profile, form)
+        except setup_people.EmptiesFields as exc:
             return _page(request, 422, error=str(exc), active_section="identities",
-                         error_fixes=[setup_page.FixAction("Keep the saved list", "/setup#identities")],
+                         error_fixes=[setup_fixes.FixAction("Keep the saved list", "/setup#identities")],
                          emptying=(profile, form, exc.counts))
         except (UserError, OSError) as exc:
             if isinstance(exc, UserError):
-                reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="identities")
+                reason, fixes = setup_fixes.explain_error(state.ctx, cfg, str(exc), action="identities")
             else:
                 reason = "The privacy list couldn't be saved; try again."
-                fixes = [setup_page.FixAction("Open Privacy list", "/setup#identities")]
+                fixes = [setup_fixes.FixAction("Open Privacy list", "/setup#identities")]
             # What was typed goes back in this answer only: never in a URL or a log.
             return _page(request, 422, error=reason, error_fixes=fixes, active_section="identities",
                          typed=(profile, form))
@@ -52,13 +55,13 @@ def forms_router(state, load, _page) -> APIRouter:
         doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
         try:
             read: list[str] = []
-            ranges_inputs_changed = setup_page.save_profile(cfg.data_root, profile, form, cfg, read)
+            ranges_inputs_changed = setup_people.save_profile(cfg.data_root, profile, form, cfg, read)
         except (UserError, OSError) as exc:
             if isinstance(exc, UserError):
-                reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="profiles")
+                reason, fixes = setup_fixes.explain_error(state.ctx, cfg, str(exc), action="profiles")
             else:
                 reason = "What you entered about this person couldn't be saved; try again."
-                fixes = [setup_page.FixAction("Open About each person", "/setup#profiles")]
+                fixes = [setup_fixes.FixAction("Open About each person", "/setup#profiles")]
             return refill.answer(_page(request, 422, error=reason, error_fixes=fixes, active_section="profiles"), "/setup/profiles", form)
         notes = []
         if read:
@@ -87,17 +90,17 @@ def forms_router(state, load, _page) -> APIRouter:
             v = raw.get(k)
             form[k] = v if isinstance(v, str) else ""
         try:
-            setup_page.add_profile(cfg.data_root, cfg, form)
-        except setup_page.ProfileAddedError as exc:
+            setup_add_person.add_profile(cfg.data_root, cfg, form)
+        except setup_add_person.ProfileAddedError as exc:
             state.log(exc.__cause__ or exc)
             return _page(request, 422, error=str(exc), active_section="identities")
         except (UserError, OSError) as exc:
             if isinstance(exc, UserError):
-                reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="profiles")
+                reason, fixes = setup_fixes.explain_error(state.ctx, cfg, str(exc), action="profiles")
             else:
                 state.log(exc)
                 reason = "The new person couldn't be saved; try again."
-                fixes = [setup_page.FixAction("Open About each person", "/setup#add-person")]
+                fixes = [setup_fixes.FixAction("Open About each person", "/setup#add-person")]
             return refill.answer(_page(request, 422, error=reason, error_fixes=fixes, active_section="profiles"), "/setup/profiles/add", form)
         return RedirectResponse("/setup?msg=profile_added#identities", status_code=303)
 
@@ -111,7 +114,7 @@ def forms_router(state, load, _page) -> APIRouter:
         try:
             msg_code = setup_page.save_gemini_key(state, key)
         except UserError as exc:
-            reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="gemini_key")
+            reason, fixes = setup_fixes.explain_error(state.ctx, cfg, str(exc), action="gemini_key")
             return _page(request, 422, error=reason, error_fixes=fixes, active_section="gemini_key")
         except Exception as exc:
             state.log(exc)
@@ -119,7 +122,7 @@ def forms_router(state, load, _page) -> APIRouter:
                 request,
                 422,
                 error="The key couldn't be saved to the system password vault; try again.",
-                error_fixes=[setup_page.FixAction("Check AI reader key", "/setup#gemini-key")],
+                error_fixes=[setup_fixes.FixAction("Check AI reader key", "/setup#gemini-key")],
                 active_section="gemini_key",
             )
         return RedirectResponse(f"/setup?msg={msg_code}", status_code=303)  # its top: the message, and the way on
@@ -136,10 +139,10 @@ def forms_router(state, load, _page) -> APIRouter:
             setup_page.save_excludes(state.ctx, cfg, folder_values, custom_text)
         except (UserError, OSError) as exc:
             if isinstance(exc, UserError):
-                reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="excludes")
+                reason, fixes = setup_fixes.explain_error(state.ctx, cfg, str(exc), action="excludes")
             else:
                 reason = "Exclusions couldn't be saved; try again."
-                fixes = [setup_page.FixAction("Check Skip folders & patterns", "/setup#excludes")]
+                fixes = [setup_fixes.FixAction("Check Skip folders & patterns", "/setup#excludes")]
             return _page(request, 422, error=reason, error_fixes=fixes, active_section="excludes",
                          sent=("/setup/excludes", "#excludes", {"exclude_folder": folder_values, "custom_excludes": custom_text}))
         return RedirectResponse("/setup?msg=excludes_saved#excludes", status_code=303)
@@ -160,7 +163,7 @@ def forms_router(state, load, _page) -> APIRouter:
             if isinstance(exc, (OSError, sqlite3.DatabaseError)):
                 state.log(exc)
             state.set_setup_notice(
-                "warn", f"{saved}, but the database couldn't be updated yet: {setup_page.redact_message(state.ctx, cfg, str(exc))}",
+                "warn", f"{saved}, but the database couldn't be updated yet: {setup_fixes.redact_message(state.ctx, cfg, str(exc))}",
             )
         finally:
             state.run_lock.release()
@@ -190,7 +193,7 @@ def forms_router(state, load, _page) -> APIRouter:
         enabled = raw.get("auto_read_digital_labs") == "on"
         if "second_model" in raw and raw.get("second_model") != cfg.second_model:  # a kept name never stands in the way of the switch
             try:
-                cfg.second_model = setup_page.parse_second_model(str(raw.get("second_model") or ""))
+                cfg.second_model = setup_reading_test.parse_second_model(str(raw.get("second_model") or ""))
             except UserError as exc:
                 return _page(request, 422, error=str(exc), active_section="auto_read")
         cfg.auto_read_digital_labs = enabled
@@ -204,7 +207,7 @@ def forms_router(state, load, _page) -> APIRouter:
             await _refresh_database(cfg, "Setting saved")
         msg_code = "auto_read_off"
         if enabled:
-            usable = cfg.data_root is not None and setup_page._load_qualified_models(cfg.data_root)
+            usable = cfg.data_root is not None and setup_reading_test._load_qualified_models(cfg.data_root)
             msg_code = "auto_read_on" if usable else "auto_read_no_model"
             if usable and transcribe.second_model(cfg) and not extract.pair_ready(cfg, transcribe.DEFAULT_MODEL):
                 msg_code = "auto_read_second_untested"

@@ -238,7 +238,7 @@ _TO_CHECK = ("check", "changed")
 
 
 def by_file(authors: dict, inv: Inventory) -> dict:
-    """`setup_page.authors_model` with one row for each long text whose parts have one author, instead of a row a part.
+    """`setup_waiting.authors_model` with one row for each long text whose parts have one author, instead of a row a part.
     Such a row carries `parts`, how many it stands for; a personal one also `to_check`, how many wait."""
     def part(row: dict) -> Part | None:
         e = inv.entries.get(row["doc_id"])

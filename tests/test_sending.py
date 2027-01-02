@@ -10,7 +10,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import drawn
-from diagnoser import brief, cli, extract, fixtures, inventory, note_reading, rebuild, review, sending, setup_page, setup_reading, textdoc, transcribe
+from diagnoser import (
+    brief, cli, extract, fixtures, inventory, note_reading, rebuild, review, sending, setup_papers, setup_reading,
+    setup_waiting, textdoc, transcribe,
+)
 from diagnoser.errors import UserError
 from diagnoser.fixtures import ADDRESS, MRN, OWNER, PHONE, SPOUSE
 from diagnoser.inventory import sha256_file
@@ -76,7 +79,7 @@ class Home:
     def shown(self, doc_id=None, author=None):
         doc_id = doc_id or self.note
         entry = self.entry(doc_id)
-        return sending.outgoing(self.file(doc_id), dataclasses.replace(entry, author=author or entry.author), setup_page.personal_masker(self.root))
+        return sending.outgoing(self.file(doc_id), dataclasses.replace(entry, author=author or entry.author), setup_waiting.personal_masker(self.root))
 
     def allow(self, doc_id=None, author="self"):
         """What the owner's two clicks do: say who wrote it, then allow what the page shows."""
@@ -120,7 +123,7 @@ def test_a_scan_never_says_who_wrote_a_file(home):
 
 def test_no_file_without_an_author_is_sent_by_any_path(home):
     owners = inventory.root_owners(home.root)
-    unread = setup_page.unread_documents(home.root, inventory.Inventory.load(home.root / "private" / "inventory.json"))
+    unread = setup_waiting.unread_documents(home.root, inventory.Inventory.load(home.root / "private" / "inventory.json"))
     pending = [e.doc_id for e in unread if inventory.profile_of(e, owners)]
     assert {home.note, home.key("digital"), home.key("scan")} <= set(pending)
     rep = home.run(*pending)
@@ -128,12 +131,12 @@ def test_no_file_without_an_author_is_sent_by_any_path(home):
     assert extract.run_extract(home.fx.cfg, home.fake, None, engine=fixtures._NoWordsEngine()).skipped[sending.NO_AUTHOR] == len(pending)
     plan = extract.dry_run(home.fx.cfg, transcribe.DEFAULT_MODEL)
     assert plan.pages == 0 and plan.skipped[sending.NO_AUTHOR] == len(pending)
-    ids, preview = setup_page.select_extract_candidates(home.fx.cfg, batch_limit=10)
+    ids, preview = setup_papers.select_extract_candidates(home.fx.cfg, batch_limit=10)
     assert ids == [] and preview.total_ready == 0
-    assert setup_page.preview_extract(home.fx.cfg).skipped["nobody has said who wrote it"] == len(pending)
+    assert setup_papers.preview_extract(home.fx.cfg).skipped["nobody has said who wrote it"] == len(pending)
     state = ServeState(ctx=home.fx.ctx, port=PORT, mode="real")
-    with pytest.raises(setup_page.NotAllRead, match="No papers were read. .*Some wait for you on Read new papers: say who wrote them"):
-        setup_page.run_extract_action(state, home.fx.cfg, home.fake)
+    with pytest.raises(setup_reading.NotAllRead, match="No papers were read. .*Some wait for you on Read new papers: say who wrote them"):
+        setup_reading.run_extract_action(state, home.fx.cfg, home.fake)
     assert home.fake.calls == []
 
 
@@ -165,8 +168,8 @@ def test_a_file_left_out_is_skipped_and_one_kept_as_a_note_stays_here(home):
     sending.decide(home.root, home.key("scan"), inventory.LEAVE_OUT)
     for doc_id in (home.note, home.key("digital")):
         sending.decide(home.root, doc_id, inventory.KEEP_NOTE)
-    ids, _ = setup_page.select_extract_candidates(home.fx.cfg, batch_limit=10)
-    preview = setup_page.preview_extract(home.fx.cfg)
+    ids, _ = setup_papers.select_extract_candidates(home.fx.cfg, batch_limit=10)
+    preview = setup_papers.preview_extract(home.fx.cfg)
     assert sorted(ids) == sorted([home.note, home.key("digital")])
     assert (preview.kept_notes, preview.uses_gemini_count, preview.pages, preview.skipped["left out by you"]) == (2, 0, 0, 1)
     home.fake = None  # no transcriber at all
@@ -417,7 +420,7 @@ def test_a_listed_name_of_one_word_is_masked_in_a_personal_file_only(home):
 ])
 def test_how_a_listed_name_may_be_written_in_a_personal_file(home, listed, line, sent):
     home.hide(listed)
-    assert setup_page.personal_masker(home.root)(line) == sent
+    assert setup_waiting.personal_masker(home.root)(line) == sent
 
 
 def test_the_check_page_says_what_can_stay(home):
@@ -472,7 +475,7 @@ def test_a_document_read_before_this_can_be_cleared_and_read_again(home):
     path.write_text(inv.to_json(), encoding="utf-8")
     assert home.run().skipped == {sending.NO_AUTHOR: 1}
     c = home.client()
-    model = setup_page.authors_model(home.fx.cfg)
+    model = setup_waiting.authors_model(home.fx.cfg)
     assert [r["doc_id"] for r in model["staged"]] == [home.note] and home.note not in str(model["folders"])
     page = c.get("/setup/run/extract").text
     assert "Already read, waiting in Review (1)" in page and page.count(f'name="author-{home.note}"') == 1
@@ -549,7 +552,7 @@ def test_the_demo_keeps_a_personal_note_without_gemini(home):
     sending.set_authors(home.root, {home.note: "self"})
     sending.decide(home.root, home.note, inventory.KEEP_NOTE)
     state = ServeState(ctx=home.fx.ctx, port=PORT, mode="fixtures")
-    assert "Extracted 1 file(s)" in setup_page.run_extract_action(state, home.fx.cfg)
+    assert "Extracted 1 file(s)" in setup_reading.run_extract_action(state, home.fx.cfg)
 
 
 # ---- reading results from a note -----------------------------------------------------------------------------------
@@ -858,11 +861,11 @@ def _shown_fields(c):
 
 def _action(home, **kw):
     state = ServeState(ctx=home.fx.ctx, port=PORT, mode="real")
-    return setup_page.run_extract_action(state, home.fx.ctx.load(), home.fake, **kw)
+    return setup_reading.run_extract_action(state, home.fx.ctx.load(), home.fake, **kw)
 
 
 def _after_the_check(monkeypatch, act):
-    real = setup_page.check_extract_pages
+    real = setup_reading.check_extract_pages
 
     def check(*a, **k):
         real(*a, **k)
@@ -914,7 +917,7 @@ def test_a_file_that_would_go_another_way_than_the_page_said_isnt_sent(home, mon
     assert "another way than this page said" in r.text and home.fake.calls == []
     again = _shown_fields(c)  # the new page's promise is another, and holds
     assert again["shown_files"] != fields["shown_files"]
-    shown = setup_page.parse_shown(again["shown_pages"], again["shown_second_model"], again["shown_files"])
+    shown = setup_reading.parse_shown(again["shown_pages"], again["shown_second_model"], again["shown_files"])
     _action(home, shown=shown)
     assert len(home.fake.calls) == 1
 
@@ -932,7 +935,7 @@ def test_the_promise_holds_through_the_run(home, monkeypatch, when):
         _after_the_check(monkeypatch, both_a_clinics)
     else:
         home.fake = Meanwhile(both_a_clinics)
-    with pytest.raises(setup_page.NotAllRead):  # and the page says that nothing was read
+    with pytest.raises(setup_reading.NotAllRead):  # and the page says that nothing was read
         _action(home)
     assert len(home.fake.calls) == (0 if when == "after the check" else 1)
     assert all(r.author == "self" for r in home.fake.calls)
@@ -944,7 +947,7 @@ def test_a_longer_privacy_list_during_the_run_stops_the_next_clinics_text(home):
     inventory.write(home.fx.cfg, inventory.scan(home.fx.cfg).inventory)
     sending.set_authors(home.root, {home.note: "provider", sha256_file(other)[:16]: "provider"})
     home.fake = Meanwhile(lambda: home.hide("Vitamin Testperson"))
-    with pytest.raises(setup_page.NotAllRead) as stop:
+    with pytest.raises(setup_reading.NotAllRead) as stop:
         _action(home)
     assert len(home.fake.calls) == 1 and (stop.value.read, stop.value.total) == (1, 2)
     assert "changed since: press Add new papers" in str(stop.value) and stop.value.fix.href == "/setup#checklist"
@@ -955,7 +958,7 @@ def test_ticking_keep_here_isnt_refused_for_texts_the_page_asked_about(home):
     sending.set_authors(home.root, {home.key("digital"): "provider"})
     c = home.client()
     f = _shown_fields(c)
-    shown = setup_page.parse_shown(f["shown_pages"], f["shown_second_model"], f["shown_files"])
+    shown = setup_reading.parse_shown(f["shown_pages"], f["shown_second_model"], f["shown_files"])
     assert home.note not in shown.files
     _action(home, shown=shown, text_as_note=True)
     assert home.staged()["record"]["notes"] and [r.text for r in home.fake.calls] == [None]
@@ -968,8 +971,8 @@ def test_unticking_keep_here_on_an_open_page_sends_nothing(home):
     assert "nothing is sent until you have seen what would go" in page
     f = {n: re.search(rf'name="{n}" value="([^"]*)"', page).group(1)
          for n in ("shown_pages", "shown_files", "shown_second_model", "shown_note")}
-    shown = setup_page.parse_shown(f["shown_pages"], f["shown_second_model"], f["shown_files"], note=f["shown_note"])
-    with pytest.raises(setup_page.PagesChanged) as refused:
+    shown = setup_reading.parse_shown(f["shown_pages"], f["shown_second_model"], f["shown_files"], note=f["shown_note"])
+    with pytest.raises(setup_reading.PagesChanged) as refused:
         _action(home, shown=shown, text_as_note=False)
     assert "was unticked since" in str(refused.value) and "text_as_note=1" not in refused.value.href
     assert home.fake.calls == [] and not extract.is_staged(home.root, home.note)

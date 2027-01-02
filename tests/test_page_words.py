@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import diagnoser
-from diagnoser import brief, config, gates, setup_page, versioning
+from diagnoser import brief, config, gates, setup_fixes, versioning
 from diagnoser.serve import banner_links, tasks
 from diagnoser.serve.page_words import HELPER, INSTEAD, page_words, unplaced
 
@@ -114,9 +114,9 @@ def test_a_refused_step_on_setup_names_no_command_and_still_offers_its_fix(fx):
         ("no record folders are set up", "/#layout"),
         ("private/identities.json is missing, so nothing can be scrubbed; restore it, then run `uv run diagnoser doctor`", "/setup#identities"),
     ):
-        plain, fixes = setup_page.explain_error(fx.ctx, fx.cfg, text)
+        plain, fixes = setup_fixes.explain_error(fx.ctx, fx.cfg, text)
         assert not COMMAND.search(plain) and fixes[0].href == href, plain
-    assert "uv run" not in setup_page.redact_message(fx.ctx, fx.cfg, "run `uv run diagnoser rebuild`")
+    assert "uv run" not in setup_fixes.redact_message(fx.ctx, fx.cfg, "run `uv run diagnoser rebuild`")
 
 
 def test_the_command_line_keeps_its_commands(fx):

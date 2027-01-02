@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import keystore, setup_checklist, setup_page
+from diagnoser import backup, inventory, keystore, setup_actions, setup_checklist, setup_page, setup_waiting
 from diagnoser.errors import UserError
 from diagnoser.serve.app import create_app
 from diagnoser.serve.page_base import ServeState
@@ -73,7 +73,7 @@ def test_a_backup_that_waits_for_another_task_keeps_the_folder(state, c):
 
 
 def test_a_folder_refused_to_the_script_leads_to_the_box_on_the_same_page(c, monkeypatch):
-    monkeypatch.setattr(setup_page.backup, "require_key", lambda cfg: None)
+    monkeypatch.setattr(backup, "require_key", lambda cfg: None)
     r = c.post("/setup/tasks/backup", data={"backup_dest": TYPED}, headers=JSON)
     assert r.status_code == 422 and [f["href"] for f in r.json()["fixes"]] == ["#backup"]
 
@@ -106,9 +106,9 @@ def test_a_records_folder_goes_by_its_name_and_place(fx, c):
     page = c.get("/setup").text
     for token, path in fx.cfg.raw_roots.items():
         label = unescape(re.search(rf'<label for="add-root-{token}">([^<]*)</label>', page).group(1))
-        assert label == setup_page.folder_label(fx.ctx, path) and label.startswith(path.name)
+        assert label == setup_waiting.folder_label(fx.ctx, path) and label.startswith(path.name)
     skip = page[page.index('id="excludes"'):].split("</section>")[0]
-    assert f"<legend>{escape(setup_page.folder_label(fx.ctx, pa1))}</legend>" in skip
+    assert f"<legend>{escape(setup_waiting.folder_label(fx.ctx, pa1))}</legend>" in skip
 
 
 def test_folder_label_names_the_folder_and_where_it_is(fx):
@@ -120,7 +120,7 @@ def test_folder_label_names_the_folder_and_where_it_is(fx):
         disk: str(disk),
         disk / "Scans": f"Scans, in {disk}",
     }
-    assert {p: setup_page.folder_label(fx.ctx, p) for p in said} == said
+    assert {p: setup_waiting.folder_label(fx.ctx, p) for p in said} == said
 
 
 def test_two_folders_that_read_the_same_are_numbered(fx):
@@ -128,21 +128,21 @@ def test_two_folders_that_read_the_same_are_numbered(fx):
     shared = fx.ctx.home / "My Drive" / ".shortcut-targets-by-id"
     cfg.raw_roots = {"r1": shared / "0abc" / "Papers", "r2": shared / "0def" / "Papers", "r3": fx.ctx.home / "Papers"}
     said = "Papers (shared with you in Google Drive), folder "
-    assert setup_page.folder_labels(fx.ctx, cfg) == {"r1": said + "1", "r2": said + "2", "r3": "Papers, in your own user folder"}
+    assert setup_waiting.folder_labels(fx.ctx, cfg) == {"r1": said + "1", "r2": said + "2", "r3": "Papers, in your own user folder"}
 
 
 def test_the_last_scan_names_the_records_folders(fx, c, monkeypatch):
     row = {"folder": "Letters", "total": 1, "pdf_image": 1, "other_image": 0, "text": 0, "tables": 0, "web_assets": 0}
-    monkeypatch.setattr(setup_page.inventory, "folder_summary", lambda *a: [row | {"root": "pa1"}, row | {"root": "r9"}])
+    monkeypatch.setattr(inventory, "folder_summary", lambda *a: [row | {"root": "pa1"}, row | {"root": "r9"}])
     page = c.get("/setup").text
     table = page[page.index("Folders seen in last scan"):].split("</table>")[0]
-    assert f"<td>{escape(setup_page.folder_label(fx.ctx, fx.cfg.raw_roots['pa1']))}</td>" in table
+    assert f"<td>{escape(setup_waiting.folder_label(fx.ctx, fx.cfg.raw_roots['pa1']))}</td>" in table
     assert "have</td>" in table and "r9" not in table and "<code>" not in table
 
 
 def test_a_backup_inside_a_records_folder_is_refused_without_its_code(fx):
     with pytest.raises(UserError, match="inside one of your records folders"):
-        setup_page.backup_folder(fx.ctx, fx.cfg, str(fx.cfg.raw_roots["pa1"]))
+        setup_actions.backup_folder(fx.ctx, fx.cfg, str(fx.cfg.raw_roots["pa1"]))
 
 
 def test_a_link_in_the_reason_stays_on_the_page_that_holds_the_form(c):

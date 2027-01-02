@@ -14,7 +14,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import brief, events, issues, medications, normalize, regimen, set_ranges, setup_page, trends
+from diagnoser import (
+    brief, events, issues, medications, normalize, regimen, set_ranges, setup_people, setup_reading, trends,
+)
 from diagnoser.dates import day_words, not_yet
 from diagnoser.errors import UserError
 from diagnoser.fixtures import write_demo_history
@@ -73,7 +75,7 @@ def test_a_medicine_cannot_start_or_stop_ahead_of_today_but_a_plan_may(fx, c, da
 
 def test_a_birth_date_ahead_of_today_is_refused(fx):
     with pytest.raises(UserError, match="hasn't come yet .*Check the birth date"):
-        setup_page.save_profile(fx.data_root, "pa", {"display_name": "Test", "birth_date": AHEAD}, fx.cfg)
+        setup_people.save_profile(fx.data_root, "pa", {"display_name": "Test", "birth_date": AHEAD}, fx.cfg)
 
 
 def test_medications_and_the_brief_say_dates_in_words_and_keep_figures_in_the_data(fx, c):
@@ -425,7 +427,7 @@ def test_a_run_cut_short_says_how_many_were_read_and_how_many_were_not():
     from diagnoser import extract, transcribe
 
     rep = extract.ExtractReport(staged=1, to_read=3, unanswered={transcribe.KEY_REJECTED: 1})
-    said = setup_page._not_all_read(rep, "")
+    said = setup_reading._not_all_read(rep, "")
     assert str(said).startswith("1 of 3 papers was read, and 2 were not. The AI reader key saved on this computer was refused")
     assert "What was read is ready for your review." in str(said) and (said.read, said.total) == (1, 3)
-    assert setup_page._not_all_read(extract.ExtractReport(staged=3, to_read=3), "") is None
+    assert setup_reading._not_all_read(extract.ExtractReport(staged=3, to_read=3), "") is None

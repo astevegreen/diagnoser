@@ -10,7 +10,9 @@ import types
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import cli, extract, gates, keystore, reading_testset, review, rowkey, setup_page, transcribe, trust
+from diagnoser import (
+    cli, extract, gates, keystore, reading_testset, rebuild, review, rowkey, setup_reading_test, transcribe, trust,
+)
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import GateRefused
 from diagnoser.rebuild import run_rebuild
@@ -292,7 +294,7 @@ def test_a_database_that_cant_be_updated_after_the_verdict_is_said(afx, monkeypa
     def refuse(*_a, **_k):
         raise OSError("C:/secret/place")
 
-    monkeypatch.setattr(setup_page.rebuild, "run_rebuild", refuse)
-    said = setup_page.run_reading_test_action(types.SimpleNamespace(ctx=afx.ctx), afx.ctx.load(), _reader(_perfect()))
+    monkeypatch.setattr(rebuild, "run_rebuild", refuse)
+    said = setup_reading_test.run_reading_test_action(types.SimpleNamespace(ctx=afx.ctx), afx.ctx.load(), _reader(_perfect()))
     assert "press Update database on Setup" in said and "secret" not in said  # the verdict itself is kept
     assert any(e["model"] == "fake" and e["passed"] for e in trust.load_qualifications(afx.data_root))

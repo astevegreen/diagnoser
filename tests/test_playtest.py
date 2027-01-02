@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from diagnoser import events, extract, inventory, issues, rebuild, regimen, review, setup_page
+from diagnoser import events, extract, inventory, issues, rebuild, regimen, review, setup_add_person
 from diagnoser.transcribe import FakeTranscriber
 from playtest import desk, doctors, needs, practice, regulars, run, signals, tester
 from playtest.people import PEOPLE, age, called, system_prompt, visit_prompt
@@ -270,7 +270,7 @@ def _read_all(world: World) -> dict[str, dict]:
 
 def _person(world: World) -> str:
     person = world.person
-    return setup_page.add_profile(world.data_root, world.context().require(), {
+    return setup_add_person.add_profile(world.data_root, world.context().require(), {
         "display_name": person.name, "birth_date": person.birth_date, "sex": person.sex, "raw_roots": ["r1"]})
 
 
@@ -477,7 +477,7 @@ def test_a_household_paper_is_followed_to_the_person_it_is_kept_under(tmp_path):
     world = build(tmp_path / "pc", "noreen", FIRST)
     cfg = world.context().require()
     for name, born, sex in (("Noreen", "1971-08-19", "female"), ("Dad (Walter)", "1942-03-09", "male")):
-        setup_page.add_profile(world.data_root, cfg, {"display_name": name, "birth_date": born, "sex": sex, "raw_roots": []})
+        setup_add_person.add_profile(world.data_root, cfg, {"display_name": name, "birth_date": born, "sex": sex, "raw_roots": []})
     assert {f["result"] for f in signals.filed(world, 0)} == {"not confirmed"}
 
     def keep(key, profile, **record):

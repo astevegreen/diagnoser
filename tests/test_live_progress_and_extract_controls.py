@@ -14,7 +14,7 @@ import pytest
 from conftest import pressed
 from fastapi.testclient import TestClient
 
-from diagnoser import backup, cli, extract, inventory, keystore, setup_page, sources
+from diagnoser import backup, cli, extract, inventory, keystore, setup_actions, sources
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve.app import create_app
 from diagnoser.serve.page_base import _enhance_integrity, CSP, SCRIPT_CSP, ServeState
@@ -300,12 +300,12 @@ def test_import_action_reports_five_steps_and_cancels_between_importers(fx):
             cancel.set()
 
     with pytest.raises(TaskCancelled, match="2 of 5"):
-        setup_page.run_import_action(state, fx.ctx.load(), on_progress=on_prog, cancel=cancel)
+        setup_actions.run_import_action(state, fx.ctx.load(), on_progress=on_prog, cancel=cancel)
     assert steps == [(0, 5), (1, 5), (2, 5)]
 
     # Full run completes 0..4
     steps_full: list[tuple[int, int]] = []
-    msg = setup_page.run_import_action(
+    msg = setup_actions.run_import_action(
         state,
         fx.ctx.load(),
         on_progress=lambda d, t: steps_full.append((d, t)),

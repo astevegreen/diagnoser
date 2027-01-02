@@ -117,9 +117,9 @@ def _inventory(state, cfg) -> Status:
 
 
 def _setup(state, cfg) -> Status:
-    from diagnoser import setup_page
+    from diagnoser import setup_checklist
 
-    steps = setup_page.build_checklist(state, cfg).steps
+    steps = setup_checklist.build_checklist(state, cfg).steps
     n = sum(1 for s in steps if not s.done and not s.optional)
     return _count(n, "set-up step left", "set-up steps left")
 

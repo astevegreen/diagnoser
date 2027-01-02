@@ -551,7 +551,7 @@ def test_an_ai_chat_kept_as_a_note_and_then_read_still_gives_agents_no_text(shel
     import dataclasses
     from types import SimpleNamespace
 
-    from diagnoser import extract, fixtures, inventory, note_reading, sending, setup_page, transcribe
+    from diagnoser import extract, fixtures, inventory, note_reading, sending, setup_waiting, transcribe
     from diagnoser.serve.results import read_note
     from ideas_docs import CHAT, CHAT_REPLY
 
@@ -567,7 +567,7 @@ def test_an_ai_chat_kept_as_a_note_and_then_read_still_gives_agents_no_text(shel
         review.verify(shelf.root, "pa", doc, {"doc_type": "other", "doc_date": "2025-03-14", "authored_by": "ai"}, "desktop")
         shelf.rebuild()
     entry = inventory.Inventory.load(shelf.root / "private" / "inventory.json").entries[doc]
-    shown = sending.outgoing(path, dataclasses.replace(entry, author="ai"), setup_page.personal_masker(shelf.root))
+    shown = sending.outgoing(path, dataclasses.replace(entry, author="ai"), setup_waiting.personal_masker(shelf.root))
     sending.decide(shelf.root, doc, inventory.SEND, shown.mark, "ai")
     reply = transcribe.FakeTranscriber({sha: {"doc_type": "other", "doc_date": "2025-03-14"} | CHAT_REPLY})
     read_note(SimpleNamespace(ctx=fx.ctx), fx.cfg, note_reading.require(shelf.root, "pa", doc), reply)

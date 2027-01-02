@@ -12,7 +12,7 @@ from test_add_new_papers import JSON_POST, POST, _client, _only, _scan
 from test_extract import RECORDINGS
 from test_read_results_from_note import Doc
 
-from diagnoser import cli, extract, inventory, keystore, setup_page, setup_reading, transcribe
+from diagnoser import cli, extract, inventory, keystore, setup_papers, setup_reading, transcribe
 from diagnoser.inventory import sha256_file
 
 SAID = "The AI reader answered, but its answer couldn't be used."
@@ -116,8 +116,8 @@ def test_one_paper_is_one_and_a_new_one_isnt_sent_with_it(papers):
 @pytest.mark.parametrize("choice", [{"file_type": "pdf"}, {"batch_limit": "3"}, {}])
 def test_no_run_that_left_such_papers_says_there_is_nothing_new(papers, choice):
     papers.read()
-    with pytest.raises(setup_page.NotAllRead) as stop:
-        setup_page.run_extract_action(papers.state, papers.cfg, papers.reader, file_type=choice.get("file_type", "all"),
+    with pytest.raises(setup_reading.NotAllRead) as stop:
+        setup_reading.run_extract_action(papers.state, papers.cfg, papers.reader, file_type=choice.get("file_type", "all"),
                                       batch_limit=int(choice["batch_limit"]) if "batch_limit" in choice else None)
     assert str(stop.value).startswith(f"No papers were read. {SAID}") and stop.value.fix.href == "/setup/run/extract?look=again"
     assert papers.sent == 2
@@ -276,8 +276,8 @@ def test_the_link_back_shows_the_list_first_and_is_no_jump_within_the_old_page(p
     new = papers.cfg.raw_roots["pa1"] / "three.pdf"
     new.write_bytes(papers.paths["one"].read_bytes() + b"\n%new\n")
     _scan(papers.cfg)
-    assert "#" not in setup_page._SEND_AGAIN.href  # a browser that is on New papers would only scroll
-    page = papers.client.get(setup_page._SEND_AGAIN.href).text
+    assert "#" not in setup_reading._SEND_AGAIN.href  # a browser that is on New papers would only scroll
+    page = papers.client.get(setup_reading._SEND_AGAIN.href).text
     assert page.index('id="send-again"') < page.index("Yes, read these papers") and page.count('id="send-again"') == 1
 
 
@@ -319,11 +319,11 @@ def test_the_words_for_papers_read_elsewhere():
         rep = extract.ExtractReport(staged=staged, to_read=staged + len(unread))
         for why in unread:
             rep.skip("d" * 16, why)
-        return rep, setup_page._not_all_read(rep, "")
+        return rep, setup_reading._not_all_read(rep, "")
 
     both = (extract.ALREADY_VERIFIED, extract.ALREADY_STAGED)
     assert run(1, *both)[1] is None and run(0, *both)[1] is None  # nothing was left unread
-    assert setup_page._read_elsewhere(run(0, *both)[0]) == " 2 were already read in the meantime."
+    assert setup_reading._read_elsewhere(run(0, *both)[0]) == " 2 were already read in the meantime."
     stop = run(1, *both, "Gemini's reply wasn't JSON")[1]
     assert str(stop) == ("1 of 2 papers was read, and 1 was not. Something went wrong while reading it. Try again. If it says the same, ask the person who "
                          "set this up. 2 were already read in the meantime. What was read is ready for your review. The rest stay on the list, "
@@ -418,8 +418,8 @@ def test_a_paper_that_may_be_somebody_elses_is_named_before_it_goes_again(papers
     papers.read()
     old = papers.form()
     first = next(iter(papers.good))[:16]
-    for module in (setup_page, setup_reading):  # the page names the doubt, and the send checks it again
-        monkeypatch.setattr(module, "whose_doubts", lambda cfg, files, **k: setup_page.Doubts({f.doc_id: ["The name on it differs."] for f in files if f.doc_id == first}))
+    for module in (setup_papers, setup_reading):  # the page names the doubt, and the send checks it again
+        monkeypatch.setattr(module, "whose_doubts", lambda cfg, files, **k: setup_papers.Doubts({f.doc_id: ["The name on it differs."] for f in files if f.doc_id == first}))
     before = papers.sent
     r = papers.client.post("/setup/run/extract", data=old, headers=POST)  # a page that didn't say so yet
     assert papers.sent == before and "1 paper(s) may be somebody else's" in papers.words(r)

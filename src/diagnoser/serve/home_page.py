@@ -37,11 +37,11 @@ def page_model(state: ServeState) -> dict:
             model["layout"] = check_layout(cfg.data_root)
             model["profiles"] = _profiles(cfg.data_root)
             model["inv"] = inventory_model(cfg, listings=False)
-            from diagnoser import review, setup_page
+            from diagnoser import review, setup_checklist
 
             try:
                 model["review_waiting"] = len(review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)))
-                model["setup"] = setup_page.build_checklist(state, cfg)
+                model["setup"] = setup_checklist.build_checklist(state, cfg)
             except (UserError, OSError):
                 pass  # Home's first block (loose_ends.py) names what couldn't be checked
     return model
@@ -111,7 +111,7 @@ def router(state: ServeState) -> APIRouter:
     @r.post("/home/scan-papers")
     def home_scan_papers(back: str = Form("")):
         """Add new papers, on Home and Review: look in the papers folders, then on to the page that shows what was found."""
-        from diagnoser import inventory, setup_page
+        from diagnoser import inventory, setup_actions, setup_fixes, setup_papers, setup_waiting
 
         here = "/review" if back == "review" else "/"
 
@@ -122,11 +122,11 @@ def router(state: ServeState) -> APIRouter:
             state.set_home_notice("warn", "Another setup task is already running. Wait a moment and try again.")
             return RedirectResponse(here, status_code=303)
         try:
-            setup_page.run_inventory_action(state, cfg)
-            preview = setup_page.preview_extract(cfg)
+            setup_actions.run_inventory_action(state, cfg)
+            preview = setup_papers.preview_extract(cfg)
             inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
             owners = inventory.root_owners(cfg.data_root)
-            waiting_author = setup_page.waiting_for_owner(cfg.data_root, inv)
+            waiting_author = setup_waiting.waiting_for_owner(cfg.data_root, inv)
             if preview.total_ready > 0 or preview.unmapped_csv > 0 or waiting_author > 0 or preview.refused:
                 return RedirectResponse("/setup/run/extract", status_code=303)
             if inventory.unowned_folders(inv, owners):
@@ -135,16 +135,16 @@ def router(state: ServeState) -> APIRouter:
                 return RedirectResponse("/inventory#assign", status_code=303)
             if inventory.undecided_pictures(inv):  # a photo of a paper is read only once the owner says it is one
                 return RedirectResponse("/inventory#pictures", status_code=303)
-            state.set_home_notice(*setup_page.nothing_new(state.ctx, cfg, preview))
+            state.set_home_notice(*setup_waiting.nothing_new(state.ctx, cfg, preview))
             return RedirectResponse(here, status_code=303)
         except GateRefused as exc:
-            plain, _ = setup_page.explain_error(
+            plain, _ = setup_fixes.explain_error(
                 state.ctx, cfg, str(exc), action="inventory", status_code=403, is_fixtures=(state.mode == "fixtures"),
             )
             state.set_home_notice("fail", plain)
             return RedirectResponse(here, status_code=303)
         except UserError as exc:
-            plain, _ = setup_page.explain_error(
+            plain, _ = setup_fixes.explain_error(
                 state.ctx, cfg, str(exc), action="inventory", status_code=422, is_fixtures=(state.mode == "fixtures"),
             )
             state.set_home_notice("warn", plain)

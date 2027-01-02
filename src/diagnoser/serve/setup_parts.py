@@ -7,7 +7,7 @@ from dataclasses import replace
 
 from fastapi import Request
 
-from diagnoser import inventory, setup_page
+from diagnoser import inventory, setup_fixes
 from diagnoser.layout import DOC_ID
 from diagnoser.serve import refill
 
@@ -38,7 +38,7 @@ def _logs_hint(state) -> str:
     return f"the demo log folder ({state.ctx.logs_dir})" if state.mode == "fixtures" else ("." + "local/logs")
 
 
-def _beside_the_form(fixes: list[setup_page.FixAction], anchor: str, to: str = f"#{refill.HERE}") -> list[setup_page.FixAction]:
+def _beside_the_form(fixes: list[setup_fixes.FixAction], anchor: str, to: str = f"#{refill.HERE}") -> list[setup_fixes.FixAction]:
     """The buttons beside a refusal that leaves its form filled in: the one to the form's section goes to the form on this
     page, and none opens Setup afresh, which would empty it."""
     return [replace(f, href=to) if f.href == f"/setup{anchor}" else f for f in fixes if f.href != "/setup"]

@@ -12,7 +12,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from diagnoser import cli, date_settle, events, extract, inventory, keystore, reading_testset, review, rowkey, sending, setup_page, textdoc, transcribe, trust
+from diagnoser import (
+    cli, date_settle, events, extract, inventory, keystore, reading_testset, review, rowkey, sending, setup_papers,
+    setup_people, setup_reading, setup_reading_test, textdoc, transcribe, trust,
+)
 from diagnoser.config import ConfigError, MachineConfig, same_model
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
@@ -416,9 +419,9 @@ def test_the_estimate_counts_the_second_call(lab):
     assert (plan.pages, plan.second_pages, plan.estimate) == (2, 1, extract.estimate(2))
     assert "Up to 1 of those pages may go to the second model (gemini-test-second)" in "\n".join(extract.dry_run_lines(plan))
     whole = extract.dry_run(lab.cfg, FIRST)
-    _, preview = setup_page.select_extract_candidates(lab.cfg)
+    _, preview = setup_papers.select_extract_candidates(lab.cfg)
     assert (preview.pages, preview.second_pages) == (whole.pages, whole.second_pages) and whole.pages > whole.second_pages >= 1
-    ids, batch = setup_page.select_extract_candidates(lab.cfg, file_type="pdf", batch_limit=2)
+    ids, batch = setup_papers.select_extract_candidates(lab.cfg, file_type="pdf", batch_limit=2)
     part = extract.dry_run(lab.cfg, FIRST, ids)
     assert (batch.pages, batch.second_pages) == (part.pages, part.second_pages)
     small = replace(lab.cfg, extract_page_ceiling=1)  # one page fits, but not twice: the run asks first
@@ -429,12 +432,12 @@ def test_the_extract_page_and_its_run_use_the_second_model(lab, monkeypatch, fak
     monkeypatch.setattr(keystore, "has_gemini_key", lambda: True)
     state, client = _client(lab)
     page = html.unescape(client.get("/setup/run/extract").text)
-    _, preview = setup_page.select_extract_candidates(lab.cfg)
+    _, preview = setup_papers.select_extract_candidates(lab.cfg)
     assert f"Up to {preview.second_pages} of those pages may go to your second model" in page and preview.estimate in page
     second = _model(lab, model=SECOND)
     monkeypatch.setattr(cli, "make_second_transcriber", lambda cfg: second)
-    with pytest.raises(setup_page.NotAllRead, match="1 of 8 papers was read, and 7 were not") as stop:  # the fake has a reply for one PDF
-        setup_page.run_extract_action(state, lab.cfg, _model(lab), file_type="pdf")
+    with pytest.raises(setup_reading.NotAllRead, match="1 of 8 papers was read, and 7 were not") as stop:  # the fake has a reply for one PDF
+        setup_reading.run_extract_action(state, lab.cfg, _model(lab), file_type="pdf")
     said = str(stop.value)
     assert "also read by the second model" in said and len(second.calls) == 1 and _loaded(lab) == [FERRITIN, GLUCOSE]
 
@@ -454,9 +457,9 @@ def test_demo_mode_never_makes_the_second_model(lab, monkeypatch):
     state, _ = _client(lab)
     state.mode = "fixtures"
     with pytest.raises(UserError, match="Demo mode"):
-        setup_page.run_extract_action(state, lab.cfg, file_type="pdf")
-    with pytest.raises(setup_page.NotAllRead, match="1 of 8 papers was read"):  # it ran: the fake has a reply for one PDF
-        setup_page.run_extract_action(state, lab.cfg, _model(lab), file_type="pdf")
+        setup_reading.run_extract_action(state, lab.cfg, file_type="pdf")
+    with pytest.raises(setup_reading.NotAllRead, match="1 of 8 papers was read"):  # it ran: the fake has a reply for one PDF
+        setup_reading.run_extract_action(state, lab.cfg, _model(lab), file_type="pdf")
 
 
 # ---- the pair's reading test --------------------------------------------------------------
@@ -537,7 +540,7 @@ def test_another_name_for_the_first_model_is_never_a_second_opinion(name, lab):
     cfg = replace(lab.cfg, second_model=name)  # as if typed into machine.toml by hand
     assert transcribe.second_model(cfg) == "" and cli.make_second_transcriber(cfg) is None
     with pytest.raises(UserError, match="already reads with"):
-        setup_page.parse_second_model(name)
+        setup_reading_test.parse_second_model(name)
     _qualify(lab.data_root, name)  # even with a pass on file
     assert extract.pair_ready(cfg, FIRST) == "" and not trust.is_qualified(
         trust.load_qualifications(lab.data_root), reader=READER, model=FIRST, prompt_version=PROMPT_VERSION,
@@ -546,7 +549,7 @@ def test_another_name_for_the_first_model_is_never_a_second_opinion(name, lab):
 
 @pytest.mark.parametrize("name", [SECOND, "gemini-4-hydrogen-lite", "gemini-4-hydrogen-8b", "gemini-3-hydrogen", "gemini-4.5-hydrogen", "gemini-4-helium-preview"])
 def test_a_different_model_still_is(name):
-    assert not same_model(name, FIRST) and setup_page.parse_second_model(name) == name
+    assert not same_model(name, FIRST) and setup_reading_test.parse_second_model(name) == name
 
 
 def test_no_name_is_no_model():
@@ -656,15 +659,15 @@ def test_a_page_left_open_sends_no_more_than_it_showed(opened, path):
 def test_new_files_since_the_page_was_opened_ask_again(opened):
     state, _ = _client(opened)
     plan = extract.dry_run(opened.cfg, FIRST)
-    fewer = setup_page.ShownPages(plan.pages - 1, SECOND)
-    with pytest.raises(setup_page.PagesChanged, match=f"up to {plan.pages} pages") as exc:  # the run checks too, not only the route
-        setup_page.run_extract_action(state, opened.cfg, opened.first, shown=fewer)
+    fewer = setup_reading.ShownPages(plan.pages - 1, SECOND)
+    with pytest.raises(setup_reading.PagesChanged, match=f"up to {plan.pages} pages") as exc:  # the run checks too, not only the route
+        setup_reading.run_extract_action(state, opened.cfg, opened.first, shown=fewer)
     assert opened.first.calls == [] and exc.value.href.startswith("/setup/run/extract?file_type=all")
 
 
 def test_a_page_that_still_holds_starts_any_batch_it_covers(opened):
     shown = opened.open()
-    files = setup_page.preview_extract(opened.cfg).shown_files
+    files = setup_papers.preview_extract(opened.cfg).shown_files
     assert shown == {"shown_pages": str(extract.dry_run(opened.cfg, FIRST).pages), "shown_files": files, "shown_second_model": SECOND}
     r = opened.client.post("/setup/run/extract", data={"file_type": "pdf"} | shown, headers=POST)
     assert "1 of 8 papers was read" in r.text and "Nothing was sent" not in r.text  # it started: the fake has a reply for one PDF
@@ -672,8 +675,8 @@ def test_a_page_that_still_holds_starts_any_batch_it_covers(opened):
 
 
 def test_a_garbled_count_counts_as_none_shown():
-    assert setup_page.parse_shown(None, None) == setup_page.ShownPages(0, "")  # and with no files, nothing starts
-    assert setup_page.parse_shown("x", None) == setup_page.ShownPages(0, "")
+    assert setup_reading.parse_shown(None, None) == setup_reading.ShownPages(0, "")  # and with no files, nothing starts
+    assert setup_reading.parse_shown("x", None) == setup_reading.ShownPages(0, "")
 
 
 def test_a_document_that_becomes_a_clinics_during_the_run_isnt_sent(lab):
@@ -871,7 +874,7 @@ MONTH, DAY = "month_first", "day_first"
 def _order(fx, order) -> list[str]:
     """Save the person's date setting; the documents that were read automatically because of it."""
     read: list[str] = []
-    setup_page.save_profile(fx.data_root, "pa", {"display_name": "Person", "date_order": order}, fx.cfg, read)
+    setup_people.save_profile(fx.data_root, "pa", {"display_name": "Person", "date_order": order}, fx.cfg, read)
     return read
 
 

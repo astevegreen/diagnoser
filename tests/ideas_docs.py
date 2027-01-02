@@ -4,7 +4,7 @@ by the tests of ideas and symptoms (ideas.py). One further document is a FHIR bu
 import dataclasses
 import json
 
-from diagnoser import extract, fixtures, inventory, rebuild, review, sending, setup_page, transcribe
+from diagnoser import extract, fixtures, inventory, rebuild, review, sending, setup_waiting, transcribe
 from diagnoser.fixtures import fhir_bundle
 from diagnoser.inventory import sha256_file
 from diagnoser.pdflib import pymupdf
@@ -121,7 +121,7 @@ class Shelf:
         sending.set_authors(self.root, {doc_id: author})
         if author != "provider":
             entry = inventory.Inventory.load(self.root / "private" / "inventory.json").entries[doc_id]
-            shown = sending.outgoing(path, dataclasses.replace(entry, author=author), setup_page.personal_masker(self.root))
+            shown = sending.outgoing(path, dataclasses.replace(entry, author=author), setup_waiting.personal_masker(self.root))
             assert sending.decide(self.root, doc_id, inventory.SEND, shown.mark, author)
         fake = transcribe.FakeTranscriber({sha: {"doc_type": "other", "doc_date": DAY} | (paged(reply) if pdf else reply)})
         rep = extract.run_extract(self.fx.cfg, fake, [doc_id], engine=fixtures._NoWordsEngine())

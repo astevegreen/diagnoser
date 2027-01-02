@@ -7,7 +7,7 @@ from datetime import date, timedelta
 import pyrage
 import pytest
 
-from diagnoser import backup, doctor, keystore, setup_page
+from diagnoser import backup, doctor, keystore, setup_actions, setup_page
 from diagnoser.backup import SHARED_FILE, STATUS_FILE, run_backup
 from diagnoser.config import Context
 from diagnoser.layout import check_layout
@@ -333,15 +333,15 @@ def test_the_setup_page_on_machine_b_accepts_the_shared_key(fx, machine_a, usb, 
     badge = lambda: setup_page.page_model(state_b)["section_badges"]["backup"]["label"]  # noqa: E731
     assert "key not set" in badge()
     with pytest.raises(backup.UserError, match="No backup key yet"):
-        setup_page.validate_backup_dest(ctx_b, cfg_b, str(usb))
+        setup_actions.validate_backup_dest(ctx_b, cfg_b, str(usb))
 
     run_backup(ctx_a, cfg_a, usb)
 
     assert badge() == "Confirm a key"
     with pytest.raises(backup.UserError, match="haven't confirmed"):
-        setup_page.validate_backup_dest(ctx_b, cfg_b, str(usb))
+        setup_actions.validate_backup_dest(ctx_b, cfg_b, str(usb))
     backup.confirm_shared_key(ctx_b, backup.fingerprint(backup.unconfirmed_recipients(cfg_b)[0]))
-    assert setup_page.validate_backup_dest(ctx_b, ctx_b.load(), str(usb)) == usb  # the page's backup path accepts it
+    assert setup_actions.validate_backup_dest(ctx_b, ctx_b.load(), str(usb)) == usb  # the page's backup path accepts it
     assert "Last backed up" in badge()
 
 

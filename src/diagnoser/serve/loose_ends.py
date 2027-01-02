@@ -16,7 +16,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from diagnoser import events, followups, inventory, issues, medications, paper_diagnoses, setup_page, trends
+from diagnoser import (
+    events, followups, inventory, issues, medications, paper_diagnoses, setup_checklist, setup_waiting, trends,
+)
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE, iter_files
 from diagnoser.serve import dashboard, upkeep
@@ -92,7 +94,7 @@ def _database(state, root: Path, profile: str) -> str:
         listed = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles", {})
     finally:
         conn.close()
-    current = setup_page._cache_current(state.ctx.cache_db, root)
+    current = setup_checklist._cache_current(state.ctx.cache_db, root)
     if current == "unchecked":
         return "the database couldn't be checked"
     if current == "behind" or {r for r in held if r[0] in listed} != {r for r in _verified(root) if r[0] in listed}:
@@ -137,7 +139,7 @@ def build(state, cfg, profile: str, statuses: dict[str, upkeep.Status], blocked:
     else:
         _health(state, block, root, profile, events_ok)
 
-    papers = _attempt(state, block, "New papers", lambda: setup_page.new_papers(
+    papers = _attempt(state, block, "New papers", lambda: setup_waiting.new_papers(
             cfg, inventory.Inventory.load_or_empty(root / "private" / "inventory.json"), inventory.root_owners(root)))
     if papers and papers.unread:
         block.upkeep.append({"text": linked(papers.words), "href": "/setup/run/extract"})

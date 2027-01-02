@@ -9,7 +9,9 @@ import pytest
 from conftest import pressed
 from fastapi.testclient import TestClient
 
-from diagnoser import cli, extract, fixtures, inventory, keystore, setup_checklist, setup_page, sources
+from diagnoser import (
+    cli, extract, fixtures, inventory, keystore, setup_actions, setup_checklist, setup_papers, sources,
+)
 from diagnoser.errors import UserError
 from diagnoser.serve.app import create_app
 from diagnoser.serve.page_base import ServeState
@@ -149,8 +151,8 @@ def test_extract_two_step_preview_and_confirm(fx, fake_keyring, monkeypatch):
 
     # Step 1: GET /setup/run/extract shows preview counts without running extract
     _, client = _make_client(fx)
-    for module in (setup_page, setup_checklist):  # without one no read button is offered (test_key_first.py)
-        monkeypatch.setattr(module, "_has_gemini_key", lambda _state: (True, None))
+    # without one no read button is offered (test_key_first.py)
+    monkeypatch.setattr(setup_checklist, "_has_gemini_key", lambda _state: (True, None))
     preview_resp = client.get("/setup/run/extract")
     assert preview_resp.status_code == 200
     assert "ready to read" in preview_resp.text
@@ -158,7 +160,7 @@ def test_extract_two_step_preview_and_confirm(fx, fake_keyring, monkeypatch):
     assert "Yes, read these papers" in preview_resp.text
     assert "without a column mapping yet" in preview_resp.text
 
-    preview = setup_page.preview_extract(cfg)
+    preview = setup_papers.preview_extract(cfg)
     assert preview.ready_pdf >= 1
     assert preview.ready_text >= 1
     assert preview.ready_csv == 1
@@ -230,7 +232,7 @@ def test_errors_are_redacted_and_never_expose_paths_names_or_keys(fx, fake_keyri
     def raise_user_error(*args, **kwargs):
         raise UserError(f"Failed reading {secret_path} for {fixtures.OWNER} with key {FAKE_SECRET_KEY}")
 
-    monkeypatch.setattr(setup_page, "run_inventory_action", raise_user_error)
+    monkeypatch.setattr(setup_actions, "run_inventory_action", raise_user_error)
     r_user = client.post("/setup/run/inventory", headers=POST)
     assert r_user.status_code == 422
     alert = _alert_text(r_user.text)
@@ -244,7 +246,7 @@ def test_errors_are_redacted_and_never_expose_paths_names_or_keys(fx, fake_keyri
     def raise_boom(*args, **kwargs):
         raise RuntimeError(f"Crash at {secret_path} for {fixtures.OWNER} key={FAKE_SECRET_KEY}")
 
-    monkeypatch.setattr(setup_page, "run_rebuild_action", raise_boom)
+    monkeypatch.setattr(setup_actions, "run_rebuild_action", raise_boom)
     r_err = client.post("/setup/run/rebuild", headers=POST)
     assert r_err.status_code == 500
     alert_err = _alert_text(r_err.text)

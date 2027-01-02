@@ -229,7 +229,7 @@ def make_second_transcriber(cfg):
 
 
 def cmd_extract(ctx: Context, args, out: _Out) -> int:
-    from diagnoser import extract, review, setup_page
+    from diagnoser import extract, review, setup_papers
 
     if args.probe:  # one synthetic page: no data root, no documents
         if args.dry_run or args.all or args.doc_ids or args.text_as_note or args.yes:
@@ -246,12 +246,12 @@ def cmd_extract(ctx: Context, args, out: _Out) -> int:
         from diagnoser.transcribe import DEFAULT_MODEL
 
         plan = extract.dry_run(cfg, DEFAULT_MODEL, named, text_as_note=as_note)
-        for line in extract.dry_run_lines(plan) + extract.doubted_lines(setup_page.doubted_ids(cfg, plan.send_ids)):
+        for line in extract.dry_run_lines(plan) + extract.doubted_lines(setup_papers.doubted_ids(cfg, plan.send_ids)):
             out(line)
         return EXIT_OK
     transcriber = make_transcriber()
     plan = extract.dry_run(cfg, getattr(transcriber, "model", None), named, text_as_note=as_note)
-    whose = setup_page.doubted_ids(cfg, plan.send_ids)
+    whose = setup_papers.doubted_ids(cfg, plan.send_ids)
     if plan.over and not args.yes:
         for line in extract.dry_run_lines(plan) + extract.doubted_lines(whose):
             out(line)

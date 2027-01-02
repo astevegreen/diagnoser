@@ -2,7 +2,7 @@
 
 One message often serves both the command line and the page ("run `uv run diagnoser rebuild`"). The text stays as the command
 line prints it, and `page_words` turns it into the page's own words where a page shows it: in the `linked` filter, in
-`setup_page.redact_message` and in a background task's result. A command with no button of its own becomes "ask the person who
+`setup_fixes.redact_message` and in a background task's result. A command with no button of its own becomes "ask the person who
 set this up".
 """
 

@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import date_settle, events, extract, reading_testset, review, sending, setup_page, trust
+from diagnoser import date_settle, events, extract, reading_testset, review, sending, setup_people, trust
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.date_order import DAY_FIRST, MONTH_FIRST
 from diagnoser.serve.app import create_app
@@ -50,7 +50,7 @@ def _rewrite(reports, doc, **new):  # noqa: F811
 
 def _save(reports, order=DAY_FIRST) -> list[str]:  # noqa: F811
     read: list[str] = []
-    setup_page.save_profile(reports.root, "pa", SAVED | {"date_order": order}, reports.fx.cfg, read)
+    setup_people.save_profile(reports.root, "pa", SAVED | {"date_order": order}, reports.fx.cfg, read)
     return read
 
 
@@ -224,7 +224,7 @@ def test_a_report_checked_before_the_privacy_list_changed_is_checked_again_from_
 def test_a_birth_date_saved_with_the_setting_is_looked_for_on_the_page_again(held):
     """The page may print that birth date, which would prove its order: a new look at the page tells."""
     read: list[str] = []
-    setup_page.save_profile(held.root, "pa", SAVED | {"date_order": MONTH_FIRST, "birth_date": "1980-07-04"}, held.fx.cfg, read)
+    setup_people.save_profile(held.root, "pa", SAVED | {"date_order": MONTH_FIRST, "birth_date": "1980-07-04"}, held.fx.cfg, read)
     assert read == [held.doc] and _day(held.verified(held.doc)) == MAY
 
 

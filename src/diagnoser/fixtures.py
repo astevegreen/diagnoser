@@ -1182,7 +1182,7 @@ def _read_own_note(fx: Fixture, name: str, text: str, rows: dict) -> str:
     """A text by the person themself, previewed, approved and read by the stand-in model."""
     import dataclasses
 
-    from diagnoser import extract, inventory, sending, setup_page
+    from diagnoser import extract, inventory, sending, setup_waiting
     from diagnoser.transcribe import FakeTranscriber
 
     path = fx.cfg.raw_roots["pa1"] / name
@@ -1190,7 +1190,7 @@ def _read_own_note(fx: Fixture, name: str, text: str, rows: dict) -> str:
     inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
     sha = inventory.sha256_file(path)
     entry = inventory.Inventory.load(fx.data_root / "private" / "inventory.json").entries[sha[:16]]
-    shown = sending.outgoing(path, dataclasses.replace(entry, author="self"), setup_page.personal_masker(fx.data_root))
+    shown = sending.outgoing(path, dataclasses.replace(entry, author="self"), setup_waiting.personal_masker(fx.data_root))
     sending.decide(fx.data_root, sha[:16], inventory.SEND, shown.mark, "self")
     extract.run_extract(fx.cfg, FakeTranscriber({sha: rows}), [sha[:16]], engine=_NoWordsEngine())
     return sha[:16]

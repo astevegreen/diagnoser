@@ -105,14 +105,14 @@ def test_worker_crash_fails_the_task_without_leaking_the_exception_and_logs_it(f
 
 def test_worker_crash_on_import_task_also_fails_cleanly(fx, monkeypatch):
     # Guards: the same handlers for a second action, so the branch isn't specific to the inventory call.
-    from diagnoser import setup_page
+    from diagnoser import setup_actions
 
     state, client = _client(fx.ctx)
 
     def boom(*a, **kw):
         raise RuntimeError("synthetic importer crash")
 
-    monkeypatch.setattr(setup_page, "run_import_action", boom)
+    monkeypatch.setattr(setup_actions, "run_import_action", boom)
     r = client.post("/setup/tasks/import", headers=JSON_POST)
     assert r.status_code == 202
     body = _wait(client, r.json()["task_id"])

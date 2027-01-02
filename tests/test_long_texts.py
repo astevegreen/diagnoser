@@ -9,7 +9,9 @@ import re
 import pytest
 from test_sending import POST, Home
 
-from diagnoser import brief, extract, inventory, long_texts, review, sending, setup_page, textdoc, transcribe
+from diagnoser import (
+    brief, extract, inventory, long_texts, review, sending, setup_actions, setup_waiting, textdoc, transcribe,
+)
 from diagnoser.fixtures import OWNER
 from diagnoser.text_parts import Known, digest, head_of, split
 
@@ -424,18 +426,18 @@ def test_the_scan_says_that_a_long_text_was_split(home):
     state = type("S", (), {"ctx": home.fx.ctx})()
     def files(text):
         return int(re.match(r"Scanned (\d+) file", text).group(1))
-    before = setup_page.run_inventory_action(state, home.fx.cfg)
+    before = setup_actions.run_inventory_action(state, home.fx.cfg)
     assert "split" not in before
     save(home, chat(35), scan=False)
-    text = setup_page.run_inventory_action(state, home.fx.cfg)
+    text = setup_actions.run_inventory_action(state, home.fx.cfg)
     assert files(text) == files(before) + 1 and "(1 new, 0 missing)" in text
     assert "1 text(s) too long to read in one go were split into 4 part(s): 4 new." in text
     save(home, chat(60), scan=False)
-    text = setup_page.run_inventory_action(state, home.fx.cfg)
+    text = setup_actions.run_inventory_action(state, home.fx.cfg)
     split_into, new, kept = map(int, re.search(r"split into (\d+) part\(s\): (\d+) new and (\d+) already known", text).groups())
     assert split_into == new + kept and new and kept >= 3 and files(text) == files(before) + 1
     save(home, ["\ufeff" + chat(60)[0], *chat(60)[1:]], name="same.md", scan=False)  # another file with the very same parts
-    text = setup_page.run_inventory_action(state, home.fx.cfg)
+    text = setup_actions.run_inventory_action(state, home.fx.cfg)
     assert "(1 new, 0 missing)" in text and "0 new and" in text and files(text) == files(before) + 2
     assert re.search(rf"(Scanned|Found) {files(text)} file\(s\)(?! \()", home.client().get("/setup").text)
 
@@ -462,7 +464,7 @@ def allowed(home, n=35):
 
 
 def states(home):
-    return {r["doc_id"]: r["state"] for r in setup_page.authors_model(home.fx.cfg)["personal"]}
+    return {r["doc_id"]: r["state"] for r in setup_waiting.authors_model(home.fx.cfg)["personal"]}
 
 
 def test_the_extract_page_masks_each_part_once(home, masked):
@@ -486,7 +488,7 @@ def test_a_changed_list_file_part_or_author_is_noticed_at_once(home, masked):
     path.write_text(path.read_text(encoding="utf-8").replace("Zanthorpe", "Zanthorpia"), encoding="utf-8")
     assert set(states(home).values()) == {"send"}
 
-    entry, file, masker = home.entry(ids[1]), home.file(ids[1]), setup_page.personal_masker(home.root)
+    entry, file, masker = home.entry(ids[1]), home.file(ids[1]), setup_waiting.personal_masker(home.root)
     def blocked(e):
         return sending.blocked(e, file, masker)
     assert blocked(entry) is None
@@ -507,7 +509,7 @@ def test_a_changed_list_file_part_or_author_is_noticed_at_once(home, masked):
 
 def test_a_file_saved_while_it_is_masked_leaves_no_mark(home, masked, monkeypatch):
     ids = allowed(home)
-    entry, file, masker = home.entry(ids[0]), home.file(ids[0]), setup_page.personal_masker(home.root)
+    entry, file, masker = home.entry(ids[0]), home.file(ids[0]), setup_waiting.personal_masker(home.root)
     sending._marks.clear()
     real = textdoc.masked_entry
 
@@ -523,7 +525,7 @@ def test_a_file_saved_while_it_is_masked_leaves_no_mark(home, masked, monkeypatc
 
 def test_a_file_saved_while_it_is_read_is_refused_and_its_lines_arent_kept(home, monkeypatch):
     ids = allowed(home)
-    entry, file, masker = home.entry(ids[0]), home.file(ids[0]), setup_page.personal_masker(home.root)
+    entry, file, masker = home.entry(ids[0]), home.file(ids[0]), setup_waiting.personal_masker(home.root)
     real = textdoc.read_document
 
     def slow(path, *args, **kw):
@@ -539,7 +541,7 @@ def test_a_file_saved_while_it_is_read_is_refused_and_its_lines_arent_kept(home,
 
 def test_what_is_sent_never_goes_by_a_kept_mark(home, masked):
     ids = allowed(home)
-    entry, file, masker = home.entry(ids[0]), home.file(ids[0]), setup_page.personal_masker(home.root)
+    entry, file, masker = home.entry(ids[0]), home.file(ids[0]), setup_waiting.personal_masker(home.root)
     for key in list(sending._marks):
         sending._marks[key] = entry.approved = "f" * 64  # a kept mark that says yes to anything
     assert sending.blocked(entry, file, masker) is None
@@ -595,9 +597,9 @@ def test_a_note_or_leaving_out_goes_for_every_part_that_waits(home, monkeypatch,
 
 
 def test_a_file_in_parts_waits_as_one_file(home):
-    before = setup_page.waiting_for_owner(home.root, inventory.Inventory.load(home.root / "private" / "inventory.json"))
+    before = setup_waiting.waiting_for_owner(home.root, inventory.Inventory.load(home.root / "private" / "inventory.json"))
     rep = save(home, chat(35))
-    assert setup_page.waiting_for_owner(home.root, rep.inventory) == before + 1
+    assert setup_waiting.waiting_for_owner(home.root, rep.inventory) == before + 1
 
 
 def test_a_shared_folders_long_text_is_asked_about_and_given_once(home):
