@@ -835,11 +835,13 @@ def test_home_scan_papers_redirects_and_preserves_setup_notice(fx, bitlocker, mo
 
 @pytest.mark.parametrize("after_the_scan", ["preview_extract", "waiting_for_owner"])
 def test_a_fault_after_the_scan_is_a_notice_on_home_not_a_500(fx, monkeypatch, after_the_scan):
-    from diagnoser import setup_page
+    from diagnoser import setup_checklist, setup_page
 
     state, c = _client(fx)
     monkeypatch.setattr(setup_page, "run_inventory_action", lambda state, cfg: "counted")
     monkeypatch.setattr(setup_page, after_the_scan, _cant_read)
+    if after_the_scan == "waiting_for_owner":  # Home's checklist asks it too
+        monkeypatch.setattr(setup_checklist, after_the_scan, _cant_read)
     r = c.post("/home/scan-papers", headers=POST)
     assert (r.status_code, r.headers["location"]) == (303, "/")
     assert "Couldn&#39;t check your folders for new papers" in c.get("/").text
