@@ -56,9 +56,6 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "share-check": ("M6", "check the copy you would share for personal strings (your own terminal only); details are on the page"),
 }
 
-# The commands behind the encryption check, and the ones the agent-settings gate covers too (PLAN §4.5).
-READ_COMMANDS = ("query", "doc", "context", "label", "brief", "map", "source", "regimen", "literature", "record-differential", "clarify")
-
 
 class _Out:
     def __init__(self, labels: dict[str, str]):

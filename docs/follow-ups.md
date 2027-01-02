@@ -519,11 +519,11 @@ The owner chose one shared base with the bowel and headache diaries first (optio
 
 ## From the playtest of 30 Dec 2026 (`docs/playtest-findings-1230`)
 
-Twenty AI testers played invented people on a practice PC, on main at a12fee3, with a stand-in for the service that reads papers. Decided 30 Dec 2026, the owner: fix these eight; the numbers are the report's. Each was checked in the code of main at 4e2b18a. The words in quotes are proposals.
+Twenty AI testers played invented people on a practice PC, on main at a12fee3, with a stand-in for the service that reads papers. Decided 30 Dec 2026, the owner: fix eight of the findings, which is done (`docs/owner/follow-ups-done.md`); the numbers are the report's. Each was checked in the code of main at 4e2b18a. The words in quotes are proposals.
 
 Findings 9 to 22 of the report wait for the next playtest (owner, 30 Dec 2026). In this one no reading of a paper worked, because of a fault in the practice copy and not in the app, so nobody got past that step and some of them may change or disappear. That playtest is the one in the next section.
 
-- [ ] **The button beside a refused person form empties it too** (found while building the entry above): `/setup/profiles` and `/setup/profiles/add` keep what was typed, but their buttons lead to `/setup#profiles` and `/setup#add-person`, which open Setup afresh. `_page(sent=…)` in `serve/setup.py` is the way the two forms above do it.
+- [ ] **The button beside a refused person form empties it too** (found while building finding 5 of this playtest, which is done): `/setup/profiles` and `/setup/profiles/add` keep what was typed, but their buttons lead to `/setup#profiles` and `/setup#add-person`, which open Setup afresh. `_page(sent=…)` in `serve/setup.py` is the way the two forms above do it.
 - [ ] **Some messages on Setup still say "raw root r1"** (found while building finding 10 of the second playtest): `path_labels` in `config.py` puts it where a message held the folder's path, and `backup.py`'s refusals name the folder that way. The command line and the logs keep the code; only the page should say the name.
 
 ## From the second playtest of 30 Dec 2026 (`docs/playtest-findings-1230-evening`)
