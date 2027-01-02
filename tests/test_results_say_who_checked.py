@@ -20,7 +20,8 @@ from diagnoser import (body_scans, brief, dedup, evidence, followups, home_readi
 from diagnoser.fixtures_tracking import ISSUE, write_demo_tracking
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve import search
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "diagnoser"
 DOC, DAY, TODAY = "0123456789abcdef", "2026-03-14", "2026-12-02"
@@ -39,6 +40,7 @@ NO_NEED = {
     "serve.briefs": "reads row keys only; the brief it shows comes from `brief`, which has a trial",
     "serve.loose_ends": "counts results",
     "serve.ranges": "reads test names and days of draws; prints no result",
+    "serve.range_facts": "reads test names and days of draws for the fasting marks; prints no result",
     "serve.upkeep": "asks which tests a person has, for the drafted ranges",
     "set_ranges": "judges each result; the verdict is shown only beside the result, by `trends`, `brief` and `evidence`",
 }

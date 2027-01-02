@@ -10,7 +10,8 @@ from conftest import pressed
 from fastapi.testclient import TestClient
 
 from diagnoser import cli, extract, fixtures, inventory, keystore, rebuild, review
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 54325
 ORIGIN = f"http://127.0.0.1:{PORT}"

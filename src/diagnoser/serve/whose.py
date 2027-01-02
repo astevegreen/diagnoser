@@ -17,7 +17,8 @@ _DOC = re.compile(rf"{PROFILE}/{DOC_ID}")
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _auto_rebuild, _load, _render, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _auto_rebuild, _load, _render
 
     r = APIRouter()
 

@@ -48,7 +48,9 @@ def beside(cfg, profile: str, paper, lines) -> dict[str, dict]:
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import MESSAGES, _auto_rebuild, _load, _render, _undo_doc, build_nav_context
+    from diagnoser.serve.messages import MESSAGES
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _auto_rebuild, _load, _render, _undo_doc
 
     r = APIRouter()
 

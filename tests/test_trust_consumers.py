@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 from diagnoser import brief, evidence, followups, possibilities, rebuild, rowkey, trends, trust
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 54344
 ORIGIN = f"http://127.0.0.1:{PORT}"

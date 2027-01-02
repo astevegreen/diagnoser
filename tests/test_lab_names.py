@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import checks, lab_names, mappings, normalize, semen, trends
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 ORIGIN = "http://127.0.0.1:8793"
 FIRST, SECOND = "d" * 16, "e" * 16

@@ -15,7 +15,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import brief, events, medications, paper_medicines, papers_left, rebuild, reconcile, regimen
 from diagnoser.fixtures import OWNER
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8779
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -1633,9 +1634,9 @@ class _Wander:
 
 def test_any_order_of_presses_saves_what_was_confirmed_or_nothing(home, monkeypatch, clock):
     """`WANDER_SEEDS=0-400` runs more of them."""
-    from diagnoser.serve import app
+    from diagnoser.serve import page_base
 
-    monkeypatch.setattr(app, "_auto_rebuild", lambda *a: None)  # the answers are read from the event files; `update` makes the database
+    monkeypatch.setattr(page_base, "_auto_rebuild", lambda *a: None)  # the answers are read from the event files; `update` makes the database
     first, last = map(int, os.environ.get("WANDER_SEEDS", "0-12").split("-"))
     done = Counter()
     for seed in range(first, last):

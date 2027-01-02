@@ -10,7 +10,8 @@ from conftest import drawn
 from diagnoser import inventory, review, verifylock
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8766
 ORIGIN = f"http://127.0.0.1:{PORT}"

@@ -14,7 +14,8 @@ from test_review import _id, rfx  # noqa: F401
 from diagnoser import docname, fhir
 from diagnoser.fixtures import write_demo_history
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import HERE, ServeState, _env, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import _env, HERE, ServeState
 
 PORT = 8781
 ORIGIN = f"http://127.0.0.1:{PORT}"

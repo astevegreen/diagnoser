@@ -280,7 +280,8 @@ def test_the_app_marks_planted_mistakes_and_the_report_reads_its_marks(tmp_path,
     a medicine or an allergy too."""
     from starlette.testclient import TestClient
 
-    from diagnoser.serve.app import ServeState, create_app
+    from diagnoser.serve.app import create_app
+    from diagnoser.serve.page_base import ServeState
 
     world = build(tmp_path / "pc", who, FIRST)
     token = _person(world)

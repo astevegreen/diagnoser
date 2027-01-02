@@ -13,7 +13,8 @@ from diagnoser.dates import day_words
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER
 from diagnoser.rebuild import build
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8767
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -160,7 +161,7 @@ def test_ranges_with_one_bound_or_none(row, shown):
 
 
 def test_without_a_data_root_the_page_goes_home(sfx, monkeypatch):
-    monkeypatch.setattr("diagnoser.serve.app._load", lambda state: None)
+    monkeypatch.setattr("diagnoser.serve.page_base._load", lambda state: None)
     c = _client(sfx)
     for r in (c.get("/spot-check"), c.post("/spot-check/pa/" + "0" * 16, data={"seen": "x"}, headers=POST)):
         assert (r.status_code, r.headers["location"]) == (303, "/")

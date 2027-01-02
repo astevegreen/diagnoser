@@ -58,8 +58,11 @@ def home(state, cfg, profile: str, undo: str = "") -> dict | None:
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import (MAX_FIELDS, MESSAGES, _load, _PROFILE_RE, _profiles, _render, _resolve_profile, _set_profile_cookie,
-                                     build_nav_context)
+    from diagnoser.serve.messages import MESSAGES
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import (
+        _load, _PROFILE_RE, _profiles, _render, _resolve_profile, _set_profile_cookie, MAX_FIELDS,
+    )
 
     r = APIRouter()
 

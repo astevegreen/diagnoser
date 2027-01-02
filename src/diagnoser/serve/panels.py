@@ -17,7 +17,8 @@ from fastapi.responses import RedirectResponse
 from diagnoser import address, panel_drafts, panels, trends
 from diagnoser.dates import day_words, local_day
 from diagnoser.errors import UserError
-from diagnoser.serve.ranges import _WRITE_FAILED, _people, _text
+from diagnoser.serve.range_facts import _people
+from diagnoser.serve.ranges import _WRITE_FAILED, _text
 
 MESSAGES = {
     "panel_accepted": ("ok", "Accepted as written. Follow-ups that name this panel now look for its tests."),
@@ -88,7 +89,8 @@ def _draft(form) -> panel_drafts.Draft:
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _auto_rebuild, _load, _render, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _auto_rebuild, _load, _render
 
     r = APIRouter()
 

@@ -50,19 +50,11 @@ from diagnoser.serve import paper_meds
 from diagnoser.serve import lab_marks as marks_page
 from diagnoser.serve import paper_diagnoses as dx_page
 from diagnoser.serve import tour as _tour
-from diagnoser.serve import home_page, inventory_page, issues_phone, medicines_page, review_page, review_rows_page, settings_page, source_pages, trends_page, upkeep
-from diagnoser.serve.home_page import page_model  # noqa: F401
-from diagnoser.serve.inventory_page import inventory_model  # noqa: F401
+from diagnoser.serve import home_page, inventory_page, issues_phone, medicines_page, review_page, review_rows_page, settings_page, source_pages, tour_page, trends_page, upkeep, upkeep_page
 from diagnoser.serve.medicines_page import _maybe_start_bg_med_lookup
 from diagnoser.serve.messages import MESSAGES
-from diagnoser.serve.nav import (  # noqa: F401
-    DATA_PAGES, NAV_GROUPS, PROFILE_SCOPED_PATHS, SIDEBAR_GROUPS, _kept_view, _pages_without_data, _safe_switch_target, build_nav_context,
-)
-from diagnoser.serve.page_base import (  # noqa: F401
-    _DOC_FIELD, _EVENT_ID_RE, _PICTURE_FIELD, _PROFILE_RE, _REVIEW_DOC, _SCRIPT_PAGE_PATH, COOKIE, CSP, HERE, IDLE_MINUTES, MAX_FIELDS,
-    PROFILE_COOKIE, SCRIPT_CSP, TEXT_COOKIE, THEME_COOKIE, THEMES, TOKEN_TTL_SECONDS, ServeState, _auto_rebuild, _closed, _enhance_integrity, _env,
-    _has_checkin, _load, _logs_hint, _profiles, _refilled, _refresh_form, _render, _resolve_profile, _set_profile_cookie, _text_size, _theme, _undo_doc,
-)
+from diagnoser.serve.nav import build_nav_context
+from diagnoser.serve.page_base import _SCRIPT_PAGE_PATH, COOKIE, CSP, HERE, SCRIPT_CSP, ServeState, _closed, _load, _logs_hint, _render
 
 
 def create_app(state: ServeState) -> FastAPI:
@@ -205,12 +197,12 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(timelines.router(state))
     app.include_router(diaries.router(state))
     app.include_router(genome.router(state))
-    app.include_router(_tour.router(state))
+    app.include_router(tour_page.router(state))
     app.include_router(ranges.router(state))
     app.include_router(panels.router(state))
     _trends_model, _ = trends_page.models(state)
     app.include_router(missing.router(state, _trends_model))
-    app.include_router(upkeep.router(state))
+    app.include_router(upkeep_page.router(state))
     app.include_router(safety.router(state))
     app.include_router(search.router(state))
     app.include_router(whose.router(state))

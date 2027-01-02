@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import extract, inventory, sending, setup_page
 from diagnoser.fixtures import write_demo_brief
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from diagnoser.serve.tasks import TaskState
 
 PORT = 54387

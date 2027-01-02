@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 from diagnoser import layout, phone, scrub, setup_add_person, setup_page
 from diagnoser.errors import UserError
 from diagnoser.fixtures import SPOUSE_EMAIL
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from test_phone import _drop, _phone_events
 
 PORT = 54361

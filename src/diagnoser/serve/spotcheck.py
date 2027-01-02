@@ -15,7 +15,8 @@ MESSAGES = {
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _load, _render, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _load, _render
 
     r = APIRouter()
 

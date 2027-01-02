@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 from diagnoser import date_settle, events, extract, reading_testset, review, sending, setup_page, trust
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.date_order import DAY_FIRST, MONTH_FIRST
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from test_date_order import MARCH, MAY, ORIGIN, PORT, _day, reports  # noqa: F401  (a fixture)
 
 SAVED = {"display_name": "Person", "date_order": DAY_FIRST}

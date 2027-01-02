@@ -60,7 +60,8 @@ def section(state, cfg, conn: sqlite3.Connection, profile: str, follow_ups: list
 
 
 def router(state, trends_model) -> APIRouter:
-    from diagnoser.serve.app import _PROFILE_RE, _load, _render, build_nav_context
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import _load, _PROFILE_RE, _render
 
     r = APIRouter()
 

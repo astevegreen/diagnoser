@@ -20,7 +20,8 @@ from diagnoser.errors import UserError
 from diagnoser.fixtures import EMAIL, GARMIN_ACTIVITIES, garmin_activity, garmin_export
 from diagnoser.layout import check_layout, phone_copies
 from diagnoser.rebuild import dump_hash, run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8781
 ORIGIN = f"http://127.0.0.1:{PORT}"

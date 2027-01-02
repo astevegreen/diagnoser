@@ -15,7 +15,8 @@ from diagnoser.errors import UserError
 from diagnoser.fixtures import ADDRESS, MRN, OWNER, PHONE, SPOUSE
 from diagnoser.inventory import sha256_file
 from diagnoser.ocr import Word
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 pytestmark = pytest.mark.asks_author
 

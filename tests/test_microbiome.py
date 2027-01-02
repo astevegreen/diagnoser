@@ -14,7 +14,8 @@ from diagnoser import microbiome, trends
 from diagnoser.checks import measured_fields
 from diagnoser.fixtures import write_demo_microbiome
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 54393
 ORIGIN = f"http://127.0.0.1:{PORT}"

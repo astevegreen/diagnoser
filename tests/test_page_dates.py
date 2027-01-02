@@ -16,7 +16,9 @@ from fastapi.testclient import TestClient
 from diagnoser import dates
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import upkeep
-from diagnoser.serve.app import NAV_GROUPS, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.nav_pages import NAV_GROUPS
+from diagnoser.serve.page_base import ServeState
 
 PORT = 54352
 ORIGIN = f"http://127.0.0.1:{PORT}"

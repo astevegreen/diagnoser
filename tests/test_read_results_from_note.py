@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 from diagnoser import cli, events, extract, fixtures, gates, inventory, note_reading, rebuild, review, rowdrop, rowkey, transcribe, whose_paper
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.inventory import sha256_file
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from diagnoser.transcribe import FakeTranscriber
 
 PORT = 54377

@@ -12,7 +12,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import backup, setup_page
 from diagnoser.config import MachineConfig
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 54341
 ORIGIN = f"http://127.0.0.1:{PORT}"

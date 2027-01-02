@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 
 from diagnoser import keystore, setup_checklist, setup_page
 from diagnoser.errors import UserError
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 from diagnoser.serve.refill import HERE
 
 PORT = 8811

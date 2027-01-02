@@ -1,7 +1,7 @@
 """Records & setup (`/records`): the list of upkeep pages, and whether each needs anything now.
 
 The sidebar shows Home, the Health pages and one link to this list, with the number of listed pages that need
-something. An upkeep page is any `NAV_GROUPS` page (nav.py) outside `SIDEBAR_GROUPS`, so adding one there lists it;
+something. An upkeep page is any `NAV_GROUPS` page (nav_pages.py) outside `SIDEBAR_GROUPS`, so adding one there lists it;
 its line and its check go in `PAGES` below.
 
 Each check reads what its page reads. A check that fails says "couldn't check", never that nothing waits: a failed
@@ -17,9 +17,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from fastapi import APIRouter, Request
 
 from diagnoser.errors import UserError
+from diagnoser.serve.nav_pages import NAV_GROUPS, PROFILE_SCOPED_PATHS, SIDEBAR_GROUPS
 from diagnoser.serve.people import any_records
 
 PATH = "/records"
@@ -139,7 +139,7 @@ def _mappings(state, cfg) -> Status:
 
 
 def _tokens(root: Path) -> list[str]:
-    from diagnoser.serve.ranges import _people
+    from diagnoser.serve.range_facts import _people
 
     return [p["token"] for p in _people(root)]
 
@@ -149,7 +149,7 @@ def _ranges(state, cfg) -> Status:
     since they were accepted, and draws waiting for a fasting mark. A draft for a test the records don't hold waits
     for nothing yet."""
     from diagnoser import range_drafts, set_ranges, trends
-    from diagnoser.serve.ranges import _fits, _people, fasting_draws
+    from diagnoser.serve.range_facts import _fits, _people, fasting_draws
 
     root = cfg.data_root
     people = _people(root)
@@ -256,7 +256,7 @@ def _sources(state, cfg) -> Status:
 
 def _phone(state, cfg) -> Status:
     from diagnoser import phone_queue
-    from diagnoser.serve.app import _profiles
+    from diagnoser.serve.page_base import _profiles
 
     if missing := _no_people(cfg.data_root):
         return missing
@@ -306,8 +306,6 @@ PAGES: dict[str, Page] = {
 
 def listed() -> list[tuple[str, str]]:
     """(path, label) of every upkeep page, from `NAV_GROUPS`."""
-    from diagnoser.serve.app import NAV_GROUPS, SIDEBAR_GROUPS
-
     return [item for group, items in NAV_GROUPS if group not in SIDEBAR_GROUPS for item in items]
 
 
@@ -374,8 +372,6 @@ def summary(statuses: dict[str, Status]) -> dict[str, int]:
 
 def groups(statuses: dict[str, Status], profile: str) -> list[dict]:
     """The list as the page shows it: by group, what needs something first."""
-    from diagnoser.serve.app import PROFILE_SCOPED_PATHS
-
     order = list(PAGES)
     rows = []
     for path, label in listed():
@@ -389,20 +385,3 @@ def groups(statuses: dict[str, Status], profile: str) -> list[dict]:
     rows.sort(key=lambda r: (_ORDER[r["status"].level], order.index(r["path"]) if r["path"] in order else len(order)))
     out = [{"label": g, "rows": [r for r in rows if r["group"] == g]} for g in GROUPS]
     return [g for g in out if g["rows"]]
-
-
-def router(state) -> APIRouter:
-    from diagnoser.serve.app import _load, _render, build_nav_context
-
-    r = APIRouter()
-
-    @r.get(PATH)
-    async def upkeep_page(request: Request):
-        cfg = _load(state)
-        statuses = reading(state, cfg, fresh=True)
-        nav = build_nav_context(state, request, cfg)
-        active = nav["active_profile"]
-        return _render("upkeep.html", mode=state.mode, groups=groups(statuses, active["token"] if active else ""),
-                       total=summary(statuses), nav=nav)
-
-    return r

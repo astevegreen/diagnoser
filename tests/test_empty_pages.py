@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 from diagnoser import datainit, inventory
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve import people, upkeep
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 PORT = 8795
 ORIGIN = f"http://127.0.0.1:{PORT}"

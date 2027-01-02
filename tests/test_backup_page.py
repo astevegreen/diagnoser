@@ -22,7 +22,8 @@ from diagnoser.datainit import init_root
 from diagnoser.errors import UserError
 from diagnoser.layout import is_junk
 from diagnoser.serve import tasks
-from diagnoser.serve.app import CSP, ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import CSP, ServeState
 
 PORT = 54377
 ORIGIN = f"http://127.0.0.1:{PORT}"

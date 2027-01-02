@@ -13,7 +13,8 @@ from starlette.testclient import TestClient
 from diagnoser import address, diaries, home_readings, panel_drafts, range_drafts, safety_drafts, trends, vital_signs
 from diagnoser.body_scans import METRICS
 from diagnoser.fixtures_tracking import write_demo_tracking
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 SRC = Path(trends.__file__).parent
 ORIGIN = "http://127.0.0.1:8377"

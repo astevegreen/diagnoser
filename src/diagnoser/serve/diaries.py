@@ -26,7 +26,12 @@ def _summary(book: diaries.Book, diary: diaries.Diary, days: int) -> diaries.Sum
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _EVENT_ID_RE, MESSAGES, _auto_rebuild, _load, _profiles, _render, _resolve_profile, _set_profile_cookie, _text_size, _theme, build_nav_context
+    from diagnoser.serve.messages import MESSAGES
+    from diagnoser.serve.nav import build_nav_context
+    from diagnoser.serve.page_base import (
+        _auto_rebuild, _EVENT_ID_RE, _load, _profiles, _render, _resolve_profile, _set_profile_cookie, _text_size,
+        _theme,
+    )
     from diagnoser.serve.timelines import _chart
 
     r = APIRouter()

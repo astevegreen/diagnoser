@@ -40,25 +40,7 @@ CLOSES_A_CIRCLE = {
     "rowdrop": ["possibilities", "review", "symptom_links"],
     "safety_rules": ["issues", "medications"],
     "sending": ["review"],
-    "serve.app": ["serve.backup_page", "serve.results", "serve.search", "serve.setup"],
-    "serve.briefs": ["serve.app"],
-    "serve.card": ["serve.app"],
-    "serve.diaries": ["serve.app"],
-    "serve.genome": ["serve.app"],
-    "serve.lab_marks": ["serve.app"],
-    "serve.missing": ["serve.app"],
-    "serve.panels": ["serve.app"],
-    "serve.paper_diagnoses": ["serve.app"],
-    "serve.paper_meds": ["serve.app", "serve.paper_diagnoses"],
-    "serve.possibilities": ["serve.app"],
-    "serve.ranges": ["serve.app"],
-    "serve.safety": ["serve.app"],
-    "serve.share": ["serve.app"],
-    "serve.spotcheck": ["serve.app"],
-    "serve.timelines": ["serve.app"],
-    "serve.tour": ["serve.app"],
-    "serve.upkeep": ["serve.app"],
-    "serve.whose": ["serve.app"],
+    "serve.paper_meds": ["serve.paper_diagnoses"],
     "set_ranges": ["rebuild"],
     "trends": ["followups"],
 }
@@ -143,7 +125,7 @@ def test_the_list_of_circles_only_shrinks():
     kept = _without_listed(graph)
     gone = [f"{n} -> {m}" for n, ms in CLOSES_A_CIRCLE.items() for m in ms if m not in graph.get(n, ()) or not _reaches(kept, m, n)]
     assert not gone, f"these no longer close a circle; take them out of CLOSES_A_CIRCLE: {gone}"
-    assert sum(map(len, CLOSES_A_CIRCLE.values())) == 71, "the list may only get shorter; when it does, lower this number with it"
+    assert sum(map(len, CLOSES_A_CIRCLE.values())) == 49, "the list may only get shorter; when it does, lower this number with it"
 
 
 def test_nothing_below_the_page_imports_it():

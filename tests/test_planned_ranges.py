@@ -12,7 +12,8 @@ from steady_clock import date
 from diagnoser import brief, events, medications, phone, regimen, trends
 from diagnoser.dates import day_words
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import create_app
+from diagnoser.serve.page_base import ServeState
 
 pytestmark = pytest.mark.usefixtures("steady_day")
 

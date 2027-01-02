@@ -158,7 +158,7 @@ def test_the_terminal_check_catches_the_old_banners():
 
 
 def test_setup_links_in_templates_and_flash_texts_name_a_real_step():
-    from diagnoser.serve.app import MESSAGES as app_messages
+    from diagnoser.serve.messages import MESSAGES as app_messages
 
     here = Path(__file__).resolve().parent.parent / "src" / "diagnoser"
     ids = set(re.findall(r'^\s+id="([a-z_]+)",$', (here / "setup_checklist.py").read_text(encoding="utf-8"), re.M))
@@ -174,7 +174,7 @@ def test_setup_links_in_templates_and_flash_texts_name_a_real_step():
 
 
 def test_flash_texts_name_the_button_not_the_command():
-    from diagnoser.serve.app import MESSAGES as app_messages
+    from diagnoser.serve.messages import MESSAGES as app_messages
     from diagnoser.serve.possibilities import MESSAGES as poss_messages
 
     assert "Update database on Setup" in app_messages["dedup"][1] and "diagnoser" not in app_messages["dedup"][1]
