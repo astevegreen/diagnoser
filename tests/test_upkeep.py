@@ -226,7 +226,7 @@ def test_a_queue_that_empties_says_nothing_waiting_but_an_unreadable_file_does_n
 @pytest.mark.parametrize("target, path", [
     ("diagnoser.spotcheck.page_model", "/spot-check"),
     ("diagnoser.inventory.needs_profile", "/inventory"),
-    ("diagnoser.setup_page.build_checklist", "/setup"),
+    ("diagnoser.setup_checklist.build_checklist", "/setup"),
     ("diagnoser.mappings.waiting_names", "/mappings"),
     ("diagnoser.set_ranges.decisions_now", "/ranges"),
     ("diagnoser.panels.decisions_now", "/panels"),

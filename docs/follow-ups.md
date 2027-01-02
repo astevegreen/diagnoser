@@ -552,7 +552,7 @@ Findings 1, 2, 3, 4, 6, 7, 9 and 14 came up for the first time, and the owner le
 
 Still happens after an earlier fix:
 
-- [ ] **Before the first look, New papers says that the folders haven't been looked at yet** (finding 23, New papers, 1 visit; finding 8 of the first playtest of 30 Dec 2026, above, was built for this). `setup_page.nothing_waiting` goes by whether the list file exists, and setting up puts an empty one there. `inventory.ever_scanned` tells the two apart. The heading doesn't say that nothing is ready to read before a look was made. Ready to build.
+- [ ] **Before the first look, New papers says that the folders haven't been looked at yet** (finding 23, New papers, 1 visit; finding 8 of the first playtest of 30 Dec 2026, above, was built for this). `setup_waiting.nothing_waiting` goes by whether the list file exists, and setting up puts an empty one there. `inventory.ever_scanned` tells the two apart. The heading doesn't say that nothing is ready to read before a look was made. Ready to build.
 
 What the record and the brief say:
 
@@ -577,7 +577,7 @@ Questions people can answer:
 Setup and New papers:
 
 - [ ] **Making a backup key checks that it was kept** (finding 10, Backup key, 1 tester), in two steps: the page shows the key, then hides it once the person says that it is saved, and asks for it back from that place. Until it is confirmed, "Show the key again" is there, and a wrong entry can be tried again without making a new key. The page says to paste it from the password manager or type it from the paper (`backup_key.html`, `serve/backup_page.py`). Ready to build.
-- [ ] **The "before you send it" warning covers only papers that would be sent** (finding 15, New papers, on the screen in 1 visit). A paper kept on this computer keeps its "Look first" note, and the page says apart from the warning that it isn't sent, that it may still be somebody else's, and that its text becomes a note in this person's records unless the file is taken out of the folder (`setup_page.whose_doubts`, `setup_extract.html`). Ready to build.
+- [ ] **The "before you send it" warning covers only papers that would be sent** (finding 15, New papers, on the screen in 1 visit). A paper kept on this computer keeps its "Look first" note, and the page says apart from the warning that it isn't sent, that it may still be somebody else's, and that its text becomes a note in this person's records unless the file is taken out of the folder (`setup_papers.whose_doubts`, `setup_extract.html`). Ready to build.
 - [ ] **New papers names the button that sends** (finding 16, New papers, on the screen in 2 visits): "Nothing is sent until you press Yes, read these papers". When that button isn't there, it says "Nothing is sent from this page yet"; when only "Send this paper again" is, it names that one (`setup_extract.html`). Ready to build.
 - [ ] **With nobody added, Review says "Add a person first"** (finding 17, Review, on the screen in 1 visit), with a link to that place on Setup, instead of naming the Add new papers button. It then says only that nothing is waiting, not that every document is verified (`review_done.html`). Ready to build.
 
