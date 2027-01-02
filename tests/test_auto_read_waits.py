@@ -53,7 +53,7 @@ def test_an_order_that_changed_while_it_was_read_says_why(held, monkeypatch):
     assert date_settle.WAITS[date_settle.ORDER_CHANGED] in _shown(held)
 
 
-def test_a_report_released_by_a_dismissal_says_why(reports):  # noqa: F811
+def test_a_report_released_by_a_dismissal_says_why(reports):
     first = reports.add()
     reports.switch(first, DAY_FIRST)
     reports.verify(first)

@@ -1,7 +1,7 @@
 """Records & setup (`/records`): the list of upkeep pages, and whether each needs anything now.
 
 The sidebar shows Home, the Health pages and one link to this list, with the number of listed pages that need
-something. An upkeep page is any `NAV_GROUPS` page (app.py) outside `SIDEBAR_GROUPS`, so adding one there lists it;
+something. An upkeep page is any `NAV_GROUPS` page (nav.py) outside `SIDEBAR_GROUPS`, so adding one there lists it;
 its line and its check go in `PAGES` below.
 
 Each check reads what its page reads. A check that fails says "couldn't check", never that nothing waits: a failed
@@ -337,7 +337,7 @@ def read(state, cfg) -> dict[str, Status]:
             # A records folder that isn't there (Drive not running) would read as empty queues.
             out[path] = page.check(state, cfg) if root is not None and root.is_dir() else Status(
                 UNKNOWN, "Couldn't check: the records folder isn't open")
-        except Exception as exc:  # noqa: BLE001 - this is on every page, which one bad file mustn't take down
+        except Exception as exc:  # this is on every page, which one bad file mustn't take down
             if not isinstance(exc, (UserError, OSError)):
                 state.log(exc)
             out[path] = _UNREAD

@@ -1,6 +1,6 @@
 """Whether anybody has been added, for the pages that need a person before they need a database.
 
-`app._profiles` and `ranges._people` give an empty list both when nobody was added and when `profiles.toml` can't be
+`page_base._profiles` and `ranges._people` give an empty list both when nobody was added and when `profiles.toml` can't be
 read. The two aren't the same: only the first may say "add a person first" (ARCHITECTURE 2.2)."""
 
 from __future__ import annotations

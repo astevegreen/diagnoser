@@ -108,7 +108,7 @@ def router(state: ServeState) -> APIRouter:
         saved = model["vitals"]["log"].readings.get(undo) if msg == "reading_saved" and model.get("vitals") else None
         try:
             pregnant = saved is not None and home_readings.in_pregnancy(cfg.data_root, model["profile"], saved)
-        except Exception as exc:  # noqa: BLE001 - the reading is saved, so the page still says so
+        except Exception as exc:  # the reading is saved, so the page still says so
             state.log(exc)
             pregnant = False
         resp = _render(

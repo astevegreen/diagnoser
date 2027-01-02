@@ -54,7 +54,7 @@ def _attempt(state, block: Block, what: str, check, reason: str = "it couldn't b
     """`check()`, or None with `what` listed as not checked."""
     try:
         return check()
-    except Exception as exc:  # noqa: BLE001 - a failed source must show as unchecked, never take Home down
+    except Exception as exc:  # a failed source must show as unchecked, never take Home down
         if not isinstance(exc, (UserError, OSError, sqlite3.Error)):
             state.log(exc)
         block.unchecked.append(f"{what}: {reason}")

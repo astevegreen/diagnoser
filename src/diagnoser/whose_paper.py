@@ -151,7 +151,7 @@ def people(root: Path) -> dict[str, Person]:
     """Everybody of this household: the names on the privacy list and in the profile, and the birth date."""
     try:
         listed = scrub.load_identities(root / "private" / "identities.json").get("profiles") or {}
-    except Exception:  # noqa: BLE001 - whoever reads a paper has already refused to go on without it
+    except Exception:  # whoever reads a paper has already refused to go on without it
         listed = {}
     try:
         profiles = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles") or {}

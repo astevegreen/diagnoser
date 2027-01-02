@@ -68,7 +68,7 @@ _CHART_FONT = 12  # Plotly's own text size; its titles follow it
 
 def themed(light: str, dark: str, theme: str) -> str:
     """The light rules, then the dark ones: always for Dark, never for Light, and for Auto (theme "") when
-    Windows is dark. `theme` is the owner's Appearance pick, as `serve.app._theme` reads it."""
+    Windows is dark. `theme` is the owner's Appearance pick, as `serve.page_base._theme` reads it."""
     if theme == "light":
         return light
     if theme == "dark":

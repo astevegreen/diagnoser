@@ -43,7 +43,7 @@ def page_sizes(cfg, doc_id: str, dpi: int = PAGE_DPI) -> dict[int, tuple[int, in
         if path is None or sha256_file(path) != entry.sha256:
             return {}
         return {n: pixels(*size) for n, size in enumerate(pictures.page_sizes(path, entry.format), 1)}
-    except Exception:  # noqa: BLE001  a locked, damaged or missing file: MuPDF's errors derive straight from Exception
+    except Exception:  # a locked, damaged or missing file: MuPDF's errors derive straight from Exception
         return {}
 
 
@@ -88,7 +88,7 @@ def pages_shown(cfg, doc_id: str, wanted: Iterable[int]) -> set[int]:
                     with pictures.page_document(path, entry.format, n) as doc:
                         doc[0].get_pixmap(dpi=_TINY_DPI)
                     out.add(n)
-                except Exception:  # noqa: BLE001  this page only
+                except Exception:  # this page only
                     continue
             return out
         doc = _open_checked_pdf(cfg, doc_id)
@@ -100,9 +100,9 @@ def pages_shown(cfg, doc_id: str, wanted: Iterable[int]) -> set[int]:
                     try:
                         doc[n - 1].get_pixmap(dpi=_TINY_DPI)
                         out.add(n)
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         continue
-    except Exception:  # noqa: BLE001  a locked, damaged or missing file: MuPDF's errors derive straight from Exception
+    except Exception:  # a locked, damaged or missing file: MuPDF's errors derive straight from Exception
         return out
     return out
 
