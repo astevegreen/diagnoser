@@ -218,6 +218,27 @@ def _page_image(text: str, dpi: int = 100):
     return pix
 
 
+def _put_image(page, rect, pixmap) -> None:
+    """`page.insert_image` with the image named `fzImg0`, `fzImg1`... on its page, as pymupdf did up to 2.2.
+
+    From 2.3 the name holds the time, a random number and a counter for the whole process, so no two processes draw
+    the same bytes. Its length varies too, so it is changed in the open document: the saved file's offsets then fit.
+    """
+    doc = page.parent
+    before = {image[7] for image in page.get_images()}
+    page.insert_image(rect, pixmap=pixmap)
+    (drawn,) = {image[7] for image in page.get_images()} - before
+    old, new = f"/{drawn} ", f"/fzImg{len(before)} "
+    if old == new:
+        return
+    resources = int(doc.xref_get_key(page.xref, "Resources")[1].split()[0])
+    doc.update_object(resources, doc.xref_object(resources).replace(old, new))
+    for xref in page.get_contents():
+        stream = doc.xref_stream(xref)
+        if old.encode() in stream:
+            doc.update_stream(xref, stream.replace(old.encode(), new.encode()), compress=False)
+
+
 @_once
 def _scan_pdf(path: Path, text: str, invisible_layer: bool) -> None:
     """A page that is only an image of text; optionally with an OCR-style invisible text layer."""
@@ -225,7 +246,7 @@ def _scan_pdf(path: Path, text: str, invisible_layer: bool) -> None:
 
     doc = pymupdf.open()
     page = doc.new_page()
-    page.insert_image(page.rect, pixmap=_page_image(text))
+    _put_image(page, page.rect, _page_image(text))
     if invisible_layer:
         page.insert_text((72, 72), text, fontsize=11, render_mode=3)
     doc.save(path, deflate_images=True)
@@ -239,7 +260,7 @@ def _packet_pdf(path: Path, text: str) -> None:
 
     doc = pymupdf.open()
     doc.new_page().insert_text((72, 72), text, fontsize=11)
-    doc.new_page().insert_image(pymupdf.Rect(0, 0, 595, 842), pixmap=_page_image(f"Scanned page\n{ADDRESS}"))
+    _put_image(doc.new_page(), pymupdf.Rect(0, 0, 595, 842), _page_image(f"Scanned page\n{ADDRESS}"))
     doc.new_page()
     doc.save(path, deflate_images=True)
     doc.close()
@@ -252,7 +273,7 @@ def _letterhead_pdf(path: Path, text: str) -> None:
 
     doc = pymupdf.open()
     page = doc.new_page()
-    page.insert_image(page.rect, pixmap=_page_image("FAKE LETTERHEAD  ·  Example Diagnostics", dpi=50))
+    _put_image(page, page.rect, _page_image("FAKE LETTERHEAD  ·  Example Diagnostics", dpi=50))
     page.insert_text((72, 140), text, fontsize=11)
     doc.save(path, deflate_images=True)
     doc.close()
@@ -266,7 +287,7 @@ def _ocr_under_image_pdf(path: Path, text: str) -> None:
     doc = pymupdf.open()
     page = doc.new_page()
     page.insert_text((72, 72), text, fontsize=11)
-    page.insert_image(page.rect, pixmap=_page_image(text))
+    _put_image(page, page.rect, _page_image(text))
     doc.save(path, deflate_images=True)
     doc.close()
 
