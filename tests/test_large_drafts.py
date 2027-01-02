@@ -5,7 +5,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import inventory, not_mine, review
+from diagnoser import inventory, not_mine, review, review_form
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.serve.app import ServeState, create_app
 
@@ -76,6 +76,7 @@ def test_typed_values_stay_on_the_screen_when_staging_cannot_be_written(fx, clie
         raise PermissionError(13, "locked", "Z:/planted-name.json")
 
     monkeypatch.setattr(review, "atomic_write_text", fail)
+    monkeypatch.setattr(review_form, "atomic_write_text", fail)
     typed = _form(m, **{"lab-0-value_raw": "98.6-typed", "lab-1-drop": "on", "action": action})
     r = client.post(f"/review/pa/{doc}", data=typed, headers=POST)
     assert r.status_code == 422 and "planted-name" not in r.text
