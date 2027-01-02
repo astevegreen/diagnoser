@@ -616,3 +616,4 @@ New, or taken away:
 ## From the architecture rollout (31 Dec 2026)
 
 - [ ] **A setup-page test failed once and nobody knows why** (technical, small; #403): `test_setup_page.py::test_save_profiles_validates_birth_date_garmin_uniqueness_and_preserves_keys`, in one full `uv run pytest -n auto` run with the tool tests running beside it. It passed three times alone and in every full run since. The error text was not kept. If it fails again, save the output before rerunning.
+- [ ] **A playtest test runs out of time in the full run** (technical, small, 1 Jan 2027): `test_playtest.py::test_the_sealed_copy_reads_papers_once_the_key_is_saved` failed in two full `uv run pytest -n auto` runs in a row on one computer, on a branch that changed only this file. The saved error of the second is a `TimeoutExpired`: the process that `_sealed` starts took longer than its 120 seconds. Alone the test passes each time. Find out what is slow in it under load before raising the limit.
