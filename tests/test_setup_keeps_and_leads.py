@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import keystore, setup_page
+from diagnoser import keystore, setup_checklist, setup_page
 from diagnoser.errors import UserError
 from diagnoser.serve.app import ServeState, create_app
 from diagnoser.serve.refill import HERE
@@ -158,7 +158,8 @@ def test_a_saved_key_leads_on_to_the_papers_once_somebody_is_added(fx, c, monkey
     assert page.index("AI reader key saved") < page.index('id="papers-after-key"') < page.index('id="checklist"')
     assert 'id="papers-after-key"' not in c.get("/setup").text
 
-    monkeypatch.setattr(setup_page, "_load_profiles_raw", lambda root: ({}, None))  # nobody is added yet
+    for module in (setup_page, setup_checklist):  # nobody is added yet, for the page and for its checklist
+        monkeypatch.setattr(module, "_load_profiles_raw", lambda root: ({}, None))
     alone = c.get(saved).text
     assert "AI reader key saved" in alone and 'id="papers-after-key"' not in alone
 
