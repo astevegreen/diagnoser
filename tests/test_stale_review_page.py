@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from diagnoser import review, review_files, review_form, review_save
+from diagnoser import review, review_files, review_form, review_mask, review_save
 from diagnoser.errors import UserError
 from test_date_order import reports  # noqa: F401  (a fixture)
 from test_trust_consumers import POST, _client
@@ -218,12 +218,12 @@ def test_a_file_that_cant_be_read_for_a_moment_lets_no_old_page_through(doc, mon
             raise UserError("document isn't staged")
         return real(*a)
 
-    monkeypatch.setattr(review, "load", held)
+    monkeypatch.setattr(review_mask, "load", held)
     monkeypatch.setattr(review_files, "load", held)
     got = old.press(action, **{"lab-1-value_raw": "92.5"})
     assert got.status_code in (409, 422) and 'value="92.5"' in got.text
     assert [doc.verified(doc.doc), doc.staged(doc.doc)] == before
-    monkeypatch.setattr(review, "load", real)
+    monkeypatch.setattr(review_mask, "load", real)
     monkeypatch.setattr(review_files, "load", real)
     assert _fields(got.text)["drawn_from"] == old.form["drawn_from"]  # so the page shown is refused as well
 
