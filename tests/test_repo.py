@@ -161,7 +161,7 @@ def test_setup_links_in_templates_and_flash_texts_name_a_real_step():
     from diagnoser.serve.app import MESSAGES as app_messages
 
     here = Path(__file__).resolve().parent.parent / "src" / "diagnoser"
-    ids = set(re.findall(r'^\s+id="([a-z_]+)",$', (here / "setup_page.py").read_text(encoding="utf-8"), re.M))
+    ids = set(re.findall(r'^\s+id="([a-z_]+)",$', (here / "setup_checklist.py").read_text(encoding="utf-8"), re.M))
     assert {"inventory", "extract_review", "import_rebuild"} <= ids
     templates = "".join(p.read_text(encoding="utf-8") for p in sorted((REPO / "src/diagnoser/serve/templates").glob("*.html")))
     assert 'id="update-database"' in templates and '#step-import_rebuild">Update database' not in templates

@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from conftest import drawn
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
-from diagnoser import evidence, inventory, issues, keystore, medications, rebuild, review, scrub, setup_page
+from diagnoser import evidence, inventory, issues, keystore, medications, rebuild, review, scrub, setup_checklist, setup_page
 from diagnoser.errors import UserError
 from diagnoser.serve.app import SCRIPT_CSP, ServeState, _enhance_integrity, create_app
 
@@ -270,7 +270,7 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     first.write_text(held, encoding="utf-8")
     # Once the other steps are done, the waiting records are the next step again
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(setup_page, "_mappings_step", lambda *a: (True, False, ""))
+        mp.setattr(setup_checklist, "_mappings_step", lambda *a: (True, False, ""))
         rebuild.run_rebuild(fx.ctx, cfg)
         medications.act(root, "pa", {"action": "confirm", "items": []}, cfg.machine_id, cache_db=fx.ctx.cache_db)
         issues.act(root, "pa", {"action": "create", "title": "Elbow ache"}, cfg.machine_id)
