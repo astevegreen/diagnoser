@@ -594,7 +594,7 @@ What the record and the brief say:
   - The latest with nothing ticked: "Latest check-in, 1 Jan 2027: tight or pressing." It doesn't mention warning signs, because an empty box is not a "no".
   - An older one with a ticked sign, from the last 3 months: "Earlier, 12 Nov 2026: sharp. Warning signs ticked: Chest pain, tightness or discomfort."
   - When some don't fit: "+2 earlier check-ins with a ticked warning sign in the last 3 months, not shown."
-  - [ ] **Words for a tick the app couldn't read** (owner, medical wording): a check-in from the phone can carry one that is none of the app's boxes (`signs_unread` in `issues.py`). The brief must not print it as a check-in with nothing ticked. Only this line waits for its words.
+  - When a check-in from the phone carries a tick that is none of the app's boxes (`signs_unread` in `issues.py`), it is never printed as one with nothing ticked: "Latest check-in, 1 Jan 2027: tight or pressing. Something was ticked on the phone that the app couldn't read; see Issues." An older one, from the last 3 months: "Earlier, 12 Nov 2026: sharp. Something was ticked on the phone that the app couldn't read; see Issues."
 
 Questions people can answer:
 
